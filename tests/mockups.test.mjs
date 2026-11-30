@@ -2,15 +2,17 @@
  * Tests for the concept pages under public/concepts/: the things about them that only their source can
  * answer, and that a browser will not complain about out loud.
  *
- * The first of them is a font trap. `-webkit-text-stroke` draws its outline from the font's *default*
- * instance, so a stroked word set in a variable face - one declared as a weight range - outlines the
- * letterforms of the default weight while the fill is the weight the page asked for. On
- * public/concepts/11-item-shop that drew weight-400 Inter inside a weight-800 fill, and the hero's
- * outline word came out as a tangle of thin contours crossing the heavier letters.
+ * The one here is the outline word in the item shop's hero. Its edge is drawn by a filter that erodes a
+ * copy of the painted word and subtracts it, and it has to be, because the obvious technique is a trap:
+ * `-webkit-text-stroke` traces the glyph's contours exactly as the font stores them, and these letterforms
+ * are built from shapes that overlap - filling hides the joins, stroking draws every one - so the word
+ * came out webbed with thin contours crossing the heavier letters. It is not an instance problem either:
+ * the same file declared as a single weight renders within three bytes of the variable one, and a stroked
+ * word in a static face is clean.
  *
- * The fix is a second @font-face over the same file, declared as one weight, because then there is no
- * other instance to trace. That looks exactly like a duplicate waiting to be tidied away, so this test
- * is what stops somebody tidying it away and bringing the tangle back.
+ * Two ways of getting this wrong are silent - going back to a text stroke, and pointing at a filter that
+ * is not in the page, which renders the word solid with nothing in the source looking amiss - so both are
+ * checked here rather than left to whoever looks at the page next.
  *
  * Run:  node tests/mockups.test.mjs
  */
@@ -22,39 +24,50 @@ import { readFile } from 'node:fs/promises';
 
 const CONCEPTS = path.join(process.cwd(), 'public', 'concepts');
 
-const text = (value) => (value || '').trim().replace(/^["']|["']$/g, '');
+/** The page with its comments removed, so prose about a technique does not read as the technique. */
+const bare = (source) => source.replace(/\/\*[\s\S]*?\*\//g, '');
 
-/** Every `@font-face` block, as {family, weight}. */
-function faces(css) {
-  return [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((block) => ({
-    family: text((block[1].match(/font-family:\s*([^;]+);/) || [])[1]),
-    weight: text((block[1].match(/font-weight:\s*([^;]+);/) || [])[1])
-  }));
-}
-
-test('a stroked word is set in a font face declared as a single weight', async () => {
-  const page = await readFile(path.join(CONCEPTS, '11-item-shop', 'index.html'), 'utf8');
+test('the outline word is drawn from its silhouette, not from the glyph outlines', async () => {
+  const page = bare(await readFile(path.join(CONCEPTS, '11-item-shop', 'index.html'), 'utf8'));
 
   const rule = page.match(/\.stroke\s*\{([^}]*)\}/);
   assert.ok(rule, 'the item shop still has a .stroke rule for its outline word');
-  assert.ok(/-webkit-text-stroke:/.test(rule[1]), 'and it is still drawn with a text stroke');
-
-  const named = text((rule[1].match(/font-family:\s*([^;]+);/) || [])[1].split(',')[0]);
-  assert.ok(named, '.stroke names the face it is set in');
-
-  const declared = faces(page);
-  const face = declared.find((candidate) => candidate.family === named);
-  assert.ok(face, `.stroke is set in "${named}", which the page declares`);
-  assert.ok(
-    face.weight && !/\s/.test(face.weight),
-    `"${named}" has to be declared as one weight, not a range, but it is "${face.weight}". Over a range ` +
-      'the outline is traced from the font\u2019s default instance, so a heavy word is outlined as a light ' +
-      'one and the light contours show through the heavy letterforms.'
+  assert.doesNotMatch(
+    rule[1],
+    /-webkit-text-stroke/,
+    'the outlined word draws its edge from the painted shape: a text stroke traces the glyph contours, ' +
+      'and the joins between the shapes these letterforms are built from show up as contours crossing them'
   );
 
-  /* And the range is still declared, for every other word on the page. */
-  assert.ok(
-    declared.some((candidate) => /\s/.test(candidate.weight)),
-    'the variable face is still declared for the rest of the page'
+  const used = (rule[1].match(/filter:\s*url\(#([\w-]+)\)/) || [])[1];
+  assert.ok(used, '.stroke is drawn by a filter');
+
+  /* Every filter the page refers to must be defined in the page: a dangling reference paints the word
+   * solid, or not at all, and the source still looks perfectly reasonable. */
+  const referred = [...new Set([...page.matchAll(/url\(#([\w-]+)\)/g)].map((match) => match[1]))];
+  const defined = new Set([...page.matchAll(/<filter id="([\w-]+)"/g)].map((match) => match[1]));
+  assert.deepEqual(
+    referred.filter((id) => !defined.has(id)),
+    [],
+    `every filter the page refers to is defined in it (defined: ${[...defined].join(', ') || 'none'})`
+  );
+
+  const body = page.match(new RegExp(`<filter id="${used}"[^>]*>([\\s\\S]*?)</filter>`))[1];
+  assert.match(body, /feMorphology[^>]*operator="erode"/, 'the keyline is the word minus a smaller copy of it');
+  assert.match(body, /feComposite[^>]*operator="out"/, 'and subtracting one from the other is what leaves an edge');
+  assert.doesNotMatch(
+    body,
+    /operator="dilate"/,
+    'eroding keeps the keyline inside the letterforms, so the word holds the exact silhouette of the ' +
+      'headline above it; dilating grows the word instead'
+  );
+
+  /* Narrow windows get a thinner keyline, because that is what the 1.4px stroke width used to be. A
+   * filter radius is not a CSS property, so it is a second filter, and it has to exist as well. */
+  assert.match(page, /filter:\s*url\(#keyline-thin\)/, 'narrow windows are given the thinner keyline');
+  assert.match(
+    page.match(/<filter id="keyline-thin"[^>]*>([\s\S]*?)<\/filter>/)[1],
+    /operator="erode"/,
+    'and it is built the same way, only smaller'
   );
 });
