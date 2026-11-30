@@ -53,6 +53,21 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
+  // Video and audio. These matter more than their size suggests: every response below carries
+  // `X-Content-Type-Options: nosniff`, and a browser that is told a video is
+  // `application/octet-stream` will not play it — it does not sniff the bytes past a nosniff
+  // header. Without these entries each walkthrough video answered 200 with the wrong type, the
+  // player raised an error, and the page fell back to its "video slot" placeholder with the file
+  // sitting right there on disk.
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/x-m4v',
+  '.webm': 'video/webm',
+  '.ogv': 'video/ogg',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
 };
 
 /** Resolve a request URL to a file inside PUBLIC_DIR, or null if it escapes. */
@@ -86,6 +101,42 @@ export function etagMatches(ifNoneMatch, etag) {
     .split(',')
     .map((part) => part.trim())
     .some((part) => part === etag || part === '*');
+}
+
+/**
+ * One byte range out of a `Range: bytes=…` header, or null when there is nothing to honour.
+ *
+ * Only the three forms a media player actually sends are understood — `bytes=start-end`,
+ * `bytes=start-` and `bytes=-suffix` — and only as a single range, which is all a browser ever asks
+ * for a video. Anything else, including a range that starts past the end of the file, is answered
+ * with the whole file: a full 200 is a correct response to a range this server will not serve, and
+ * it is what a player sends for its first request anyway.
+ */
+export function parseRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(header || '').trim());
+  if (!match) return null;
+  const [, from, to] = match;
+  if (from === '' && to === '') return null;
+
+  let start;
+  let end;
+  if (from === '') {
+    /* `bytes=-500`: the last 500 bytes. This is the request that matters most for video, because an
+     * MP4 keeps its index at the end of the file — without it a player has to download the whole
+     * video before it can read a single frame, which on a 260 MB walkthrough looks like a video that
+     * simply does not load. */
+    const suffix = Number(to);
+    if (!Number.isFinite(suffix) || suffix <= 0) return null;
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(from);
+    end = to === '' ? size - 1 : Number(to);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  }
+
+  if (start >= size || start > end) return null;
+  return { start, end: Math.min(end, size - 1) };
 }
 
 /** Liveness payload for Cloud Run / monitoring probes. */
@@ -247,6 +298,24 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false } = {}) {
           res.writeHead(200, headers);
           res.end(req.method === 'HEAD' ? undefined : body);
         });
+        return;
+      }
+
+      /* A video is served over a range, and it has to be. Without `Accept-Ranges: bytes` the only
+       * request a player can make is for the whole file, so a 260 MB walkthrough either buffers from
+       * byte zero or - because an MP4 keeps its index at the end - cannot be read at all. The range
+       * is answered with 206 and only the bytes asked for, which is what makes seeking work. */
+      headers['Accept-Ranges'] = 'bytes';
+      const range = parseRange(req.headers.range, stat.size);
+      if (range) {
+        headers['Content-Range'] = `bytes ${range.start}-${range.end}/${stat.size}`;
+        headers['Content-Length'] = range.end - range.start + 1;
+        res.writeHead(206, headers);
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        fs.createReadStream(target, { start: range.start, end: range.end }).pipe(res);
         return;
       }
 

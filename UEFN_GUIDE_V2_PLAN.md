@@ -316,10 +316,17 @@ stay visible with dev mode off and are badged honestly (3). The experience level
 what they actually change (6). The wizard *is* the landing page rather than a new `guide.html` (7).
 "Chat with AI" links to the existing chat page as an interim (8).
 
-**Still open.** Video hosting (1): `02_BasicNavigation.mp4` is 274 MB and `03_BasicActorManipulation.mp4`
-is 166 MB, both over GitHub's 100 MB limit, so the walkthrough shows self-describing video slots until
-that is decided. Time Trial / Team Elimination shipping `live` (4) and brand-text ownership (5) are
-content calls, not code. Level-specific material for Experienced and Expert (6) is still unwritten.
+**Video hosting (1), decided locally for now.** `02_BasicNavigation.mp4` is 274 MB and
+`03_BasicActorManipulation.mp4` is 166 MB, both over GitHub's 100 MB limit, so they are not committed at
+all: `*.mp4` and the other video extensions are in `.gitignore`, the footage lives on disk only, and what
+is committed is the video *slot* — the code names the file and the page prints that name when it is
+missing. Two faults had to be fixed before the files on disk would play at all, and both were in
+`server.js`: no `.mp4` in its MIME map, so a video went out as `application/octet-stream` under a
+`nosniff` header that a browser may not sniff past, and no byte ranges, so a player could neither seek
+nor read the index an MP4 keeps at the end of the file. Still to decide: where the footage lives for real
+(a CDN, or an embed in place of the element). Time Trial / Team Elimination shipping `live` (4) and
+brand-text ownership (5) are content calls, not code. Level-specific material for Experienced and Expert
+(6) is still unwritten.
 
 **Asset and data notes for whoever picks this up.**
 
@@ -332,8 +339,9 @@ content calls, not code. Level-specific material for Experienced and Expert (6) 
   is not committed (`.gitignore` excludes `*.psd`) and it should really live outside `public/`, because
   everything in there is served.
 - `public/assets/Hero--Video.mp4` (50 MB) and `Hero--Fallback.png` are no longer referenced by anything,
-  now that the spec removes the hero. They are still in the repository; deleting them saves ~52 MB
-  whenever that is confirmed.
+  now that the spec removes the hero. The video is no longer even tracked — `*.mp4` is in `.gitignore`,
+  so it stays on disk and out of the repository, and deleting it saves ~52 MB of working tree whenever
+  that is confirmed. (`Hero--Fallback.png` is an image, still tracked, and still nothing's.)
 - One game type, `platforming_deathrun_obby`, sets an option on `Round Settings` without listing that
   device. The engine keeps it as an orphan with its provenance and the walkthrough reports it rather
   than dropping it silently; `tests/guide.test.mjs` pins that it is the only such case, so the test

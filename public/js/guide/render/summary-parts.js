@@ -34,6 +34,52 @@ export function recapRow(term, value, onEdit) {
 }
 
 /**
+ * The Start Building buttons, wherever a layout puts them.
+ *
+ * Start Building appears twice on the summary: beside the name field, where the name is typed, and
+ * again in the row at the foot of the page — so a reader who has just finished reading the plan does
+ * not have to scroll back to the top to act on it.
+ *
+ * Two copies of a control that is *gated* is the one thing that cannot be done by rendering the
+ * button twice. The field is wired to the copy it was built beside, so the second one would sit there
+ * greyed out while the field has a name in it, or clickable with none — and Start Building with no
+ * name is exactly the dead end this button was fixed for once already. So the copies are made here and
+ * every copy follows the one name: no event bus, no re-render, and nothing for the two to disagree
+ * about, because there is one place that sets them both.
+ */
+export function startButtons(ctx) {
+  const { state, actions } = ctx;
+  const copies = [];
+  const named = (value = state.gameName) => Boolean(String(value || '').trim());
+  const set = (ready) => {
+    for (const el of copies) {
+      el.disabled = !ready;
+      el.classList.toggle('is-disabled', !ready);
+    }
+  };
+
+  return {
+    /** One more Start Building. Called once per place the layout puts it. */
+    make(options = {}) {
+      const el = button({
+        label: UI.startBuilding,
+        variant: 'primary',
+        iconName: 'arrow',
+        disabled: !named(),
+        onClick: () => actions.startBuilding(),
+        ...options
+      });
+      copies.push(el);
+      return el;
+    },
+    /** All of them follow the one name. Called by the field on every keystroke. */
+    sync(name) {
+      set(named(name));
+    }
+  };
+}
+
+/**
  * The name field and the button it gates.
  *
  * They come as a pair because the button is disabled until the field has something in it, so whoever
@@ -44,10 +90,14 @@ export function recapRow(term, value, onEdit) {
  * about storage rather than about the field, and it printed under a button that already says what it
  * does. Pointing `aria-describedby` at an element that is not there is worse than not pointing it at
  * anything, so the caller says whether it exists.
+ *
+ * `start` is the button control from `startButtons`, for a layout that puts a second copy somewhere
+ * else on the page. Left out, the pair owns its own single button.
  */
 export function nameAndStart(ctx, options = {}) {
   const { state, actions } = ctx;
   const describedBy = options.describedBy === undefined ? 'gameNameHint' : options.describedBy;
+  const start = options.start || startButtons(ctx);
 
   const nameInput = h('input', {
     type: 'text',
@@ -60,19 +110,11 @@ export function nameAndStart(ctx, options = {}) {
     'aria-describedby': describedBy
   });
 
-  const startButton = button({
-    label: UI.startBuilding,
-    variant: 'primary',
-    iconName: 'arrow',
-    disabled: !state.gameName || !state.gameName.trim(),
-    onClick: () => actions.startBuilding()
-  });
+  const startButton = start.make();
 
   nameInput.addEventListener('input', () => {
     actions.setName(nameInput.value);
-    const ready = Boolean(nameInput.value.trim());
-    startButton.disabled = !ready;
-    startButton.classList.toggle('is-disabled', !ready);
+    start.sync(nameInput.value);
   });
 
   return { nameInput, startButton };
@@ -203,9 +245,21 @@ export function planColumns(ctx) {
   return h('div', { class: 'g-planrow' }, panel(recapPanel(ctx)), panel(planPanel(ctx)));
 }
 
-/** The way back to the last step before the plan is committed (architecture spec v2). */
-export function backRow(ctx) {
-  return buttonRow([
+/**
+ * The way back to the last step before the plan is committed (architecture spec v2), and — when the
+ * layout passes one — the second Start Building, at the foot of the page. The two sit at opposite ends
+ * of the row, so the button lands in the corner a reader's eye finishes on rather than beside Back,
+ * where it would read as a way out of the page rather than the way on.
+ *
+ * The classic layout passes nothing: its name field and its Start Building are already in the panel
+ * just above this row, so a second copy would be a duplicate in the same viewport. That is the
+ * difference between the two layouts — where the controls sit, not what the page offers.
+ */
+export function backRow(ctx, options = {}) {
+  const children = [
     button({ label: UI.back, iconName: 'arrowLeft', variant: 'secondary', onClick: () => ctx.actions.back() })
-  ]);
+  ];
+  if (options.start) children.push(options.start.make());
+
+  return buttonRow(children, { between: children.length > 1 });
 }

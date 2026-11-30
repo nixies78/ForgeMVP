@@ -32,7 +32,7 @@ import { buildPitch, factsLine } from '../pitch.js';
 import { button, eyebrow, noticeBox, pageTitle, panel, paragraph } from './ui.js';
 import { renderCoreLoop } from './loop.js';
 import { loopLegend } from './loop-legend.js';
-import { backRow, nameAndStart, planColumns, walkthroughNote } from './summary-parts.js';
+import { backRow, nameAndStart, planColumns, startButtons, walkthroughNote } from './summary-parts.js';
 
 export function renderSummaryNew(ctx) {
   const { data, state, actions } = ctx;
@@ -42,8 +42,14 @@ export function renderSummaryNew(ctx) {
   const loop = effectiveCoreLoop(data, state.gameTypeKey);
   const pitch = buildPitch({ key: state.gameTypeKey, type, category: cat, brand });
 
+  /* Start Building is made once here and placed twice below — beside the name field up in the pitch band,
+   * and again at the foot of the page. On this layout the field is at the *top*, so a reader who has read
+   * the whole plan would otherwise have to scroll back past it to act on what they just read; the two
+   * copies enable and disable together because they are the same control in two places. */
+  const start = startButtons(ctx);
+
   return frag(
-    pitchBand(ctx, pitch, { type, cat, brand }),
+    pitchBand(ctx, pitch, { type, cat, brand }, start),
 
     /* A receipt is drawn beside the button that earned it, inside the panel above; this slot is left for
      * the messages that are not receipts — the ones the user has to do something about. */
@@ -77,7 +83,7 @@ export function renderSummaryNew(ctx) {
 
     walkthroughNote(),
 
-    backRow(ctx)
+    backRow(ctx, { start })
   );
 }
 
@@ -99,7 +105,7 @@ export function renderSummaryNew(ctx) {
  * is not named again as a heading, and the hook's own description is folded into the decoding line
  * rather than given a row.
  */
-function pitchBand(ctx, pitch, { type, cat, brand }) {
+function pitchBand(ctx, pitch, { type, cat, brand }, start) {
   const { state } = ctx;
   const facts = pitch ? factsLine(pitch.facts) : '';
   const typeLabel = pitch ? pitch.noun : type ? type.label : 'Your game';
@@ -139,7 +145,7 @@ function pitchBand(ctx, pitch, { type, cat, brand }) {
       facts ? h('p', { class: 'g-pitch-facts' }, h('span', {}, `${UI.underneath} `), facts) : null
     ),
 
-    h('aside', { class: 'g-pitch-save', 'aria-label': 'Name and save this project' }, ...pitchSave(ctx))
+    h('aside', { class: 'g-pitch-save', 'aria-label': 'Name and save this project' }, ...pitchSave(ctx, start))
   );
 }
 
@@ -184,14 +190,14 @@ function flashChip(notice) {
  * anywhere." is a real thing to say once, and the home screen says it where saving is explained; under
  * a Save button it was the third line of fine print in a header that had too many.
  */
-function pitchSave(ctx) {
+function pitchSave(ctx, start) {
   const { state, actions, store } = ctx;
   const record = state.gameId ? store.get(state.gameId) : null;
   const storedName = record ? record.name : null;
   const name = (state.gameName || '').trim();
   const canSave = Boolean(name) && name !== storedName;
 
-  const { nameInput, startButton } = nameAndStart(ctx, { describedBy: null });
+  const { nameInput, startButton } = nameAndStart(ctx, { describedBy: null, start });
 
   const saveButton = button({
     label: UI.save,

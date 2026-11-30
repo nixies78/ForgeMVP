@@ -599,7 +599,7 @@ test('the experience level only changes the beginner step', () => {
   }
 });
 
-test('every walkthrough step is complete and points at a named video', () => {
+test('every walkthrough step is complete and points at a named video', async () => {
   const ids = new Set();
   for (const step of WALKTHROUGH_STEPS) {
     assert.ok(step.id && step.title, 'a step needs an id and a title');
@@ -608,6 +608,28 @@ test('every walkthrough step is complete and points at a named video', () => {
     assert.ok(step.body.length, `${step.id} has body copy`);
     assert.match(step.video, /^videos\/\d{2}_[A-Za-z]+\.mp4$/, `${step.id} names its video by convention`);
   }
+
+  /* And the names are the names the folder's own README hands out, row by row. That file is what whoever
+   * supplies the footage reads: it says to drop a video into `public/videos/` under these exact names and
+   * that nothing else has to change. The two lists drifting apart is the one way that promise goes wrong
+   * quietly — a video lands with the name the README gives it while the step it belongs to asks for
+   * something else, which is exactly what had happened to the third step's file. */
+  const readme = await readFile(path.join(PUBLIC_DIR, 'videos', 'README.md'), 'utf8');
+  const rows = [...readme.matchAll(/^\|\s*\d\.\s*([^|]+?)\s*\|\s*`([^`]+)`\s*\|$/gm)].map((m) => ({
+    step: m[1],
+    file: m[2]
+  }));
+  assert.equal(rows.length, WALKTHROUGH_STEPS.length, `the README lists one video per step (found ${rows.length})`);
+  assert.deepEqual(
+    rows.map((row) => row.step),
+    WALKTHROUGH_STEPS.map((step) => step.title),
+    'the README names the same five steps, in the same order, as the walkthrough'
+  );
+  assert.deepEqual(
+    rows.map((row) => row.file),
+    WALKTHROUGH_STEPS.map((step) => step.video.replace(/^videos\//, '')),
+    `the README hands out the names the walkthrough asks for:\n${rows.map((r) => `  ${r.step} -> ${r.file}`).join('\n')}`
+  );
 });
 
 /* ============================ saved games ============================ */
@@ -718,6 +740,38 @@ test('the summary layout defaults to the one the app shipped with', () => {
   store.setSummaryBarOpen(false);
   assert.equal(createStore(storage).getSummaryBarOpen(), false, 'rolled up survives a reload');
   assert.equal(store.getSummaryLayout(), 'new', 'and the layout it was comparing is untouched by that');
+});
+
+test('Start Building stands at the foot of the summary as well as at the top', async () => {
+  /* The page is long — the pitch, the core loop, the plan and every answer to every question — and the
+   * redesign puts the name field and Start Building at the top of it, so a reader who had just read the
+   * plan had to scroll back past all of it to act on what they had read. The button now stands in the
+   * row at the foot of the page as well.
+   *
+   * The one thing that cannot be done by rendering it twice is the *gate*. Start Building is disabled
+   * until the project has a name, the field is wired to the copy it was built beside, and a second copy
+   * rendered on its own would sit there dead with a name in the field — or, worse, be clickable with
+   * none, which is the dead end this very button was fixed for once already. So the copies come from one
+   * control and the field moves them all. */
+  const parts = await readFile(path.join(GUIDE_DIR, 'render', 'summary-parts.js'), 'utf8');
+  const redesigned = await readFile(path.join(GUIDE_DIR, 'render', 'summary-new.js'), 'utf8');
+  const classic = await readFile(path.join(GUIDE_DIR, 'render', 'summary-classic.js'), 'utf8');
+
+  assert.match(parts, /export function startButtons\(ctx\) \{/, 'the copies are made in one place');
+  assert.match(parts, /sync\(name\) \{\s*set\(named\(name\)\);\s*\}/, 'and one keystroke moves every copy');
+  assert.match(parts, /disabled: !named\(\),/, 'every copy is gated on the one name');
+
+  assert.match(redesigned, /const start = startButtons\(ctx\);/, 'the redesign builds the control once');
+  assert.match(redesigned, /pitchBand\(ctx, pitch, \{ type, cat, brand \}, start\)/, 'the first copy goes up in the pitch band');
+  assert.match(redesigned, /backRow\(ctx, \{ start \}\)/, 'and the second into the row at the foot of the page');
+  assert.match(parts, /if \(options\.start\) children\.push\(options\.start\.make\(\)\)/, 'which is the row that puts it there');
+  assert.match(parts, /buttonRow\(children, \{ between: children\.length > 1 \}\)/, 'at the opposite end of the row from Back');
+
+  /* The classic layout keeps its one button: its name field sits in the panel just above that row, so a
+   * second copy would be the same control twice in one viewport. That is what the two layouts differ in
+   * — where the controls sit, not what the page offers. */
+  assert.ok(!/startButtons/.test(classic), 'the classic layout is unchanged');
+  assert.match(classic, /nameAndStart\(ctx\);/, 'and still builds its own button beside its own field');
 });
 
 test('the comparison bar is the one thing painted outside the palette', async () => {

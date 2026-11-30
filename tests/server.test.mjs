@@ -112,6 +112,54 @@ test('unknown paths return a helpful 404', async (t) => {
   assert.match(await res.text(), /Back to the home page/);
 });
 
+test('a video is served as video, over a byte range', async (t) => {
+  /* One bug from the reader's side: a walkthrough step whose video was sitting right there in
+   * public/videos/ showed "Video slot — drop the file in videos/ with exactly this name" instead of a
+   * player. It was two faults in the same response. The file went out as
+   * `application/octet-stream`, and this server sets `X-Content-Type-Options: nosniff` on everything,
+   * so the browser was not allowed to sniff past that and refused the media. And it went out whole and
+   * only whole — no `Accept-Ranges` — which is what stops a player seeking, and what makes an MP4 whose
+   * index sits at the end of the file unreadable without downloading every byte of it first. On a
+   * 260 MB walkthrough that is indistinguishable from a video that never loads. */
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'forge-video-'));
+  const bytes = Buffer.from('0123456789abcdef');
+  await writeFile(path.join(dir, 'clip.mp4'), bytes);
+  const server = createServer(dir);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  /* This test makes six requests over one keep-alive connection, and `close()` alone waits for it to go
+   * idle — three seconds of a suite that otherwise runs in one. */
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+
+  const whole = await fetch(`${base}/clip.mp4`);
+  assert.equal(whole.status, 200);
+  assert.equal(whole.headers.get('content-type'), 'video/mp4', 'a video served as octet-stream cannot play past nosniff');
+  assert.equal(whole.headers.get('accept-ranges'), 'bytes', 'a player has to be told it may ask for part of the file');
+
+  const part = await fetch(`${base}/clip.mp4`, { headers: { Range: 'bytes=4-7' } });
+  assert.equal(part.status, 206, 'a ranged request is answered with the range');
+  assert.equal(part.headers.get('content-range'), `bytes 4-7/${bytes.length}`);
+  assert.equal(await part.text(), '4567');
+
+  /* The suffix form is the one that matters most, because it is how a player reads the index at the end
+   * of an MP4 without fetching the video to find it. */
+  const tail = await fetch(`${base}/clip.mp4`, { headers: { Range: 'bytes=-4' } });
+  assert.equal(tail.status, 206);
+  assert.equal(tail.headers.get('content-range'), `bytes 12-15/${bytes.length}`);
+  assert.equal(await tail.text(), 'cdef');
+
+  /* Anything this server will not serve is answered with the whole file rather than refused: a full 200
+   * is a correct response to a range it does not understand, and a 416 would be a player with nothing. */
+  for (const header of ['bytes=99-', 'bytes=abc', 'bytes=8-2', 'bytes=-']) {
+    const res = await fetch(`${base}/clip.mp4`, { headers: { Range: header } });
+    assert.equal(res.status, 200, `${header} should fall back to the whole file`);
+    assert.equal((await res.text()).length, bytes.length, `${header} should send the whole file`);
+  }
+});
+
 test('live reload is off by default, so production pages are served untouched', async (t) => {
   const server = createServer();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
