@@ -41,6 +41,8 @@ export function parseHash(hash) {
   if (segment === 'q') return { screen: 'question', qId: value || null };
   if (segment === 'walk') return { screen: 'walkthrough', stepIndex: Math.max(0, Number(value) || 0) };
   if (segment === 'soon') return { screen: 'placeholder', mode: value || 'guided' };
+  /* Not a screen: "wherever this design goes next". The randomiser and chat pages hand over with it. */
+  if (segment === 'next') return { screen: 'next' };
   if (SCREENS.includes(segment)) return { screen: segment };
   return { screen: 'home', unknown: segment };
 }
@@ -52,7 +54,7 @@ export function parseHash(hash) {
  * cleared session) cannot be honoured, so it is reported rather than half-rendered.
  */
 export function applyRoute(dataset, state, route) {
-  const needsGameType = ['question', 'brand', 'restriction', 'summary', 'experience', 'walkthrough'];
+  const needsGameType = ['question', 'shape', 'brand', 'restriction', 'setting', 'tone', 'signoff', 'summary', 'experience', 'walkthrough'];
   if (needsGameType.includes(route.screen) && !state.gameTypeKey) {
     return { ok: false, reason: 'no-game-type', screen: route.screen };
   }
@@ -86,6 +88,10 @@ export function startRouter(dataset, state, handlers) {
 
   function handle() {
     const route = parseHash(window.location.hash);
+    if (route.screen === 'next' && handlers.onNext) {
+      handlers.onNext();
+      return;
+    }
     const applied = applyRoute(dataset, state, route);
     if (!applied.ok) {
       if (onRefused) onRefused(applied);

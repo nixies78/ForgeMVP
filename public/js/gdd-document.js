@@ -1,0 +1,237 @@
+/**
+ * gdd-document.js - the game design document as data: everything the sign-off page shows and the PDF prints.
+ *
+ * One function, `buildGddDocument`, turns a design record into the whole document. It draws on three
+ * sources and keeps them apart (support/gdd-design-record.md, sections 2 and 4):
+ *
+ *   derived    from the guide's catalogue (public/data/uefn_device_logic.json): what the game type is, its
+ *              core loop, the device plan the answers resolve to, the layout tip, the rules of play;
+ *   assembled  from the content library (public/js/gdd-library.js): the hook, pillars, art, palette,
+ *              fonts, level pacing, the first minute, audio and risks;
+ *   authored   from the creator: the name, who it is for, market, team and time, and any assembled
+ *              section they rewrote on the sign-off page.
+ *
+ * The sign-off page and the PDF renderer both read this model and nothing else, so what was signed and
+ * what was downloaded cannot disagree. No DOM, no network, no model calls: the same record, edits and
+ * library always build the same document.
+ *
+ * Blocks are plain objects with a `type`:
+ *   para      { text, editId?, edited? }          a paragraph; editId marks it as rewritable on sign-off
+ *   facts     { items: [{ label, value }] }        a strip of labelled facts
+ *   loop      { entry, steps: [], outcomes: [{ label, detail }] }
+ *   cards     { items: [{ title, line }] }
+ *   list      { items: [string], ordered? }
+ *   titled    { items: [{ title, line }] }        a list whose items lead with a bold title
+ *   table     { head: [], rows: [[]] }
+ *   swatches  { items: [{ role, name, hex, use }], rule }
+ *   fonts     { items: [{ voice, family, licence, why, rule }] }
+ *   devices   { phases: [{ label, blurb, devices: [{ name, purpose, settings: [{ name, text, changed }] }] }] }
+ *   question  { prompt, text, fieldId }          an authored question; `text` is the creator's answer or ''
+ */
+
+import { assembleGdd } from './gdd-library.js';
+import { rebuildDevices } from './guide/resolve.js';
+import { effectiveCoreLoop, effectiveLayoutTip } from './guide/data.js';
+import { guideAnswers, isRealBrand, valueLabel } from './design-record.js';
+
+/** Device roles in the order a build happens (the same grouping as tools/gdds/model.mjs). */
+const BUILD_PHASES = [
+  { id: 'foundation', label: 'Foundation', blurb: 'Spawns, rounds, teams and the rules the island starts with.', roles: ['player_setup', 'game_loop', 'zones_boundaries'] },
+  { id: 'loop', label: 'The loop', blurb: 'The devices that make the game recommence: objectives, scoring, progression.', roles: ['economy_progression', 'structures_interactables'] },
+  { id: 'opposition', label: 'Opposition and hazards', blurb: 'Whatever the player is up against, and whatever can hurt them.', roles: ['monster_setup', 'npc_setup', 'combat_hazards'] },
+  { id: 'movement', label: 'Movement and space', blurb: 'Traversal, vehicles and the shape of the playable area.', roles: ['traversal_vehicles'] },
+  { id: 'feedback', label: 'Feedback', blurb: 'What the player is told: HUD, prompts, and the atmosphere around them.', roles: ['ui_feedback', 'environment_atmosphere'] }
+];
+
+/** The authored questions the document asks, and where each answer lives on the record's `authored` map. */
+export const AUTHORED_QUESTIONS = {
+  audience: 'Who is it for, and why will they come back?',
+  market: 'Where does it sit among the islands people already play, and how will it make money, if at all?'
+};
+
+/** The assembled paragraphs a creator may rewrite on the sign-off page, by edit id. */
+export const EDITABLE = {
+  hook: 'The hook',
+  artLead: 'Art direction',
+  colourRule: 'Colour rule',
+  levelLayout: 'Level layout',
+  pacingNote: 'Pacing note',
+  audio: 'Audio'
+};
+
+/**
+ * Build the document.
+ *
+ * @param {object} input
+ * @param {object} input.dataset   the guide's parsed catalogue (guide/data.js parseData)
+ * @param {object} input.lib       the loaded content library (gdd-library.js loadLibrary)
+ * @param {object} input.record    the design record (design-record.js)
+ * @param {object} [input.edits]    { [editId]: text } - assembled paragraphs the creator rewrote
+ * @param {object} [input.authored] { audience, market } - the creator's answers to the authored questions
+ * @param {object} [input.signoff]  { signedBy, signedOn, version } once signed
+ * @param {string} [input.date]     ISO date for the cover, so a document is reproducible
+ */
+export function buildGddDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null }) {
+  const type = dataset.gameTypes[record.gameTypeKey];
+  if (!type) throw new Error(`buildGddDocument: no game type "${record.gameTypeKey}"`);
+  const category = dataset.gameCategories.find((c) => c.id === type.category) || null;
+  const brand = isRealBrand(record.brandKey) ? dataset.brands.find((b) => b.id === record.brandKey) || null : null;
+  const libType = (lib.gameType || {})[record.gameTypeKey] || null;
+  const asm = assembleGdd(lib, record);
+  const s = asm.sections;
+  const answers = guideAnswers(dataset, record);
+  const plan = rebuildDevices(dataset, record.gameTypeKey, answers);
+  const loop = effectiveCoreLoop(dataset, record.gameTypeKey);
+  const layoutTip = effectiveLayoutTip(dataset, record.gameTypeKey);
+
+  const edited = (id, text) => (typeof edits[id] === 'string' && edits[id].trim() ? { text: edits[id].trim(), edited: true } : { text, edited: false });
+  const para = (text, editId) => (editId ? { type: 'para', editId, ...edited(editId, text) } : { type: 'para', text });
+  const question = (fieldId) => ({ type: 'question', fieldId, prompt: AUTHORED_QUESTIONS[fieldId], text: String(authored[fieldId] || '').trim() });
+
+  const typeLabel = (libType && libType.parts.noun) || type.label;
+  const verb = libType && libType.parts.defaults ? valueLabel('verb', libType.parts.defaults.verb) : '';
+  const facts = [
+    { label: 'Game type', value: typeLabel },
+    { label: 'Players', value: valueLabel('players', record.players) },
+    { label: 'Player count', value: valueLabel('playerCount', record.playerCount) },
+    { label: 'World', value: valueLabel('world', record.world) },
+    { label: 'Session', value: valueLabel('session', record.session) }
+  ];
+  const outcomes = (loop && loop.outcomes) || [];
+  const win = outcomes.filter((o) => /win/i.test(o.label));
+  const lose = outcomes.filter((o) => !/win/i.test(o.label));
+
+  /* ---------- the device plan, grouped by the order it is built in ---------- */
+  const phases = BUILD_PHASES.map((phase) => ({
+    label: phase.label,
+    blurb: phase.blurb,
+    devices: phase.roles.flatMap((role) => ((plan.groups.find((g) => g.role === role) || {}).devices || []).map(deviceRow))
+  })).filter((p) => p.devices.length);
+  const placed = new Set(phases.flatMap((p) => p.devices.map((d) => d.name)));
+  const rest = plan.devices.filter((d) => !placed.has(d.name)).map(deviceRow);
+  if (rest.length) phases.push({ label: 'Also needed', blurb: 'Devices the plan includes outside the phases above.', devices: rest });
+
+  const sections = [];
+  const add = (id, title, lead, blocks) => sections.push({ id, number: sections.length + 1, title, lead, blocks: blocks.filter(Boolean) });
+
+  add('summary', 'Summary', type.description || '', [
+    s.hook ? para(s.hook, 'hook') : null,
+    { type: 'facts', items: facts },
+    loop ? { type: 'loop', entry: loop.entry, steps: loop.loop || [], outcomes } : null,
+    s.pillars ? { type: 'cards', title: 'Pillars', items: s.pillars } : null,
+    question('audience')
+  ]);
+
+  add('art', 'Art style and inspirations', null, s.art ? [
+    para(s.art.lead, 'artLead'),
+    { type: 'titled', title: 'Inspirations', items: s.art.inspirations },
+    { type: 'table', title: 'Moving away from the default look', head: ['Default Fortnite', typeLabel === record.name ? 'This game' : 'This game'], rows: s.art.awayFromDefault.map((r) => [r.fortnite, r.ours]) },
+    brand ? { type: 'list', title: `${brand.label} usage rules`, items: brandRules(brand) } : null
+  ] : [para('The setting for this game has no library content yet.')]);
+
+  add('type', 'Type and colour', null, s.typeAndColour ? [
+    { type: 'swatches', items: s.typeAndColour.palette },
+    para(s.typeAndColour.colourRule, 'colourRule'),
+    { type: 'fonts', items: s.typeAndColour.fonts }
+  ] : []);
+
+  add('level', 'Level design', null, s.level ? [
+    para(s.level.layout, 'levelLayout'),
+    { type: 'list', title: 'Layout rules', items: s.level.rules },
+    layoutTip ? { type: 'para', title: 'The layout tip', text: layoutTip } : null,
+    { type: 'table', title: 'Pacing', head: ['When', 'What happens'], rows: s.level.pacing.map((p) => [p.label, p.text]) },
+    para(s.level.pacingNote, 'pacingNote'),
+    { type: 'cards', title: 'Key locations', items: s.level.places.map((p) => ({ title: p.name, line: p.line })) },
+    { type: 'para', title: 'Greybox first', text: s.level.greybox }
+  ] : []);
+
+  add('rules', 'Rules and player experience', null, [
+    {
+      type: 'table',
+      title: 'Rules of play',
+      head: ['Rule', 'This game'],
+      rows: [
+        ['Players', `${valueLabel('playerCount', record.playerCount)}, ${valueLabel('players', record.players).toLowerCase()}`],
+        ['Session', valueLabel('session', record.session)],
+        ...(win.length ? [['Win', win.map((o) => o.detail).join(' / ')]] : []),
+        ...(lose.length ? [['Lose', lose.map((o) => o.detail).join(' / ')]] : []),
+        ...answers.map((a) => [a.qPrompt, a.optionLabel])
+      ]
+    },
+    s.firstMinute ? { type: 'list', title: 'The first 60 seconds', ordered: true, items: s.firstMinute } : null
+  ]);
+
+  add('systems', 'Systems and audio', `${plan.counts.devices} devices, grouped in the order you build them.`, [
+    { type: 'devices', phases },
+    s.audio ? para(s.audio, 'audio') : null
+  ]);
+
+  add('scope', 'Scope and risks', null, [
+    {
+      type: 'facts',
+      items: [
+        { label: 'Rough size', value: asm.scope ? asm.scope.label : '' },
+        { label: 'Experience', value: valueLabel('experienceLevel', record.experienceLevel) },
+        { label: 'Team', value: valueLabel('team', record.team) || 'Not given' },
+        { label: 'Time available', value: valueLabel('timeAvailable', record.timeAvailable) || 'Not given' }
+      ]
+    },
+    s.risks ? { type: 'titled', title: 'Risks', items: s.risks } : null,
+    question('market')
+  ]);
+
+  const editedCount = Object.keys(EDITABLE).filter((id) => typeof edits[id] === 'string' && edits[id].trim()).length;
+  const strapline = asm.strapline;
+
+  return {
+    meta: {
+      name: String(record.name || '').trim() || 'Untitled game',
+      version: (signoff && signoff.version) || 'Draft',
+      date: date || new Date().toISOString().slice(0, 10),
+      status: signoff ? 'signed' : 'draft',
+      signedBy: signoff ? signoff.signedBy : '',
+      signedOn: signoff ? signoff.signedOn : '',
+      source: record.source || 'guided',
+      categoryLabel: category ? category.label : '',
+      typeLabel,
+      brandLabel: brand ? brand.label : 'Original',
+      verb,
+      editedCount,
+      missing: asm.missing,
+      provenance: asm.sources
+    },
+    cover: { name: String(record.name || '').trim() || 'Untitled game', strapline, facts, eyebrow: [category ? category.label : '', typeLabel].filter(Boolean).join(' › ') },
+    brief: {
+      whatItIs: type.description || '',
+      hook: (edits.hook && edits.hook.trim()) || s.hook || '',
+      loop: loop ? { entry: loop.entry, steps: loop.loop || [], outcomes } : null,
+      pillars: s.pillars || [],
+      deviceCount: plan.counts.devices,
+      firstDevices: phases.flatMap((p) => p.devices.map((d) => d.name)).slice(0, 8),
+      scope: asm.scope ? asm.scope.label : ''
+    },
+    sections
+  };
+}
+
+function deviceRow(device) {
+  return {
+    name: device.name,
+    purpose: device.purpose || '',
+    settings: (device.settings || []).map((setting) => {
+      const changed = setting.rows.filter((r) => r.isOverride);
+      const general = setting.rows.find((r) => !r.isOverride);
+      return { name: setting.name, text: (changed.length ? changed.map((r) => r.text).join(' ') : general ? general.text : ''), changed: changed.length > 0 };
+    })
+  };
+}
+
+/** A brand's usage rules as short lines, from the catalogue's restriction screen data. */
+function brandRules(brand) {
+  const lines = [];
+  if (brand.caveat) lines.push(brand.caveat);
+  const conf = brand.restriction_confirmation || {};
+  for (const section of conf.sections || []) for (const rule of section.rules || []) lines.push(rule);
+  if (conf.guidelines_url) lines.push(`Full guidelines: ${conf.guidelines_url}`);
+  return lines.slice(0, 12);
+}

@@ -14,14 +14,19 @@
  */
 
 import { DESIGN_MODES, WALKTHROUGH_STEPS } from './content.js';
+import { emptyRecord, nextStep as recordNextStep, isRealBrand } from '../design-record.js';
 
 export const SCREENS = [
   'home',
   'category',
   'gametype',
   'question',
+  'shape',
   'brand',
   'restriction',
+  'setting',
+  'tone',
+  'signoff',
   'summary',
   'experience',
   'walkthrough',
@@ -36,10 +41,14 @@ export const PROGRESS = {
   gametype: 10,
   questionBase: 16,
   questionBand: 24,
+  shape: 41,
   brand: 44,
   restriction: 48,
+  setting: 50,
+  tone: 53,
   summary: 55,
-  experience: 58,
+  experience: 57,
+  signoff: 59,
   walkthroughBase: 60,
   walkthroughBand: 40
 };
@@ -79,8 +88,105 @@ export function createState(dataset, options = {}) {
     editing: false,
     /** { tone: 'info' | 'warn', text } — the one place a screen's message to the user is kept, so
      *  notices survive a re-render instead of being lost with the DOM. */
-    notice: null
+    notice: null,
+    /** True once the creator has picked a level this session (the default above is only a default). */
+    experienceChosen: false,
+    /**
+     * The rest of the design record (public/js/design-record.js) that the questions, the randomiser and
+     * the AI chat all fill: the shape of play, the setting or brand, the tone, and the sign-off. The
+     * game type, brand, answers, name and experience level above are the record's other fields.
+     */
+    design: createDesign()
   };
+}
+
+/** The record fields the session keeps beside its own, plus the sign-off page's edits and answers. */
+export function createDesign() {
+  const r = emptyRecord();
+  return {
+    players: r.players,
+    playerCount: r.playerCount,
+    world: r.world,
+    session: r.session,
+    setting: r.setting,
+    tone: r.tone,
+    team: r.team,
+    timeAvailable: r.timeAvailable,
+    brandRulesAccepted: false,
+    confirmed: { ...r.confirmed },
+    source: 'guided',
+    /** { [editId]: text } - assembled paragraphs the creator rewrote on the sign-off page. */
+    edits: {},
+    /** { audience, market } - the creator's answers to the document's own questions. */
+    authored: {},
+    /** { signedBy, signedOn, version } once signed; a change after that needs signing again. */
+    signoff: null,
+    /** How many times this design has been signed, so the next signature is the next version. */
+    versions: 0
+  };
+}
+
+/* ------------------------------- the design record ------------------------------- */
+
+/** The session as a design record (public/js/design-record.js), the shape every tool shares. */
+export function recordFromState(state) {
+  const d = state.design || createDesign();
+  return {
+    ...emptyRecord(),
+    categoryKey: state.categoryKey,
+    gameTypeKey: state.gameTypeKey,
+    brandKey: state.brandKey,
+    brandRulesAccepted: Boolean(d.brandRulesAccepted),
+    answers: state.answers.map((a) => ({ qId: a.qId, optionValue: a.optionValue })),
+    players: d.players,
+    playerCount: d.playerCount,
+    world: d.world,
+    session: d.session,
+    setting: isRealBrand(state.brandKey) ? null : d.setting,
+    tone: d.tone,
+    name: state.gameName || '',
+    experienceLevel: state.experienceChosen ? state.experienceLevel : null,
+    team: d.team,
+    timeAvailable: d.timeAvailable,
+    confirmed: { ...d.confirmed },
+    source: d.source || 'guided'
+  };
+}
+
+/** Load a design record (from the randomiser, the chat, or a link) into the session. */
+export function applyRecordToState(state, record, dataset) {
+  const type = record.gameTypeKey ? dataset.gameTypes[record.gameTypeKey] : null;
+  state.categoryKey = type ? type.category : record.categoryKey || null;
+  state.gameTypeKey = type ? record.gameTypeKey : null;
+  state.brandKey = record.brandKey || null;
+  state.previewBrandKey = state.brandKey;
+  const questions = (type && type.questions) || [];
+  state.answers = (record.answers || [])
+    .map((a) => {
+      const q = questions.find((x) => x.id === a.qId);
+      const o = q && (q.options || []).find((x) => x.value === a.optionValue);
+      return q && o ? { qId: q.id, qPrompt: q.prompt, optionValue: o.value, optionLabel: o.label } : null;
+    })
+    .filter(Boolean);
+  if (record.name) state.gameName = record.name;
+  if (record.experienceLevel) {
+    state.experienceLevel = record.experienceLevel;
+    state.experienceChosen = true;
+  }
+  const d = state.design || createDesign();
+  for (const field of ['players', 'playerCount', 'world', 'session', 'setting', 'tone', 'team', 'timeAvailable']) {
+    if (record[field]) d[field] = record[field];
+  }
+  d.brandRulesAccepted = Boolean(record.brandRulesAccepted);
+  d.confirmed = { ...d.confirmed, ...(record.confirmed || {}) };
+  d.source = record.source || d.source || 'guided';
+  state.design = d;
+  return state;
+}
+
+/** The screen that fills the first thing the design still needs (or the sign-off page). */
+export function nextDesignStep(dataset, state) {
+  return recordNextStep(recordFromState(state), dataset);
 }
 
 /* --------------------------------- answers --------------------------------- */
@@ -156,14 +262,22 @@ export function progressFor(dataset, state, options = {}) {
         PROGRESS.questionBase + (index / Math.max(list.length, 1)) * PROGRESS.questionBand
       );
     }
+    case 'shape':
+      return PROGRESS.shape;
     case 'brand':
       return PROGRESS.brand;
     case 'restriction':
       return PROGRESS.restriction;
+    case 'setting':
+      return PROGRESS.setting;
+    case 'tone':
+      return PROGRESS.tone;
     case 'summary':
       return PROGRESS.summary;
     case 'experience':
       return PROGRESS.experience;
+    case 'signoff':
+      return PROGRESS.signoff;
     case 'walkthrough': {
       const span = Math.max(steps.length - 1, 1);
       return Math.round(PROGRESS.walkthroughBase + (state.stepIndex / span) * PROGRESS.walkthroughBand);
@@ -219,8 +333,20 @@ export function trailFor(dataset, state) {
       ];
     }
 
+    case 'shape':
+      return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'How it plays' }];
+
     case 'brand':
       return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'Brand template' }];
+
+    case 'setting':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Brand template', '#/brand'), { label: 'Setting' }];
+
+    case 'tone':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Brand template', '#/brand'), { label: 'Tone' }];
+
+    case 'signoff':
+      return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'Design document' }];
 
     case 'restriction':
       return [
@@ -235,12 +361,12 @@ export function trailFor(dataset, state) {
       return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'Summary' }];
 
     case 'experience':
-      return [backTo('Summary', '#/summary'), { label: 'Experience level' }];
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Tone', '#/tone'), { label: 'Experience level' }];
 
     case 'walkthrough': {
       const steps = walkthroughSteps(state.experienceLevel, WALKTHROUGH_STEPS);
       return [
-        backTo('Summary', '#/summary'),
+        backTo('Design document', '#/signoff'),
         { label: `Step ${Math.min(state.stepIndex + 1, steps.length)} of ${steps.length}` }
       ];
     }
@@ -277,18 +403,26 @@ export function predecessor(dataset, state) {
       if (previous) return { screen: 'question', qId: previous.id };
       return list.length ? { screen: 'gametype' } : { screen: 'gametype' };
     }
-    case 'brand':
+    case 'shape':
       if (!list.length) return { screen: 'gametype' };
       return { screen: 'question', qId: state.answers.length ? state.answers[state.answers.length - 1].qId : list[0].id };
+    case 'brand':
+      return { screen: 'shape' };
     case 'restriction':
       return { screen: 'brand' };
+    case 'setting':
+      return { screen: 'brand' };
+    case 'tone':
+      return { screen: state.brandKey && state.brandKey !== 'original' ? 'restriction' : 'setting' };
     case 'summary':
-      return { screen: 'restriction' };
+      return { screen: 'signoff' };
     case 'experience':
-      return { screen: 'summary' };
+      return { screen: 'tone' };
+    case 'signoff':
+      return { screen: 'experience' };
     case 'walkthrough':
       if (state.stepIndex > 0) return { screen: 'walkthrough', stepIndex: state.stepIndex - 1 };
-      return { screen: 'experience' };
+      return { screen: 'signoff' };
     default:
       return null;
   }
@@ -309,6 +443,14 @@ export function applySavedGame(state, record, dataset) {
   const kept = (record.answers || []).filter((a) => asked.has(a.qId));
   state.answers = kept.map((a) => ({ ...a }));
   state.stepIndex = 0;
+  /* The rest of the design record, for games saved since the record existed. Older saves have none and
+   * are taken through the screens that fill it. */
+  const saved = record.design || {};
+  state.design = { ...createDesign(), ...saved, confirmed: { ...createDesign().confirmed, ...(saved.confirmed || {}) } };
+  if (saved.experienceLevel) {
+    state.experienceLevel = saved.experienceLevel;
+    state.experienceChosen = true;
+  }
   return { droppedAnswers: Math.max(0, (record.answers || []).length - kept.length) };
 }
 

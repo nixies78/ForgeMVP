@@ -52,10 +52,14 @@ export function renderHome(ctx) {
                 ? [badgeChip({ text: 'Ready', tone: 'accent' })]
                 : [badgeChip({ text: 'Not built yet', tone: 'neutral', title: 'This design mode is a placeholder for now' })],
             meta: mode.action,
+            /* The randomiser and the chat are pages of their own (randomise.html, design-chat.html); each
+             * hands its result back to the guide's later screens with a link to #/next. */
             onSelect: () =>
-              mode.status === 'live'
-                ? actions.go({ screen: 'category' })
-                : actions.go({ screen: 'placeholder', mode: mode.id })
+              mode.status !== 'live'
+                ? actions.go({ screen: 'placeholder', mode: mode.id })
+                : mode.href
+                  ? window.location.assign(mode.href)
+                  : actions.go({ screen: 'category' })
           })
         )
       )

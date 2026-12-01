@@ -12,10 +12,16 @@ import { h, frag, plural } from '../dom.js';
 import { categorySummaries } from '../data.js';
 import { UI } from '../content.js';
 import { badgeChip, button, buttonRow, choice, eyebrow, lead, pageTitle, paragraph } from '../render/ui.js';
+import { offeredIds } from '../../design-record.js';
 
 export function renderCategory(ctx) {
   const { data, state, actions } = ctx;
-  const summaries = categorySummaries(data, state.devMode).filter((c) => c.visible);
+  /* Outside dev mode a category is offered only when the content library can build a design document for
+   * one of its game types (library decision 4: reviewed entries only). */
+  const offered = ctx.lib ? offeredIds(ctx.lib, { devMode: state.devMode, dataset: data }).gameTypes : null;
+  const summaries = categorySummaries(data, state.devMode)
+    .filter((c) => c.visible)
+    .filter((c) => state.devMode || !offered || [...offered].some((key) => data.gameTypes[key].category === c.id));
 
   return frag(
     eyebrow('Step 1 of 3'),

@@ -87,6 +87,14 @@
  *   machine.reels              // { f: [...], t: [...], h: [...], } once loaded
  *   machine.state              // { f, t, h: index|null, locked: { f, t, h } }
  *
+ * Two optional extras, for a page that is not two folders deep or that offers only part of the data:
+ *
+ *   imageRoot: 'concepts/_media/randomiser'   // where the reel images are, as seen from the page
+ *                                             // (default: randomiser.js's IMAGE_ROOT, for the mockups)
+ *   filterReels: reels => reels               // given { f, t, h } once built, returns the reels to spin
+ *                                             // (default: no filtering). The counts, the hash and every
+ *                                             // spin use what it returns. It may return a promise.
+ *
  * `createMachine` resolves once the data is in and the drums are built. If the fetch fails it
  * reports through `status` and resolves to null, so a page can simply do nothing more.
  */
@@ -169,6 +177,8 @@ export async function createMachine(options) {
     wheelDegrees = 360 / wheelSectors,         // the angle between two sector centres
     wheelTurns = 3,                            // full turns before a wheel settles
     wheelTicks = 3,                            // of those turns, the last sectors it ticks round one at a time
+    imageRoot = undefined,                     // undefined: buildReels' own default (pages two folders deep)
+    filterReels = reels => reels,              // the reels to spin, from the reels the data builds
     renderEntry = entry => entryImage(entry),
     onState = () => {},
     onResult = () => {},
@@ -197,7 +207,14 @@ export async function createMachine(options) {
     return null;
   }
 
-  const reels = buildReels(data);
+  const built = buildReels(data, imageRoot === undefined ? {} : { imageRoot });
+  const filtered = (await filterReels(built)) || built;
+  const reels = Object.fromEntries(REEL_KEYS.map(k => [k, filtered[k] ?? built[k]]));
+  const empty = REEL_KEYS.filter(k => !reels[k].length);
+  if (empty.length) {
+    say(`There is nothing to spin on the ${empty.map(k => REEL_LABELS[k]).join(' and ')} reel yet.`, 'error');
+    return null;
+  }
   await checkIcons(REEL_KEYS.flatMap(k => reels[k]));
   const state = { f: null, t: null, h: null, locked: { f: false, t: false, h: false } };
   const ui = {};                 // per reel: { reel, window, strip, lock }

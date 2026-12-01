@@ -196,7 +196,10 @@ export function checkLibrary(lib) {
         if (!isText(text)) return at(part, `${label || 'text'} is empty`);
         if (budget && words(text) > budget) at(part, `${label || 'text'} is ${words(text)} words (budget ${budget})`);
         if (style.noDigits && /\d/.test(text)) at(part, `${label || 'text'} contains a digit: "${text}"`);
-        for (const { w, re } of banned) if (re.test(text)) at(part, `${label || 'text'} uses "${w}"`);
+        /* An entry may name itself: a brand's phrase is "set in the world of <brand>", and some brand names
+         * are on the list only because they are also games. */
+        const own = String(text).split(entry.label).join(' ');
+        for (const { w, re } of banned) if (re.test(own)) at(part, `${label || 'text'} uses "${w}"`);
         for (const token of text.match(/\{[^}]*\}/g) || []) {
           if (!style.tokens.includes(token)) at(part, `unknown token ${token} in ${where}`);
         }

@@ -90,6 +90,18 @@ test('every combination the library can make assembles completely', () => {
       }
     }
   }
+  /* A brand takes the setting's place, so every brand is assembled with every game type and tone too. */
+  for (const gameTypeKey of ids('gameType')) {
+    for (const brandKey of ids('brand')) {
+      for (const tone of ids('tone')) {
+        const gdd = assembleGdd(lib, { gameTypeKey, brandKey, tone, world: 'one-arena', players: 'on-your-own', session: '5-15-minutes' });
+        count++;
+        if (gdd.missing.length) failures.push(`${gameTypeKey}+${brandKey}+${tone} missing ${gdd.missing}`);
+        const left = JSON.stringify(gdd.sections).match(/\{[a-z]+\.[a-zA-Z]+\}/g);
+        if (left) failures.push(`${gameTypeKey}+${brandKey}+${tone}: unfilled ${left}`);
+      }
+    }
+  }
   assert.deepEqual(failures, []);
   assert.ok(count > 1000, `only ${count} combinations`);
 });

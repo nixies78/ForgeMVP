@@ -12,11 +12,14 @@ import { h, frag, plural } from '../dom.js';
 import { gameTypesInCategory, category as findCategory } from '../data.js';
 import { UI } from '../content.js';
 import { badgeChip, button, buttonRow, choice, eyebrow, lead, pageTitle, paragraph } from '../render/ui.js';
+import { offeredIds } from '../../design-record.js';
 
 export function renderGameType(ctx) {
   const { data, state, actions } = ctx;
   const cat = findCategory(data, state.categoryKey);
-  const types = gameTypesInCategory(data, state.categoryKey, state.devMode);
+  /* Outside dev mode, only game types the content library can build a design document for. */
+  const offered = ctx.lib ? offeredIds(ctx.lib, { devMode: state.devMode, dataset: data }).gameTypes : null;
+  const types = gameTypesInCategory(data, state.categoryKey, state.devMode).filter((t) => state.devMode || !offered || offered.has(t.key));
   const researched = types.filter((t) => t.status === 'live' && !t.is_custom).length;
 
   return frag(

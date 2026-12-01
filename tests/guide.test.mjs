@@ -9,6 +9,7 @@
  */
 
 import test from 'node:test';
+import { existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { readFile, readdir, stat } from 'node:fs/promises';
@@ -499,14 +500,10 @@ test('progress never goes backwards across a whole run, and ends at 100', () => 
       recordAnswer(state, { qId: question.id, qPrompt: question.prompt, optionValue: question.options[0].value, optionLabel: question.options[0].label });
     }
 
-    state.screen = 'brand';
-    record();
-    state.screen = 'restriction';
-    record();
-    state.screen = 'summary';
-    record();
-    state.screen = 'experience';
-    record();
+    for (const screen of ['shape', 'brand', 'restriction', 'setting', 'tone', 'experience', 'signoff']) {
+      state.screen = screen;
+      record();
+    }
     state.screen = 'walkthrough';
     for (let i = 0; i < steps.length; i += 1) {
       state.stepIndex = i;
@@ -536,20 +533,28 @@ test('progress lands inside its documented band', () => {
   state.screen = 'question';
   state.qId = type.questions[0].id;
   assert.equal(progressFor(data, state), 16, 'the first question sits at the start of its band');
+  state.screen = 'shape';
+  assert.equal(progressFor(data, state), 41);
   state.screen = 'brand';
   assert.equal(progressFor(data, state), 44);
   state.screen = 'restriction';
   assert.equal(progressFor(data, state), 48);
+  state.screen = 'setting';
+  assert.equal(progressFor(data, state), 50);
+  state.screen = 'tone';
+  assert.equal(progressFor(data, state), 53);
   state.screen = 'summary';
   assert.equal(progressFor(data, state), 55);
   state.screen = 'experience';
-  assert.equal(progressFor(data, state), 58);
+  assert.equal(progressFor(data, state), 57);
+  state.screen = 'signoff';
+  assert.equal(progressFor(data, state), 59);
   state.screen = 'walkthrough';
   state.stepIndex = 0;
   assert.equal(progressFor(data, state), 60, 'the walkthrough starts at 60');
 });
 
-test('back from the brand screen keeps every answer', () => {
+test('back from the screen after the questions keeps every answer', () => {
   const key = questionTypes[0];
   const type = data.gameTypes[key];
   const state = sessionFor(key);
@@ -558,7 +563,8 @@ test('back from the brand screen keeps every answer', () => {
   }
   const before = state.answers.length;
 
-  state.screen = 'brand';
+  /* The questions are followed by the shape-of-play confirm screen, and then the brand. */
+  state.screen = 'shape';
   const route = predecessor(data, state);
   assert.equal(route.screen, 'question');
   assert.equal(route.qId, type.questions[type.questions.length - 1].id, 'back goes to the last question asked');
@@ -570,8 +576,8 @@ test('a game type with no questions never routes through the question screen', (
   const state = sessionFor(key);
   assert.equal((data.gameTypes[key].questions || []).length, 0, 'the basics entry really does ask nothing');
 
-  state.screen = 'brand';
-  assert.deepEqual(predecessor(data, state), { screen: 'gametype' }, 'brand falls back to the game type');
+  state.screen = 'shape';
+  assert.deepEqual(predecessor(data, state), { screen: 'gametype' }, 'the screen after the questions falls back to the game type');
   state.screen = 'question';
   assert.deepEqual(predecessor(data, state), { screen: 'gametype' }, 'and so does a stray question route');
 });
@@ -579,7 +585,7 @@ test('a game type with no questions never routes through the question screen', (
 test('predecessors are defined for every screen the router can reach', () => {
   const key = questionTypes[0];
   const state = sessionFor(key);
-  for (const screen of ['category', 'gametype', 'question', 'brand', 'restriction', 'summary', 'experience', 'walkthrough']) {
+  for (const screen of ['category', 'gametype', 'question', 'shape', 'brand', 'restriction', 'setting', 'tone', 'signoff', 'summary', 'experience', 'walkthrough']) {
     state.screen = screen;
     const route = predecessor(data, state);
     assert.ok(route && route.screen, `${screen} has somewhere to go back to`);
@@ -1099,10 +1105,10 @@ test('the guide stays reachable without dev mode, and dev mode stays discoverabl
 test('the screen list in the router matches the screens that exist', async () => {
   const files = await readdir(path.join(GUIDE_DIR, 'screens'));
   const modules = files.filter((f) => f.endsWith('.js'));
-  assert.equal(modules.length, 10, 'ten screens are implemented');
+  assert.equal(modules.length, 14, 'fourteen screens are implemented');
 
   const app = await readFile(path.join(GUIDE_DIR, 'app.js'), 'utf8');
-  for (const screen of ['home', 'category', 'gametype', 'question', 'brand', 'restriction', 'summary', 'experience', 'walkthrough', 'placeholder']) {
+  for (const screen of ['home', 'category', 'gametype', 'question', 'shape', 'brand', 'restriction', 'setting', 'tone', 'signoff', 'summary', 'experience', 'walkthrough', 'placeholder']) {
     assert.ok(app.includes(`${screen}: render`), `app.js wires the ${screen} screen`);
   }
 });
@@ -1112,7 +1118,12 @@ test('the copy that promises something is backed by the behaviour', () => {
   const state = sessionFor(questionTypes[0]);
   assert.deepEqual(state.answerHistory, {}, 'answers are stashed per game type');
   assert.equal(state.editing, false, 'and editing starts off');
-  assert.equal(DESIGN_MODES.filter((m) => m.status === 'planned').length, 2, 'two design modes are honestly marked planned');
+  /* All three ways in are built: the randomiser and the chat are pages of their own that hand back to the
+   * guide, so each names the page it opens and the page exists. */
+  assert.equal(DESIGN_MODES.filter((m) => m.status === 'live').length, 3, 'all three design modes are live');
+  for (const mode of DESIGN_MODES.filter((m) => m.href)) {
+    assert.ok(existsSync(path.join(PUBLIC_DIR, mode.href)), `${mode.id} opens ${mode.href}, which exists`);
+  }
   for (const mode of DESIGN_MODES.filter((m) => m.status === 'planned')) {
     assert.ok(PLACEHOLDER_NOTES[mode.id] && PLACEHOLDER_NOTES[mode.id].length, `${mode.id} says what is missing`);
   }
@@ -1148,7 +1159,7 @@ test('the breadcrumb trail has one definition, and every screen has a trail', as
   state.qId = type.questions[0].id;
 
   /* Every screen gets a trail that ends where the user actually is. */
-  for (const screen of ['home', 'category', 'gametype', 'question', 'brand', 'restriction', 'summary', 'experience', 'walkthrough', 'placeholder']) {
+  for (const screen of ['home', 'category', 'gametype', 'question', 'shape', 'brand', 'restriction', 'setting', 'tone', 'signoff', 'summary', 'experience', 'walkthrough', 'placeholder']) {
     state.screen = screen;
     const trail = trailFor(data, state);
     assert.ok(trail.length >= 1, `${screen} has a trail`);
@@ -1171,7 +1182,7 @@ test('the breadcrumb trail has one definition, and every screen has a trail', as
   state.stepIndex = 0;
   const walkTrail = trailFor(data, state);
   assert.equal(walkTrail[walkTrail.length - 1].label, `Step 1 of ${WALKTHROUGH_STEPS.length}`, 'the walkthrough crumb counts real steps');
-  assert.equal(walkTrail[0].href, '#/summary', 'and it hangs off the summary it was started from');
+  assert.equal(walkTrail[0].href, '#/signoff', 'and it hangs off the design document it was started from');
 
   state.screen = 'placeholder';
   state.mode = DESIGN_MODES[0].id;

@@ -1,0 +1,114 @@
+/**
+ * Tests for Forge's randomiser page (public/randomise.html): which entries it spins, and the design record
+ * a spin hands to the guide (public/js/randomise-page.js).
+ *
+ * Run:  node tests/randomise-page.test.mjs
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+import { loadLibrary } from '../public/js/gdd-library.js';
+import { offeredIds, recordFromQuery } from '../public/js/design-record.js';
+import { parseData } from '../public/js/guide/data.js';
+import { buildReels, IMAGE_ROOT } from '../public/concepts/randomiser-1-slots/randomiser.js';
+import { filterReelsByLibrary, recordFromSpin, handOverUrl } from '../public/js/randomise-page.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const readJson = async (rel) => JSON.parse(await readFile(path.join(root, rel), 'utf8'));
+const lib = await loadLibrary((file) => readJson(`public/data/library/${file}`));
+const data = await readJson('public/data/randomiser.json');
+const dataset = parseData(await readJson('public/data/uefn_device_logic.json'));
+
+const PAGE_IMAGES = 'concepts/_media/randomiser';
+const reels = buildReels(data, { imageRoot: PAGE_IMAGES });
+const offered = offeredIds(lib, { dataset });
+const kept = filterReelsByLibrary(reels, offered);
+
+const find = (key, name) => reels[key].find((e) => e.name === name);
+
+test('the reels keep only what the library offers', () => {
+  const libTypes = Object.values(lib.gameType).filter((e) => e.status === 'reviewed').map((e) => e.id);
+  assert.ok(libTypes.length > 0);
+  // Every randomiser type whose key is a library game type survives, and nothing else.
+  const expected = data.game_types.filter((t) => libTypes.includes(t.key)).map((t) => t.name);
+  assert.deepEqual(kept.t.map((e) => e.name), expected);
+  assert.deepEqual(new Set(kept.t.map((e) => e.key)), new Set(libTypes), 'every library game type is on the reel');
+  // Prop Hunt and Hide and Seek share a key, and both stay.
+  assert.ok(kept.t.some((e) => e.name === 'Prop Hunt') && kept.t.some((e) => e.name === 'Hide and Seek'));
+
+  assert.equal(kept.h.length, 13, 'one hook per library tone');
+  for (const e of kept.f) {
+    assert.ok(e.kind === 'brand' ? offered.brands.has(e.brandKey) : offered.settings.has(e.slug), e.name);
+  }
+  assert.equal(kept.f.filter((e) => e.kind === 'flavour').length, offered.settings.size);
+  assert.ok(kept.f.length < reels.f.length, 'the flavour reel is narrowed');
+});
+
+test('a brand on the reel survives when the library offers that brand', () => {
+  const fake = { ...offered, brands: new Set(['star_wars']) };
+  const f = filterReelsByLibrary(reels, fake).f;
+  assert.deepEqual(f.filter((e) => e.kind === 'brand').map((e) => e.name), ['Star Wars']);
+});
+
+test('dev mode offers drafts as well, so its reels are never smaller', () => {
+  const dev = filterReelsByLibrary(reels, offeredIds(lib, { devMode: true, dataset }));
+  for (const k of ['f', 't', 'h']) assert.ok(dev[k].length >= kept[k].length, k);
+});
+
+test('the image paths resolve from the page, and the mockups keep theirs', async () => {
+  for (const e of kept.t) {
+    assert.ok(e.image.startsWith(`${PAGE_IMAGES}/`), e.image);
+  }
+  // The folder the page points at is really there beside randomise.html.
+  assert.ok((await stat(path.join(root, 'public', PAGE_IMAGES))).isDirectory());
+  assert.ok(buildReels(data).t[0].image.startsWith(`${IMAGE_ROOT}/`), 'the default is unchanged');
+});
+
+test('a flavour spin makes an original record with the setting and tone', () => {
+  const spin = { flavour: find('f', 'Haunted house'), type: find('t', 'Tycoon'), hook: find('h', 'Dry and deadpan') };
+  const record = recordFromSpin(spin, lib);
+  assert.equal(record.source, 'randomiser');
+  assert.equal(record.gameTypeKey, 'sim_tycoon_tycoon');
+  assert.equal(record.brandKey, 'original');
+  assert.equal(record.setting, 'haunted-house');
+  assert.equal(record.tone, 'dry-and-deadpan');
+  assert.deepEqual(record.confirmed, { shape: false, tone: true });
+  const d = lib.gameType.sim_tycoon_tycoon.parts.defaults;
+  for (const f of ['players', 'playerCount', 'world', 'session']) assert.equal(record[f], d[f] || null, f);
+  assert.ok(record.players && record.world && record.session, 'the shape is filled from the type');
+});
+
+test('a brand spin keeps the brand and leaves the setting empty', () => {
+  const spin = { flavour: find('f', 'Star Wars'), type: find('t', 'Prop Hunt'), hook: find('h', 'Loud and stupid') };
+  const record = recordFromSpin(spin, lib);
+  assert.equal(record.brandKey, 'star_wars');
+  assert.equal(record.setting, null);
+  assert.equal(record.gameTypeKey, 'party_prop_hunt');
+  assert.equal(record.tone, 'loud-and-stupid', 'the spun tone wins over the type default');
+});
+
+test('the hand-over link round-trips through recordFromQuery', () => {
+  for (const names of [['Pirates', 'Escape Room', 'Tense, then sudden'], ['Star Wars', 'Hide and Seek', 'Cosy and unhurried']]) {
+    const spin = { flavour: find('f', names[0]), type: find('t', names[1]), hook: find('h', names[2]) };
+    const record = recordFromSpin(spin, lib);
+    const url = handOverUrl(record);
+    assert.match(url, /^index\.html\?from=randomiser&.*#\/next$/);
+    const query = url.slice('index.html'.length, url.indexOf('#'));
+    const back = recordFromQuery(query, { dataset, lib });
+    assert.deepEqual(back.ignored, []);
+    assert.deepEqual(back.record, record);
+  }
+});
+
+test('randomise.html is a page of the app, wired to its module', async () => {
+  const html = await readFile(path.join(root, 'public/randomise.html'), 'utf8');
+  assert.match(html, /<a class="logo-wrap" href="index\.html"/);
+  assert.match(html, /<script type="module" src="js\/randomise-app\.js"><\/script>/);
+  assert.match(html, /id="reels" data-rm-mount="manual"/);
+  assert.match(html, /id="start-doc"[^>]*>\s*<span class="btn-label">Start a design document from this</);
+  assert.doesNotMatch(html, /Suggest a pitch|class="tag"|\.\.\//);
+});

@@ -148,6 +148,25 @@ create and writes nothing.
 - Save and every action report into a **Result** panel pinned at the top of the admin page,
   so feedback is never off-screen.
 
+### The AI design chat uses the server's key, not the browser's
+
+The admin page and chat test above use each visitor's own key. The **AI design chat**
+(`design-chat.html`) is different: the server calls OpenRouter with **one key it holds**, through
+`POST /api/design-chat` (`server/design-chat.mjs`), so visitors need no key of their own.
+
+- **Locally:** put the key, on its own, in `.local\openrouter.key` (the `.local` folder is git-ignored),
+  or set `OPENROUTER_API_KEY` before starting the server. Without either, the chat says plainly that it
+  is not switched on.
+- **On Cloud Run:** store it as a secret and expose it as `OPENROUTER_API_KEY`:
+  `gcloud run services update forgemvp --region=us-central1 --update-secrets=OPENROUTER_API_KEY=openrouter-key:latest`
+  (after `gcloud secrets create openrouter-key --data-file=-`).
+- **Model:** `deepseek/deepseek-v4.1-flash` unless `OPENROUTER_MODEL` says otherwise.
+- **What the model is told:** the two skills in `server/skills/` (how to run the conversation, and how
+  to decline politely when asked for something Forge cannot do), plus the allowed values for every field.
+  The server checks every value the model returns against Forge's own data, so it can only ever choose
+  from those lists.
+- **Limits:** 20 messages a minute and 400 a day per address, 40 turns per conversation.
+
 ---
 
 ## Deploying to Google Cloud (continuous deployment)

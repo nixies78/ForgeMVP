@@ -1,0 +1,298 @@
+/**
+ * Screen - Sign-off: the whole game design document, reviewed, changed and signed on one page.
+ *
+ * Every way into Forge ends here (support/gdd-design-record.md, section 6). The page shows the document as
+ * it will print, built by public/js/gdd-document.js from the design record, and lets the creator:
+ *
+ *   - name or rename the game;
+ *   - change any choice, through the screen that made it (the derived and assembled parts follow);
+ *   - rewrite any assembled paragraph in place, or put Forge's text back;
+ *   - answer the document's own questions (who it is for, the market), or leave them open;
+ *   - sign it, which records who, when and a version number, and download it as a PDF, with a one-page
+ *     brief beside it.
+ *
+ * There is no per-section ticking: reading this page is the review (design-record decision 8). Any change
+ * after signing takes the signature off, so a signed document is always the one that was read.
+ */
+
+import { h, frag } from '../dom.js';
+import { button, buttonRow, eyebrow, lead, pageTitle, panel, noticeBox } from '../render/ui.js';
+import { buildGddDocument, EDITABLE, AUTHORED_QUESTIONS } from '../../gdd-document.js';
+import { FIELD_LABELS, VALUE_LABELS, missingSteps, valueLabel, isRealBrand } from '../../design-record.js';
+import { recordFromState } from '../state.js';
+
+export function renderSignoff(ctx) {
+  const { data, state, actions, lib } = ctx;
+  const record = recordFromState(state);
+  const missing = missingSteps(record, data);
+  if (missing.length) {
+    return frag(
+      eyebrow('Design document'),
+      pageTitle('A few things are still to choose'),
+      lead('The design document needs every choice made before it can be put together.'),
+      h('ul', { class: 'g-plain-list' }, ...missing.map((m) => h('li', {}, describeMissing(m, data, record)))),
+      buttonRow([button({ label: 'Carry on', variant: 'primary', iconName: 'arrow', onClick: () => actions.continueDesign() })])
+    );
+  }
+
+  const d = state.design;
+  const doc = buildGddDocument({ dataset: data, lib, record, edits: d.edits, authored: d.authored, signoff: d.signoff });
+  const signed = Boolean(d.signoff);
+
+  return frag(
+    eyebrow(doc.cover.eyebrow),
+    pageTitle(doc.cover.name === 'Untitled game' ? 'Your game design document' : doc.cover.name),
+    lead('Read it through. Change anything that is not right, then sign it off and download it.'),
+    state.notice ? noticeBox(state.notice, () => actions.clearNotice()) : null,
+
+    /* ---------- the controls: name, choices, signature, downloads ---------- */
+    panel({
+      eyebrowText: 'Your game',
+      className: 'g-signoff-panel',
+      children: [
+        h(
+          'div',
+          { class: 'g-signoff-grid' },
+          field('Game name', h('input', {
+            class: 'g-input', type: 'text', maxlength: '60', value: state.gameName || '', placeholder: 'Name your game',
+            'aria-label': 'Game name',
+            on: { input: (e) => actions.setName(e.target.value), change: () => actions.touchDesign(true) }
+          })),
+          field('Who is building it', select('team', d.team, actions)),
+          field('Time available', select('timeAvailable', d.timeAvailable, actions))
+        ),
+        h('dl', { class: 'g-choicelist' }, ...choiceRows(ctx, record))
+      ]
+    }),
+
+    /* ---------- the document ---------- */
+    h(
+      'article',
+      { class: 'g-doc', 'aria-label': 'Game design document' },
+      h(
+        'header',
+        { class: 'g-doc-cover' },
+        h('p', { class: 'g-doc-eyebrow' }, doc.cover.eyebrow),
+        h('h2', { class: 'g-doc-title' }, doc.cover.name),
+        h('p', { class: 'g-doc-strap' }, doc.cover.strapline),
+        h('p', { class: 'g-doc-meta' }, `${signed ? `Signed off · ${d.signoff.version}` : 'Draft'} · ${doc.meta.typeLabel} · ${doc.meta.brandLabel}`)
+      ),
+      ...doc.sections.map((section) => renderSection(ctx, section))
+    ),
+
+    /* ---------- sign-off ---------- */
+    panel({
+      eyebrowText: 'Sign-off',
+      className: 'g-signoff-panel',
+      children: [
+        signed
+          ? h('p', { class: 'g-signoff-done' }, `Signed off by ${d.signoff.signedBy} on ${formatDate(d.signoff.signedOn)} · ${d.signoff.version}`)
+          : h('p', { class: 'g-meta-line' }, 'Signing records who agreed this design, the date and a version number. Change anything afterwards and it needs signing again.'),
+        signed
+          ? null
+          : h(
+              'div',
+              { class: 'g-signoff-grid' },
+              field('Signed off by', h('input', {
+                class: 'g-input', type: 'text', maxlength: '60', id: 'signedBy', value: state.signerName || '', placeholder: 'Your name',
+                on: { input: (e) => actions.setSigner(e.target.value) }
+              }))
+            ),
+        buttonRow([
+          signed
+            ? null
+            : button({
+                label: 'Sign off this design',
+                variant: 'primary',
+                iconName: 'check',
+                onClick: () => actions.signOff()
+              }),
+          button({ label: signed ? 'Download the design document (PDF)' : 'Download a draft (PDF)', variant: signed ? 'primary' : 'secondary', onClick: () => actions.downloadPdf('full') }),
+          button({ label: 'Download the one-page brief', variant: 'secondary', onClick: () => actions.downloadPdf('brief') }),
+          button({ label: state.gameId ? 'Save changes' : 'Save to this browser', variant: 'quiet', onClick: () => actions.saveGame(state.gameName) })
+        ]),
+        signed
+          ? buttonRow([button({ label: 'Start building it in UEFN', variant: 'primary', iconName: 'arrow', onClick: () => actions.startBuilding() })])
+          : null
+      ]
+    })
+  );
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+
+function field(label, control) {
+  return h('label', { class: 'g-field' }, h('span', { class: 'g-field-label' }, label), control);
+}
+
+function select(fieldName, value, actions) {
+  return h(
+    'select',
+    { class: 'g-input', 'aria-label': FIELD_LABELS[fieldName], on: { change: (e) => actions.setDesignField(fieldName, e.target.value || null) } },
+    h('option', { value: '' }, 'Not given'),
+    ...Object.entries(VALUE_LABELS[fieldName]).map(([v, text]) => h('option', { value: v, selected: v === value ? true : null }, text))
+  );
+}
+
+/** One row per choice, each with a way back to the screen that made it. */
+function choiceRows(ctx, record) {
+  const { data, lib, actions } = ctx;
+  const libType = lib.gameType[record.gameTypeKey];
+  const brand = isRealBrand(record.brandKey) ? data.brands.find((b) => b.id === record.brandKey) : null;
+  const rows = [
+    ['Game type', (libType && libType.label) || data.gameTypes[record.gameTypeKey].label, 'gametype'],
+    ...record.answers.map((a) => {
+      const q = (data.gameTypes[record.gameTypeKey].questions || []).find((x) => x.id === a.qId);
+      const o = q && q.options.find((x) => x.value === a.optionValue);
+      return [q ? q.prompt : a.qId, o ? o.label : a.optionValue, { qId: a.qId }];
+    }),
+    ['How it plays', ['players', 'playerCount', 'world', 'session'].map((f) => valueLabel(f, record[f])).join(' · '), 'shape'],
+    ['Brand', brand ? brand.label : 'Original game', 'brand'],
+    ...(brand ? [] : [['Setting', (lib.setting[record.setting] || {}).label || record.setting, 'setting']]),
+    ['Tone', (lib.tone[record.tone] || {}).label || record.tone, 'tone'],
+    ['Your UEFN experience', valueLabel('experienceLevel', record.experienceLevel), 'experience']
+  ];
+  return rows.map(([label, value, target]) =>
+    h(
+      'div',
+      { class: 'g-choicerow' },
+      h('dt', {}, label),
+      h('dd', {}, value),
+      h('dd', { class: 'g-choicerow-act' }, button({
+        label: 'Change',
+        variant: 'quiet',
+        onClick: () => (typeof target === 'string' ? actions.changeChoice(target) : actions.editAnswer(target.qId))
+      }))
+    )
+  );
+}
+
+function renderSection(ctx, section) {
+  return h(
+    'section',
+    { class: 'g-doc-section', 'aria-labelledby': `doc-${section.id}` },
+    h('p', { class: 'g-doc-num' }, String(section.number).padStart(2, '0')),
+    h('h3', { class: 'g-doc-h', id: `doc-${section.id}` }, section.title),
+    section.lead ? h('p', { class: 'g-doc-lead' }, section.lead) : null,
+    ...section.blocks.map((block) => renderBlock(ctx, block))
+  );
+}
+
+function blockTitle(block) {
+  return block.title ? h('h4', { class: 'g-doc-label' }, block.title) : null;
+}
+
+function renderBlock(ctx, block) {
+  const { state, actions } = ctx;
+  switch (block.type) {
+    case 'para': {
+      if (!block.editId) return h('div', { class: 'g-doc-block' }, blockTitle(block), h('p', {}, block.text));
+      if (state.editingSection === block.editId) {
+        const area = h('textarea', { class: 'g-input g-doc-edit', rows: '5', 'aria-label': EDITABLE[block.editId] }, block.text);
+        return h(
+          'div',
+          { class: 'g-doc-block is-editing' },
+          blockTitle(block),
+          area,
+          buttonRow([
+            button({ label: 'Keep my text', variant: 'primary', onClick: () => actions.editSection(block.editId, area.value) }),
+            button({ label: "Use Forge's text", variant: 'quiet', onClick: () => actions.editSection(block.editId, null) }),
+            button({ label: 'Cancel', variant: 'quiet', onClick: () => actions.setEditing(null) })
+          ])
+        );
+      }
+      return h(
+        'div',
+        { class: `g-doc-block g-doc-editable${block.edited ? ' is-edited' : ''}` },
+        blockTitle(block),
+        h('p', {}, block.text),
+        h(
+          'p',
+          { class: 'g-doc-editbar' },
+          block.edited ? h('span', { class: 'g-doc-tag' }, 'Your text') : null,
+          button({ label: `Rewrite ${EDITABLE[block.editId].toLowerCase()}`, variant: 'quiet', onClick: () => actions.setEditing(block.editId) })
+        )
+      );
+    }
+    case 'facts':
+      return h('dl', { class: 'g-doc-facts' }, ...block.items.map((f) => h('div', {}, h('dt', {}, f.label), h('dd', {}, f.value || '—'))));
+    case 'loop':
+      return h(
+        'div',
+        { class: 'g-doc-block' },
+        h('h4', { class: 'g-doc-label' }, 'Core loop'),
+        h('ol', { class: 'g-doc-loop' }, h('li', { class: 'is-entry' }, block.entry), ...block.steps.map((s) => h('li', {}, s))),
+        h('ul', { class: 'g-doc-outcomes' }, ...block.outcomes.map((o) => h('li', {}, h('b', {}, o.label), ` ${o.detail}`)))
+      );
+    case 'cards':
+      return h('div', { class: 'g-doc-block' }, blockTitle(block), h('div', { class: 'g-doc-cards' }, ...block.items.map((c) => h('div', { class: 'g-doc-card' }, h('b', {}, c.title), h('span', {}, c.line)))));
+    case 'list':
+      return h('div', { class: 'g-doc-block' }, blockTitle(block), h(block.ordered ? 'ol' : 'ul', { class: 'g-doc-list' }, ...block.items.map((x) => h('li', {}, x))));
+    case 'titled':
+      return h('div', { class: 'g-doc-block' }, blockTitle(block), h('ul', { class: 'g-doc-list' }, ...block.items.map((x) => h('li', {}, h('b', {}, `${x.title}. `), x.line))));
+    case 'table':
+      return h(
+        'div',
+        { class: 'g-doc-block' },
+        blockTitle(block),
+        h('div', { class: 'g-doc-tablewrap' }, h('table', { class: 'g-doc-table' },
+          h('thead', {}, h('tr', {}, ...block.head.map((c) => h('th', {}, c)))),
+          h('tbody', {}, ...block.rows.map((r) => h('tr', {}, ...r.map((c) => h('td', {}, c)))))
+        ))
+      );
+    case 'swatches':
+      return h('div', { class: 'g-doc-block' }, h('h4', { class: 'g-doc-label' }, 'Colour palette'), h('div', { class: 'g-doc-swatches' }, ...block.items.map((c) =>
+        h('div', { class: 'g-doc-swatch' }, h('i', { style: `background:${/^#[0-9A-F]{6}$/i.test(c.hex) ? c.hex : '#888888'}` }), h('b', {}, c.name), h('code', {}, c.hex), h('span', {}, c.use))
+      )));
+    case 'fonts':
+      return h('div', { class: 'g-doc-block' }, h('h4', { class: 'g-doc-label' }, 'Typefaces'), h('ul', { class: 'g-doc-list' }, ...block.items.map((f) =>
+        h('li', {}, h('b', {}, `${f.family} `), `(${f.voice}). ${f.why} ${f.rule}`)
+      )));
+    case 'devices':
+      return h('div', { class: 'g-doc-block' }, ...block.phases.map((phase) =>
+        h(
+          'details',
+          { class: 'g-doc-phase' },
+          h('summary', {}, h('b', {}, phase.label), ` · ${phase.devices.length} device${phase.devices.length === 1 ? '' : 's'} · ${phase.blurb}`),
+          h('ul', { class: 'g-doc-devices' }, ...phase.devices.map((dev) =>
+            h('li', {}, h('b', {}, dev.name), dev.purpose ? ` — ${dev.purpose}` : '',
+              dev.settings.length ? h('ul', {}, ...dev.settings.map((s) => h('li', { class: s.changed ? 'is-changed' : '' }, h('span', {}, `${s.name}: `), s.text))) : null)
+          ))
+        )
+      ));
+    case 'question':
+      return h(
+        'div',
+        { class: 'g-doc-block g-doc-question' },
+        h('h4', { class: 'g-doc-label' }, AUTHORED_QUESTIONS[block.fieldId]),
+        h('textarea', {
+          class: 'g-input', rows: '3', placeholder: 'Your answer, or leave it as an open question',
+          'aria-label': AUTHORED_QUESTIONS[block.fieldId],
+          on: { input: (e) => actions.setAuthored(block.fieldId, e.target.value), change: () => actions.touchDesign() }
+        }, block.text)
+      );
+    default:
+      return null;
+  }
+}
+
+function describeMissing(step, data, record) {
+  switch (step.field) {
+    case 'answers': {
+      const q = (data.gameTypes[record.gameTypeKey].questions || []).find((x) => x.id === step.qId);
+      return q ? q.prompt : 'A question about the game type';
+    }
+    case 'shape': return 'How it plays: who against whom, how many, the world and the session length';
+    case 'brandKey': return 'Whether it is an original game or a brand game';
+    case 'brandRulesAccepted': return "The brand's usage rules";
+    case 'setting': return 'Where it is set';
+    case 'tone': return 'How it should feel';
+    case 'experienceLevel': return 'Your UEFN experience';
+    default: return FIELD_LABELS[step.field] || step.field;
+  }
+}
+
+function formatDate(iso) {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+}

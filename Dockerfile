@@ -57,6 +57,8 @@ WORKDIR /app
 # --chown keeps them owned by the unprivileged user that runs the process.
 COPY --from=verify --chown=node:node /app/package.json /app/server.js ./
 COPY --from=verify --chown=node:node /app/public ./public
+# The AI design chat's server route and the skills it prompts the model with (server.js imports it).
+COPY --from=verify --chown=node:node /app/server ./server
 
 USER node
 

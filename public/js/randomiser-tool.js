@@ -53,6 +53,7 @@
  */
 
 import { createMachine, entryImage, PADLOCK } from './reel-machine.js';
+import { endSentence } from '../concepts/randomiser-1-slots/randomiser.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -78,7 +79,18 @@ if (hasDocument && (!root || !spinBtn)) {
 /* `rmTool` on the deck is the mark that this module has already been here. A module can be evaluated
    twice - two script tags, or the same file reached by two different specifiers - and mounting the machine
    twice would build the drums twice and wire the keys to the second copy. */
-if (root && spinBtn && root.dataset.rmTool !== 'on') {
+/**
+ * Mount the tool. Every mockup page gets this called for it, with no options, the moment the module loads.
+ * A page that needs more - the app's own randomiser page (public/randomise.html) - marks its deck
+ * `data-rm-mount="manual"` and calls this itself, with any of these (all optional, all additive):
+ *
+ *   dataUrl, imageRoot, filterReels   passed straight to createMachine (see reel-machine.js)
+ *   onResult(result | null)           called after the result block is written, with what the machine reported
+ *
+ * Resolves to the machine, or null when there is no machine to mount (or it could not load).
+ */
+export async function mountRandomiserTool(pageOptions = {}) {
+  if (!root || !spinBtn || root.dataset.rmTool === 'on') return null;
   root.dataset.rmTool = 'on';
 
   /* Everything below may be absent. These are the page's optional furniture, and each one is checked at
@@ -356,6 +368,11 @@ if (root && spinBtn && root.dataset.rmTool !== 'on') {
   }
 
   function onResult(r) {
+    writeResult(r);
+    if (pageOptions.onResult) pageOptions.onResult(r);
+  }
+
+  function writeResult(r) {
     const result = $('result');
     /* No result block on this page: the machine is running, and there is simply nowhere to put the pitch. */
     if (!result) return;
@@ -373,10 +390,11 @@ if (root && spinBtn && root.dataset.rmTool !== 'on') {
     const strapline = $('strapline');
     if (strapline) strapline.replaceChildren(r.lead ? `${r.lead} ` : '', hook);
     write('d-type-h', r.type.name);
-    write('d-type-p', r.type.desc ? `${r.type.desc}.` : '');
+    /* endSentence, not a bare ".": several descriptions already end in a full stop, and ".." showed. */
+    write('d-type-p', r.type.desc ? endSentence(r.type.desc) : '');
     write('d-under-p', r.parts.length ? r.parts.join(' · ') : 'No fixed shape - it is a feeling.');
     write('d-hook-h', r.hook.name);
-    write('d-hook-p', r.hook.desc ? `${r.hook.desc}.` : '');
+    write('d-hook-p', r.hook.desc ? endSentence(r.hook.desc) : '');
   }
 
   const machine = await createMachine({
@@ -386,6 +404,10 @@ if (root && spinBtn && root.dataset.rmTool !== 'on') {
     spinButtons: [spinBtn, spinAgainBtn].filter(Boolean),
     unlockButton: unlockBtn,
     status: statusEl,
+    /* Only a page that mounts itself passes these; left out, the machine uses its own defaults. */
+    ...(pageOptions.dataUrl ? { dataUrl: pageOptions.dataUrl } : {}),
+    ...(pageOptions.imageRoot ? { imageRoot: pageOptions.imageRoot } : {}),
+    ...(pageOptions.filterReels ? { filterReels: pageOptions.filterReels } : {}),
     /* The same numbers the sound schedules its ticks with, so the two never drift apart. */
     spinMs: SPIN_MS,
     stripBase: STRIP_STEPS,
@@ -427,4 +449,8 @@ if (root && spinBtn && root.dataset.rmTool !== 'on') {
        spin) turns that result over on the way in rather than sitting on it. */
     if (!machine.reducedMotion.matches) machine.spin();
   }
+  return machine;
 }
+
+/* The mockups mount themselves; a page that marks its deck data-rm-mount="manual" calls mountRandomiserTool. */
+if (root && spinBtn && root.dataset.rmMount !== 'manual') mountRandomiserTool();

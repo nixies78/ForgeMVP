@@ -11,6 +11,7 @@
 
 import { h, frag, icon, plural, richText } from '../dom.js';
 import { brandsForGameType, brandAssets } from '../data.js';
+import { offeredIds } from '../../design-record.js';
 import { UI } from '../content.js';
 import { button, buttonRow, badgeChip, eyebrow, externalLink, imageSlot, lead, pageTitle, panel, paragraph } from '../render/ui.js';
 
@@ -18,7 +19,10 @@ export function renderBrand(ctx) {
   const { data, state, actions } = ctx;
   const type = data.gameTypes[state.gameTypeKey];
   const cat = data.gameCategories.find((c) => c.id === (type && type.category));
-  const brands = brandsForGameType(data, state.gameTypeKey);
+  /* Only brands the content library has reviewed content for, so a brand game still gets a whole design
+   * document (library decision 4). Original is always there. */
+  const offered = ctx.lib ? offeredIds(ctx.lib, { devMode: state.devMode, dataset: data }).brands : null;
+  const brands = brandsForGameType(data, state.gameTypeKey).filter((b) => b.id === 'original' || !offered || offered.has(b.id));
   const preview = brands.find((b) => b.id === (state.previewBrandKey || state.brandKey)) || brands[0];
   const chosen = brands.find((b) => b.id === state.brandKey);
   /* Asset paths and size specs come from the data file's own image spec, so the convention has one

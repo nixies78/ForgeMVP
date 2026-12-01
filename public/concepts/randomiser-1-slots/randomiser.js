@@ -33,8 +33,10 @@ export function slugify(name) {
 export const IMAGE_FOLDERS = { flavour: 'flavours', brand: 'brands', type: 'game-types', hook: 'hooks' };
 export const IMAGE_ROOT = '../_media/randomiser';
 
-export function imagePath(entry) {
-  return `${IMAGE_ROOT}/${IMAGE_FOLDERS[entry.kind]}/${entry.slug}.webp`;
+/** `root` is the image folder as seen from the page: the default suits a page two folders deep (the
+ *  mockups); a page elsewhere (public/randomise.html) passes its own, e.g. 'concepts/_media/randomiser'. */
+export function imagePath(entry, root = IMAGE_ROOT) {
+  return `${root}/${IMAGE_FOLDERS[entry.kind]}/${entry.slug}.webp`;
 }
 
 /**
@@ -66,19 +68,23 @@ export function endSentence(text) {
  * Turns the raw JSON into three reels of entries.
  * Every entry: { kind, name, slug, image, ...original fields }.
  * Flavour reel = the flavours, then the brands (brands get phrase "set in the world of {brand}").
+ * `imageRoot` is optional and only changes where the image paths point (see imagePath).
  */
-export function buildReels(data) {
+export function buildReels(data, { imageRoot = IMAGE_ROOT } = {}) {
   const flavours = (data?.flavours ?? []).map(f => ({
     ...f, kind: 'flavour', name: f.name, slug: slugify(f.name), phrase: f.phrase
   }));
   const brands = (data?.brands_on_flavour_reel ?? []).map(b => {
     const name = typeof b === 'string' ? b : b.name;
-    return { kind: 'brand', name, slug: slugify(name), phrase: `set in the world of ${name}` };
+    /* brandKey is the brand's id in the app's catalogue (uefn_device_logic.json brand_templates), so a spin
+       can hand over to the guide in the guide's own ids. */
+    const brandKey = (data?.brand_ids ?? {})[name] || slugify(name).replace(/-/g, '_');
+    return { kind: 'brand', name, slug: slugify(name), brandKey, phrase: `set in the world of ${name}` };
   });
   const types = (data?.game_types ?? []).map(t => ({ ...t, kind: 'type', slug: slugify(t.name) }));
   const hooks = (data?.hooks ?? []).map(h => ({ ...h, kind: 'hook', slug: slugify(h.name) }));
   const reels = { f: [...flavours, ...brands], t: types, h: hooks };
-  for (const key of REEL_KEYS) for (const e of reels[key]) e.image = imagePath(e);
+  for (const key of REEL_KEYS) for (const e of reels[key]) e.image = imagePath(e, imageRoot);
   return reels;
 }
 

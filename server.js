@@ -22,7 +22,12 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { CHAT_PATH, createDesignChatHandler } from './server/design-chat.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+/** The design chat's handler, made on the first chat request (see createServer). */
+let chatHandler = null;
 
 export const PUBLIC_DIR = path.join(__dirname, 'public');
 
@@ -242,6 +247,13 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false } = {}) {
     }
     if (liveReload && pathname === LIVE_RELOAD_PATH) {
       liveReload.handle(req, res);
+      return;
+    }
+    /* The AI design chat's one server route (server/design-chat.mjs). Created on first use, so a server
+     * that is never asked for it never loads the catalogue for it. */
+    if (pathname === CHAT_PATH) {
+      chatHandler = chatHandler || createDesignChatHandler();
+      chatHandler(req, res);
       return;
     }
 

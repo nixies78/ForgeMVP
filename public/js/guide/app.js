@@ -13,7 +13,10 @@
 
 import { loadData } from './data.js';
 import { browserStorage, createStore } from './store.js';
-import { applySavedGame, createState, nextUnanswered, predecessor, progressFor, recordAnswer, savedGameNotice, trailFor, walkthroughSteps } from './state.js';
+import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, trailFor, walkthroughSteps } from './state.js';
+import { loadLibrary } from '../gdd-library.js';
+import { applyDefaults, isRealBrand, offeredIds, readyToSign, recordFromQuery, SHAPE_FIELDS } from '../design-record.js';
+import { buildGddDocument } from '../gdd-document.js';
 import { applyRoute, parseHash, startRouter, toHash } from './router.js';
 import { measureHeader, measureHeight } from './chrome.js';
 import { parseShare, shareUrl } from './share.js';
@@ -31,14 +34,22 @@ import { renderSummary, SUMMARY_LAYOUTS } from './screens/summary.js';
 import { renderExperience } from './screens/experience.js';
 import { renderWalkthrough } from './screens/walkthrough.js';
 import { renderPlaceholder } from './screens/placeholder.js';
+import { renderShape } from './screens/shape.js';
+import { renderSetting } from './screens/setting.js';
+import { renderTone } from './screens/tone.js';
+import { renderSignoff } from './screens/signoff.js';
 
 const SCREENS = {
   home: renderHome,
   category: renderCategory,
   gametype: renderGameType,
   question: renderQuestion,
+  shape: renderShape,
   brand: renderBrand,
   restriction: renderRestriction,
+  setting: renderSetting,
+  tone: renderTone,
+  signoff: renderSignoff,
   summary: renderSummary,
   experience: renderExperience,
   walkthrough: renderWalkthrough,
@@ -50,8 +61,12 @@ const SCREEN_TITLES = {
   category: 'Game category',
   gametype: 'Game type',
   question: 'Questions',
+  shape: 'How it plays',
   brand: 'Brand template',
   restriction: 'Usage rules',
+  setting: 'Setting',
+  tone: 'Tone',
+  signoff: 'Design document',
   summary: 'Summary',
   experience: 'Experience level',
   walkthrough: 'Build walkthrough',
@@ -89,8 +104,16 @@ boot().catch((error) => {
 
 async function boot() {
   let data;
+  let lib;
   try {
     data = await loadData();
+    /* The content library the design document is assembled from (public/data/library/). It also decides
+     * which game types, settings, brands and tones a creator is offered. */
+    lib = await loadLibrary(async (file) => {
+      const res = await fetch(`data/library/${file}`, { cache: 'no-cache' });
+      if (!res.ok) throw new Error(`${file}: HTTP ${res.status}`);
+      return res.json();
+    });
   } catch (error) {
     showBootError(error);
     return;
@@ -131,7 +154,23 @@ async function boot() {
     if (shared.devMode !== null) state.devMode = shared.devMode;
   }
 
-  const ctx = { data, state, store, actions: null };
+  /* A hand-over from the randomiser or the AI chat: the design record in the query string
+   * (design-record.js recordToQuery). It seeds the session, and the query is then taken out of the address
+   * bar so a reload does not seed it a second time over the creator's later choices. */
+  const handover = recordFromQuery(window.location.search, { dataset: data, lib });
+  if (handover.record) {
+    applyRecordToState(state, handover.record, data);
+    if (handover.ignored.length) {
+      state.notice = { tone: 'warn', text: `Part of what was handed over could not be used: ${handover.ignored.join('; ')}.` };
+    }
+    try {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
+    } catch {
+      /* the address bar is the lesser half of this */
+    }
+  }
+
+  const ctx = { data, lib, state, store, actions: null };
   const actions = createActions(ctx);
   ctx.actions = actions;
 
@@ -157,7 +196,9 @@ async function boot() {
 
   wireShell(ctx);
   renderFooterStatus(ctx);
-  startRouter(data, state, {    onRoute: () => renderScreen(ctx),
+  startRouter(data, state, {
+    onRoute: () => renderScreen(ctx),
+    onNext: () => goNext(ctx, { replace: true }),
     onRefused: (refusal) => {
       state.notice = {
         tone: 'warn',
@@ -172,7 +213,9 @@ async function boot() {
     }
   });
 
-  if (!window.location.hash) {
+  if (handover.record || parseHash(window.location.hash).screen === 'next') {
+    goNext(ctx, { replace: true });
+  } else if (!window.location.hash) {
     navigate(ctx, { screen: shared.gameTypeKey ? 'summary' : 'home' }, { replace: true });
   } else {
     const applied = applyRoute(data, state, parseHash(window.location.hash));
@@ -334,14 +377,8 @@ function createActions(ctx) {
 
     chooseGameType(gameTypeKey) {
       switchGameType(ctx, gameTypeKey);
-      const type = data.gameTypes[gameTypeKey];
-      const first = nextUnanswered(data, state);
-      if (type && (type.questions || []).length && first) {
-        navigate(ctx, { screen: 'question', qId: first.id });
-      } else {
-        /* Zero-question game types skip the question screen entirely, as v1 did. */
-        navigate(ctx, { screen: 'brand' });
-      }
+      /* Zero-question game types skip the question screen entirely, as v1 did: the next step does that. */
+      goNext(ctx);
     },
 
     chooseOption(question, option) {
@@ -352,19 +389,21 @@ function createActions(ctx) {
         optionLabel: option.label
       });
 
-      /* Editing one answer from the summary returns to the summary — the user came from there. */
+      invalidateSignoff(ctx);
+      /* Editing one answer from the sign-off page returns there - the next step is the first thing still
+       * missing, which, for a finished design, is the sign-off page itself. */
       if (state.editing) {
         state.editing = false;
-        navigate(ctx, { screen: 'summary' });
+        goNext(ctx);
         return;
       }
 
       const next = nextUnanswered(data, state);
       if (next) navigate(ctx, { screen: 'question', qId: next.id });
-      else navigate(ctx, { screen: 'brand' });
+      else goNext(ctx);
     },
 
-    toBrand: () => navigate(ctx, { screen: 'brand' }),
+    toBrand: () => goNext(ctx),
 
     editAnswer(qId) {
       state.editing = true;
@@ -383,12 +422,136 @@ function createActions(ctx) {
     },
 
     chooseBrand(brandId) {
+      if (brandId !== state.brandKey) state.design.brandRulesAccepted = false;
       state.brandKey = brandId;
       state.previewBrandKey = brandId;
-      navigate(ctx, { screen: 'restriction' });
+      invalidateSignoff(ctx);
+      /* A brand game shows its usage rules; an original game goes on to its setting. */
+      if (isRealBrand(brandId)) navigate(ctx, { screen: 'restriction' });
+      else goNext(ctx);
     },
 
-    acceptRestriction: () => navigate(ctx, { screen: 'summary' }),
+    acceptRestriction() {
+      state.design.brandRulesAccepted = true;
+      goNext(ctx);
+    },
+
+    /* ---------- the design record: shape, setting, tone, and where to go next ---------- */
+
+    continueDesign: () => goNext(ctx),
+
+    setShape(field, value) {
+      if (!SHAPE_FIELDS.includes(field)) return;
+      state.design[field] = value;
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    confirmShape() {
+      state.design.confirmed.shape = true;
+      goNext(ctx);
+    },
+
+    chooseSetting(id) {
+      state.design.setting = id;
+      invalidateSignoff(ctx);
+      goNext(ctx);
+    },
+
+    chooseTone(id) {
+      state.design.tone = id;
+      state.design.confirmed.tone = true;
+      invalidateSignoff(ctx);
+      goNext(ctx);
+    },
+
+    /** From the sign-off page's "Change" links: open the screen that made a choice. */
+    changeChoice(screen) {
+      if (screen === 'gametype' && !state.categoryKey) {
+        navigate(ctx, { screen: 'category' });
+        return;
+      }
+      navigate(ctx, { screen });
+    },
+
+    setDesignField(field, value) {
+      if (!['team', 'timeAvailable'].includes(field)) return;
+      state.design[field] = value || null;
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    setEditing(id) {
+      state.editingSection = id;
+      renderScreen(ctx);
+    },
+
+    /** Keep the creator's own text for an assembled paragraph, or (text null) put Forge's back. */
+    editSection(id, text) {
+      if (text === null || !String(text).trim()) delete state.design.edits[id];
+      else state.design.edits[id] = String(text).trim();
+      state.editingSection = null;
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    /** Typing in an authored answer: kept as typed, without a render, so the caret stays put. */
+    setAuthored(field, text) {
+      state.design.authored[field] = text;
+    },
+
+    setSigner(name) {
+      state.signerName = name;
+    },
+
+    /** A change made on the sign-off page by typing: only re-render when it took a signature off. */
+    touchDesign(redraw = false) {
+      if (invalidateSignoff(ctx) || redraw) renderScreen(ctx);
+    },
+
+    signOff() {
+      const record = recordFromState(state);
+      if (!readyToSign(record, data)) {
+        state.notice = { tone: 'warn', text: 'Give the game a name before signing it off.' };
+        renderScreen(ctx);
+        return;
+      }
+      const signer = String(state.signerName || '').trim();
+      if (!signer) {
+        state.notice = { tone: 'warn', text: 'Add the name of whoever is signing it off.' };
+        renderScreen(ctx);
+        return;
+      }
+      state.design.versions = (state.design.versions || 0) + 1;
+      state.design.signoff = { signedBy: signer, signedOn: new Date().toISOString().slice(0, 10), version: `v${state.design.versions}` };
+      state.notice = null;
+      /* A signed design is worth keeping: save it, so the signature is not lost with the tab. */
+      if (String(state.gameName || '').trim()) {
+        const result = store.save(saveRecord(ctx));
+        if (result.ok) state.gameId = result.record.id;
+      }
+      flash(`Signed off as ${state.design.signoff.version}.`, 'signoff');
+    },
+
+    async downloadPdf(structure) {
+      try {
+        const { renderGddPdf, pdfFileName } = await import('../gdd-pdf.js');
+        const d = state.design;
+        const doc = buildGddDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff });
+        const bytes = renderGddPdf(doc, { structure });
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = pdfFileName(doc, structure);
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      } catch (error) {
+        state.notice = { tone: 'warn', text: `The PDF could not be made: ${error && error.message ? error.message : error}` };
+        renderScreen(ctx);
+      }
+    },
 
     /** Copy a link to this exact plan. Falls back to showing the URL when the clipboard is blocked. */
     async copyShareLink() {
@@ -462,15 +625,8 @@ function createActions(ctx) {
         renderScreen(ctx);
         return;
       }
-      const result = store.save({
-        id: state.gameId,
-        name: trimmed,
-        categoryKey: state.categoryKey,
-        gameTypeKey: state.gameTypeKey,
-        brandKey: state.brandKey,
-        answers: state.answers,
-        devModeAtSave: state.devMode
-      });
+      state.gameName = trimmed;
+      const result = store.save(saveRecord(ctx));
 
       if (!result.ok) {
         state.notice = {
@@ -505,7 +661,7 @@ function createActions(ctx) {
         const extra = `${info.droppedAnswers} answer${info.droppedAnswers === 1 ? '' : 's'} referred to questions this game type no longer asks and were left out.`;
         state.notice = state.notice ? { tone: state.notice.tone, text: `${state.notice.text} ${extra}` } : { tone: 'info', text: extra };
       }
-      navigate(ctx, { screen: 'summary' });
+      goNext(ctx);
     },
 
     renameSaved(id, name) {
@@ -528,8 +684,10 @@ function createActions(ctx) {
 
     chooseExperience(levelId) {
       state.experienceLevel = levelId;
+      state.experienceChosen = true;
       state.stepIndex = 0;
-      navigate(ctx, { screen: 'walkthrough', stepIndex: 0 });
+      invalidateSignoff(ctx);
+      goNext(ctx);
     },
 
     startBuilding() {
@@ -538,7 +696,8 @@ function createActions(ctx) {
         renderScreen(ctx);
         return;
       }
-      navigate(ctx, { screen: 'experience' });
+      state.stepIndex = 0;
+      navigate(ctx, { screen: 'walkthrough', stepIndex: 0 });
     },
 
     finishWalkthrough() {
@@ -577,6 +736,68 @@ function switchGameType(ctx, gameTypeKey) {
    * question the game no longer asks. */
   const asked = new Set(((ctx.data.gameTypes[gameTypeKey] || {}).questions || []).map((q) => q.id));
   state.answers = state.answers.filter((a) => asked.has(a.qId));
+
+  /* A different game type plays differently: its own usual shape replaces the old one, to be confirmed
+   * again, and its usual tone stands in unless the creator has already chosen one. The brand keeps its
+   * rules acceptance only if it is still the same brand, which switching type does not change. */
+  const d = state.design || createDesign();
+  for (const field of SHAPE_FIELDS) d[field] = null;
+  d.confirmed.shape = false;
+  if (!d.confirmed.tone) d.tone = null;
+  const filled = applyDefaults({ gameTypeKey, players: null, playerCount: null, world: null, session: null, tone: d.tone }, ctx.lib);
+  for (const field of SHAPE_FIELDS) d[field] = filled[field];
+  d.tone = filled.tone;
+  d.signoff = null;
+  state.design = d;
+}
+
+/**
+ * Go wherever the design goes next: the first thing it still needs, or the sign-off page.
+ *
+ * Every step of every tool comes through here, which is what makes the questions, the randomiser and the
+ * chat end in the same place: each hands over whatever it has, and this fills the rest in the same order.
+ * The usual shape and tone of a game type are filled in first, so the screens that confirm them have
+ * something to show. When the library offers no brand at all, the brand screen has nothing to ask, so
+ * the game is an original one without a stop on the way.
+ */
+function goNext(ctx, options = {}) {
+  const { data, lib, state } = ctx;
+  if (state.gameTypeKey) {
+    const d = state.design;
+    const filled = applyDefaults({ gameTypeKey: state.gameTypeKey, players: d.players, playerCount: d.playerCount, world: d.world, session: d.session, tone: d.tone }, lib);
+    for (const field of [...SHAPE_FIELDS, 'tone']) d[field] = filled[field];
+  }
+  let step = nextDesignStep(data, state);
+  if (step.screen === 'brand' && !state.devMode && offeredIds(lib, { dataset: data }).brands.size === 0) {
+    state.brandKey = 'original';
+    state.previewBrandKey = 'original';
+    step = nextDesignStep(data, state);
+  }
+  navigate(ctx, step.screen === 'question' ? { screen: 'question', qId: step.qId } : { screen: step.screen }, options);
+}
+
+/** A change after signing takes the signature off. Returns true when there was one to take off. */
+function invalidateSignoff(ctx) {
+  const d = ctx.state.design;
+  if (!d || !d.signoff) return false;
+  d.signoff = null;
+  ctx.state.notice = { tone: 'info', text: 'You changed the design after signing it, so it needs signing again.' };
+  return true;
+}
+
+/** What the store keeps for a game: the guide's own fields plus the rest of the design record. */
+function saveRecord(ctx) {
+  const { state } = ctx;
+  return {
+    id: state.gameId,
+    name: String(state.gameName || '').trim(),
+    categoryKey: state.categoryKey,
+    gameTypeKey: state.gameTypeKey,
+    brandKey: state.brandKey,
+    answers: state.answers,
+    devModeAtSave: state.devMode,
+    design: { ...state.design, experienceLevel: state.experienceChosen ? state.experienceLevel : null }
+  };
 }
 
 /* ------------------------------------ rendering ------------------------------------ */
@@ -590,6 +811,9 @@ function navigate(ctx, route, options = {}) {
   }
   if (options.replace) {
     window.history.replaceState(null, '', hash);
+    /* replaceState fires no hashchange, so the router never hears about it: the route has to be applied to
+     * the session here, or the screen drawn is the old one under the new address. */
+    applyRoute(ctx.data, ctx.state, route);
     renderScreen(ctx);
     return;
   }

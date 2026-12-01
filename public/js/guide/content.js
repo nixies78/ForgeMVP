@@ -30,16 +30,19 @@ export const DESIGN_MODES = [
     label: 'Randomise',
     action: 'Spin the wheel',
     description:
-      "Not sure what to make? Spin the wheel and let it pick a game idea for you — a game type, a twist and a brand to build around.",
-    status: 'planned'
+      'Not sure what to make? Spin the reels for a setting, a game type and a tone, hold the parts you like, and turn the result into a design document.',
+    status: 'live',
+    /** A page of its own: it hands its result back to the guide's later screens. */
+    href: 'randomise.html'
   },
   {
     id: 'ai_chat',
     label: 'Chat with AI',
     action: 'Start chatting',
     description:
-      'Describe your idea in your own words and talk it through. The AI asks follow-ups and turns the conversation into a buildable plan.',
-    status: 'planned'
+      'Describe your idea in your own words. The AI asks a few questions and turns the conversation into your design document.',
+    status: 'live',
+    href: 'design-chat.html'
   }
 ];
 

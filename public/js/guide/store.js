@@ -202,7 +202,7 @@ export function createStore(storage, options = {}) {
      * Save a game. `ok:false` carries a reason the UI turns into a real message:
      * `quota` (storage full), `cap` (too many saved games), `unavailable` (storage blocked).
      */
-    save({ id, name, categoryKey, gameTypeKey, brandKey, answers, devModeAtSave }) {
+    save({ id, name, categoryKey, gameTypeKey, brandKey, answers, devModeAtSave, design }) {
       const games = list();
       const trimmed = (name || '').trim();
       if (!trimmed) return { ok: false, reason: 'name' };
@@ -229,6 +229,9 @@ export function createStore(storage, options = {}) {
         savedAt: now().toISOString()
       });
       if (devModeAtSave !== undefined) record.devModeAtSave = Boolean(devModeAtSave);
+      /* The rest of the design record (shape, setting, tone, sign-off), kept as a plain copy. Records saved
+       * before it existed simply have none, and loading them walks through the screens that fill it. */
+      if (design && typeof design === 'object') record.design = JSON.parse(JSON.stringify(design));
 
       const written = writeJson(STORAGE_KEY, dedupe(games));
       if (!written.ok) return written;
