@@ -130,8 +130,9 @@ posters), `objective` (what the player is after) and `danger` (the threat, and n
 colour is `{role, name, hex, use}`.
 
 **Font voices** are fixed the same way: `display` (titles, win and lose screens), `notes` (in-world
-writing) and `machine` (HUD, timers, prompts). Each face is `{voice, family, licence, why, rule}`.
-`licence` is required, and every face must be one UEFN can import, from the vetted shortlist (decision 1).
+writing) and `machine` (HUD, timers, prompts). Each face is `{voice, font, why, rule}`, where `font` is an id from
+`public/data/library/fonts.json`, the vetted shortlist (decision 1). The shortlist holds each face's family,
+licence and whether its UEFN import has been tested, so those are recorded once, not per setting.
 
 ### Tone (13): owns the feel
 
