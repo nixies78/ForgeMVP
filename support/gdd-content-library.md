@@ -1,9 +1,9 @@
 # The GDD content library: format
 
-**Status: proposal (2026-12-01).** Companion to `support/gdd-design-record.md`, which says *what* the
+**Status: agreed (2026-12-01).** Companion to `support/gdd-design-record.md`, which says *what* the
 GDD holds. This says *how the pre-written content is stored and combined*, so every GDD can be
-assembled without run-time AI (decision 8 there). Nothing is built yet; section 9 lists the questions
-to settle first.
+assembled without run-time AI (decision 8 there). Nothing is built yet; section 9 records the decisions
+made on it.
 
 ---
 
@@ -55,7 +55,7 @@ public/data/library/
   Slugs follow the rule already in `randomiser.js` (`slugify`).
 - **`players.json` is new.** The design record lists five kinds of entry; this adds a sixth, because the
   *Closing Time* pillars and risks show that "who plays against whom" changes the design as much as the
-  game type does ("Better together", "Solo play has no rescue"). See question 2.
+  game type does ("Better together", "Solo play has no rescue"). Agreed in decision 2.
 - **Player count and session length have no entries.** They don't need prose of their own; they change
   the scope band (section 6) and the pacing labels (section 4).
 
@@ -78,7 +78,7 @@ public/data/library/
 | Field | Rule |
 |---|---|
 | `version` | Goes up by one whenever any part changes. A GDD records the version of every entry it used, so an old GDD can say "the library has changed since you signed this". |
-| `status` | `draft` or `reviewed`. Only `reviewed` entries appear outside dev mode (question 4). |
+| `status` | `draft` or `reviewed`. Only `reviewed` entries appear outside dev mode (decision 4). |
 | `reviewedBy` / `reviewedOn` | Who checked it. Writing an entry can use AI as a one-off job; a person signs it off before it ships. |
 | `parts` | The content. The parts each kind must have are fixed, and listed below. |
 
@@ -131,7 +131,7 @@ colour is `{role, name, hex, use}`.
 
 **Font voices** are fixed the same way: `display` (titles, win and lose screens), `notes` (in-world
 writing) and `machine` (HUD, timers, prompts). Each face is `{voice, family, licence, why, rule}`.
-`licence` is required, and every face must be one UEFN can import (question 1).
+`licence` is required, and every face must be one UEFN can import, from the vetted shortlist (decision 1).
 
 ### Tone (13): owns the feel
 
@@ -352,15 +352,14 @@ Each printed section also records where it came from, for the sign-off page and 
 
 ---
 
-## 9. Questions to settle before writing entries
+## 9. Decisions
 
-1. **Fonts.** UEFN's font import has limits, and every face needs a licence that allows shipping it.
-   We need a vetted shortlist of fonts to pick from. Who checks it, and is a shortlist of around 15 faces
-   enough for 31 settings and brands?
-2. **The sixth kind.** Add `players.json` (5 entries) for the pillar and risk it owns, as above?
-3. **Pacing labels instead of minutes.** Print "Halfway", "The final stretch" and so on rather than
-   times, since the session is a range?
-4. **Draft entries.** Show only reviewed entries outside dev mode, or allow drafts with a mark?
-5. **Who writes the first batch.** About 20,000 words across 79 entries. A sensible order is the six
-   most-picked game types, then their likely settings and all 13 tones, so the test has real
-   combinations early.
+Settled with the owner on 2026-12-01.
+
+| # | Question | Agreed |
+|---|---|---|
+| 1 | Fonts | **A vetted shortlist** of about 15 open-licence fonts, each tested once for UEFN import. Every setting and brand picks its three faces from that list. |
+| 2 | The sixth kind | **Add `players.json`**, five entries, each owning one pillar and one risk. |
+| 3 | Pacing | **Stages, not minutes**, labelled from the session length as in section 5. |
+| 4 | Draft entries | **Creators see reviewed entries only**; drafts appear in dev mode for testing. A choice with no reviewed entry isn't offered, so the randomiser's reels grow as entries are reviewed. |
+| 5 | The first batch | **AI drafts, the owner reviews**, in batches. The first: six game types, the settings they're most likely to meet, all 13 tones, the six worlds and the five player setups, so the combination test has real material from the start. |
