@@ -297,8 +297,12 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
         return;
       }
 
-      const etag = makeEtag(stat);
       const ext = path.extname(target).toLowerCase();
+      /* A page the server adds scripts to is not the file on disk, so its validator has to say which
+       * scripts went in: otherwise a browser holding the page from before they were added is told "not
+       * modified" and keeps the old copy, without the feedback pop-out. */
+      const injected = ext === '.html' ? `${feedback ? 'f' : ''}${liveReload ? 'l' : ''}` : '';
+      const etag = injected ? makeEtag(stat).replace(/"$/, `-${injected}"`) : makeEtag(stat);
       const headers = {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
         // no-cache (NOT no-store): the browser must revalidate every time, but with a

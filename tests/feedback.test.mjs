@@ -191,4 +191,13 @@ test('the pop-out is added to every page the running app serves, and only once',
     assert.match(await (await fetch(`${base}${page}`)).text(), /src="\/js\/feedback-widget\.js"/, `${page} carries the pop-out`);
   }
   assert.ok((await readFile(path.join(root, 'public/js/feedback-widget.js'), 'utf8')).includes('attachShadow'), 'the pop-out draws inside a shadow root');
+
+  /* A browser holding the plain page must not be told it is still current once the pop-out is added. */
+  const plain = createServer();
+  await new Promise((resolve) => plain.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => plain.close(resolve)));
+  const oldTag = (await fetch(`http://127.0.0.1:${plain.address().port}/randomise.html`)).headers.get('etag');
+  const res = await fetch(`${base}/randomise.html`, { headers: { 'If-None-Match': oldTag } });
+  assert.equal(res.status, 200, 'the page with the pop-out has its own validator');
+  assert.notEqual(res.headers.get('etag'), oldTag);
 });

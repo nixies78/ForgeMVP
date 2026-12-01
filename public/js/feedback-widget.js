@@ -54,15 +54,47 @@ export function selectorFor(el) {
   return parts.join(' > ');
 }
 
-/** The image an element shows: an <img>, or a CSS background or mask (the reel icons are masks). */
+/**
+ * The file an image really is. The reel icons are drawn as three colour masks (tycoon.mask-dark.webp,
+ * -main, -light) over one icon file, tycoon.webp: a note about the icon is about that file.
+ */
+export function realImage(src) {
+  return String(src || '').replace(/\.mask-(dark|main|light)\.webp(\?.*)?$/, '.webp');
+}
+
+/** The image an element shows - an <img>, or a CSS background or mask - on it or inside it. */
 function imageOf(el) {
-  if (!el) return null;
+  if (!el || !el.getAttribute) return null;
   const img = el.tagName === 'IMG' ? el : el.querySelector && el.querySelector('img');
-  if (img && img.currentSrc) return { src: img.currentSrc || img.src, alt: img.alt || '', width: img.naturalWidth, height: img.naturalHeight };
-  const style = el.getAttribute && (el.getAttribute('style') || '');
-  const match = style.match(/url\((['"]?)([^'")]+)\1\)/);
-  if (match) return { src: new URL(match[2], location.href).href, alt: el.getAttribute('aria-label') || '' };
-  return null;
+  if (img && (img.currentSrc || img.src)) return { src: img.currentSrc || img.src, alt: img.alt || '', width: img.naturalWidth, height: img.naturalHeight };
+  const styled = (el.getAttribute('style') || '').includes('url(') ? el : el.querySelector && el.querySelector('[style*="url("]');
+  const match = styled && (styled.getAttribute('style') || '').match(/url\((['"]?)([^'")]+)\1\)/);
+  if (!match) return null;
+  const labelled = styled.closest('[aria-label]');
+  return { src: realImage(new URL(match[2], location.href).href), alt: el.getAttribute('aria-label') || (labelled ? labelled.getAttribute('aria-label') : '') };
+}
+
+/**
+ * Whether an element can actually be seen: on screen, and the thing drawn at its centre is it (or part of
+ * the same picture). That rules out what a reel's strip holds above and below its window, and anything
+ * covered by something else.
+ */
+function onView(el) {
+  const r = el.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) return false;
+  if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+  /* Its centre has to be inside every box that clips it - a reel's window, a scrolling list - so what a
+   * reel holds above and below the glass does not count as on view. */
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (/(hidden|clip|auto|scroll)/.test(`${style.overflowX} ${style.overflowY}`)) {
+      const box = node.getBoundingClientRect();
+      if (x < box.left || x > box.right || y < box.top || y > box.bottom) return false;
+    }
+  }
+  return true;
 }
 
 /** Every image on view: <img> elements and inline-style backgrounds and masks, one entry per file. */
@@ -75,10 +107,13 @@ export function imagesOnPage(root = document) {
     out.push(entry);
   };
   for (const img of root.querySelectorAll('img')) {
-    if (img.closest('[data-forge-feedback]')) continue;
+    if (img.closest('[data-forge-feedback]') || !onView(img)) continue;
     if (img.currentSrc || img.src) add({ src: img.currentSrc || img.src, alt: img.alt || '', width: img.naturalWidth, height: img.naturalHeight });
   }
-  for (const el of root.querySelectorAll('[style*="url("]')) add(imageOf(el));
+  for (const el of root.querySelectorAll('[style*="url("]')) {
+    if (el.closest('[data-forge-feedback]') || !onView(el)) continue;
+    add(imageOf(el));
+  }
   return out.slice(0, 40);
 }
 
@@ -89,7 +124,9 @@ function pageContext() {
     path: `${location.pathname}${location.search}${location.hash}`,
     title: document.title,
     screen: (screen && screen.dataset.screen) || '',
-    heading: h1 ? h1.textContent.trim().replace(/\s+/g, ' ').slice(0, 200) : '',
+    /* innerText, not textContent: a heading set as two blocks ("Roll for a" / "starting point.") reads with
+     * the space between them. */
+    heading: h1 ? (h1.innerText || h1.textContent).trim().replace(/\s+/g, ' ').slice(0, 200) : '',
     viewport: `${innerWidth}×${innerHeight}`
   };
 }
@@ -140,6 +177,7 @@ textarea { min-height: 130px; resize: vertical; }
 .btn:hover { border-color: #69D0FF; }
 .btn.primary { background: #26BBFF; color: #101014; border-color: #26BBFF; font-weight: 700; }
 .btn[disabled] { opacity: .5; cursor: default; }
+.target[hidden] { display: none; }
 .target { background: #202024; border: 1px solid #343437; border-radius: 8px; padding: 8px 10px; font-size: 12px; color: #C9C9D1; display: flex; gap: 8px; align-items: flex-start; }
 .target code { color: #69D0FF; word-break: break-all; }
 .target button { margin-left: auto; background: none; border: 0; color: #A3A3AE; cursor: pointer; font-size: 16px; }
