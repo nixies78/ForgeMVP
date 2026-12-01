@@ -23,11 +23,24 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { CHAT_PATH, createDesignChatHandler } from './server/design-chat.mjs';
+import { FEEDBACK_PATH, createFeedbackHandler } from './server/feedback.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /** The design chat's handler, made on the first chat request (see createServer). */
 let chatHandler = null;
+/** The feedback list's handler (server/feedback.mjs), made on first use. */
+let feedbackHandler = null;
+
+/** The feedback pop-out, added to every page the app serves (public/js/feedback-widget.js). */
+export const FEEDBACK_SNIPPET = '<script type="module" src="/js/feedback-widget.js"></script>';
+
+/** Put the feedback pop-out's script just before </body>. */
+export function injectFeedback(html) {
+  if (html.includes('feedback-widget.js')) return html;
+  const at = html.lastIndexOf('</body>');
+  return at === -1 ? html + FEEDBACK_SNIPPET : html.slice(0, at) + FEEDBACK_SNIPPET + html.slice(at);
+}
 
 export const PUBLIC_DIR = path.join(__dirname, 'public');
 
@@ -225,7 +238,7 @@ function createLiveReload(publicDir) {
   };
 }
 
-export function createServer(publicDir = PUBLIC_DIR, { live = false } = {}) {
+export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = false } = {}) {
   const liveReload = live ? createLiveReload(publicDir) : null;
   const server = http.createServer((req, res) => {
     // Probes must not touch the filesystem or the static cache logic.
@@ -251,6 +264,11 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false } = {}) {
     }
     /* The AI design chat's one server route (server/design-chat.mjs). Created on first use, so a server
      * that is never asked for it never loads the catalogue for it. */
+    if (pathname === FEEDBACK_PATH || pathname.startsWith(`${FEEDBACK_PATH}/`)) {
+      feedbackHandler = feedbackHandler || createFeedbackHandler();
+      feedbackHandler(req, res);
+      return;
+    }
     if (pathname === CHAT_PATH) {
       chatHandler = chatHandler || createDesignChatHandler();
       chatHandler(req, res);
@@ -298,14 +316,15 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false } = {}) {
         return;
       }
 
-      if (liveReload && ext === '.html') {
+      if ((liveReload || feedback) && ext === '.html') {
         fs.readFile(target, 'utf8', (readErr, html) => {
           if (readErr) {
             res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
             res.end('500 Could not read file');
             return;
           }
-          const body = injectLiveReload(html);
+          let body = feedback ? injectFeedback(html) : html;
+          if (liveReload) body = injectLiveReload(body);
           headers['Content-Length'] = Buffer.byteLength(body);
           res.writeHead(200, headers);
           res.end(req.method === 'HEAD' ? undefined : body);
@@ -409,7 +428,9 @@ export function installGracefulShutdown(server, { exit = (code) => process.exit(
 }
 
 export function startServer({ port = resolvePort(), host = process.env.HOST || DEFAULT_HOST, open = false, live = false } = {}) {
-  const server = createServer(PUBLIC_DIR, { live });
+  /* The feedback pop-out is part of the running app, locally and on Cloud Run. createServer() leaves it
+   * off by default, so a server built for a test serves files exactly as they are on disk. */
+  const server = createServer(PUBLIC_DIR, { live, feedback: process.env.FEEDBACK_WIDGET !== 'off' });
 
   server.on('error', (err) => {
     const info = describeListenError(err, port);
