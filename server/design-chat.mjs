@@ -201,7 +201,11 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
 
 /** Clean the rest of the model's reply: text only, within limits. */
 export function cleanReply(parsed) {
-  const reply = typeof parsed.reply === 'string' ? parsed.reply.trim().slice(0, LIMITS.replyChars) : '';
+  /* The page shows replies as plain text, so markdown emphasis the model adds anyway would show as
+   * literal asterisks: it is taken off here, and the skill asks for plain text too. */
+  const reply = typeof parsed.reply === 'string'
+    ? parsed.reply.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/(^|\s)\*([^*\s][^*]*)\*(?=\s|[.,!?]|$)/g, '$1$2').replace(/__([^_]+)__/g, '$1').trim().slice(0, LIMITS.replyChars)
+    : '';
   const quickReplies = Array.isArray(parsed.quickReplies)
     ? parsed.quickReplies.filter((q) => typeof q === 'string' && q.trim()).map((q) => q.trim().slice(0, LIMITS.quickReplyChars)).slice(0, LIMITS.quickReplies)
     : [];
@@ -259,33 +263,44 @@ export async function chatTurn(context, { messages, record }, { apiKey, model = 
   checked.source = 'chat';
 
   const system = buildSystemPrompt(context, checked, { devMode });
-  let res;
-  try {
-    res = await fetchImpl(OPENROUTER_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'X-Title': 'Forge design chat' },
-      body: JSON.stringify({
-        model,
-        temperature: 0.3,
-        max_tokens: 700,
-        response_format: { type: 'json_object' },
-        messages: [{ role: 'system', content: system }, ...messages]
-      })
-    });
-  } catch {
-    return { status: 502, body: { error: 'Forge could not reach the AI service. Try again in a moment.' } };
+
+  /* One call to the model. The model thinks before it answers, and that thinking counts against
+   * max_tokens: a tight limit let a long think use the whole allowance and cut the JSON off half-way,
+   * which read as "I lost my train of thought". So the limit has room, the reasoning is asked to stay
+   * short (cheaper and quicker too), and a reply that still cannot be read is asked for once more. */
+  const ask = () => fetchImpl(OPENROUTER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'X-Title': 'Forge design chat' },
+    body: JSON.stringify({
+      model,
+      temperature: 0.3,
+      max_tokens: 1500,
+      reasoning: { effort: 'low' },
+      response_format: { type: 'json_object' },
+      messages: [{ role: 'system', content: system }, ...messages]
+    })
+  });
+
+  let parsed = null;
+  for (let attempt = 0; attempt < 2 && !parsed; attempt += 1) {
+    let res;
+    try {
+      res = await ask();
+    } catch {
+      return { status: 502, body: { error: 'Forge could not reach the AI service. Try again in a moment.' } };
+    }
+    if (!res.ok) {
+      const status = res.status === 429 ? 429 : 502;
+      return { status, body: { error: status === 429 ? 'The AI service is busy. Give it a few seconds and try again.' : 'The AI service had a problem answering. Try again in a moment.' } };
+    }
+    let data;
+    try {
+      data = await res.json();
+    } catch {
+      return { status: 502, body: { error: 'The AI service sent back something Forge could not read.' } };
+    }
+    parsed = parseModelJson(data?.choices?.[0]?.message?.content);
   }
-  if (!res.ok) {
-    const status = res.status === 429 ? 429 : 502;
-    return { status, body: { error: status === 429 ? 'The AI service is busy. Give it a few seconds and try again.' : 'The AI service had a problem answering. Try again in a moment.' } };
-  }
-  let data;
-  try {
-    data = await res.json();
-  } catch {
-    return { status: 502, body: { error: 'The AI service sent back something Forge could not read.' } };
-  }
-  const parsed = parseModelJson(data?.choices?.[0]?.message?.content);
   if (!parsed) {
     return { status: 200, body: { reply: 'Sorry, I lost my train of thought there. Could you say that again?', record: checked, quickReplies: [], ready: chatMissing(checked, context.dataset).length === 0, offTopic: false } };
   }
@@ -325,7 +340,7 @@ export function createRateLimiter({ perMinute = 20, perDay = 400, now = () => Da
 }
 
 /** Build the request handler server.js mounts at CHAT_PATH. */
-export function createDesignChatHandler({ env = process.env, fetchImpl = fetch, contextPromise = loadChatContext(), limiter = createRateLimiter() } = {}) {
+export function createDesignChatHandler({ env = process.env, fetchImpl = fetch, contextPromise = loadChatContext(), limiter = createRateLimiter(), keyFor = resolveApiKey } = {}) {
   const send = (res, status, body) => {
     const text = JSON.stringify(body);
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(text), 'Cache-Control': 'no-store' });
@@ -333,7 +348,7 @@ export function createDesignChatHandler({ env = process.env, fetchImpl = fetch, 
   };
   return async (req, res) => {
     if (req.method !== 'POST') return send(res, 405, { error: 'Use POST.' });
-    const apiKey = resolveApiKey(env);
+    const apiKey = keyFor(env);
     if (!apiKey) return send(res, 503, { error: 'The AI chat is not switched on for this copy of Forge yet: the server has no OpenRouter key.' });
     const address = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
     if (!limiter(address)) return send(res, 429, { error: 'That is a lot of messages in a short time. Wait a minute and carry on.' });

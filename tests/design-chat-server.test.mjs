@@ -86,6 +86,11 @@ test('off-topic replies are flagged and the reply text is kept as text', async (
   assert.match(out.body.reply, /<b>So<\/b>/, 'returned as plain text; the page renders it as text, never HTML');
 });
 
+test('markdown emphasis is taken off, because the page shows replies as plain text', async () => {
+  const out = await turn({ reply: 'All set. Press **Make my design document** when *you* are ready.', set: {} });
+  assert.equal(out.body.reply, 'All set. Press Make my design document when you are ready.');
+});
+
 test('ready is true once everything the chat collects is set', async () => {
   const record = {
     ...emptyRecord(), gameTypeKey: 'combat_box_fights', brandKey: 'original', setting: 'neon-city', tone: 'so-fast-you-barely-think',
@@ -103,6 +108,17 @@ test('a model reply that is not JSON degrades to a polite retry, not an error', 
   const out = await turn('I am not JSON at all');
   assert.equal(out.status, 200);
   assert.match(out.body.reply, /say that again/);
+});
+
+test('an unreadable reply is asked for once more before giving up', async () => {
+  const replies = ['{"reply": "cut off half-w', JSON.stringify({ reply: 'Second time lucky.', set: {} })];
+  let calls = 0;
+  const out = await chatTurn(ctx, { messages: [{ role: 'user', content: 'hi' }], record: emptyRecord() }, {
+    apiKey: 'x',
+    fetchImpl: async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: replies[calls++] } }] }) })
+  });
+  assert.equal(calls, 2);
+  assert.equal(out.body.reply, 'Second time lucky.');
 });
 
 test('upstream failures become readable errors', async () => {
@@ -133,12 +149,11 @@ test('the rate limiter allows a burst, then refuses, per address', () => {
 test('the key comes from the environment, and the handler says so plainly when there is none', async () => {
   assert.equal(resolveApiKey({ OPENROUTER_API_KEY: ' abc ' }, '/nowhere'), 'abc');
   assert.equal(resolveApiKey({}, '/nowhere'), '');
-  const handler = createDesignChatHandler({ env: {}, contextPromise: Promise.resolve(ctx) });
+  /* keyFor is given, so the test does not depend on whether this machine has .local/openrouter.key. */
+  const handler = createDesignChatHandler({ env: {}, contextPromise: Promise.resolve(ctx), keyFor: () => '' });
   let status = 0;
   let body = '';
   await handler({ method: 'POST', headers: {}, socket: {}, url: '/api/design-chat' }, { writeHead: (s) => { status = s; }, end: (b) => { body = b; } });
-  if (!resolveApiKey({})) {
-    assert.equal(status, 503);
-    assert.match(JSON.parse(body).error, /no OpenRouter key/);
-  }
+  assert.equal(status, 503);
+  assert.match(JSON.parse(body).error, /no OpenRouter key/);
 });
