@@ -119,6 +119,9 @@ export function icon(name, size = 16) {
     arrowLeft: 'M19 12H5M11 18l-6-6 6-6',
     check: 'M4 12.5l5 5L20 6.5',
     chevron: 'M9 6l6 6-6 6',
+    /* The same chevron turned a quarter turn, because a list opens downward: the library's own dropdown shows
+     * one pointing down while it is shut and up while it is open, and the widget rotates this one to get there. */
+    chevronDown: 'M6 9l6 6 6-6',
     close: 'M6 6l12 12M18 6L6 18',
     play: 'M8 5.5v13l11-6.5z',
     plus: 'M12 5v14M5 12h14',

@@ -45,6 +45,7 @@ import { parseShare, buildShare } from '../public/js/guide/share.js';
 import { articleFor, buildPitch, factsLine, TYPE_VOICE } from '../public/js/guide/pitch.js';
 import { parseHash, toHash, applyRoute } from '../public/js/guide/router.js';
 import { WALKTHROUGH_STEPS, DESIGN_MODES, EXPERIENCE_LEVELS, PLACEHOLDER_NOTES } from '../public/js/guide/content.js';
+import { stepped, nextMatch } from '../public/js/guide/render/dropdown.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(HERE, '..', 'public');
@@ -846,6 +847,27 @@ test('switching layouts does not lay out a notice of its own', async () => {
   assert.match(screen, /g-compare-tab/, 'rolling it up leaves a way back to it');
 });
 
+test('the reader keeps their place while the document is edited, and a route still returns them to the top', async () => {
+  const app = await readFile(path.join(GUIDE_DIR, 'app.js'), 'utf8');
+  const start = app.indexOf('function renderScreen(');
+  assert.ok(start > -1, 'renderScreen is found');
+  const scrollAt = app.indexOf('window.scrollTo(0, 0)', start);
+  assert.ok(scrollAt > -1, 'the render path still returns the reader to the top when they arrive somewhere');
+
+  /* The report: every button on the sign-off page threw the reader back to the top of a 5000px document,
+   * away from the box they were typing in. It was one unguarded `window.scrollTo(0, 0)` in renderScreen(),
+   * which runs on every render — and `Rewrite the hook`, `Keep my text`, `Use Forge's text` and `Cancel` all
+   * only change state and render again, changing neither the screen nor the hash. So the call has to sit
+   * behind a comparison of where the reader is now against where they were last drawn, and that comparison
+   * has to name both halves of a place: the screen, and the route under it. Which is also what makes the
+   * other half true, since the next step of the walkthrough changes the hash and not the screen. */
+  const guard = app.slice(start, scrollAt);
+  assert.match(guard, /if \([^)]*!==[^)]*\)/, 'returning to the top is not guarded by a change of place');
+  assert.match(guard, /state\.screen/, 'the guard would not notice a change of screen');
+  assert.match(guard, /location\.hash/, 'the guard would not notice a move to the next question or step');
+  assert.match(app.slice(0, start), /let drawnAt = null/, 'and nothing remembers where the reader was last drawn');
+});
+
 test('v1 saved games are imported once, reported, and mapped to the new taxonomy', () => {
   const storage = memoryStorage({
     [LEGACY_STORAGE_KEY]: JSON.stringify([
@@ -1258,7 +1280,7 @@ test('the palette is declared once, and both layers consume it', async () => {
    * off by a solid strip across the bottom. It still reads the palette's own step and still adds no colour of its
    * own, which is what this check is for - and the palette's step itself stays exactly as published. */
   assert.match(shell, /--sh-footer:\s*color-mix\(in srgb,\s*var\(--ue-elevated-low\)\s*88%,\s*transparent\)/, 'the footer is the palette\'s quiet surface, at the alpha the surfaces carry');
-  assert.match(shell, /--sh-header-bg:\s*var\(--ue-canvas-header\)/, 'the header tint is the palette\'s canvas at 95%');
+  assert.match(shell, /--sh-header-bg:\s*var\(--sh-material\)/, 'the header wears the chrome\'s one material');
   assert.match(shell, /--sh-header-base:\s*72px/, 'and its geometry - the 72px bar - is decided here');
 
   /* The workspace's roles alias the same palette, which is what "reconciled" means in practice. */
@@ -1350,7 +1372,7 @@ test('hover repaints an interactive surface by one library step, and controls do
     assert.match(ruleBody(guide, selector), /border: 1px solid var\(--fn-border\)/, `${selector} rests on the subtle edge`);
   }
 
-  for (const selector of ['.g-btn-primary:hover', '.g-btn-secondary:hover', '.g-btn-quiet:hover', '.g-btn-danger:hover']) {
+  for (const selector of ['.g-btn-primary:hover', '.g-btn-secondary:hover', '.g-btn-quiet:hover', '.g-btn-alert:hover']) {
     const body = ruleBody(guide, selector);
     assert.ok(
       !/transform|box-shadow/.test(body),
@@ -1388,6 +1410,7 @@ test('the page follows the architecture spec it was rebuilt from', async () => {
   const html = await readFile(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
   const chrome = await readFile(path.join(GUIDE_DIR, 'chrome.js'), 'utf8');
   const app = await readFile(path.join(GUIDE_DIR, 'app.js'), 'utf8');
+  const shellCss = await readFile(path.join(PUBLIC_DIR, 'css/shell.css'), 'utf8');
 
   /* v2 removes the hero, so the shell has no headings at all: every <h1> on the page belongs to the
    * screen the app is showing, and render/ui.js builds it. */
@@ -1402,9 +1425,10 @@ test('the page follows the architecture spec it was rebuilt from', async () => {
   assert.ok(order.every((i) => i > -1), 'all four stylesheets are linked');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'and in the documented order');
 
-  /* The header the spec describes: fixed, 72px in the stylesheet, and carrying exactly one navigation
-   * item, the mark and one action. 1.2.0 removed the search field and the Dev mode toggle from it; 1.2.1
-   * swapped the mark for the Epic logo and took the legacy pill class off it. */
+  /* The header the spec describes: fixed, 72px in the stylesheet, and carrying the mark, three navigation
+   * items and one action. 1.2.0 removed the search field and the Dev mode toggle from it; 1.2.1 swapped the
+   * mark for the Epic logo and took the legacy pill class off it. The navigation was a single item - Home -
+   * until the owner asked for the two tool pages to be reachable from the bar itself. */
   assert.match(html, /class="sh-header" id="siteHeader"/, 'a site header');
   assert.match(html, /class="sh-logo" href="#\/home"/, 'with the mark, which resets to the start');
   assert.match(html, /src="assets\/logo_epic\.svg"/, 'and it is the asset 1.2.1 names');
@@ -1412,10 +1436,26 @@ test('the page follows the architecture spec it was rebuilt from', async () => {
     !/class="logo-link/.test(html),
     'the app no longer carries the legacy class whose pill border and navy hover 1.2.1 removed'
   );
-  assert.ok(!/navMore|navList/.test(html), 'and no overflow menu, because there is one nav item');
-  const navItems = html.match(/class="sh-nav-link"/g) || [];
-  assert.equal(navItems.length, 1, 'the navigation is a single item');
-  assert.match(html, /class="sh-nav-link" href="#\/home">Home</, 'and the item is Home');
+  assert.ok(!/navMore|navList/.test(html), 'and no overflow menu: all three items fit in the bar');
+  /* Named and ordered rather than counted. Randomiser and AI Chat are pages, not app screens, which is why
+   * they are the only links here with a file to go to. */
+  assert.deepEqual(
+    (html.match(/class="sh-nav-link[^"]*" href="[^"]*">[^<]*/g) || []).map((link) => link.slice(link.indexOf('>') + 1)),
+    ['Home', 'Randomiser', 'AI Chat'],
+    'the navigation names Home, Randomiser and AI Chat, in that order'
+  );
+  assert.match(html, /class="sh-nav-link" href="#\/home">Home</, 'and Home is the app route');
+  /* The two tool links carry a second class so the responsive block can take them out of the bar on a phone,
+   * where three items do not fit - the failure the v1 four-item bar was caught by. */
+  assert.match(html, /class="sh-nav-link sh-nav-tool" href="randomise\.html">Randomiser</, 'Randomiser is the tool page');
+  assert.match(html, /class="sh-nav-link sh-nav-tool" href="design-chat\.html">AI Chat</, 'and AI Chat is the design chat');
+  /* Read straight out of the responsive block rather than through ruleBody: that helper stops at the media
+   * query's first inner rule, which is the :root step above this one. */
+  assert.match(
+    shellCss,
+    /@media \(max-width: 760px\) \{[\s\S]*?\.sh-nav-tool\s*\{\s*display:\s*none/,
+    'which a phone drops from the bar'
+  );
   assert.match(html, /id="appHead"/, 'the app container has its own header');
   assert.match(html, /src="js\/guide\/app\.js"/, 'and the app itself is one module');
   /* The search field is gone, markup and all - not hidden, and not left wired to a shortcut that would
@@ -1435,11 +1475,15 @@ test('the page follows the architecture spec it was rebuilt from', async () => {
   const tokens = await readFile(path.join(PUBLIC_DIR, 'css', 'tokens.css'), 'utf8');
   assert.match(shell, /--sh-primary:\s*var\(--ue-accent\)/, 'the accent is the palette\'s');
   assert.match(shell, /--sh-ink-on-primary:\s*var\(--ue-on-accent\)/, 'and its label is the palette\'s dark ink');
-  assert.match(shell, /--sh-header-bg:\s*var\(--ue-canvas-header\)/, 'the header is the canvas at 90%');
-  /* And the palette holds that exact value, because the spec names it and a serialisation is not a
-   * colour: the check below fails if it drifts by a single alpha step. 1.2.2 eased the tint from 95% to
-   * 90%, so the header's new backdrop blur has something to blur. */
-  assert.match(tokens, /--ue-canvas-header:\s*rgba\(16, 16, 20, 0\.90\)/, 'the 90% canvas tint is declared once, in the palette');
+  assert.match(shell, /--sh-header-bg:\s*var\(--sh-material\)/, 'the header wears the chrome\'s one material');
+  /* And that material is the library's own, declared once and taken through the chain rather than copied: the
+   * header's tint and the sticky bar's are the same value, because where they met over a bright card the 5%
+   * step between them drew a line across the page. Nothing here is a new colour - it is the library's
+   * --color-material-100, which the library publishes with its own blur beside it. */
+  assert.match(shell, /--sh-material:\s*var\(--ue-material\)/, 'the shell takes the material from the palette');
+  assert.match(tokens, /--ue-material:\s*#101014D9\b/i, 'and the palette holds the library\'s 85% canvas');
+  const library = await readFile(path.join(HERE, '..', 'support', 'library.html'), 'utf8');
+  assert.match(library, /--color-material-100:\s*#101014d9/i, 'which is the library\'s own material step');
   /* 1.2.2: one blur, shared by the fixed header and the sticky app bar. Two copies of an effect are two
    * effects waiting to drift apart. */
   assert.match(shell, /--sh-blur:\s*blur\(12px\)/, 'the frame has one frosted depth');
@@ -1506,6 +1550,44 @@ test('the page follows the architecture spec it was rebuilt from', async () => {
     ruleBody(shell, '.sh-app-head.is-scrolled'),
     /background:\s*var\(--sh-material\)/,
     'and is painted with the canvas material once the page has scrolled, so content reads through it'
+  );
+
+  /* The page's background, which the owner asked for in two parts. First the flat canvas, and this one is a bug
+   * fix rather than a preference. The background was a ramp with the light at the top and the canvas a screen
+   * down, and the owner saw a hard line cut across the page while scrolling. The reason is that a background
+   * propagated from the body to the canvas is tiled at the size of the viewport: the ramp restarted every
+   * screen, ending on the canvas and beginning on the light, which is a 16-level step once per 900px of
+   * document. It was measured off the page's own pixels. A ramp here can only ever be seamless if its two ends
+   * match, and a page lit at the top and dark below cannot manage that - so no ramp, and the light belongs to
+   * the glow below, which fades to transparent and has no edge to show. */
+  assert.match(
+    ruleBody(shell, 'body.g-app'),
+    /background:\s*var\(--sh-body-1\)/,
+    'the page is one flat canvas'
+  );
+  assert.ok(
+    !/linear-gradient/.test(ruleBody(shell, 'body.g-app')),
+    'with no ramp on it: a body background is tiled per viewport, so a ramp here restarts every screen'
+  );
+  assert.ok(!/--sh-body-2|--sh-body-3/.test(shell), 'and the ramp stops are gone with it');
+
+  /* Then the glow. It was fixed to the window; the owner read that as strange - "a nice effect for the header or
+   * the hero, weird when scrolling" - because a light that keeps station while the page slides under it reads as
+   * a repeat. It is painted on the document now: one screen tall, the page's own width, at the top of the page.
+   * A light that never appears is as wrong as one that follows the reader, so the breathing is still asserted. */
+  const glow = ruleBody(shell, 'body.g-app::before');
+  assert.match(glow, /position:\s*absolute/, 'the glow is painted on the document, not fixed to the window');
+  assert.ok(!/position:\s*fixed/.test(glow), 'so it scrolls away with the page instead of keeping station');
+  assert.match(glow, /width:\s*100%/, 'as wide as the page and no wider, so it cannot overflow sideways');
+  assert.match(
+    glow,
+    /height:\s*140dvh/,
+    'a bit over a screen tall, so the light reaches past the fold rather than dying at it'
+  );
+  assert.match(glow, /animation:\s*sh-glow-breathe/, 'and it still breathes, which is the part that reads as alive');
+  assert.ok(
+    !/sh-glow-turn/.test(shell),
+    'the slow turn is gone: it existed to drift a light that stays put, and a light that scrolls has nothing to drift across'
   );
 
   /* The footer is the utility bar, and only that: the status, and the two ways out. Dev mode moved
@@ -1862,6 +1944,44 @@ test('every control that holds a sentence wraps it', async () => {
   }
 });
 
+test('a text box gives its first line air, which a single-line field gets from the browser instead', async () => {
+  /* The owner's report, on the answers in the design document: "the text boxes have no padding-top, i don't
+   * think that looks very nice". Both of those boxes are textarea.g-input, and the shared field rule pads the
+   * sides only - which is right for an <input>, since the browser centres its single line inside the box. A
+   * <textarea> centres nothing, so with `padding: 0` the answer sat flush against the top edge with all of
+   * the box's height empty below it. The text box therefore carries padding of its own, from the scale. */
+  const css = await readFile(path.join(PUBLIC_DIR, 'css', 'guide.css'), 'utf8');
+  const base = css.match(/^\.g-input\s*\{([^}]*)\}/m);
+  assert.ok(base, 'the field rule is still there');
+  assert.match(base[1], /padding:\s*0\s+var\(--fn-space-\d\)/, 'a single-line field pads its sides only');
+
+  const box = css.match(/^textarea\.g-input\s*\{([^}]*)\}/m);
+  assert.ok(box, 'the text box still has a rule of its own');
+  const padding = box[1].match(/padding:\s*var\(--fn-space-(\d)\)\s+var\(--fn-space-(\d)\)/);
+  assert.ok(padding, 'the text box pads above and below as well as at the sides');
+  const [vertical, horizontal] = [Number(padding[1]), Number(padding[2])];
+  assert.ok(vertical > 0, 'and the padding above the first line is not nothing');
+  assert.ok(vertical <= horizontal, 'it is no more than the sides, since the line box adds its leading on top');
+});
+
+test('the line of counts is held away from the saved games under it', async () => {
+  /* The owner, on the home screen: "the stats g-meta-line are squashed against the box and looks very bad,
+   * makes you think the stats are related to the saved games, when they aren't". The shared rule gives a meta
+   * line air above and none below, which is right everywhere it is a hint inside a panel and wrong here,
+   * where the counts sit between the choices and the games panel. */
+  const css = await readFile(path.join(PUBLIC_DIR, 'css', 'guide.css'), 'utf8');
+  const shared = css.match(/^\.g-meta-line\s*\{([^}]*)\}/m);
+  assert.ok(shared, 'the shared meta line rule is still there');
+  const above = shared[1].match(/margin:\s*var\(--fn-space-(\d)\)\s+0\s+0/);
+  assert.ok(above, 'it keeps the air above it and none below, which is what a hint inside a panel wants');
+
+  const home = css.match(/^\[data-screen='home'\]\s*\.g-meta-line\s*\{([^}]*)\}/m);
+  assert.ok(home, 'the home screen spaces its own counts line');
+  const below = home[1].match(/margin-bottom:\s*var\(--fn-space-(\d)\)/);
+  assert.ok(below, 'and gives it a margin below as well');
+  assert.ok(Number(below[1]) >= Number(above[1]), `the gap below (${below[1]}) is not smaller than the one above (${above[1]})`);
+});
+
 test('the caution is drawn as a caution, and the small print as a box of its own', async () => {
   /* Three things a reader has to be able to tell apart at a glance on the gate: the sections, the rules a
    * licence adds on top of them, and the citations. The caution was drawn as a dashed line - which reads as
@@ -1924,6 +2044,144 @@ test('every asset the page promises is on disk', async () => {
 });
 
 
+
+test('the focus ring is the library convention, in the palette\'s second hue', async () => {
+  const guide = await readFile(path.join(PUBLIC_DIR, 'css', 'guide.css'), 'utf8');
+  const tokens = await readFile(path.join(PUBLIC_DIR, 'css', 'tokens.css'), 'utf8');
+  const shell = await readFile(path.join(PUBLIC_DIR, 'css', 'shell.css'), 'utf8');
+  const library = await readFile(path.join(HERE, '..', 'support', 'library.html'), 'utf8');
+
+  /* The owner, on a focused dropdown: "the outline ... is very thick and overbearing ... this value needs to
+   * apply across the whole project", and then, having checked the ring on all three library properties: "let's
+   * keep 2px but let's try making it our secondary color (purple) ... maybe we use a darker shade than 400
+   * even".
+   *
+   * The thickness is not a preference of ours - the library states it, and the app had drifted to 3px of the
+   * accent, which is a ring in the colour of the button it is drawn around. */
+  const ring = ruleBody(guide, '.g-app :focus-visible');
+  assert.match(ring, /outline:\s*2px solid var\(--fn-focus\)/, 'the workspace ring is 2px, in the focus colour');
+  assert.match(ring, /outline-offset:\s*2px/, 'and sits 2px clear of the control');
+  assert.ok(
+    !/border-radius/.test(ring),
+    'and leaves each control its own corner, which is the library\'s rule: "the focus radius is the control\'s radius plus the ring\'s offset, so a focus ring never fights the corner it wraps"'
+  );
+  assert.match(library, /outline:\s*2px solid #fff;/, 'the library states the same 2px');
+  assert.match(library, /outline-offset:\s*2px;/, 'at the same 2px offset');
+  assert.match(library, /focus radius\s+is the control's radius plus the ring's offset/, 'and that the ring takes the control\'s own corner');
+
+  /* The hue is a published step of the library's indigo scale, and the step is the owner's: 300 is darker than
+   * the ramp's 400 - "maybe we use a darker shade than 400 even" - and still clears the 3:1 a focus indicator is
+   * held to (3.7:1 on the canvas, where 200 would be 2.0:1 and a ring nobody finds). */
+  assert.match(tokens, /--fn-focus:\s*var\(--ue-palette-indigo-300\)/, 'the ring takes the indigo scale');
+  assert.match(tokens, /--ue-palette-indigo-300:\s*#6265BA;/, 'at the library\'s published 300');
+  assert.match(library, /--color-palette-indigo-300:#6265ba;/, 'which is the library\'s own value');
+
+  /* One treatment, not two: the shell reads the same hue, and no ring anywhere in it is still the accent -
+   * which is what the header's own button is filled with. */
+  assert.match(shell, /--sh-focus:\s*var\(--ue-palette-indigo-300\)/, 'the shell reads the same hue');
+  const shellRings = [...shell.matchAll(/outline:\s*2px solid var\(--sh-(\w+)\)/g)].map((m) => m[1]);
+  assert.ok(shellRings.length >= 2, 'the shell draws its rings in more than one place');
+  assert.deepEqual([...new Set(shellRings)], ['focus'], `every ring in the shell is the focus ring, not the accent: ${shellRings.join(', ')}`);
+});
+
+test('the dropdowns are the app\'s own, and shaped by the widget\'s tokens', async () => {
+  const css = await readFile(path.join(PUBLIC_DIR, 'css', 'guide.css'), 'utf8');
+  const tokens = await readFile(path.join(PUBLIC_DIR, 'css', 'tokens.css'), 'utf8');
+  const sources = await moduleSources(path.join(GUIDE_DIR, 'screens', 'signoff.js'));
+  const component = [...sources.entries()].find(([file]) => file.endsWith(`dropdown.js`));
+
+  /* Nothing hands a choice to the browser's own list any more. That list is where the grey sheet and the
+   * system-blue highlight come from - the two things the owner photographed - and no rule can reach inside it. */
+  for (const [file, source] of sources) {
+    assert.ok(!/['"]select['"]/.test(source), `${path.basename(file)} builds no <select>`);
+  }
+  assert.ok(component, 'the sign-off reaches the dropdown component');
+
+  /* The field around the list is untouched: the trigger carries .g-input, so it takes the field's fill, edge,
+   * radius and height - and its 16px of side padding, which is what holds the chevron off the edge. The system
+   * arrow was drawn hard against the border; the owner asked for "at least 4px". */
+  assert.match(component[1], /class:\s*'g-input g-dropdown-trigger'/, 'the trigger is the field itself');
+  const trigger = ruleBody(css, '.g-dropdown-trigger');
+  assert.ok(!/padding/.test(trigger), 'the trigger adds no inset of its own, so the field\'s padding holds the chevron clear');
+
+  /* "the dropdown icon needs to point down when closed and up when open": the widget draws the down chevron and
+   * the open state turns it over, which is what the library's own dropdown does with its own icon. */
+  assert.match(component[1], /icon\('chevronDown'/, 'the widget draws a downward chevron');
+  assert.match(
+    css,
+    /\.g-dropdown\.is-open \.g-dropdown-chevron\s*\{\s*transform:\s*rotate\(180deg\)/,
+    'and turns it over while the list is open, so it points up'
+  );
+
+  /* The shape is the library dropdown's, and every measurement of it is the widget's own token rather than a
+   * number written into the rule - "I want the dropdown change to be implemented as an actual widget/design
+   * token that will be used consistently across the prototype". */
+  const sheet = ruleBody(css, '.g-dropdown-sheet');
+  assert.match(sheet, /padding:\s*var\(--fn-dropdown-gap\)/, 'the rows are inset from the sheet\'s edge by the gap');
+  assert.match(sheet, /border-radius:\s*var\(--fn-dropdown-radius\)/, 'at the widget\'s own corner');
+  assert.match(
+    sheet,
+    /background:\s*var\(--fn-dropdown-fill\)/,
+    'in the field\'s own colour, which is what the owner asked for: the two read as one'
+  );
+  assert.match(sheet, /max-height:/, 'capped, so a long list scrolls instead of running off the screen');
+  const item = ruleBody(css, '.g-dropdown-item');
+  assert.match(item, /min-height:\s*var\(--fn-dropdown-row-h\)/, 'and every row is the widget\'s own height');
+  /* The owner, with the UE site beside ours: "font in our dropdown is clearly bigger, also in UE the dropdown
+   * font is not bold". The library publishes --font-weight-regular as 400 and --typography-text-size-md as 1rem,
+   * and what carries weight is the value in the field, not the menu. */
+  assert.match(item, /font-size:\s*var\(--fn-body-size\)/, 'a row reads at the body size, not at one of its own');
+  assert.match(item, /font-weight:\s*400/, 'and in the library\'s regular weight, not a heading\'s');
+  assert.match(css, /\.g-dropdown-value\s*\{[^}]*font-weight:\s*600/, 'while the value in the field stays semibold');
+  /* A field's own text is a control's, not the label's above it: 13px is not a step in the library's scale.
+   * Anchored to a line start, because `.g-input` is also the tail of other selectors. */
+  assert.match(
+    css,
+    /\n\.g-input\s*\{[^}]*font-size:\s*var\(--fn-body-size\)/,
+    'the field reads at the library\'s body size'
+  );
+  assert.match(css, /\n\.g-input\s*\{[^}]*font-weight:\s*400/, 'in regular weight, so the weight in it means value');
+  assert.match(
+    sheet,
+    /top:\s*calc\(100%\s*\+\s*var\(--fn-dropdown-offset\)\)/,
+    'and the sheet hangs off the field by the widget\'s own offset'
+  );
+
+  assert.match(tokens, /--fn-dropdown-radius:\s*12px/, 'the corner is 12px, read off the library dropdown');
+  assert.match(tokens, /--fn-dropdown-gap:\s*2px/, 'the row is inset by 2px, which is what the UE site leaves');
+  assert.match(tokens, /--fn-dropdown-offset:\s*-4px/, 'and the sheet sits 4px below the field, its own margin aside');
+  /* The field's fill is the library's panel grey at 55%, so the sheet's fill is that grey at that strength over
+   * the canvas: the same colour, painted solid, so the page cannot be read through the menu. */
+  assert.match(
+    tokens,
+    /--fn-dropdown-fill:\s*color-mix\(in srgb, var\(--ue-surface-panel\) 55%, var\(--fn-canvas\)\)/,
+    'the sheet is the field\'s fill composited over the canvas, in the widget\'s own token'
+  );
+  assert.match(tokens, /--fn-surface-panel:\s*color-mix\(in srgb, var\(--ue-surface-panel\) 55%, transparent\)/, 'which is the field\'s fill, translucent');
+  assert.match(tokens, /--fn-dropdown-row-h:\s*40px/, 'the row is 40px, the height the library calls standard');
+
+  /* The hover is the library's own value rather than a colour of ours: it publishes #ffffff26 as the hover fill
+   * "for nav rows and dropdown items", and the app already declares it. The accent is then free to mean chosen,
+   * and the tick says it again for anyone who cannot separate the two colours. */
+  assert.match(css, /\.g-dropdown-item\.is-active\s*\{\s*background:\s*var\(--fn-dropdown-hover\)/, 'the pointer lightens the row it is over');
+  assert.match(tokens, /--fn-dropdown-hover:\s*var\(--ue-fill-subtle\)/, 'with the library\'s own dropdown-item hover');
+  assert.match(tokens, /--ue-fill-subtle:\s*#FFFFFF26;/, 'which is #ffffff26, white at 15%');
+  assert.match(css, /\.g-dropdown-item\.is-chosen\s*\{\s*color:\s*var\(--fn-action\)/, 'and the chosen row is the accent');
+  assert.match(component[1], /icon\('check'/, 'with a tick beside it');
+});
+
+test('a step through a list wraps at both ends, and a typed letter lands on the row it names', () => {
+  assert.equal(stepped(0, -1, 4), 3, 'up from the first row lands on the last');
+  assert.equal(stepped(3, 1, 4), 0, 'down from the last lands on the first');
+  assert.equal(stepped(1, 1, 4), 2, 'and in between it is one step');
+  assert.equal(stepped(0, 1, 0), -1, 'an empty list has nowhere to land');
+
+  const labels = ['Not given', 'A weekend', 'A few weeks', 'Longer'];
+  assert.equal(nextMatch(labels, 'l', 0), 3, 'a letter finds the next row that starts with it');
+  assert.equal(nextMatch(labels, 'a', 0), 1, 'and does not care about case');
+  assert.equal(nextMatch(labels, 'a', 2), 1, 'wrapping back to the top when there is nothing below');
+  assert.equal(nextMatch(labels, 'z', 0), -1, 'and -1 when no row starts with it');
+});
 
 /* ------------------------------ helpers ------------------------------ */
 

@@ -17,6 +17,7 @@
 
 import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle, panel, noticeBox } from '../render/ui.js';
+import { dropdown } from '../render/dropdown.js';
 import { buildGddDocument, EDITABLE, AUTHORED_QUESTIONS } from '../../gdd-document.js';
 import { FIELD_LABELS, VALUE_LABELS, missingSteps, valueLabel, isRealBrand } from '../../design-record.js';
 import { recordFromState } from '../state.js';
@@ -58,8 +59,8 @@ export function renderSignoff(ctx) {
             'aria-label': 'Game name',
             on: { input: (e) => actions.setName(e.target.value), change: () => actions.touchDesign(true) }
           })),
-          field('Who is building it', select('team', d.team, actions)),
-          field('Time available', select('timeAvailable', d.timeAvailable, actions))
+          field('Who is building it', dropdownField('team', d.team, actions)),
+          field('Time available', dropdownField('timeAvailable', d.timeAvailable, actions))
         ),
         h('dl', { class: 'g-choicelist' }, ...choiceRows(ctx, record))
       ]
@@ -125,13 +126,22 @@ function field(label, control) {
   return h('label', { class: 'g-field' }, h('span', { class: 'g-field-label' }, label), control);
 }
 
-function select(fieldName, value, actions) {
-  return h(
-    'select',
-    { class: 'g-input', 'aria-label': FIELD_LABELS[fieldName], on: { change: (e) => actions.setDesignField(fieldName, e.target.value || null) } },
-    h('option', { value: '' }, 'Not given'),
-    ...Object.entries(VALUE_LABELS[fieldName]).map(([v, text]) => h('option', { value: v, selected: v === value ? true : null }, text))
-  );
+/**
+ * The one control on this page the app draws itself. A native <select> hands its open list to the operating
+ * system, and the list arrives wearing the system's grey sheet and its blue highlight - the two things the
+ * owner photographed. The field around it is unchanged: the trigger carries .g-input like the game-name input
+ * above it, so only the list is new. See .g-dropdown in guide.css and render/dropdown.js.
+ */
+function dropdownField(fieldName, value, actions) {
+  return dropdown({
+    value: value || '',
+    ariaLabel: FIELD_LABELS[fieldName],
+    options: [
+      { value: '', label: 'Not given' },
+      ...Object.entries(VALUE_LABELS[fieldName]).map(([v, label]) => ({ value: v, label }))
+    ],
+    onChange: (next) => actions.setDesignField(fieldName, next || null)
+  });
 }
 
 /** One row per choice, each with a way back to the screen that made it. */

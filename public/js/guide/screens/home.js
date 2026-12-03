@@ -164,7 +164,7 @@ function savedRow(ctx, game) {
       }),
       button({
         label: UI.remove,
-        variant: 'danger',
+        variant: 'alert',
         onClick: () => {
           if (!window.confirm(`Delete "${game.name}"? This cannot be undone.`)) return;
           actions.removeSaved(game.id);

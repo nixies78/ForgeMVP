@@ -79,7 +79,9 @@ test('fixing ticks an item off with what was done; reopening puts it back', asyn
 
 test('the to-do file has every open item with its page, images and the reviewed instruction', async () => {
   const store = memoryStore();
-  await addNote(store, note());
+  /* Pinned to the same instant the to-do file is generated at below: the note's own date is printed on the
+   * list, so leaving it on the real clock makes this test pass on the day it was written and fail after. */
+  await addNote(store, note(), { now: () => new Date('2026-12-01T10:00:00Z') });
   await changeNote(store, 'FB-0001', { action: 'approve', by: 'Flavio', instruction: 'Repaint it warmer.' });
   await addNote(store, note({ forReview: false, text: 'Second item' }));
   await addNote(store, note({ text: 'Still in review' }));

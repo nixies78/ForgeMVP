@@ -473,11 +473,14 @@ async function main() {
     if (state.shell.viewportWidth > 760 && state.shell.headerH !== 72) {
       problems.push(`the site header should be 72px tall at ${state.shell.viewportWidth}px, it is ${state.shell.headerH}px`);
     }
-    /* v2 fixed a 72px header painted with the body colour at 95%, and 1.2.2 frosted it. The SITE header is that
-     * bar at all times: it is what the page scrolls under, and the owner asked for it to stay black and frosted
-     * rather than fading in. */
-    if (state.shell.headerBg !== 'rgba(16, 16, 20, 0.9)') {
-      problems.push(`the site header should be rgba(16, 16, 20, 0.9), it is ${state.shell.headerBg}`);
+    /* v2 fixed a 72px header painted with the body colour, and 1.2.2 frosted it. The SITE header is that bar at
+     * all times: it is what the page scrolls under, and the owner asked for it to stay black and frosted rather
+     * than fading in. Its tint is the library's own 85% material, the same value the crumb bar below it takes
+     * once the page scrolls: at 90% against that bar's 85% the 5% step between them drew a line across the page
+     * over a bright card, which is what the owner saw over the home screen's artwork. The check below compares
+     * the two rather than trusting both to keep naming the same token. */
+    if (state.shell.headerBg !== 'rgba(16, 16, 20, 0.85)') {
+      problems.push(`the site header should wear the library's material, rgba(16, 16, 20, 0.85), it is ${state.shell.headerBg}`);
     }
 
     /* The element that DOES fade in is the crumb bar - the shell's #appHead. Both of its states are asserted
@@ -519,6 +522,13 @@ async function main() {
         /* The canvas at 85% - what --sh-material has always been, now reached only once the page moves. */
         if (appHead.scrolled.bg !== 'rgba(16, 16, 20, 0.85)') {
           problems.push(`the crumb bar should take the canvas at 85% once the page has scrolled, it is ${appHead.scrolled.bg}`);
+        }
+        /* And it is the header's own tint, to the value: the two bars meet over the same content, so any
+         * difference between them is a line across the page rather than a subtlety. */
+        if (appHead.scrolled.bg !== state.shell.headerBg) {
+          problems.push(
+            `the crumb bar wears ${appHead.scrolled.bg} once scrolled, where the header above it wears ${state.shell.headerBg}: the two tints meet and draw a line`
+          );
         }
         if (!/blur\((?!0px)/.test(appHead.scrolled.blur)) {
           problems.push(`the crumb bar should frost what scrolls under it once scrolled (${appHead.scrolled.blur})`);
@@ -568,10 +578,11 @@ async function main() {
      * container is flush against the page edge at desktop width. */
     if (parseInt(state.shell.inset, 10) < 16) problems.push(`the app container has no page inset (${state.shell.inset})`);
     if (state.shell.footerBg === 'rgba(0, 0, 0, 0)') problems.push('the footer has no background');
-    /* The spec's navigation is one item, and the footer is the utility bar: the status, the Dev mode
-     * link 1.2.0 moved down here, and the admin entry point. */
-    if (state.shell.navItems !== 1 || !/^home$/i.test(state.shell.navText)) {
-      problems.push(`the header navigation should be the single item "Home", found ${state.shell.navItems}: "${state.shell.navText}"`);
+    /* The navigation is Home, Randomiser and AI Chat, and the footer is the utility bar: the status, the Dev
+     * mode link 1.2.0 moved down here, and the admin entry point. Named rather than counted, and matched against
+     * the whole nav's text - which still holds all three on a phone, where the two tool links are only hidden. */
+    if (state.shell.navItems !== 3 || !/^home randomiser ai chat$/i.test(state.shell.navText)) {
+      problems.push(`the header navigation is Home, Randomiser and AI Chat, found ${state.shell.navItems}: "${state.shell.navText}"`);
     }
     if (state.shell.footerAdminLinks < 1) problems.push('the footer carries no "Go to admin page" link');
     if (!/go to admin page/i.test(state.shell.footerText)) problems.push('the footer admin link is not labelled "Go to admin page"');
@@ -1809,7 +1820,7 @@ async function driveTheWizard(send, results) {
     await send('Page.navigate', { url: `${BASE}#/home` });
     await sleep(700);
     await evaluate('window.confirm = () => true');
-    await click('.g-btn-danger', 'Delete');
+    await click('.g-btn-alert', 'Delete');
     await sleep(500);
     const afterDelete = await screenText();
     if (afterDelete.includes('Mosslight')) problems.push('deleting a saved game left it on screen');

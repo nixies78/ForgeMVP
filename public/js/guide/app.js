@@ -820,6 +820,12 @@ function navigate(ctx, route, options = {}) {
   window.location.hash = hash;
 }
 
+/* What the reader was looking at when the screen was last drawn: the screen, and the route under it. Only
+ * a change to this returns them to the top. A re-render that stays where it is - the sign-off document
+ * rewriting a hook, a card opening its editor, a name being typed - has to leave them where they are
+ * reading, which is where a reader editing the middle of a long document will be. */
+let drawnAt = null;
+
 function renderScreen(ctx) {
   const { data, state } = ctx;
   const renderer = SCREENS[state.screen] || SCREENS.home;
@@ -845,9 +851,17 @@ function renderScreen(ctx) {
   updateProgress(ctx);
   document.title = `${SCREEN_TITLES[state.screen] || 'Guide'} · ${UI.appName}`;
 
-  /* The spec removes the hero, so a screen change simply returns to the top: there is nothing above the
-   * app container to scroll past any more. */
-  window.scrollTo(0, 0);
+  /* The spec removes the hero, so arriving at a screen simply returns to the top: there is nothing above the
+   * app container to scroll past any more. Arriving is the point - this used to run on every render, so
+   * every button on the sign-off page that redrew the document also threw the reader back to the top of it,
+   * away from the paragraph they were editing. The screen and the hash together say where they are: the
+   * sign-off page's own buttons change neither, while Next changes the hash and a new screen changes the
+   * screen, and both of those should start at the top. */
+  const here = `${state.screen} ${window.location.hash}`;
+  if (here !== drawnAt) {
+    drawnAt = here;
+    window.scrollTo(0, 0);
+  }
 
   /* Focus the screen's own title, by id rather than by tag, so the heading level can change without
    * quietly breaking the focus handoff. */

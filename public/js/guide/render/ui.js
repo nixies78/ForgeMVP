@@ -88,7 +88,7 @@ const VARIANTS = {
   primary: 'g-btn g-btn-primary',
   secondary: 'g-btn g-btn-secondary',
   quiet: 'g-btn g-btn-quiet',
-  danger: 'g-btn g-btn-danger'
+  alert: 'g-btn g-btn-alert'
 };
 
 /**

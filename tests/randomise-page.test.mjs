@@ -106,7 +106,14 @@ test('the hand-over link round-trips through recordFromQuery', () => {
 
 test('randomise.html is a page of the app, wired to its module', async () => {
   const html = await readFile(path.join(root, 'public/randomise.html'), 'utf8');
-  assert.match(html, /<a class="logo-wrap" href="index\.html"/);
+  /* The header is the guide's own bar, by the owner's ask, which means this page takes the token layer and the
+   * shell's markup - and the links here are files rather than the guide's hash routes, because this is a page
+   * and not an app screen. */
+  assert.match(html, /<link rel="stylesheet" href="css\/tokens\.css">/, 'it takes the token layer');
+  assert.match(html, /<link rel="stylesheet" href="css\/shell\.css">/, 'and the shell, so the bar can be styled by it');
+  assert.match(html, /<header class="sh-header" id="siteHeader">/, 'with the shell\'s header');
+  assert.match(html, /class="sh-nav-link" href="index\.html">Home</, 'whose Home points at a page, not a route');
+  assert.match(html, /class="sh-nav-link sh-nav-tool" href="design-chat\.html">AI Chat</, 'and it offers the other tool');
   assert.match(html, /<script type="module" src="js\/randomise-app\.js"><\/script>/);
   assert.match(html, /id="reels" data-rm-mount="manual"/);
   assert.match(html, /id="start-doc"[^>]*>\s*<span class="btn-label">Start a design document from this</);

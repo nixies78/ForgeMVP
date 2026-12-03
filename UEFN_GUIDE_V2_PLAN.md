@@ -277,11 +277,20 @@ link — so it is reached from the "Chat with AI" stub screen, and the admin pag
 wizard step has a visible Back button, and home has none because there is nothing before it; and a screen
 change returns to the top of the page, since there is no longer a hero to scroll past.
 
+**The chrome's material came down to the library's 85%.** The fixed header was painted `rgba(16,16,20,0.9)`
+from v2, while the sticky bar under it took the library's `--color-material-100` (`#101014d9`, 85%) once the
+page had scrolled. Meeting over the home screen's artwork, the 5% step between the two drew a line across the
+page: the owner saw it over the cards and asked whether the two bars were painted differently, which they
+were. Both now wear the library's material - one tint for the whole chrome, declared once in the palette and
+taken by both bars through `--sh-material` and `--sh-header-bg`, with the one `--sh-blur` they have shared
+since 1.2.2.
+
 **Automated checks.** `npm test` runs 131 assertions across six files (21 + 55 + 23 + 16 + 13 + 3). `npm run verify` drives headless
 Chrome over the DevTools Protocol in two phases: all thirteen routes at desktop and phone width
 (asserting rendered text, heading structure, exactly one `<h1>` and it being the screen's own title,
-focus landing on it with no ring drawn around it, the fixed 72px header painted `rgba(16,16,20,0.9)` with a
-backdrop blur and the page clearing it, the single "Home" nav item, the Epic mark from the spec with
+focus landing on it with no ring drawn around it, the fixed 72px header painted `rgba(16,16,20,0.85)` with a
+backdrop blur and the page clearing it, the crumb bar below it taking that same tint once the page has
+scrolled, the single "Home" nav item, the Epic mark from the spec with
 `0px` of border, the panel trio (`#1c1c20` on `#343437`), the control heights (32px in the navigation, 40px
 in the body), no trace of the hero, a breadcrumb trail with at least one working link, the footer's three
 utility links each checked against the page it points at, the blue-to-indigo progress ramp, a visible Back
