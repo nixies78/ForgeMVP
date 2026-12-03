@@ -36,6 +36,8 @@ export function recordFromSpin({ flavour, type, hook }, lib) {
   const record = emptyRecord();
   record.source = 'randomiser';
   record.gameTypeKey = type.key;
+  /* Which of the randomiser's game types it was, for the island name (Prop Hunt and Hide and Seek share a key). */
+  record.reelType = type.name;
   if (flavour.kind === 'brand') {
     record.brandKey = flavour.brandKey;
     record.setting = null;

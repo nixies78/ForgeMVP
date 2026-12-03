@@ -62,6 +62,7 @@ export function renderSignoff(ctx) {
           field('Who is building it', dropdownField('team', d.team, actions)),
           field('Time available', dropdownField('timeAvailable', d.timeAvailable, actions))
         ),
+        nameSuggestion(ctx),
         h('dl', { class: 'g-choicelist' }, ...choiceRows(ctx, record))
       ]
     }),
@@ -121,6 +122,34 @@ export function renderSignoff(ctx) {
 }
 
 /* ---------------------------------------------------------------------------------------------- */
+
+/**
+ * Where the name came from. Every combination of setting, game type and tone has a reviewed island name and
+ * a backup (island-names.js); the suggestion fills the name field, and either one is a click away. A name
+ * the creator typed is theirs, and the suggestion stays available beside it.
+ */
+function nameSuggestion(ctx) {
+  const { state, actions } = ctx;
+  const island = state.design.island;
+  if (!island) return null;
+  const current = String(state.gameName || '').trim();
+  if (!state.design.nameAuto) {
+    /* The creator's own name stays; Forge's suggestion is one click away. */
+    return h(
+      'p',
+      { class: 'g-meta-line g-name-hint' },
+      'Forge has a name for this combination too: ',
+      h('button', { class: 'g-linkbtn', type: 'button', on: { click: () => actions.useIslandName(island.name) } }, `use "${island.name}"`)
+    );
+  }
+  const other = current === island.name ? island.backup : island.name;
+  return h(
+    'p',
+    { class: 'g-meta-line g-name-hint' },
+    "Suggested from Forge's island names for this setting, game type and tone. ",
+    other ? h('button', { class: 'g-linkbtn', type: 'button', on: { click: () => actions.useIslandName(other) } }, `Try "${other}" instead`) : null
+  );
+}
 
 function field(label, control) {
   return h('label', { class: 'g-field' }, h('span', { class: 'g-field-label' }, label), control);

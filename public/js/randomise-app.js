@@ -13,6 +13,7 @@ import { loadLibrary } from './gdd-library.js';
 import { offeredIds } from './design-record.js';
 import { parseData, DATA_URL } from './guide/data.js';
 import { filterReelsByLibrary, recordFromSpin, handOverUrl } from './randomise-page.js';
+import { islandFor } from './island-names.js';
 
 const fetchJson = async (url) => {
   const res = await fetch(url, { cache: 'no-cache' });
@@ -54,8 +55,28 @@ async function main() {
     onResult: (r) => {
       current = r ? { flavour: r.flavour, type: r.type, hook: r.hook } : null;
       startBtn.disabled = !current;
+      showIslandName(current, lib);
     }
   });
 }
+
+/** The island's name for this spin: the same name the design document will suggest for it. */
+let nameRequest = 0;
+async function showIslandName(spin, lib) {
+  const el = document.getElementById('island-name');
+  if (!el) return;
+  const ask = ++nameRequest;
+  if (!spin) {
+    el.hidden = true;
+    return;
+  }
+  const record = recordFromSpin(spin, lib);
+  const reels = await reelsPromise;
+  const island = reels ? await islandFor(record, reels, (file) => fetch(`data/island-names/${file}`).then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.status))))) : null;
+  if (ask !== nameRequest) return;
+  el.textContent = island ? island.name : '';
+  el.hidden = !island;
+}
+const reelsPromise = fetch('data/randomiser.json').then((res) => (res.ok ? res.json() : null)).catch(() => null);
 
 main();

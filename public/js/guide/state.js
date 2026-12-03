@@ -122,7 +122,14 @@ export function createDesign() {
     /** { signedBy, signedOn, version } once signed; a change after that needs signing again. */
     signoff: null,
     /** How many times this design has been signed, so the next signature is the next version. */
-    versions: 0
+    versions: 0,
+    /** The randomiser game type a spin landed on (design-record.js reelType), for the island name. */
+    reelType: null,
+    /**
+     * True while the game's name is the one Forge suggested from the island names (island-names.js), so a
+     * change of setting, type or tone can suggest again. Typing a name makes it the creator's own.
+     */
+    nameAuto: false
   };
 }
 
@@ -149,7 +156,8 @@ export function recordFromState(state) {
     team: d.team,
     timeAvailable: d.timeAvailable,
     confirmed: { ...d.confirmed },
-    source: d.source || 'guided'
+    source: d.source || 'guided',
+    reelType: d.reelType || null
   };
 }
 
@@ -180,6 +188,7 @@ export function applyRecordToState(state, record, dataset) {
   d.brandRulesAccepted = Boolean(record.brandRulesAccepted);
   d.confirmed = { ...d.confirmed, ...(record.confirmed || {}) };
   d.source = record.source || d.source || 'guided';
+  d.reelType = record.reelType || null;
   state.design = d;
   return state;
 }

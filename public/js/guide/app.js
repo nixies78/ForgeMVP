@@ -17,6 +17,7 @@ import { applySavedGame, applyRecordToState, createDesign, createState, nextDesi
 import { loadLibrary } from '../gdd-library.js';
 import { applyDefaults, isRealBrand, offeredIds, readyToSign, recordFromQuery, SHAPE_FIELDS } from '../design-record.js';
 import { buildGddDocument } from '../gdd-document.js';
+import { islandFor } from '../island-names.js';
 import { applyRoute, parseHash, startRouter, toHash } from './router.js';
 import { measureHeader, measureHeight } from './chrome.js';
 import { parseShare, shareUrl } from './share.js';
@@ -118,6 +119,16 @@ async function boot() {
     showBootError(error);
     return;
   }
+  /* The randomiser's reels, for the island names (island-names.js): a design's setting, game type and tone
+   * are looked up by the reel names the names were written for. Without them a game simply gets no
+   * suggested name. */
+  let reels = null;
+  try {
+    const res = await fetch('data/randomiser.json', { cache: 'no-cache' });
+    if (res.ok) reels = await res.json();
+  } catch {
+    reels = null;
+  }
 
   const store = createStore(browserStorage());
   const migration = store.migrateLegacy();
@@ -170,7 +181,7 @@ async function boot() {
     }
   }
 
-  const ctx = { data, lib, state, store, actions: null };
+  const ctx = { data, lib, reels, state, store, actions: null };
   const actions = createActions(ctx);
   ctx.actions = actions;
 
@@ -572,8 +583,18 @@ function createActions(ctx) {
       }
     },
 
+    /** Typing a name makes it the creator's own, so a later change of setting does not replace it. */
     setName(name) {
       state.gameName = name;
+      state.design.nameAuto = false;
+    },
+
+    /** Take one of the island names Forge suggests for this combination (the name or its backup). */
+    useIslandName(name) {
+      state.gameName = name;
+      state.design.nameAuto = true;
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
     },
 
     /**
@@ -743,6 +764,8 @@ function switchGameType(ctx, gameTypeKey) {
   const d = state.design || createDesign();
   for (const field of SHAPE_FIELDS) d[field] = null;
   d.confirmed.shape = false;
+  /* A spin's exact reel game type belongs to the spin; a type chosen here is the catalogue's own. */
+  d.reelType = null;
   if (!d.confirmed.tone) d.tone = null;
   const filled = applyDefaults({ gameTypeKey, players: null, playerCount: null, world: null, session: null, tone: d.tone }, ctx.lib);
   for (const field of SHAPE_FIELDS) d[field] = filled[field];
@@ -760,7 +783,7 @@ function switchGameType(ctx, gameTypeKey) {
  * something to show. When the library offers no brand at all, the brand screen has nothing to ask, so
  * the game is an original one without a stop on the way.
  */
-function goNext(ctx, options = {}) {
+async function goNext(ctx, options = {}) {
   const { data, lib, state } = ctx;
   if (state.gameTypeKey) {
     const d = state.design;
@@ -773,7 +796,44 @@ function goNext(ctx, options = {}) {
     state.previewBrandKey = 'original';
     step = nextDesignStep(data, state);
   }
+  if (step.screen === 'signoff') await suggestIslandName(ctx);
   navigate(ctx, step.screen === 'question' ? { screen: 'question', qId: step.qId } : { screen: step.screen }, options);
+}
+
+/**
+ * Name the game from the island names, when the creator has not named it themselves.
+ *
+ * Every combination of setting (or brand), game type and tone has a reviewed name and a backup
+ * (public/data/island-names/, from the island text hand-off). The suggestion fills the name only while the
+ * name is empty or is still Forge's own suggestion, so a name the creator typed is never replaced; the
+ * sign-off page offers the suggestion beside it either way. A combination the hand-off left unnamed gets no
+ * suggestion, and the creator names it.
+ */
+async function suggestIslandName(ctx) {
+  const { state, reels } = ctx;
+  const d = state.design;
+  if (!reels) return;
+  let island = null;
+  try {
+    island = await islandFor(recordFromState(state), reels, async (file) => {
+      const res = await fetch(`data/island-names/${file}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    });
+  } catch {
+    island = null;
+  }
+  d.island = island ? { name: island.name, backup: island.backup, key: island.key } : null;
+  const current = String(state.gameName || '').trim();
+  if (island && (!current || d.nameAuto)) {
+    state.gameName = island.name;
+    d.nameAuto = true;
+  } else if (!island && d.nameAuto) {
+    /* The suggestion it had belonged to a different combination: take it away rather than leave a name
+     * that no longer fits. */
+    state.gameName = '';
+    d.nameAuto = false;
+  }
 }
 
 /** A change after signing takes the signature off. Returns true when there was one to take off. */

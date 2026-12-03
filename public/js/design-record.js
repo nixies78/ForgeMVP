@@ -29,7 +29,12 @@ export function emptyRecord() {
     /** Which of the defaulted choices the creator has actually seen and accepted. */
     confirmed: { shape: false, tone: false },
     /** Which tool started the record: guided, randomiser or chat. */
-    source: 'guided'
+    source: 'guided',
+    /**
+     * The randomiser game type a spin landed on, when that matters: several share one catalogue type (Prop
+     * Hunt and Hide and Seek are both party_prop_hunt) but each has its own island names (island-names.js).
+     */
+    reelType: null
   };
 }
 
@@ -151,7 +156,7 @@ export function readyToSign(record, dataset) {
 /* Handing a record from one tool to another                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
-const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'setting', 'tone', 'experienceLevel', 'team', 'timeAvailable', 'name', 'source'];
+const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'setting', 'tone', 'experienceLevel', 'team', 'timeAvailable', 'name', 'reelType', 'source'];
 
 /**
  * The record as URL query parameters, so the randomiser and chat pages can hand over to the guide with a
@@ -192,7 +197,8 @@ export function recordFromQuery(search, { dataset, lib }) {
     experienceLevel: (v) => vocab.experienceLevel.includes(v),
     team: (v) => vocab.team.includes(v),
     timeAvailable: (v) => ['a-weekend', 'a-few-weeks', 'longer'].includes(v),
-    name: (v) => v.length <= 60
+    name: (v) => v.length <= 60,
+    reelType: (v) => v.length <= 40
   };
   for (const [field, check] of Object.entries(ok)) {
     const value = params.get(field);
