@@ -15,7 +15,7 @@
  * after signing takes the signature off, so a signed document is always the one that was read.
  */
 
-import { h, frag } from '../dom.js';
+import { h, frag , richText } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle, panel, noticeBox } from '../render/ui.js';
 import { dropdown } from '../render/dropdown.js';
 import { buildGddDocument, EDITABLE, AUTHORED_QUESTIONS } from '../../gdd-document.js';
@@ -266,7 +266,7 @@ function renderBlock(ctx, block) {
     case 'cards':
       return h('div', { class: 'g-doc-block' }, blockTitle(block), h('div', { class: 'g-doc-cards' }, ...block.items.map((c) => h('div', { class: 'g-doc-card' }, h('b', {}, c.title), h('span', {}, c.line)))));
     case 'list':
-      return h('div', { class: 'g-doc-block' }, blockTitle(block), h(block.ordered ? 'ol' : 'ul', { class: 'g-doc-list' }, ...block.items.map((x) => h('li', {}, x))));
+      return h('div', { class: 'g-doc-block' }, blockTitle(block), h(block.ordered ? 'ol' : 'ul', { class: 'g-doc-list' }, ...block.items.map((x) => h('li', {}, richText(x)))));
     case 'titled':
       return h('div', { class: 'g-doc-block' }, blockTitle(block), h('ul', { class: 'g-doc-list' }, ...block.items.map((x) => h('li', {}, h('b', {}, `${x.title}. `), x.line))));
     case 'table':

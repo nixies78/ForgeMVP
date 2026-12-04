@@ -1579,14 +1579,14 @@ test('the page follows the architecture spec it was rebuilt from', async () => {
   assert.match(glow, /position:\s*absolute/, 'the glow is painted on the document, not fixed to the window');
   assert.ok(!/position:\s*fixed/.test(glow), 'so it scrolls away with the page instead of keeping station');
   assert.match(glow, /inset:\s*0/, 'spans the page and no wider, so it cannot overflow sideways');
-  /* The light is still a bit over a screen tall, and still reaches past the fold. What changed is what makes it
-   * that tall: the gradients carry the size and the box is the page itself. When the box was 140dvh it WAS the
+  /* The light is spent inside its box. The premise here used to be that the box is the page itself. What changed is what makes it
+   * that tall: the box is one window tall, because html and body are height: 100% and the page scrolls inside them, and a gradient taller than that box is clipped at its bottom edge - a line across the page at the foot of the window. When the box was 140dvh it WAS the
    * page on a short screen - the owner photographed the wizard scrolling through empty space below its own
    * footer - so the size is asserted on the gradient and the stretch of the document is asserted gone. */
   assert.match(
     glow,
-    /background-size:\s*100%\s*140dvh/,
-    'a bit over a screen tall, so the light reaches past the fold rather than dying at it'
+    /background-size:\s*100%\s*100%/,
+    'fitted to its box, which is one window tall, so nothing is clipped at the box bottom edge'
   );
   assert.ok(
     !/height:\s*140dvh/.test(glow),
