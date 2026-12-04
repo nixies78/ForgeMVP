@@ -283,16 +283,32 @@ function wireShell(ctx) {
 
   /* The crumb bar (the shell's #appHead) is transparent over the top of the page and takes its material only
    * once the page has scrolled under it: on load the artwork and the page's glow run to the top of the window
-   * uninterrupted, and the bar becomes a surface at the moment it has something to sit over. One class, from one
-   * passive listener: nothing is read on scroll except scrollY, and the class changes once per crossing rather
-   * than on every frame.
+   * uninterrupted, and the bar becomes a surface at the moment it has something to sit over.
+   *
+   * That moment is the point of contact, not a number of pixels. This used to fire on `window.scrollY > 8`, which
+   * measures the PAGE rather than the bar: on the short screens - the question cards, where the bar has barely any
+   * distance to travel before it sticks - the class landed while the page's glow was still showing above the bar,
+   * so it turned into a solid slab floating under a lit strip. A sentinel sitting immediately above the bar
+   * answers the real question instead, and it is the same pattern the rules gate already uses for its section
+   * rail. Nothing is read on scroll at all now: the observer fires on the crossing, so no rect is measured per
+   * frame and no page length has to be guessed at.
    *
    * The site header above it does not do this. It is the spec's tinted, frosted bar at all times - that is what
    * content scrolls under - and the owner asked for it to stay that way. */
   if (els.appHead) {
-    const syncAppHead = () => els.appHead.classList.toggle('is-scrolled', window.scrollY > 8);
-    syncAppHead();
-    window.addEventListener('scroll', syncAppHead, { passive: true });
+    const headerH =
+      parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sh-header-h')) || 72;
+    const sentinel = document.createElement('div');
+    sentinel.className = 'sh-app-head-sentinel';
+    sentinel.setAttribute('aria-hidden', 'true');
+    els.appHead.before(sentinel);
+    /* A root shrunk from the top by the header's height: the sentinel is "out" exactly when it passes the line the
+     * bar sticks at, which is the same instant the bar touches the header. One pixel of slack, because the two
+     * edges meeting at 72 could otherwise land either side of the boundary. */
+    new IntersectionObserver(
+      ([entry]) => els.appHead.classList.toggle('is-scrolled', !entry.isIntersecting),
+      { rootMargin: `-${headerH + 1}px 0px 0px 0px`, threshold: 0 }
+    ).observe(sentinel);
   }
 }
 
@@ -392,7 +408,20 @@ function createActions(ctx) {
       goNext(ctx);
     },
 
+    /* Choosing records the answer and nothing else. It used to carry the reader to the next question in the same
+     * breath, which - now that an option is a radio - meant the screen moved whenever a radio changed, and a radio
+     * changes under the arrow keys. Browsing the options walked you through the wizard, and going back to check
+     * what you had chosen left you with no way forward, because clicking the option you had already chosen changes
+     * nothing and so fired nothing. Movement belongs to the button under the options, where it is pressed on
+     * purpose and can be pressed again. */
     chooseOption(question, option) {
+      /* One gesture can arrive twice - a click on an option is the radio's click and then its change - while a
+       * click on the option already chosen arrives once and changes nothing. The guard is what keeps the first
+       * case from recording and redrawing for nothing without losing the second, which is the one the reader
+       * makes when they come back to check. */
+      const already = state.answers.find((a) => a.qId === question.id);
+      if (already && already.optionValue === option.value) return;
+
       recordAnswer(state, {
         qId: question.id,
         qPrompt: question.prompt,
@@ -401,6 +430,17 @@ function createActions(ctx) {
       });
 
       invalidateSignoff(ctx);
+      /* Recording is not drawing. The screen has to be told as well, or the browser draws the tick by itself while
+       * the footer still counts zero answers and the way on never appears - which is precisely what happened when
+       * the advance was taken out of this action and nothing was put in its place. Every other action in this file
+       * that changes state pairs invalidateSignoff with a render for that reason; this one was relying on the
+       * navigation it no longer does. */
+      renderScreen(ctx);
+    },
+
+    /* The step after this one, whatever it turns out to be: the next question with no answer yet, the sign-off
+     * page an edit came from, or the step that follows the questions. */
+    nextQuestion() {
       /* Editing one answer from the sign-off page returns there - the next step is the first thing still
        * missing, which, for a finished design, is the sign-off page itself. */
       if (state.editing) {

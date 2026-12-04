@@ -1578,12 +1578,26 @@ test('the page follows the architecture spec it was rebuilt from', async () => {
   const glow = ruleBody(shell, 'body.g-app::before');
   assert.match(glow, /position:\s*absolute/, 'the glow is painted on the document, not fixed to the window');
   assert.ok(!/position:\s*fixed/.test(glow), 'so it scrolls away with the page instead of keeping station');
-  assert.match(glow, /width:\s*100%/, 'as wide as the page and no wider, so it cannot overflow sideways');
+  assert.match(glow, /inset:\s*0/, 'spans the page and no wider, so it cannot overflow sideways');
+  /* The light is still a bit over a screen tall, and still reaches past the fold. What changed is what makes it
+   * that tall: the gradients carry the size and the box is the page itself. When the box was 140dvh it WAS the
+   * page on a short screen - the owner photographed the wizard scrolling through empty space below its own
+   * footer - so the size is asserted on the gradient and the stretch of the document is asserted gone. */
   assert.match(
     glow,
-    /height:\s*140dvh/,
+    /background-size:\s*100%\s*140dvh/,
     'a bit over a screen tall, so the light reaches past the fold rather than dying at it'
   );
+  assert.ok(
+    !/height:\s*140dvh/.test(glow),
+    'and the box no longer sizes the document, which is what made a short page scroll through blank space'
+  );
+  assert.match(
+    shell,
+    /body\.g-app\s*\{[\s\S]*?min-height:\s*100dvh/,
+    'the body is a column floored at one window, so the footer holds the bottom of a short page'
+  );
+  assert.match(shell, /\.sh-main\s*\{[^}]*flex:\s*1/, 'and the content takes the slack above the footer');
   assert.match(glow, /animation:\s*sh-glow-breathe/, 'and it still breathes, which is the part that reads as alive');
   assert.ok(
     !/sh-glow-turn/.test(shell),

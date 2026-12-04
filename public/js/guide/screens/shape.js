@@ -54,6 +54,11 @@ export function renderShape(ctx) {
                   'span',
                   { class: 'g-option-row' },
                   h('span', { class: 'g-option-label' }, text),
+                  /* The same tick the question cards carry, so a chosen option is marked the same way everywhere
+                   * in the journey - this screen answered with buttons before the tick existed, which is why it
+                   * wore the accent edge with nothing in it. It sits in the markup for every option and the
+                   * stylesheet reveals it on the chosen one, so nothing here decides when it shows. */
+                  h('span', { class: 'g-option-tick', 'aria-hidden': 'true' }, '✓'),
                   defaults[field] === value ? h('span', { class: 'g-option-marker' }, 'Usual') : null
                 )
               );

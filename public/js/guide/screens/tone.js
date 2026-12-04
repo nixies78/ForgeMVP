@@ -23,7 +23,10 @@ export function renderTone(ctx) {
     lead('The tone shapes the hook, the pillars, the lighting, the pacing and the music.'),
     h(
       'div',
-      { class: 'g-choices g-choices-3' },
+      /* Four across, the way the owner asked for it: the tone cards carry a line of words and a badge each, so
+       * three of them left the row looking half empty on a wide screen. The count steps down on its own - three
+       * columns under 1100px, two under 760, one under 480. */
+      { class: 'g-choices g-choices-4' },
       ...tones.map((entry) =>
         choice({
           label: entry.label,

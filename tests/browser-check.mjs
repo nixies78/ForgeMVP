@@ -499,14 +499,26 @@ async function main() {
         window.scrollTo(0, 0);
         await new Promise((r) => setTimeout(r, 150));
         const atRest = read();
-        const canScroll = document.documentElement.scrollHeight > innerHeight + 4;
-        if (!canScroll) return { canScroll, atRest, scrolled: null };
-        window.scrollTo(0, Math.min(600, document.documentElement.scrollHeight - innerHeight));
+        /* Reaching the scrolled state takes less than the page's whole travel but more than zero: the bar only
+         * takes its material at the point of contact with the header, so the question is whether the page can
+         * scroll far enough for the bar to get there. A page that can scroll a little but not that far is the same
+         * case as one that cannot scroll at all - transparent is the right answer - and it is why this used to
+         * look passable here: the glow layer was one and a bit screens tall, which on a short screen WAS the
+         * page's overflow, so every page could scroll 600px and the bar always reached the top. With that gone,
+         * a short page has almost no travel and the bar honestly never arrives. */
+        const headerH =
+          parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sh-header-h')) || 72;
+        const travel = Math.max(0, el.getBoundingClientRect().top - headerH);
+        const room = document.documentElement.scrollHeight - innerHeight;
+        const canScroll = room > 4;
+        const reachable = room >= travel + 1;
+        if (!canScroll || !reachable) return { canScroll, reachable, atRest, scrolled: null };
+        window.scrollTo(0, Math.min(600, room));
         await new Promise((r) => setTimeout(r, 300));
         const scrolled = read();
         window.scrollTo(0, 0);
         await new Promise((r) => setTimeout(r, 150));
-        return { canScroll, atRest, scrolled };
+        return { canScroll, reachable, atRest, scrolled };
       })()`,
       awaitPromise: true,
       returnByValue: true
@@ -536,7 +548,7 @@ async function main() {
         if (!appHead.scrolled.cls.split(' ').includes('is-scrolled')) {
           problems.push(`the crumb bar should carry is-scrolled once the page has scrolled (${appHead.scrolled.cls})`);
         }
-      } else if (appHead.canScroll) {
+      } else if (appHead.canScroll && appHead.reachable) {
         problems.push('the page can scroll but the crumb bar probe could not scroll it, so the scrolled state went unchecked');
       }
     }
