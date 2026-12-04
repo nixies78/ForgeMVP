@@ -14,6 +14,7 @@ import { offeredIds } from './design-record.js';
 import { parseData, DATA_URL } from './guide/data.js';
 import { filterReelsByLibrary, recordFromSpin, handOverUrl } from './randomise-page.js';
 import { islandFor } from './island-names.js';
+import { mountExampleThumbnail } from './example-thumbnail.js';
 
 const fetchJson = async (url) => {
   const res = await fetch(url, { cache: 'no-cache' });
@@ -25,6 +26,12 @@ const devMode = new URLSearchParams(location.search).get('dev') === '1';
 const startBtn = document.getElementById('start-doc');
 const statusEl = document.getElementById('status');
 let current = null;
+/* The example thumbnail under the pitch (a mockup waiting on legal): drawn once the island's name is known. */
+const exampleThumb = mountExampleThumbnail({
+  section: document.getElementById('example-thumb-block'),
+  frame: document.getElementById('example-thumb'),
+  anotherBtn: document.getElementById('example-thumb-another')
+});
 
 async function main() {
   let lib, offered;
@@ -68,6 +75,7 @@ async function showIslandName(spin, lib) {
   const ask = ++nameRequest;
   if (!spin) {
     el.hidden = true;
+    exampleThumb.show(null);
     return;
   }
   const record = recordFromSpin(spin, lib);
@@ -76,6 +84,8 @@ async function showIslandName(spin, lib) {
   if (ask !== nameRequest) return;
   el.textContent = island ? island.name : '';
   el.hidden = !island;
+  /* The kit takes the names exactly as randomiser.json spells them; the reels hand over whole items. */
+  exampleThumb.show({ flavour: spin.flavour.name, type: spin.type.name, hook: spin.hook.name }, island ? island.name : '');
 }
 const reelsPromise = fetch('data/randomiser.json').then((res) => (res.ok ? res.json() : null)).catch(() => null);
 
