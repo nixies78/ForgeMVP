@@ -152,7 +152,7 @@ export function buttonRow(children, options = {}) {
  * Selection is conveyed by `aria-pressed` plus a text marker, never by colour alone — the palette
  * has a single accent and status colour-coding is exactly what the accessibility pass is removing.
  */
-export function choice({ label, description, meta, badges = [], art = null, onSelect, selected = false, disabled = false, as = 'button', href = null }) {
+export function choice({ label, description, meta, badges = [], art = null, icon = null, onSelect, selected = false, disabled = false, as = 'button', href = null }) {
   /* Badges may arrive as descriptors or as ready-made chips, depending on whether the caller needed
    * to compute anything. Normalising here is what stops a chip being wrapped in a second, empty chip —
    * which renders as a blank pill and looks like a CSS bug. */
@@ -177,6 +177,8 @@ export function choice({ label, description, meta, badges = [], art = null, onSe
     art ? h('span', { class: 'g-choice-art' },
       art.node || h('img', { src: art.src, alt: art.alt || '', loading: 'lazy', decoding: 'async' })
     ) : null,
+    /* An optional corner icon (choice-icon.js): a node the caller built, pinned to the top-right corner. */
+    icon,
     h('span', { class: 'g-choice-head' },
       cardTitle(label),
       selected ? h('span', { class: 'g-choice-marker' }, '✓ Selected') : null

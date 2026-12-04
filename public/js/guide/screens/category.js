@@ -13,6 +13,7 @@ import { categorySummaries } from '../data.js';
 import { UI } from '../content.js';
 import { badgeChip, button, buttonRow, choice, eyebrow, lead, pageTitle, paragraph } from '../render/ui.js';
 import { offeredIds } from '../../design-record.js';
+import { categoryIcon } from '../choice-icon.js';
 
 export function renderCategory(ctx) {
   const { data, state, actions } = ctx;
@@ -39,6 +40,7 @@ export function renderCategory(ctx) {
           description: cat.description,
           badges: categoryBadges(cat),
           meta: categoryMeta(cat),
+          icon: categoryIcon(cat.id),
           selected: state.categoryKey === cat.id,
           onSelect: () => actions.chooseCategory(cat.id)
         })

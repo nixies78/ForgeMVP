@@ -14,6 +14,7 @@ import { h, frag, plural } from '../dom.js';
 import { questions, questionIndex } from '../state.js';
 import { UI } from '../content.js';
 import { button, buttonRow, eyebrow, pageTitle, panel, paragraph } from '../render/ui.js';
+import { answerIcon } from '../choice-icon.js';
 export function renderQuestion(ctx) {
   const { data, state, actions } = ctx;
   const list = questions(data, state);
@@ -65,10 +66,12 @@ export function renderQuestion(ctx) {
               h(
                 'label',
                 { class: 'g-option', for: id },
+                /* The answer's picture, in the card's top-right corner (choice-icon.js): a-<qId>-<value>. */
+                answerIcon(question.id, option.value),
                 h(
                   'span',
                   { class: 'g-option-row' },
-                  h('span', { class: 'g-option-label' }, option.label),
+                  h('span', { class: 'g-option-label' }, breakAfterSlashes(option.label)),
                   /* Drawn for every option and shown by the stylesheet when the radio is checked, so the mark of
                    * the choice is not something the script adds and then remembers to take away. Hidden from a
                    * screen reader because the radio's own checked state already says it in words. */
@@ -131,4 +134,11 @@ export function renderQuestion(ctx) {
       `${plural(state.answers.length, 'answer')} given · ${plural(list.length - state.answers.length, 'question')} left`
     )
   );
+}
+
+/* A long answer such as "No, puzzles/atmosphere only" is one unbreakable word to the browser, and beside the
+ * corner icon on a phone it either ran under the picture or broke mid-word. A break opportunity after each slash
+ * lets it wrap where a reader would. */
+function breakAfterSlashes(text) {
+  return String(text).split('/').flatMap((part, i, all) => (i < all.length - 1 ? [`${part}/`, h('wbr')] : [part]));
 }
