@@ -10,20 +10,75 @@
 import { h, frag, plural } from '../dom.js';
 import { DESIGN_MODES, UI } from '../content.js';
 import { button, buttonRow, choice, eyebrow, pageTitle, paragraph, lead, badgeChip, panel } from '../render/ui.js';
+import { mountHomeHeroes } from '../render/home-heroes.js';
 
 /* What each way in looks like: the guided question set, the wheel, and the conversation. The three files sit in
  * public/assets, which is where the page serves assets from - the repository's root assets/ folder is not
  * reachable over HTTP, so the copies there would render as broken images. They are local-only by the owner's
  * decision and deliberately not committed, so a fresh clone shows this screen without its three pictures.
  *
- * The line-art set another session committed under public/images/design_modes was wired in here for one pass so
- * the two could be judged on the page. The owner compared them and kept these photographs, so nothing in the app
- * references the line art any more. A mode with no entry below simply renders without a picture. */
+ * Since 1.2.3 these three photographs are the FALLBACK rather than the design. Each card's band carries a
+ * miniature of what the mode does - a questionnaire, the reels, the conversation - and the photograph is the
+ * layer behind it, set as the band's own background. A card whose miniature is never built (no script, an
+ * error, an older browser) therefore still shows its picture exactly as it did before, which is why the entry
+ * stays even though nothing renders the file directly any more. */
 const MODE_ART = {
   guided: 'assets/guided_process.jpg',
   randomise: 'assets/wheel_of_fortune.jpg',
   ai_chat: 'assets/ai_chat.jpg'
 };
+
+/**
+ * The three ways in, with their miniatures.
+ *
+ * The miniature is built and wired here, on the card, rather than being handed to `choice()` as a node: the
+ * band the choice renders has to be the miniature's own box, and the choice has no way to put a node inside the
+ * band it makes. So the cards are rendered first, then walked in the order the modes appear, and each one is
+ * handed back with the photograph its fallback layer needs.
+ */
+function designModes(ctx) {
+  const { actions } = ctx;
+  const cards = [];
+
+  const grid = h(
+    'div',
+    { class: 'g-choices g-choices-3', role: 'list' },
+    ...DESIGN_MODES.map((mode) =>
+      h(
+        'div',
+        { role: 'listitem' },
+        choice({
+          label: mode.label,
+          description: mode.description,
+          art: MODE_ART[mode.id] ? { src: MODE_ART[mode.id] } : null,
+          badges:
+            mode.status === 'live'
+              ? [badgeChip({ text: 'Ready', tone: 'accent' })]
+              : [badgeChip({ text: 'Not built yet', tone: 'neutral', title: 'This design mode is a placeholder for now' })],
+          meta: mode.action,
+          /* The randomiser and the chat are pages of their own (randomise.html, design-chat.html); each
+           * hands its result back to the guide's later screens with a link to #/next. */
+          onSelect: () =>
+            mode.status !== 'live'
+              ? actions.go({ screen: 'placeholder', mode: mode.id })
+              : mode.href
+                ? window.location.assign(mode.href)
+                : actions.go({ screen: 'category' })
+        })
+      )
+    )
+  );
+
+  [...grid.children].forEach((listitem, i) => {
+    const card = listitem.firstElementChild;
+    const mode = DESIGN_MODES[i];
+    if (card && mode) cards.push({ card, kind: mode.id, fallbackSrc: MODE_ART[mode.id] });
+  });
+
+  mountHomeHeroes(cards);
+
+  return grid;
+}
 
 export function renderHome(ctx) {
   const { data, state, store, actions } = ctx;
@@ -36,34 +91,7 @@ export function renderHome(ctx) {
      * above it, and the saved games are below it. */
     lead("Pick how you'd like to design it — or scroll down to pick up where you left off."),
 
-    h(
-      'div',
-      { class: 'g-choices g-choices-3', role: 'list' },
-      ...DESIGN_MODES.map((mode) =>
-        h(
-          'div',
-          { role: 'listitem' },
-          choice({
-            label: mode.label,
-            description: mode.description,
-            art: MODE_ART[mode.id] ? { src: MODE_ART[mode.id] } : null,
-            badges:
-              mode.status === 'live'
-                ? [badgeChip({ text: 'Ready', tone: 'accent' })]
-                : [badgeChip({ text: 'Not built yet', tone: 'neutral', title: 'This design mode is a placeholder for now' })],
-            meta: mode.action,
-            /* The randomiser and the chat are pages of their own (randomise.html, design-chat.html); each
-             * hands its result back to the guide's later screens with a link to #/next. */
-            onSelect: () =>
-              mode.status !== 'live'
-                ? actions.go({ screen: 'placeholder', mode: mode.id })
-                : mode.href
-                  ? window.location.assign(mode.href)
-                  : actions.go({ screen: 'category' })
-          })
-        )
-      )
-    ),
+    designModes(ctx),
 
     h('p', { class: 'g-meta-line' }, `${data.liveCount} researched game types · ${data.draftCount} drafts · ${data.customCount} category basics · ${Object.keys(data.deviceLibrary).length} devices`),
 

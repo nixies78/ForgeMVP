@@ -159,11 +159,24 @@ export function choice({ label, description, meta, badges = [], art = null, onSe
   const badgeNodes = badges.map((badge) => (badge instanceof Node ? badge : badgeChip(badge)));
 
   const children = [
-    /* An optional cover image, first in the card. The alt stays empty unless a caller supplies one: these
-     * pictures illustrate the thing the card already names in its own heading, so describing them again would
-     * only make a screen reader say it twice. They are lazy and async-decoded, so a three-card screen does not
-     * block on artwork. */
-    art ? h('span', { class: 'g-choice-art' }, h('img', { src: art.src, alt: art.alt || '', loading: 'lazy', decoding: 'async' })) : null,
+    /* An optional cover, first in the card. Normally a picture: `art.src` is rendered as an image, with the alt
+     * left empty unless a caller supplies one, because these pictures illustrate the thing the card already
+     * names in its own heading and describing them again would only make a screen reader say it twice. They are
+     * lazy and async-decoded, so a three-card screen does not block on artwork.
+     *
+     * `art.node` is for a cover that is built rather than loaded - the home screen's three interactive
+     * miniatures - and renders instead of the image. Callers pass whichever they have: the photograph is the
+     * fallback layer INSIDE the miniature's band, not a second cover, so a card never shows both.
+     *
+     * The band always carries `g-choice-art`. Whether it is also POSITIONED depends on what is inside it: a
+     * built cover positions its own box absolutely against the band, and a band with no `position` is not a
+     * containing block - the cover then resolves against whichever ancestor upstream happens to be positioned,
+     * which on the real home screen is `.sh-app`, and stretches across the page. An <img> is normal flow and
+     * never noticed, which is why the cover classes are decided here rather than left to the caller: the code
+     * that mounts a built cover adds `is-positioned` in the same breath as it inserts the node. */
+    art ? h('span', { class: 'g-choice-art' },
+      art.node || h('img', { src: art.src, alt: art.alt || '', loading: 'lazy', decoding: 'async' })
+    ) : null,
     h('span', { class: 'g-choice-head' },
       cardTitle(label),
       selected ? h('span', { class: 'g-choice-marker' }, '✓ Selected') : null
