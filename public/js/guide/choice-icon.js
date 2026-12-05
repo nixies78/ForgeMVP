@@ -1,16 +1,17 @@
 /**
- * The icon in the top-right corner of a choice card: one per category on the category screen, and one per answer
- * on the question screens. The files are named from the site's own data - `c-<categoryId>` and
- * `a-<qId>-<value>` (uefn_device_logic.json) - so a question two game types share finds the same pictures from
- * either of them, and nothing maps a label to a file by hand.
+ * The icon in the top-right corner of a choice card: one per category on the category screen, one per game type on
+ * "Which one exactly?" (drafts included), and one per answer on the question screens. The files are named from the
+ * site's own data - `c-<categoryId>`, `t-<gameTypeKey>` and `a-<qId>-<value>` (uefn_device_logic.json) - so a
+ * question two game types share finds the same pictures from either of them, and nothing maps a label to a file by
+ * hand.
  *
  * The icons are drawn with the randomiser's recolouring kit (concepts/randomiser-1-slots/reel-icon.js and .css):
  * three stacked alpha masks painted with --icon-dark, --icon-main and --icon-light, which guide.css sets on the
  * cards. The kit's own reelIconHTML() hands back a string of markup, and this app only ever builds nodes (dom.js),
  * so the same three layers are built here with h() from the kit's mask paths.
  *
- * The pictures are the finished set from the image tool (choice-icons-handoff/HANDOFF.md). An option added later
- * with no picture yet shows nothing: the box is taken away and the card keeps working.
+ * The pictures are the finished sets from the image tool (choice-icons-handoff/ and gametype-icons-handoff/). A
+ * choice added later with no picture yet shows nothing: the box is taken away and the card keeps working.
  */
 
 import { h } from './dom.js';
@@ -19,6 +20,8 @@ import { iconExists, maskPaths } from '../../concepts/randomiser-1-slots/reel-ic
 export const CHOICE_ICON_DIR = 'concepts/_media/choice-icons';
 export const categoryIconPath = (categoryId) => `${CHOICE_ICON_DIR}/categories/c-${categoryId}.webp`;
 export const answerIconPath = (qId, value) => `${CHOICE_ICON_DIR}/answers/a-${qId}-${value}.webp`;
+export const GAMETYPE_ICON_DIR = 'concepts/_media/gametype-icons';
+export const gameTypeIconPath = (key) => `${GAMETYPE_ICON_DIR}/types/t-${key}.webp`;
 
 const ROLES = ['dark', 'main', 'light'];
 const SAFE = /^[a-z0-9_-]+$/i;
@@ -62,6 +65,10 @@ function cornerIcon(path) {
 
 export function categoryIcon(categoryId) {
   return categoryId && SAFE.test(categoryId) ? cornerIcon(categoryIconPath(categoryId)) : null;
+}
+
+export function gameTypeIcon(key) {
+  return key && SAFE.test(key) ? cornerIcon(gameTypeIconPath(key)) : null;
 }
 
 export function answerIcon(qId, value) {

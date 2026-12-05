@@ -13,6 +13,7 @@ import { gameTypesInCategory, category as findCategory } from '../data.js';
 import { UI } from '../content.js';
 import { badgeChip, button, buttonRow, choice, eyebrow, lead, pageTitle, paragraph } from '../render/ui.js';
 import { offeredIds } from '../../design-record.js';
+import { gameTypeIcon } from '../choice-icon.js';
 
 export function renderGameType(ctx) {
   const { data, state, actions } = ctx;
@@ -46,6 +47,7 @@ export function renderGameType(ctx) {
           description: type.description,
           badges: typeBadges(type),
           meta: typeMeta(type),
+          icon: gameTypeIcon(type.key),
           selected: state.gameTypeKey === type.key,
           onSelect: () => actions.chooseGameType(type.key)
         })

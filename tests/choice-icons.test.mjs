@@ -11,7 +11,7 @@ import path from 'node:path';
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-import { categoryIconPath, answerIconPath } from '../public/js/guide/choice-icon.js';
+import { categoryIconPath, answerIconPath, gameTypeIconPath } from '../public/js/guide/choice-icon.js';
 import { maskPaths } from '../public/concepts/randomiser-1-slots/reel-icon.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -19,6 +19,7 @@ const PUBLIC = path.join(root, 'public');
 const readJson = async (rel) => JSON.parse(await readFile(path.join(root, rel), 'utf8'));
 const data = await readJson('public/data/uefn_device_logic.json');
 const manifest = await readJson('public/concepts/_media/choice-icons/icons.json');
+const typeManifest = await readJson('public/concepts/_media/gametype-icons/icons.json');
 
 const categories = data.meta.game_categories;
 const screens = Object.entries(data.game_types).flatMap(([key, t]) => (t.questions || []).map((q) => ({ key, q })));
@@ -33,6 +34,20 @@ async function onDisk(file, what) {
 test('every category card has its icon and its three masks on disk', async () => {
   assert.equal(categories.length, 10);
   for (const c of categories) await onDisk(categoryIconPath(c.id), c.id);
+});
+
+test('every game type card, drafts included, has its icon and its three masks on disk', async () => {
+  const keys = Object.keys(data.game_types);
+  assert.equal(keys.length, 97);
+  for (const key of keys) await onDisk(gameTypeIconPath(key), key);
+});
+
+test('the game type manifest is one icon per game type, at the path the page builds', () => {
+  assert.equal(typeManifest.items.length, Object.keys(data.game_types).length);
+  for (const item of typeManifest.items) {
+    assert.ok(data.game_types[item.key], `${item.key} is a game type in the data`);
+    assert.equal(item.image, `/${gameTypeIconPath(item.key)}`);
+  }
 });
 
 test('every answer on all 36 question screens has its icon and its three masks on disk', async () => {

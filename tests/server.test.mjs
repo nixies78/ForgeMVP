@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
-import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp, rm, utimes } from 'node:fs/promises';
 
 import {
   createServer,
@@ -204,6 +204,40 @@ test('with live reload on, pages get the reload script and changes are announced
     after = await poll();
   }
   assert.notEqual(after, before, 'a file change bumps the version, so open pages reload');
+});
+
+test('live reload ignores a file being read, and reloads only for a real edit', async (t) => {
+  // On Windows the first read of a file in an hour updates its last-access time, and
+  // fs.watch reports that as a change: serving a page's images reloaded every open page.
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'forge-live-'));
+  const file = path.join(dir, 'icon.webp');
+  await writeFile(file, 'picture');
+  const written = new Date(Math.floor(Date.now() / 1000) * 1000); // whole seconds, so it survives being set again
+  await utimes(file, written, written);
+  const server = createServer(dir, { live: true });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  const poll = async () => (await fetch(`${base}${LIVE_RELOAD_PATH}`)).text();
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const before = await poll();
+  await utimes(file, new Date(Date.now() + 60_000), written); // last-access time only, as a read does
+  await (await fetch(`${base}/icon.webp`)).arrayBuffer();
+  await wait(600);
+  assert.equal(await poll(), before, 'a read is not an edit: open pages stay put');
+
+  await writeFile(file, 'a new picture');
+  const deadline = Date.now() + 5000;
+  let after = before;
+  while (after === before && Date.now() < deadline) {
+    await wait(50);
+    after = await poll();
+  }
+  assert.notEqual(after, before, 'a real edit still reloads');
 });
 
 test('live reload never holds a connection open', async (t) => {

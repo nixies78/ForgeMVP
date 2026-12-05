@@ -199,23 +199,60 @@ export function injectLiveReload(html) {
   return at === -1 ? html + LIVE_RELOAD_SNIPPET : html.slice(0, at) + LIVE_RELOAD_SNIPPET + html.slice(at);
 }
 
+/** A file's content stamp (modified time and size), or null when it is not there. */
+function contentStamp(file) {
+  try {
+    const s = fs.statSync(file);
+    return s.isDirectory() ? 'dir' : `${s.mtimeMs}:${s.size}`;
+  } catch {
+    return null;
+  }
+}
+
 function createLiveReload(publicDir) {
   const bootId = Date.now().toString(36);
   let changes = 0;
   let timer = null;
   let watcher = null;
+  let root = publicDir;
 
-  const bump = () => {
-    changes += 1;
+  // A watch event is not proof of an edit. On Windows the first read of a file in
+  // an hour updates its last-access time, and fs.watch reports that as a "change":
+  // so serving a page's images and scripts bumped the version, and every open page
+  // reloaded itself just after loading. Each event is checked against the file's
+  // modified time and size, and only a real edit, a new file or a deleted one counts.
+  const stamps = new Map();
+  const pending = new Set();
+  let unknown = false;
+
+  const settle = () => {
+    let changed = unknown;
+    unknown = false;
+    for (const rel of pending) {
+      const now = contentStamp(path.join(root, rel));
+      if (now === 'dir') continue; // folders change when their files do; those events come too
+      if (stamps.get(rel) !== now) changed = true;
+      if (now === null) stamps.delete(rel);
+      else stamps.set(rel, now);
+    }
+    pending.clear();
+    if (changed) changes += 1;
   };
 
   try {
     // Watch the real path: on Windows a short 8.3 path (C:\Users\EDWARD~1\...)
     // makes libuv's recursive watcher abort the whole process on the first event.
-    watcher = fs.watch(fs.realpathSync.native(publicDir), { recursive: true }, () => {
+    root = fs.realpathSync.native(publicDir);
+    for (const rel of fs.readdirSync(root, { recursive: true })) {
+      const stamp = contentStamp(path.join(root, rel));
+      if (stamp && stamp !== 'dir') stamps.set(rel, stamp);
+    }
+    watcher = fs.watch(root, { recursive: true }, (event, filename) => {
+      if (filename) pending.add(path.normalize(String(filename)));
+      else unknown = true; // the platform did not say which file: assume an edit
       // Editors and git write several files in a burst: wait for it to settle.
       clearTimeout(timer);
-      timer = setTimeout(bump, 150);
+      timer = setTimeout(settle, 150);
     });
   } catch (err) {
     console.error(`  Live reload could not watch ${publicDir}: ${err.message}`);

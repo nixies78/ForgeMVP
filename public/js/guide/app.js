@@ -21,6 +21,7 @@ import { islandFor } from '../island-names.js';
 import { applyRoute, parseHash, startRouter, toHash } from './router.js';
 import { measureHeader, measureHeight } from './chrome.js';
 import { parseShare, shareUrl } from './share.js';
+import { saveSession, restoreSession, sessionStore } from './session-keep.js';
 import { UI, WALKTHROUGH_STEPS } from './content.js';
 import { fill } from './dom.js';
 import { crumbs } from './render/ui.js';
@@ -180,6 +181,10 @@ async function boot() {
       /* the address bar is the lesser half of this */
     }
   }
+
+  /* No share link and no hand-over in the address: this may be a reload of a game in progress, so bring it back
+   * (session-keep.js) instead of starting again from nothing. */
+  if (!shared.gameTypeKey && !handover.record) restoreSession(sessionStore(), state, data);
 
   const ctx = { data, lib, reels, state, store, actions: null };
   const actions = createActions(ctx);
@@ -949,6 +954,8 @@ function renderScreen(ctx) {
   renderTrail(ctx);
   syncDevMode(ctx);
   updateProgress(ctx);
+  /* Every drawn screen keeps the game in progress for this tab, so a reload carries on from here. */
+  saveSession(sessionStore(), state);
   document.title = `${SCREEN_TITLES[state.screen] || 'Guide'} · ${UI.appName}`;
 
   /* The spec removes the hero, so arriving at a screen simply returns to the top: there is nothing above the
