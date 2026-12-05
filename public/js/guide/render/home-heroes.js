@@ -22,15 +22,45 @@
  * somewhere. The questionnaire ticks and the chat sequence are pure CSS keyframes hung off the card's class.
  */
 
-/* What may appear on each reel. Five entries a reel, each short enough to fit a 68px window at the size the
- * band gives: one word, or two that wrap. This is the practical ceiling - "Star Wars" fits and "Cyberpunk"
- * does not, however much the drum would like it to - and an entry may carry the break it wants as `\n`,
- * which is how "Underwater" wraps deliberately instead of being chopped mid-word. */
+/* What may appear on each reel, as ART rather than words.
+ *
+ * Each entry is a slug into the shared picture library at `concepts/_media/randomiser`, the same library the
+ * randomiser concepts draw from, and the word it stands for. The library is the authority on what exists, so the
+ * entries are taken from it rather than invented: a slug with no picture is an empty window on the landing.
+ *
+ * The word is kept because it is the picture's alt text and its fallback. A picture that never arrives then
+ * degrades to the value it stood for rather than to a blank drum.
+ *
+ * Five a reel, and the three families the library is organised into are the three reels: flavours, game types and
+ * brands. */
+const ART_ROOT = 'concepts/_media/randomiser/';
+
 const REELS = {
-  flavour: ['Neon', 'Arctic', 'Desert', 'Jungle', 'Under\nwater'],
-  type: ['Racing', 'Parkour', 'Prop Hunt', 'Box Fights', 'Escape'],
-  brand: ['Star Wars', 'Lego', 'Marvel', 'Fortnite', 'Indiana']
+  flavour: [
+    { slug: 'neon-city', word: 'Neon' },
+    { slug: 'arctic', word: 'Arctic' },
+    { slug: 'jungle', word: 'Jungle' },
+    { slug: 'underwater', word: 'Underwater' },
+    { slug: 'wild-west', word: 'Wild West' }
+  ],
+  type: [
+    { slug: 'racing', word: 'Racing' },
+    { slug: 'parkour-obby', word: 'Parkour' },
+    { slug: 'prop-hunt', word: 'Prop Hunt' },
+    { slug: 'box-fight', word: 'Box Fights' },
+    { slug: 'escape-room', word: 'Escape' }
+  ],
+  brand: [
+    { slug: 'star-wars', word: 'Star Wars' },
+    { slug: 'lego', word: 'Lego' },
+    { slug: 'tmnt', word: 'TMNT' },
+    { slug: 'squid-game', word: 'Squid Game' },
+    { slug: 'fall-guys', word: 'Fall Guys' }
+  ]
 };
+
+/** Which folder under the art root each column's pictures live in. */
+const ART_FOLDER = { flavour: 'flavours', type: 'game-types', brand: 'brands' };
 
 /** The order the reels read in, left to right. */
 const COLUMNS = ['flavour', 'type', 'brand'];
@@ -56,14 +86,26 @@ function span(className, text) {
   return el;
 }
 
-/** A cell's text, honouring any `\n` the entry asked for as a real line break. */
-function putWord(cell, word) {
-  cell.replaceChildren();
-  const lines = String(word).split('\n');
-  cell.append(document.createTextNode(lines[0]));
-  lines.slice(1).forEach((line) => {
-    cell.append(document.createElement('br'), document.createTextNode(line));
-  });
+/**
+ * A cell's picture, with the value it stands for as its alt text.
+ *
+ * `replaceChildren` rather than assigning `textContent`: the cell holds an `<img>`, and setting `textContent`
+ * beside one leaves the picture in place and appends the word next to it.
+ *
+ * The cells used to hold words, and this replaced the function that wrote them. The word did not go with it - it
+ * is the picture's alt text and its fallback, so a picture that never arrives degrades to the value it stood for
+ * rather than to an empty drum.
+ *
+ * `loading="eager"` because the drum is a strip of pictures that has to be ready to move: a lazily loaded cell is
+ * one the roller has already passed by the time its art arrives.
+ */
+function putPicture(cell, folder, entry) {
+  const img = document.createElement('img');
+  img.src = `${ART_ROOT}${folder}/${entry.slug}.webp`;
+  img.alt = entry.word;
+  img.loading = 'eager';
+  img.decoding = 'async';
+  cell.replaceChildren(img);
 }
 
 /** The AI spark, drawn once and reused. Decoration: the words carry the meaning. */
@@ -127,11 +169,11 @@ function buildQuestionnaire() {
 /* ----------------------------------- the reels ----------------------------------- */
 
 /**
- * The reels: three portrait drums with no frame, no cabinet, no lever and no button. They spin because the
- * card is hovered, and which value lands is decided by script.
+ * The reels: three drums in a cabinet, with no lever and no button. They spin because the card is hovered, and
+ * which value lands is decided by script.
  */
 function buildReels(root) {
-  const reels = span('g-hero-reels');
+  const node = span('g-hero-reels');
   const drums = [];
 
   COLUMNS.forEach((column) => {
@@ -139,11 +181,11 @@ function buildReels(root) {
     const strip = span('g-hero-strip');
     for (let i = 0; i < ROWS; i += 1) strip.append(span('g-hero-cell'));
     reel.append(strip);
-    reels.append(reel);
+    node.append(reel);
     drums.push({ reel, strip, column });
   });
 
-  root.append(reels);
+  root.append(node);
   return drums;
 }
 
@@ -163,16 +205,54 @@ function wireReels(card, drums) {
   let step = 0;
   let playing = false;
 
+  /* Set `--g-hero-cell` from the measured cell as soon as the card is laid out, not only at the next spin. The
+   * resting transform positions the strip by two cells, so without a measured value the window shows its value
+   * slightly high or low until the first hover. Two frames, because the card has to have been placed before its
+   * cell has a height to read at all - and when it is built it may not be in the document yet. */
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    cellPx();
+    window.addEventListener('resize', cellPx, { passive: true });
+  }));
+
   const entryFor = (column, n) => {
     const list = REELS[column];
     return list[(start + n) % list.length];
   };
 
-  /** One cell height in pixels - the unit the roll and the landing are both in. */
+  /**
+   * One cell's height in pixels, measured and written back as `--g-hero-cell`.
+   *
+   * The cells are square and sized by the column's width, which is a share of the card, so a fixed number cannot
+   * be known here and must not be assumed: the reels used to carry `--g-hero-cell: 96px` and matching 68px
+   * columns, and in a 360px card a row of fixed columns runs out over the card's own edges.
+   *
+   * Measuring also keeps the two in step for free. The strip's travel, the resting transform and the landing are
+   * all whole numbers of cells, so a value that disagrees with the cell's real height lands the drum between two
+   * values - and a measured height cannot disagree.
+   *
+   * The number is NOT rounded, and that matters here. Three column shares of a 315.33px strip are 93.109375px
+   * each, so the pitch is fractional; `offsetTop` reported a flat 93 for every cell, and a `--g-hero-cell` of 93
+   * then disagreed with the layout by 0.11px per cell - about 1.2px by the ninth cell. The drums still turned and
+   * still landed on the right picture, so it showed up only as a window out of register by about two pixels.
+   * `getBoundingClientRect().height` keeps the fraction, and the `var(--g-hero-cell, ...)` fallback supplies the
+   * 88px for the one frame before the card has been laid out.
+   *
+   * It is written to the REELS container rather than to one reel, because it is the strip inside each reel that
+   * reads it through the variables it inherits.
+   *
+   * A rect is 0 for an element that is not laid out yet, so a zero means "not measurable" and the previous value
+   * is left alone rather than collapsing the drum. That case is real here: the reels are built and wired while
+   * the card may still be detached from the document.
+   */
   const cellPx = () => {
-    const raw = getComputedStyle(drums[0].reel).getPropertyValue('--g-hero-cell').trim();
-    const value = parseFloat(raw);
-    return Number.isFinite(value) ? value : 96;
+    const reels = drums[0] && drums[0].reel.parentElement;
+    const first = drums[0] && drums[0].strip.firstElementChild;
+    const measured = first ? first.getBoundingClientRect().height : 0;
+    if (measured && Number.isFinite(measured) && measured > 0) {
+      if (reels) reels.style.setProperty('--g-hero-cell', `${measured}px`);
+      return measured;
+    }
+    return 88;
   };
 
   /**
@@ -182,9 +262,10 @@ function wireReels(card, drums) {
    * it turns is the vocabulary the reel is actually made of rather than filler that appears nowhere.
    */
   function load(drum, value, next) {
+    const folder = ART_FOLDER[drum.column];
     [...drum.strip.children].forEach((cell, i) => {
       const offset = i - WINDOW_ROW;
-      putWord(cell, offset === 0 ? value : next[Math.abs(offset) % next.length]);
+      putPicture(cell, folder, offset === 0 ? value : next[Math.abs(offset) % next.length]);
     });
   }
 
@@ -200,15 +281,15 @@ function wireReels(card, drums) {
    * cleared the rolling class and the lock milliseconds into a one-second spin. The reels still looked right,
    * which is why it went unnoticed.
    */
-  function spin(drum, stopIn) {
+  function spin(drum, stopIn, cell) {
     const { reel, strip } = drum;
     strip.style.setProperty('--g-hero-travel', '0px');
 
-    const cells = cellPx() * ROWS;
+    const cells = cell * ROWS;
     const roll = strip.animate(
       [
-        { transform: `translateY(${-WINDOW_ROW * cellPx()}px)` },
-        { transform: `translateY(${-WINDOW_ROW * cellPx() - cells}px)` }
+        { transform: `translateY(${-WINDOW_ROW * cell}px)` },
+        { transform: `translateY(${-WINDOW_ROW * cell - cells}px)` }
       ],
       { duration: ROLL_PER_STRIP, iterations: Infinity, easing: 'linear' }
     );
@@ -219,14 +300,14 @@ function wireReels(card, drums) {
          * Restarting from the resting transform instead is what makes a reel visibly jump backwards at the
          * moment it should be slowing down. */
         const progress = roll.effect.getComputedTiming().progress;
-        const travelled = -WINDOW_ROW * cellPx() - progress * cells;
+        const travelled = -WINDOW_ROW * cell - progress * cells;
         roll.cancel();
         strip.style.setProperty('--g-hero-travel', `${travelled}px`);
 
         const land = strip.animate(
           [
             { transform: `translateY(${travelled}px)` },
-            { transform: `translateY(${-WINDOW_ROW * cellPx() - cells}px)` }
+            { transform: `translateY(${-WINDOW_ROW * cell - cells}px)` }
           ],
           { duration: SETTLE, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }
         );
@@ -257,10 +338,13 @@ function wireReels(card, drums) {
     const next = COLUMNS.map((column) => [entryFor(column, step + 1)]);
     step += 1;
 
+    /* Measured once for the whole spin and passed to each drum, so all three travel in the same units. */
+    const cell = cellPx();
+
     const landings = drums.map((drum, i) => {
       load(drum, values[i], next[i]);
       drum.reel.classList.add('is-rolling');
-      return spin(drum, STOPS[i]);
+      return spin(drum, STOPS[i], cell);
     });
 
     Promise.all(landings).then(release).catch((error) => {
@@ -346,13 +430,14 @@ function build(kind, fallbackSrc) {
 
   if (kind === 'randomise') {
     const drums = buildReels(band);
-    /* The reels are filled before anything is painted, so the window is never empty - and the markup mirrors
-     * what script would write, so a card whose script never ran still shows three values. */
+    /* Filled before anything is painted, so a window is never empty while the pictures load - and a card whose
+     * script never ran at all still shows three values, because this is the same vocabulary the script would
+     * land on. */
     COLUMNS.forEach((column, i) => {
       const list = REELS[column];
       [...drums[i].strip.children].forEach((cell, row) => {
         const offset = row - WINDOW_ROW;
-        putWord(cell, offset === 0 ? list[0] : list[Math.abs(offset) % list.length]);
+        putPicture(cell, ART_FOLDER[column], offset === 0 ? list[0] : list[Math.abs(offset) % list.length]);
       });
     });
     return { node: band, drums };
