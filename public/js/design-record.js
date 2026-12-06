@@ -9,6 +9,8 @@
  * share them.
  */
 
+import { applyLookDefaults, badLookValues, familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS, hudList } from './design-looks.js';
+
 /** The fields, in the record's own order. `answers` is `[{ qId, optionValue }]`. */
 export function emptyRecord() {
   return {
@@ -20,14 +22,45 @@ export function emptyRecord() {
     playerCount: null,
     world: null,
     session: null,
+    /** How the camera sees the player, and how the player controls the game (VALUE_LABELS camera and controls),
+     *  asked after the game type's questions (2026-12-06). */
+    camera: null,
+    controls: null,
+    /** How the game is won (VALUE_LABELS.win), asked after Controls (2026-12-06). */
+    win: null,
     setting: null,
+    /** The creator's own words for the setting, when they chose "Describe your own" (setting 'your-own'). */
+    settingText: '',
     tone: null,
+    /** How it looks (design-looks.js, public/data/library/looks.json), Part 2 of the guide (2026-12-06). hudContents is a
+     *  comma-separated list of HUD element ids. A real brand sets the style, colours and characters itself. */
+    artFamily: null,
+    artStyle: null,
+    palette: null,
+    light: null,
+    fog: null,
+    outfit: null,
+    characters: null,
+    worldBuild: null,
+    menus: null,
+    hudAmount: null,
+    hudContents: null,
+    finish: null,
     name: '',
     experienceLevel: null,
     team: null,
     timeAvailable: null,
-    /** Which of the defaulted choices the creator has actually seen and accepted. */
-    confirmed: { shape: false, tone: false },
+    /** How much AI the creator means to use (VALUE_LABELS.aiUse), asked on "About you" (2026-12-06). */
+    aiUse: null,
+    /** Which of the defaulted choices the creator has actually seen and accepted (team and timeAvailable: chosen
+     *  on the sign-off page, "Not given" included, so a best guess never replaces it). */
+    confirmed: {
+      shape: false, camera: false, controls: false, win: false, tone: false, team: false, timeAvailable: false, aiUse: false,
+      /* The look pages the creator has been through or picked on: artFamily, artStyle, palette (the colours page) and look
+       * (the How it looks page), then each field picked on its own page. */
+      artFamily: false, artStyle: false, palette: false, look: false, light: false, fog: false, outfit: false, characters: false,
+      worldBuild: false, menus: false, hudAmount: false, hudContents: false, finish: false
+    },
     /** Which tool started the record: guided, randomiser or chat. */
     source: 'guided',
     /**
@@ -38,11 +71,121 @@ export function emptyRecord() {
   };
 }
 
+/** The group (setting-groups.json) a setting belongs to, or null. */
+export function settingGroupOf(lib, settingId) {
+  return (lib && lib.settingGroups || []).find((g) => g.settings.some((s) => s.id === settingId)) || null;
+}
+
 /* ------------------------------------------------------------------------------------------------ */
 /* The fixed values and how they read                                                                */
 /* ------------------------------------------------------------------------------------------------ */
 
 export const SHAPE_FIELDS = ['players', 'playerCount', 'world', 'session'];
+
+/**
+ * Camera and controls (2026-12-06, Edward: "we're going to need to decide the camera view ... then we're going to
+ * need controls"). Each has its own page after the game type's questions, and both are two more cards on How it
+ * plays. "No player character" is a camera, since without a character there is nothing for a camera to follow.
+ */
+export const PLAY_FIELDS = ['camera', 'controls', 'win'];
+
+/** What a win condition hides for one player, and for a game played together against the game. */
+const WIN_HIDDEN_SOLO = ['last-standing', 'most-rounds', 'take-objective', 'each-side'];
+const WIN_HIDDEN_COOP = ['last-standing', 'most-rounds', 'each-side'];
+
+const winRule = (lib, gameTypeKey) => (gameTypeKey && lib && lib.winConditions && lib.winConditions.types && lib.winConditions.types[gameTypeKey]) || null;
+
+/**
+ * The win conditions that suit a game type (win-conditions.json, drafted), narrowed by the players: one player or a
+ * game played together against the game has no one to beat, so the beat-the-others choices drop out. "No win, it goes
+ * on forever" is always there, and the list is never empty. Without a library or a type, every condition.
+ */
+export function winsFor(lib = null, gameTypeKey = null, record = {}) {
+  const all = Object.keys(VALUE_LABELS.win);
+  const rule = winRule(lib, gameTypeKey);
+  if (!rule) return all;
+  const list = rule.allowed.filter((id) => all.includes(id));
+  if (!list.includes('no-win')) list.push('no-win');
+  const solo = record.players === 'on-your-own' || String(record.playerCount) === '1';
+  const hide = solo ? WIN_HIDDEN_SOLO : record.players === 'together-against-the-game' ? WIN_HIDDEN_COOP : [];
+  const out = list.filter((id) => !hide.includes(id));
+  return out.length ? out : ['no-win'];
+}
+
+/**
+ * The best guess: the type's own, but each side's own way for a few against many, no win for "As long as you like", and
+ * the course's finish or the clock for a course, whenever those suit the type.
+ */
+export function winGuess(lib = null, gameTypeKey = null, record = {}) {
+  const rule = winRule(lib, gameTypeKey);
+  const list = winsFor(lib, gameTypeKey, record);
+  if (!rule) return list[0];
+  let guess = rule.win;
+  if (record.players === 'a-few-against-many' && list.includes('each-side')) guess = 'each-side';
+  if (record.world === 'a-course' && !['reach-finish', 'beat-clock'].includes(guess)) guess = ['reach-finish', 'beat-clock'].find((id) => list.includes(id)) || guess;
+  if (record.session === 'as-long-as-you-like') guess = 'no-win';
+  return list.includes(guess) ? guess : list[0];
+}
+
+/** Keep the win condition suiting the game and the players: the value if it does, else the best guess. */
+export function fitWin(win, lib = null, gameTypeKey = null, record = {}) {
+  const list = winsFor(lib, gameTypeKey, record);
+  return list.includes(win) ? win : winGuess(lib, gameTypeKey, record);
+}
+
+/**
+ * Which controls fit each camera. A side-scroller is left, right and jump or an auto-runner; with no player character
+ * the game is played through its UI, so the Controls page has nothing to ask and is skipped.
+ */
+export const CONTROLS_FOR_CAMERA = {
+  'first-person': ['move-and-look', 'auto-run', 'drive'],
+  'over-the-shoulder': ['move-and-look', 'click-to-move', 'auto-run', 'drive'],
+  'top-down': ['move-and-look', 'click-to-move', 'drive', 'ui-only'],
+  isometric: ['move-and-look', 'click-to-move', 'ui-only'],
+  'side-on': ['left-right-jump', 'auto-run'],
+  fixed: ['move-and-look', 'click-to-move', 'ui-only'],
+  'no-character': ['ui-only']
+};
+
+/**
+ * Which cameras and controls suit each game type (2026-12-06, Edward: "go through all the games and have a logic of
+ * ones that will suit ... an auto runner and a drive or a fly wouldn't really suit" a tycoon). play-defaults.json
+ * gives every type allowedCameras and allowedControls, drafted. The Controls page offers the controls that fit the
+ * camera AND suit the game type; if a type's list would leave none for a camera, the camera's own list is used, so
+ * there is always something to pick. Without a library or a game type, only the camera decides, as before.
+ */
+const playRule = (lib, gameTypeKey) => (gameTypeKey && lib && lib.playDefaults && lib.playDefaults[gameTypeKey]) || {};
+
+/** The cameras that suit a game type, in the Camera page's order. Every camera when the type has no list. */
+export function camerasFor(lib = null, gameTypeKey = null) {
+  const all = Object.keys(VALUE_LABELS.camera);
+  const allowed = playRule(lib, gameTypeKey).allowedCameras;
+  const suit = Array.isArray(allowed) ? all.filter((c) => allowed.includes(c)) : [];
+  return suit.length ? suit : all;
+}
+
+/** The controls that fit a camera (and suit the game type, given one), in the Controls page's order. */
+export function controlsFor(camera, lib = null, gameTypeKey = null) {
+  const fits = CONTROLS_FOR_CAMERA[camera] || Object.keys(VALUE_LABELS.controls);
+  const allowed = playRule(lib, gameTypeKey).allowedControls;
+  if (!Array.isArray(allowed)) return fits;
+  const both = fits.filter((c) => allowed.includes(c));
+  return both.length ? both : fits;
+}
+
+/** Keep the camera suiting the game type: the value if it suits, else the best guess if that does, else the first. */
+export function fitCamera(camera, guess = null, lib = null, gameTypeKey = null) {
+  const suit = camerasFor(lib, gameTypeKey);
+  if (suit.includes(camera)) return camera;
+  return suit.includes(guess) ? guess : suit[0];
+}
+
+/** Keep the controls fitting the camera: the value if it fits, else the best guess if that fits, else the first. */
+export function fitControls(camera, controls, guess = null, lib = null, gameTypeKey = null) {
+  const fits = controlsFor(camera, lib, gameTypeKey);
+  if (fits.includes(controls)) return controls;
+  return fits.includes(guess) ? guess : fits[0];
+}
 
 /** Display labels for the record's fixed values (the slugs live in public/data/library/recipes.json). */
 export const VALUE_LABELS = {
@@ -60,20 +203,40 @@ export const VALUE_LABELS = {
     'one-arena': 'One arena', 'a-course': 'A course', 'a-tower': 'A tower', 'rooms-and-corridors': 'Rooms and corridors',
     'a-hub-with-branches': 'A hub with branches', 'a-big-open-space': 'A big open space'
   },
+  camera: {
+    'first-person': 'First person', 'over-the-shoulder': 'Over the shoulder', 'top-down': 'Top-down', isometric: 'Isometric',
+    'side-on': 'Side-scroller', fixed: 'Fixed camera', 'no-character': 'No player character'
+  },
+  controls: {
+    'move-and-look': 'Move and look', 'click-to-move': 'Click to move', 'left-right-jump': 'Left, right, jump',
+    'auto-run': 'Auto-runner', drive: 'Drive or fly', 'ui-only': 'UI only'
+  },
+  win: {
+    'last-standing': 'Last one standing', 'first-to-score': 'First to a score', 'most-points': 'Most points when time runs out',
+    'most-rounds': 'Win the most rounds', 'take-objective': 'Take the objective', 'reach-finish': 'Reach the finish',
+    'beat-clock': 'Beat the clock', escape: 'Escape', survive: 'Survive to the end', defend: 'Defend it to the end',
+    'complete-objectives': 'Complete every objective', 'beat-boss': 'Beat the boss', 'solve-it': 'Solve it',
+    'collect-all': 'Collect everything', 'reach-target': 'Reach a target', 'each-side': 'Each side wins its own way',
+    'no-win': 'No win, it goes on forever'
+  },
   session: {
     'under-5-minutes': 'Under 5 minutes', '5-15-minutes': '5–15 minutes', '15-45-minutes': '15–45 minutes',
-    'longer-than-that': 'Longer than that', 'as-long-as-you-like': 'As long as you like'
+    'longer-than-that': '1 hour plus', 'as-long-as-you-like': 'As long as you like'
   },
   experienceLevel: { beginner: 'Complete beginner', some: 'Some experience', experienced: 'Experienced', expert: 'Expert' },
   team: { solo: 'Just me', '2-3': 'Two or three of us', '4-or-more': 'Four or more' },
-  timeAvailable: { 'a-weekend': 'A weekend', 'a-few-weeks': 'A few weeks', longer: 'Longer' }
+  timeAvailable: { 'a-weekend': 'A weekend', 'a-few-weeks': 'A few weeks', longer: 'Longer' },
+  /* In the order Edward asked for (2026-12-06): none first, then code help through the MCP, art only, everything. */
+  aiUse: { none: 'No AI', 'mcp-code': 'MCP helps with the code', 'art-only': 'AI for the art only', everything: 'AI for everything' }
 };
 
 /** What each shape field asks, for the confirm screen and the chat panel. */
 export const FIELD_LABELS = {
   gameTypeKey: 'Game type', brandKey: 'Brand', setting: 'Setting', tone: 'Tone', players: 'Who plays against whom',
   playerCount: 'How many players', world: 'The shape of the world', session: 'How long a session lasts',
-  experienceLevel: 'Your UEFN experience', name: 'Game name', team: 'Who is building it', timeAvailable: 'Time available'
+  camera: 'Camera', controls: 'Controls', win: 'How you win',
+  experienceLevel: 'Your UEFN experience', name: 'Game name', team: 'Who is building it', timeAvailable: 'Time available',
+  aiUse: 'AI use'
 };
 
 export const valueLabel = (field, value) => (VALUE_LABELS[field] && VALUE_LABELS[field][value]) || value || '';
@@ -88,10 +251,23 @@ export const valueLabel = (field, value) => (VALUE_LABELS[field] && VALUE_LABELS
  */
 export function offeredIds(lib, { devMode = false, dataset = null } = {}) {
   const ids = (kind) =>
-    new Set(Object.values(lib[kind] || {}).filter((e) => devMode || e.status === 'reviewed').map((e) => e.id));
+    new Set(Object.values(lib[kind] || {}).filter((e) => (devMode || e.status === 'reviewed') && e.source !== 'drafted').map((e) => e.id));
   const gameTypes = ids('gameType');
   if (dataset) for (const key of [...gameTypes]) if (!dataset.gameTypes[key]) gameTypes.delete(key);
-  return { gameTypes, settings: ids('setting'), brands: ids('brand'), tones: ids('tone'), worlds: ids('world'), players: ids('players') };
+  /* `settings` is what the randomiser may spin and stays as it was: reviewed entries (drafts too in dev mode), never
+   * the drafted ones the setting list added. The guide's own list, `settingChoices`, is every setting in the
+   * groups (setting-groups.json) that has an entry, reviewed or drafted, plus "Not sure yet" and "Describe your own". */
+  const settingChoices = new Set(
+    (lib.settingGroups || []).flatMap((g) => g.settings.map((s) => s.id)).concat(['not-sure-yet', 'your-own']).filter((id) => (lib.setting || {})[id])
+  );
+  /* Tones the same way: `tones` is the randomiser's (reviewed only, as before); `toneChoices` is the guide's and the AI
+   * chat's, every tone in the five families (tone-families.json) that has an entry, the drafted ones included. A
+   * library with no families falls back to the reviewed tones. */
+  const families = lib.toneFamilies || [];
+  const toneChoices = families.length
+    ? new Set(families.flatMap((f) => f.tones).filter((id) => (lib.tone || {})[id]))
+    : ids('tone');
+  return { gameTypes, settings: ids('setting'), settingChoices, brands: ids('brand'), tones: ids('tone'), toneChoices, worlds: ids('world'), players: ids('players') };
 }
 
 /* ------------------------------------------------------------------------------------------------ */
@@ -99,22 +275,131 @@ export function offeredIds(lib, { devMode = false, dataset = null } = {}) {
 /* ------------------------------------------------------------------------------------------------ */
 
 /**
+ * A game type's usual shape and tone: the reviewed library entry's defaults, or, for a type not reviewed yet, the
+ * draft defaults inferred from its name and category (inferred-defaults.json; `inferred: true` says which).
+ * Null when there are neither.
+ */
+export function typeDefaults(lib, gameTypeKey) {
+  if (!lib || !gameTypeKey) return null;
+  const type = (lib.gameType || {})[gameTypeKey];
+  const draft = (lib.inferredDefaults || {})[gameTypeKey];
+  const base = type ? type.parts.defaults || {} : draft ? { ...draft.defaults, inferred: true } : null;
+  if (!base) return null;
+  /* Camera and controls are drafted for every type (play-defaults.json), reviewed or not, so they are always a
+   * best guess (`playGuess`) until the library reviews them. */
+  const play = (lib.playDefaults || {})[gameTypeKey];
+  const win = (winRule(lib, gameTypeKey) || {}).win;
+  return play ? { camera: play.camera, controls: play.controls, ...(win ? { win } : {}), ...base, playGuess: true } : base;
+}
+
+/**
  * Fill every empty shape field, and the tone, from the game type's defaults. Values already set are kept,
  * so a choice the creator made (or the randomiser spun) is never overwritten.
  */
 export function applyDefaults(record, lib) {
-  const type = record.gameTypeKey && (lib.gameType || {})[record.gameTypeKey];
-  if (!type) return record;
-  const d = type.parts.defaults || {};
+  const d = typeDefaults(lib, record.gameTypeKey);
+  if (!d) return record;
   for (const field of SHAPE_FIELDS) if (!record[field] && d[field]) record[field] = d[field];
   if (!record.tone && d.tone) record.tone = d.tone;
+  /* A camera or controls that do not suit the game type (one switched since) give way to ones that do. */
+  if (record.camera || d.camera) record.camera = fitCamera(record.camera || d.camera, d.camera, lib, record.gameTypeKey);
+  if (record.camera) record.controls = fitControls(record.camera, record.controls, d.controls, lib, record.gameTypeKey);
+  /* How it is won suits the type and the players (one player has no one to beat). */
+  if (winRule(lib, record.gameTypeKey)) record.win = fitWin(record.win, lib, record.gameTypeKey, record);
+  /* How it looks follows from all of the above (design-looks.js). */
+  applyLookDefaults(record, lib);
   return record;
 }
 
-/** The questions the chosen game type asks, from the guide's catalogue. */
+/* ------------------------------------------------------------------------------------------------ */
+/* "Who is building it" and "Time available": best guesses until the creator picks                   */
+/* ------------------------------------------------------------------------------------------------ */
+
+export const PROFILE_FIELDS = ['team', 'timeAvailable', 'aiUse'];
+
+/** Who the guide assumes is building, until told otherwise: one creator. Most people using it build alone. */
+export const DEFAULT_TEAM = 'solo';
+
+/** How much AI the guide assumes until told: none. The safe first choice, and the first tile on the AI screen. */
+export const DEFAULT_AI_USE = 'none';
+
+/** A game type's rough size (small, medium or large): the reviewed entry's, or the draft inferred for it. */
+export function typeScope(lib, gameTypeKey) {
+  if (!lib || !gameTypeKey) return null;
+  const type = (lib.gameType || {})[gameTypeKey];
+  if (type && type.parts.scope) return type.parts.scope;
+  const draft = (lib.inferredDefaults || {})[gameTypeKey];
+  return (draft && draft.scope) || null;
+}
+
+/**
+ * The best-guess team and time for a record. Time comes from the same rule as the document's "Rough size"
+ * (recipes.json scopeRule: the game type's size, plus a point each for a big lobby, a complete beginner and building
+ * alone), so the two never disagree. Empty when the game type has no size.
+ */
+export function profileDefaults(lib, record) {
+  const scope = typeScope(lib, record.gameTypeKey);
+  const rule = lib && lib.recipes && lib.recipes.scopeRule;
+  if (!scope || !rule) return { aiUse: DEFAULT_AI_USE };
+  const team = record.team || DEFAULT_TEAM;
+  const sized = { ...record, team };
+  let points = rule.base[scope] || 0;
+  for (const add of rule.add) if (sized[add.field] === add.equals) points += add.points;
+  const band = rule.bands.find((b) => points <= b.upTo);
+  const timeAvailable = band ? Object.keys(VALUE_LABELS.timeAvailable).find((id) => VALUE_LABELS.timeAvailable[id] === band.label) : null;
+  return { team: DEFAULT_TEAM, timeAvailable: timeAvailable || null, aiUse: DEFAULT_AI_USE };
+}
+
+/**
+ * Team and time, where the creator has not chosen, are the best guess for the game as it stands now, so a guess
+ * follows a change of game type, lobby size, experience or team. Whatever the creator chose stays, "Not given"
+ * included.
+ */
+export function applyProfileDefaults(record, lib) {
+  const confirmed = record.confirmed || {};
+  const guess = profileDefaults(lib, { ...record, team: confirmed.team ? record.team : null });
+  for (const field of PROFILE_FIELDS) if (!confirmed[field] && guess[field]) record[field] = guess[field];
+  return record;
+}
+
+/**
+ * The questions the chosen game type asks, from the guide's catalogue. A question the win condition page now answers
+ * (Tycoon's "How does a player win?", marked answered_by "win" in the catalogue) is not asked: see derivedAnswers.
+ */
 export function typeQuestions(dataset, record) {
-  const type = record.gameTypeKey && dataset.gameTypes[record.gameTypeKey];
+  return rawQuestions(dataset, record.gameTypeKey).filter((q) => !q.answered_by);
+}
+
+/** Every question of a game type, those the win condition page answers included. */
+export function rawQuestions(dataset, gameTypeKey) {
+  const type = gameTypeKey && dataset.gameTypes[gameTypeKey];
   return (type && type.questions) || [];
+}
+
+/**
+ * The answers the win condition stands in for: a question marked answered_by "win" has options carrying a `win` id, and
+ * the record's win picks the option (Tycoon: reach a target = a goal, most points = the time limit, no win = endless).
+ * Returns [{ qId, optionValue }].
+ */
+export function derivedAnswers(dataset, record) {
+  const out = [];
+  for (const q of rawQuestions(dataset, record.gameTypeKey)) {
+    if (q.answered_by !== 'win' || !record.win) continue;
+    const option = (q.options || []).find((o) => o.win === record.win);
+    if (option) out.push({ qId: q.id, optionValue: option.value });
+  }
+  return out;
+}
+
+/** The win condition an old answer to a retired question carries over to (a saved game or link from before the page). */
+export function winFromAnswers(dataset, gameTypeKey, answers) {
+  for (const q of rawQuestions(dataset, gameTypeKey)) {
+    if (q.answered_by !== 'win') continue;
+    const a = (answers || []).find((x) => x.qId === q.id);
+    const option = a && (q.options || []).find((o) => o.value === a.optionValue);
+    if (option && option.win) return option.win;
+  }
+  return null;
 }
 
 export const isRealBrand = (brandKey) => Boolean(brandKey && brandKey !== 'original');
@@ -123,7 +408,7 @@ export const isRealBrand = (brandKey) => Boolean(brandKey && brandKey !== 'origi
  * Every required field still missing, in the order the guided flow asks for them. Each item names the
  * screen that fills it, so the next step is simply the first item.
  */
-export function missingSteps(record, dataset) {
+export function missingSteps(record, dataset, lib = null) {
   const out = [];
   if (!record.gameTypeKey || !dataset.gameTypes[record.gameTypeKey]) {
     out.push({ field: 'gameTypeKey', screen: record.categoryKey ? 'gametype' : 'category' });
@@ -132,31 +417,49 @@ export function missingSteps(record, dataset) {
   for (const q of typeQuestions(dataset, record)) {
     if (!record.answers.some((a) => a.qId === q.id)) out.push({ field: 'answers', qId: q.id, screen: 'question' });
   }
-  if (!record.confirmed.shape || SHAPE_FIELDS.some((f) => !record[f])) out.push({ field: 'shape', screen: 'shape' });
+  /* Camera, then controls, each on its own page, unless How it plays was already confirmed (a chat that settled the
+   * shape, a saved game): that page shows both as cards. Controls are skipped when only one fits the camera. */
+  const c = record.confirmed;
+  if (!c.shape && !c.camera && camerasFor(lib, record.gameTypeKey).length > 1) out.push({ field: 'camera', screen: 'camera' });
+  if (!c.shape && !c.controls && controlsFor(record.camera, lib, record.gameTypeKey).length > 1) out.push({ field: 'controls', screen: 'controls' });
+  /* How you win, after Controls (skipped when only one condition suits, or when the shape was already settled). */
+  if (!c.shape && !c.win && winRule(lib, record.gameTypeKey) && winsFor(lib, record.gameTypeKey, record).length > 1) out.push({ field: 'win', screen: 'win' });
+  if (!c.shape || SHAPE_FIELDS.some((f) => !record[f])) out.push({ field: 'shape', screen: 'shape' });
   if (!record.brandKey) out.push({ field: 'brandKey', screen: 'brand' });
   if (isRealBrand(record.brandKey) && !record.brandRulesAccepted) out.push({ field: 'brandRulesAccepted', screen: 'restriction' });
   if (!isRealBrand(record.brandKey) && !record.setting) out.push({ field: 'setting', screen: 'setting' });
   if (!record.tone || !record.confirmed.tone) out.push({ field: 'tone', screen: 'tone' });
+  /* Part 2, How it looks: the art style (a family, then a style in it) and the colours, unless a brand sets them, then
+   * the How it looks page with its cards. Each page is skipped when only one choice is left. */
+  if (looksOf(lib)) {
+    if (!isRealBrand(record.brandKey)) {
+      if (!c.artFamily && familiesFor(lib, record.camera).length > 1) out.push({ field: 'artFamily', screen: 'artfamily' });
+      if (!c.artStyle && stylesIn(lib, record.artFamily, record.camera).length > 1) out.push({ field: 'artStyle', screen: 'artstyle' });
+      const fixed = (lookEntry(lib, 'artStyle', record.artStyle) || {}).palette;
+      if (!c.palette && !fixed) out.push({ field: 'palette', screen: 'colours' });
+    }
+    if (!c.look) out.push({ field: 'look', screen: 'look' });
+  }
   if (!record.experienceLevel) out.push({ field: 'experienceLevel', screen: 'experience' });
   return out;
 }
 
 /** The screen that fills the first missing field, or the sign-off page when nothing is missing. */
-export function nextStep(record, dataset) {
-  const first = missingSteps(record, dataset)[0];
+export function nextStep(record, dataset, lib = null) {
+  const first = missingSteps(record, dataset, lib)[0];
   return first ? { screen: first.screen, qId: first.qId || null } : { screen: 'signoff' };
 }
 
 /** True when a GDD can be signed off: every required field set, and the game named. */
-export function readyToSign(record, dataset) {
-  return missingSteps(record, dataset).length === 0 && Boolean(String(record.name || '').trim());
+export function readyToSign(record, dataset, lib = null) {
+  return missingSteps(record, dataset, lib).length === 0 && Boolean(String(record.name || '').trim());
 }
 
 /* ------------------------------------------------------------------------------------------------ */
 /* Handing a record from one tool to another                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
-const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'setting', 'tone', 'experienceLevel', 'team', 'timeAvailable', 'name', 'reelType', 'source'];
+const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'setting', 'settingText', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'experienceLevel', 'team', 'timeAvailable', 'aiUse', 'name', 'reelType', 'source'];
 
 /**
  * The record as URL query parameters, so the randomiser and chat pages can hand over to the guide with a
@@ -189,29 +492,54 @@ export function recordFromQuery(search, { dataset, lib }) {
     gameTypeKey: (v) => Boolean(dataset.gameTypes[v]),
     brandKey: (v) => v === 'original' || dataset.brands.some((b) => b.id === v),
     setting: (v) => Boolean((lib.setting || {})[v]),
+    settingText: (v) => v.length <= 80,
     tone: (v) => Boolean((lib.tone || {})[v]),
     players: (v) => vocab.players.includes(v),
     playerCount: (v) => vocab.playerCount.includes(v),
     world: (v) => vocab.world.includes(v),
     session: (v) => vocab.session.includes(v),
+    camera: (v) => Object.hasOwn(VALUE_LABELS.camera, v),
+    controls: (v) => Object.hasOwn(VALUE_LABELS.controls, v),
+    win: (v) => Object.hasOwn(VALUE_LABELS.win, v),
     experienceLevel: (v) => vocab.experienceLevel.includes(v),
     team: (v) => vocab.team.includes(v),
     timeAvailable: (v) => ['a-weekend', 'a-few-weeks', 'longer'].includes(v),
+    aiUse: (v) => Object.hasOwn(VALUE_LABELS.aiUse, v),
     name: (v) => v.length <= 60,
     reelType: (v) => v.length <= 40
   };
+  for (const field of LOOK_FIELDS) ok[field] = field === 'hudContents' ? (v) => hudList(v).every((id) => lookEntry(lib, 'hudContents', id)) : (v) => Boolean(lookEntry(lib, field, v));
   for (const [field, check] of Object.entries(ok)) {
     const value = params.get(field);
     if (value === null || value === '') continue;
     if (check(value)) record[field] = value;
     else ignored.push(`${field}=${value}`);
   }
-  const questions = typeQuestions(dataset, record);
+  const questions = rawQuestions(dataset, record.gameTypeKey);
   for (const pair of (params.get('answers') || '').split(',').filter(Boolean)) {
     const [qId, optionValue] = pair.split(':');
     const q = questions.find((x) => x.id === qId);
     if (q && (q.options || []).some((o) => o.value === optionValue)) record.answers.push({ qId, optionValue });
     else ignored.push(`answer ${pair}`);
+  }
+  /* An old link's answer to a question the win condition page now asks carries over as the win condition. */
+  const carried = winFromAnswers(dataset, record.gameTypeKey, record.answers);
+  if (carried && !record.win) record.win = carried;
+  const retired = new Set(questions.filter((q) => q.answered_by).map((q) => q.id));
+  record.answers = record.answers.filter((a) => !retired.has(a.qId));
+  /* The win condition has to suit the game type and the players. */
+  if (record.win && record.gameTypeKey && !winsFor(lib, record.gameTypeKey, record).includes(record.win)) {
+    ignored.push(`win=${record.win}`);
+    record.win = null;
+  }
+  /* The camera has to suit the game type, and the controls the camera and the game type. */
+  if (record.camera && !camerasFor(lib, record.gameTypeKey).includes(record.camera)) {
+    ignored.push(`camera=${record.camera}`);
+    record.camera = null;
+  }
+  if (record.controls && !controlsFor(record.camera, lib, record.gameTypeKey).includes(record.controls)) {
+    ignored.push(`controls=${record.controls}`);
+    record.controls = null;
   }
   record.brandRulesAccepted = params.get('brandRulesAccepted') === '1';
   for (const key of (params.get('confirmed') || '').split(',')) if (key in record.confirmed) record.confirmed[key] = true;
@@ -220,8 +548,12 @@ export function recordFromQuery(search, { dataset, lib }) {
 
 /** The guide's answer shape ({ qId, qPrompt, optionValue, optionLabel }) for a record's answers. */
 export function guideAnswers(dataset, record) {
-  const questions = typeQuestions(dataset, record);
+  const questions = rawQuestions(dataset, record.gameTypeKey);
+  /* A retired question's answer comes from the win condition, whatever an older record says. */
+  const retired = new Set(questions.filter((q) => q.answered_by).map((q) => q.id));
   return record.answers
+    .filter((a) => !retired.has(a.qId))
+    .concat(derivedAnswers(dataset, { ...record, win: record.win || winFromAnswers(dataset, record.gameTypeKey, record.answers) }))
     .map((a) => {
       const q = questions.find((x) => x.id === a.qId);
       const o = q && (q.options || []).find((x) => x.value === a.optionValue);

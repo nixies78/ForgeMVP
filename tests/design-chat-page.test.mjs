@@ -57,6 +57,9 @@ function fullRecord() {
   return r;
 }
 
+/* The flags that are on; how it is won and how it looks (2026-12-06) add flags that stay off until the creator picks. */
+const trueKeys = (c) => Object.keys(c).filter((k) => c[k]);
+
 test('an empty record: every slot reads Not set, the game type is the one open question', () => {
   const model = railModel(emptyRecord(), ctx);
   assert.deepEqual(model.slots.map((s) => s.field), RAIL_FIELDS);
@@ -139,13 +142,13 @@ test('the hand-over marks the record as the chat\'s and confirms what the conver
   const r = fullRecord();
   const out = handoverRecord(r);
   assert.equal(out.source, 'chat');
-  assert.deepEqual(out.confirmed, { shape: true, tone: true });
+  assert.deepEqual(trueKeys(out.confirmed), ['shape', 'tone']);
   assert.equal(r.source, 'guided', 'the page\'s own record is not changed');
 
   const partial = fullRecord();
   partial.session = null;
   partial.tone = null;
-  assert.deepEqual(handoverRecord(partial).confirmed, { shape: false, tone: false });
+  assert.deepEqual(trueKeys(handoverRecord(partial).confirmed), []);
 });
 
 test('the hand-over link goes to the guide and reads back as the same record', () => {
@@ -159,7 +162,7 @@ test('the hand-over link goes to the guide and reads back as the same record', (
   assert.equal(record.setting, 'haunted-house');
   assert.equal(record.tone, 'dry-and-deadpan');
   assert.equal(record.experienceLevel, 'beginner');
-  assert.deepEqual(record.confirmed, { shape: true, tone: true });
+  assert.deepEqual(trueKeys(record.confirmed), ['shape', 'tone']);
   assert.equal(record.answers.length, dataset.gameTypes.party_prop_hunt.questions.length);
 });
 
@@ -199,7 +202,7 @@ test('a good answer is read, with its record normalised and its chips capped', (
   assert.equal(res.record.gameTypeKey, 'party_prop_hunt');
   assert.equal('evil' in res.record, false);
   assert.deepEqual(res.record.answers, [{ qId: 'hide_time', optionValue: 'yes' }]);
-  assert.deepEqual(res.record.confirmed, { shape: false, tone: false });
+  assert.deepEqual(trueKeys(res.record.confirmed), []);
   assert.deepEqual(res.quickReplies, ['One', 'Two', 'Three', 'Four', 'Five', 'Six']);
   assert.equal(res.ready, false, 'only a real true counts');
   assert.equal(res.offTopic, true);

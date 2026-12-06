@@ -100,7 +100,7 @@ Each game type supplies a **default** for each. All three tools show them on **o
 | B2 | `players` | chosen | Teams against each other, Everyone for themselves, A few against many, Together against the game, On your own | **Yes** | Game type |
 | B3 | `playerCount` | chosen | 1, 2–4, 5–10, 10–20, 20–50 | **Yes** | Game type |
 | B4 | `world` | chosen | One arena, A course, A tower, Rooms and corridors, A hub with branches, A big open space | **Yes** | Game type |
-| B5 | `session` | chosen | Under 5 minutes, 5–15 minutes, 15–45 minutes, Longer than that, As long as you like | **Yes** | Game type |
+| B5 | `session` | chosen | Under 5 minutes, 5–15 minutes, 15–45 minutes, 1 hour plus, As long as you like | **Yes** | Game type |
 
 In the AI chat, the model extracts these from the conversation ("four of us, ten-minute rounds") and
 must map them onto these values. Anything it can't map stays at the default, and the confirm screen

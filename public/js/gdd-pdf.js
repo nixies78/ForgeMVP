@@ -255,9 +255,9 @@ function outcomesRow(page, x, y, width, outcomes, k = 1) {
   for (let r = 0; r < outcomes.length; r += perRow) {
     if (r) h += gap;
     const row = outcomes.slice(r, r + perRow).map((o) => ({
-      win: /win/i.test(o.label || ''),
+      win: /win|complete|endless|ongoing/i.test(o.label || ''),
       ls: lines([
-        { text: o.label, face: 'bold', size: 7.4 * k, cs: 1, upper: true, colour: /win/i.test(o.label || '') ? C.accent : C.ink, lead: 1.3, after: 2 * k },
+        { text: o.label, face: 'bold', size: 7.4 * k, cs: 1, upper: true, colour: /win|complete|endless|ongoing/i.test(o.label || '') ? C.accent : C.ink, lead: 1.3, after: 2 * k },
         { text: o.detail, size: 9 * k, colour: C.body, lead: 1.35 }
       ], w - 22)
     }));

@@ -162,11 +162,19 @@ export function isBaselineOnly(gameTypeEntry) {
  * category baseline is the common case rather than the edge case. Every consumer goes through these
  * two functions — v1 needed the same pair, and the brief is explicit that it must stay that way.
  */
-export function effectiveCoreLoop(dataset, gameTypeKey) {
+export function effectiveCoreLoop(dataset, gameTypeKey, answers = []) {
   const type = gameType(dataset, gameTypeKey);
-  if (type && type.core_loop) return type.core_loop;
   const baseline = dataset.baselines[type ? type.category : gameTypeKey];
-  return (baseline && baseline.core_loop) || null;
+  const loop = (type && type.core_loop) || (baseline && baseline.core_loop) || null;
+  /* An answer can replace how the game ends: Tycoon's "Never ends: keep climbing" has no win, only a rising total.
+   * The last answer that says so wins. */
+  let outcomes = null;
+  for (const answer of answers || []) {
+    const question = type && (type.questions || []).find((q) => q.id === answer.qId);
+    const option = question && (question.options || []).find((o) => o.value === answer.optionValue);
+    if (option && option.effects && Array.isArray(option.effects.outcomes)) outcomes = option.effects.outcomes;
+  }
+  return loop && outcomes ? { ...loop, outcomes } : loop;
 }
 
 export function effectiveLayoutTip(dataset, gameTypeKey) {

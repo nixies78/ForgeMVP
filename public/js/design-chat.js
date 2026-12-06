@@ -30,6 +30,8 @@ import {
   offeredIds,
   recordToQuery
 } from './design-record.js';
+import { settingName } from './gdd-library.js';
+import { LOOK_FIELDS } from './design-looks.js';
 
 /* ================================================================================================ */
 /* The pure part                                                                                     */
@@ -67,7 +69,7 @@ export function normaliseRecord(raw) {
     const value = raw[key];
     if (value === undefined) continue;
     if (key === 'brandRulesAccepted') record[key] = value === true;
-    else if (key === 'name') record[key] = typeof value === 'string' ? value : '';
+    else if (key === 'name' || key === 'settingText') record[key] = typeof value === 'string' ? value : '';
     else if (key === 'source') record[key] = ['guided', 'randomiser', 'chat'].includes(value) ? value : record.source;
     else record[key] = typeof value === 'string' || typeof value === 'number' ? String(value) || null : null;
   }
@@ -128,6 +130,10 @@ export function openQuestions(record, dataset) {
       continue;
     }
     if (step.field === 'brandRulesAccepted') continue;
+    /* Camera and controls are the guide's to ask (or guess) after the hand-over; the chat may set them, never must. */
+    if (step.field === 'camera' || step.field === 'controls') continue;
+    /* How it is won and how it looks are the guide's too (Part 1 and Part 2); the chat may set them, never must. */
+    if (step.field === 'win' || LOOK_FIELDS.includes(step.field)) continue;
     if (step.field === 'tone' && r.tone) continue;
     if (step.field === 'answers') {
       const q = typeQuestions(dataset, r).find((x) => x.id === step.qId);
@@ -173,7 +179,7 @@ export function railModel(record, { lib = null, dataset = null, serverReady = fa
       label = FIELD_LABELS.brandKey;
       value = brandLabel(r.brandKey, ctx);
     } else if (field === 'setting' && r.setting) {
-      value = entryLabel(lib, 'setting', r.setting) || r.setting;
+      value = settingName(lib, r) || r.setting;
     }
     return { field, label, value: value || 'Not set', empty: !value };
   });
@@ -195,6 +201,11 @@ export function handoverRecord(record) {
   r.source = 'chat';
   if (r.tone) r.confirmed.tone = true;
   if (SHAPE_FIELDS.every((f) => r[f])) r.confirmed.shape = true;
+  if (r.camera) r.confirmed.camera = true;
+  if (r.camera && r.controls) r.confirmed.controls = true;
+  /* Whatever the conversation settled about how it is won or how it looks is the creator's. */
+  if (r.win) r.confirmed.win = true;
+  for (const f of LOOK_FIELDS) if (r[f]) r.confirmed[f] = true;
   return r;
 }
 

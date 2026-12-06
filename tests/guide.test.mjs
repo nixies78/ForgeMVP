@@ -534,20 +534,18 @@ test('progress lands inside its documented band', () => {
   state.screen = 'question';
   state.qId = type.questions[0].id;
   assert.equal(progressFor(data, state), 16, 'the first question sits at the start of its band');
-  state.screen = 'shape';
-  assert.equal(progressFor(data, state), 41);
-  state.screen = 'brand';
-  assert.equal(progressFor(data, state), 44);
-  state.screen = 'restriction';
-  assert.equal(progressFor(data, state), 48);
-  state.screen = 'setting';
-  assert.equal(progressFor(data, state), 50);
-  state.screen = 'tone';
-  assert.equal(progressFor(data, state), 53);
+  /* Part 1 ends with How it plays, then Brand, then Part 2 (setting, tone, the art style pages, How it looks). */
+  for (const [screen, at] of [['camera', 38], ['controls', 39], ['win', 40], ['shape', 41], ['brand', 42], ['restriction', 43], ['setting', 44], ['tone', 45], ['artfamily', 47], ['artstyle', 49], ['colours', 51], ['look', 53], ['light', 53], ['finish', 53]]) {
+    state.screen = screen;
+    assert.equal(progressFor(data, state), at, screen);
+  }
   state.screen = 'summary';
   assert.equal(progressFor(data, state), 55);
-  state.screen = 'experience';
-  assert.equal(progressFor(data, state), 57);
+  /* The end of the flow since 2026-12-06: name, then About you (experience, team, AI use), then the document. */
+  for (const [screen, at] of [['name', 55], ['experience', 56], ['team', 57], ['ai', 58]]) {
+    state.screen = screen;
+    assert.equal(progressFor(data, state), at, screen);
+  }
   state.screen = 'signoff';
   assert.equal(progressFor(data, state), 59);
   state.screen = 'walkthrough';
@@ -564,8 +562,8 @@ test('back from the screen after the questions keeps every answer', () => {
   }
   const before = state.answers.length;
 
-  /* The questions are followed by the shape-of-play confirm screen, and then the brand. */
-  state.screen = 'shape';
+  /* The questions are followed by the Camera page (2026-12-06), then Controls and the shape-of-play confirm screen. */
+  state.screen = 'camera';
   const route = predecessor(data, state);
   assert.equal(route.screen, 'question');
   assert.equal(route.qId, type.questions[type.questions.length - 1].id, 'back goes to the last question asked');
@@ -577,7 +575,7 @@ test('a game type with no questions never routes through the question screen', (
   const state = sessionFor(key);
   assert.equal((data.gameTypes[key].questions || []).length, 0, 'the basics entry really does ask nothing');
 
-  state.screen = 'shape';
+  state.screen = 'camera';
   assert.deepEqual(predecessor(data, state), { screen: 'gametype' }, 'the screen after the questions falls back to the game type');
   state.screen = 'question';
   assert.deepEqual(predecessor(data, state), { screen: 'gametype' }, 'and so does a stray question route');
@@ -1127,10 +1125,10 @@ test('the guide stays reachable without dev mode, and dev mode stays discoverabl
 test('the screen list in the router matches the screens that exist', async () => {
   const files = await readdir(path.join(GUIDE_DIR, 'screens'));
   const modules = files.filter((f) => f.endsWith('.js'));
-  assert.equal(modules.length, 14, 'fourteen screens are implemented');
+  assert.equal(modules.length, 18, 'eighteen screen modules (Name your game 2026-12-05; profile.js, the team and AI screens, play.js, camera and controls, and looks.js, How you win and Part 2, 2026-12-06)');
 
   const app = await readFile(path.join(GUIDE_DIR, 'app.js'), 'utf8');
-  for (const screen of ['home', 'category', 'gametype', 'question', 'shape', 'brand', 'restriction', 'setting', 'tone', 'signoff', 'summary', 'experience', 'walkthrough', 'placeholder']) {
+  for (const screen of ['home', 'category', 'gametype', 'question', 'camera', 'controls', 'win', 'shape', 'brand', 'restriction', 'setting', 'tone', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'hud', 'hudcontents', 'finish', 'name', 'team', 'ai', 'signoff', 'summary', 'experience', 'walkthrough', 'placeholder']) {
     assert.ok(app.includes(`${screen}: render`), `app.js wires the ${screen} screen`);
   }
 });
@@ -1181,7 +1179,7 @@ test('the breadcrumb trail has one definition, and every screen has a trail', as
   state.qId = type.questions[0].id;
 
   /* Every screen gets a trail that ends where the user actually is. */
-  for (const screen of ['home', 'category', 'gametype', 'question', 'shape', 'brand', 'restriction', 'setting', 'tone', 'signoff', 'summary', 'experience', 'walkthrough', 'placeholder']) {
+  for (const screen of ['home', 'category', 'gametype', 'question', 'win', 'shape', 'brand', 'restriction', 'setting', 'tone', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'hud', 'hudcontents', 'finish', 'signoff', 'summary', 'experience', 'walkthrough', 'placeholder']) {
     state.screen = screen;
     const trail = trailFor(data, state);
     assert.ok(trail.length >= 1, `${screen} has a trail`);
@@ -1197,7 +1195,7 @@ test('the breadcrumb trail has one definition, and every screen has a trail', as
   /* The trail names the real session, not a generic one. */
   state.screen = 'question';
   const questionTrail = trailFor(data, state).map((c) => c.label);
-  assert.deepEqual(questionTrail, ['Home', category.label, type.label, 'Question 1 of 4'], 'the question trail names the path taken');
+  assert.deepEqual(questionTrail, ['Home', category.label, type.label, 'Part 1 · How it plays · Question 1 of 4'], 'the question trail names the path taken');
 
   state.screen = 'walkthrough';
   state.experienceLevel = 'beginner';
@@ -1802,10 +1800,12 @@ test('the honesty counts do not wear the colour of selection', async () => {
    * which is what the honesty badges have always done. */
   const category = await readFile(path.join(PUBLIC_DIR, 'js', 'guide', 'screens', 'category.js'), 'utf8');
   const gametype = await readFile(path.join(PUBLIC_DIR, 'js', 'guide', 'screens', 'gametype.js'), 'utf8');
-  assert.match(category, /badgeChip\(\{ text: `\$\{cat\.researched\} researched`, tone: 'neutral' \}\)/, 'the researched count is a count');
-  assert.match(category, /badgeChip\(\{ text: `\$\{cat\.drafts\} drafts`, tone: 'neutral' \}\)/, 'and so is the drafts count beside it');
-  assert.match(gametype, /badgeChip\(\{ text: 'Researched', tone: 'neutral'/, 'and so is the researched badge on a game type');
-  assert.match(gametype, /text: 'Essentials only',\s*tone: 'warn'/, 'and "Essentials only" wears what its two siblings wear');
+  /* The category tiles carry no chips now (the owner asked for picture and name only): the counts are the tile's
+   * tooltip and accessible text, written as plain counts. */
+  assert.match(category, /counts\.push\(`\$\{cat\.researched\} researched`\)/, 'the researched count is a count');
+  assert.match(category, /counts\.push\(`\$\{cat\.drafts\} drafts`\)/, 'and so is the drafts count beside it');
+  /* The game type tiles carry no chips now either: "Essentials only" is a small grey note on the basics tile. */
+  assert.match(gametype, /const BASICS_NOTE = 'Essentials only';/, 'the basics entry still says it is thinner');
   assert.ok(!/tone: 'accent'/.test(category), 'nothing on the category screen claims the accent');
   assert.ok(!/tone: 'accent'/.test(gametype), 'nor on the game-type screen');
 });
@@ -2231,3 +2231,240 @@ async function walk(dir) {
   }
   return out;
 }
+
+test('the category screen is compact tiles: picture and name, two rows of three, no subtitle', async () => {
+  const category = await readFile(path.join(PUBLIC_DIR, 'js', 'guide', 'screens', 'category.js'), 'utf8');
+  const css = await readFile(path.join(PUBLIC_DIR, 'css', 'guide.css'), 'utf8');
+  assert.doesNotMatch(category, /lead\(/, 'no subtitle under the heading');
+  assert.doesNotMatch(category, /badgeChip|description: cat\.description/, 'no chips and no description on the face');
+  assert.match(category, /title: about/, 'the description and counts are the tooltip');
+  assert.match(category, /'g-sr-only' \}, `\. \$\{about\}`/, 'and are read out after the name');
+  assert.match(category, /pageTitle\('What type of game do you want to make\?', \{ className: 'is-oneline' \}\)/);
+  assert.match(category, /if \(leaving\) return;[\s\S]*actions\.chooseCategory\(cat\.id\)/, 'one pick moves on');
+  assert.match(css, /\.g-cat-grid \{[^}]*repeat\(3,/, 'three across on a laptop');
+  assert.match(css, /max-width: 900px\) \{\s*\.g-cat-grid \{ grid-template-columns: repeat\(2,/, 'two on a tablet');
+  assert.match(css, /max-width: 560px\) \{\s*\.g-cat-grid \{ grid-template-columns: 1fr;/, 'one on a phone');
+});
+
+test('the game type screen lists every type in the category, with the ones not ready under maintenance', async () => {
+  const gametype = await readFile(path.join(PUBLIC_DIR, 'js', 'guide', 'screens', 'gametype.js'), 'utf8');
+  assert.match(gametype, /gameTypesInCategory\(data, state\.categoryKey, true\)/, 'drafts included, whatever dev mode says');
+  assert.match(gametype, /offeredIds\(ctx\.lib, \{ devMode: false, dataset: data \}\)/, 'what works is the library call, as with dev mode off');
+  assert.match(gametype, /\[\.\.\.all\.filter\(isWorking\), \.\.\.all\.filter\(\(t\) => !isWorking\(t\)\)\]/, 'working ones first');
+  assert.match(gametype, /export const MAINTENANCE_LABEL = 'Under maintenance';/);
+  assert.match(gametype, /export const MAINTENANCE_TIP = 'Under maintenance: not built yet';/);
+  assert.doesNotMatch(gametype, /badgeChip|Showing \$\{|further game types are named/, 'no chips and none of the lines under the cards');
+  const css = await readFile(path.join(PUBLIC_DIR, 'css', 'guide.css'), 'utf8');
+  assert.doesNotMatch(css, /\.g-maint-tape|\.g-maint-text/, 'the hazard-tape strip is gone');
+});
+
+test('the maintenance sign is one small spanner in the top-right corner, with a tooltip', async () => {
+  const gametype = await readFile(path.join(PUBLIC_DIR, 'js', 'guide', 'screens', 'gametype.js'), 'utf8');
+  assert.match(gametype, /h\('span', \{ class: 'g-maint', role: 'img', 'aria-label': MAINTENANCE_TIP, title: MAINTENANCE_TIP \}, icon\('wrench', 16\)\)/);
+  const dom = await readFile(path.join(GUIDE_DIR, 'dom.js'), 'utf8');
+  assert.match(dom, / wrench: '/, 'the icon set has a spanner');
+  const css = await readFile(path.join(PUBLIC_DIR, 'css', 'guide.css'), 'utf8');
+  const rule = css.match(/\.g-maint \{([^}]*)\}/);
+  assert.ok(rule, 'the sign has a rule');
+  assert.match(rule[1], /position:\s*absolute/);
+  assert.match(rule[1], /top: var\(--fn-space-2\)/);
+  assert.match(rule[1], /right: var\(--fn-space-2\)/);
+  assert.match(rule[1], /width:\s*20px/, 'small: 20 px at most');
+});
+
+test('while ALLOW_UNBUILT_TYPES is on, the unbuilt game types can be picked by everyone', async () => {
+  const content = await readFile(path.join(GUIDE_DIR, 'content.js'), 'utf8');
+  assert.match(content, /export const ALLOW_UNBUILT_TYPES = (true|false);/, 'one switch, in content.js');
+  const gametype = await readFile(path.join(PUBLIC_DIR, 'js', 'guide', 'screens', 'gametype.js'), 'utf8');
+  assert.match(gametype, /const locked = maintenance && !state\.devMode && !ALLOW_UNBUILT_TYPES;/, 'locked only with the switch off and dev mode off');
+  assert.match(gametype, /\.\.\.\(locked \? \{ 'aria-disabled': 'true' \} : \{\}\)/, 'a locked tile says so to assistive technology');
+  assert.match(gametype, /if \(locked \|\| leaving\) return;/, 'and clicking it goes nowhere');
+});
+
+test('every game type, unbuilt ones included, can be followed through the guide without breaking', () => {
+  for (const key of data.gameTypeKeys) {
+    const type = data.gameTypes[key];
+    assert.ok(type.label, `${key} has a name`);
+    let plan;
+    assert.doesNotThrow(() => (plan = rebuildDevices(data, key, [])), `${key} resolves its devices`);
+    assert.ok(plan, `${key} gives a device plan`);
+    for (const q of type.questions || []) {
+      assert.ok(q.options && q.options.length, `${key}: question ${q.id || q.question} has options to pick`);
+    }
+  }
+});
+
+test("the game type screen's breadcrumb names the category, not 'Category' twice", () => {
+  const state = createState(data);
+  state.screen = 'gametype';
+  state.categoryKey = 'combat';
+  const labels = trailFor(data, state).map((c) => c.label);
+  assert.deepEqual(labels, ['Home', 'Combat', 'Game type']);
+});
+
+/* The owner's rule for question wording: a question asks the thing only, and the answers live in the tiles under it.
+ * "How do players earn currency - idle generation, collecting resources, or combat?" listed its three answers twice.
+ * An answer counts as named in the question when the first word of its label that says something (not yes, no, just
+ * or similar) appears there as a whole word; two such answers, or a "..., or ..." list, is the duplication. */
+const ANSWER_FILLER = new Set(['yes', 'no', 'just', 'only', 'a', 'an', 'the', 'give', 'not']);
+const answerWord = (label) =>
+  String(label)
+    .toLowerCase()
+    .split(/[^a-z0-9-]+/)
+    .find((w) => w && !ANSWER_FILLER.has(w));
+const namedAnswers = (prompt, options) => {
+  const words = prompt.toLowerCase().split(/[^a-z0-9-]+/);
+  return new Set(options.map((o) => answerWord(o.label)).filter((w) => w && words.includes(w)));
+};
+
+/* Two answers named, a "..., or ..." list, or a list in brackets that names an answer ("(rails, boosters, teleport resets)"). */
+const repeatsAnswers = (prompt, options) => {
+  if (namedAnswers(prompt, options).size >= 2 || /,\s*or\b|\s-\s.*,/i.test(prompt)) return true;
+  return (prompt.match(/\([^)]*,[^)]*\)/g) || []).some((list) => namedAnswers(list, options).size >= 1);
+};
+
+test('no question lists its own answers: the question asks, the tiles answer', () => {
+  const offenders = [];
+  for (const [key, t] of Object.entries(raw.game_types)) {
+    for (const q of t.questions || []) {
+      if (repeatsAnswers(q.prompt, q.options || [])) offenders.push(`${key}.${q.id}: "${q.prompt}"`);
+    }
+  }
+  assert.deepEqual(offenders, [], 'questions that repeat their answers');
+});
+
+test('the duplicate-answer check catches the wording the owner pointed at', () => {
+  const options = [{ label: 'Idle generation over time' }, { label: 'Collecting resources' }, { label: 'Combat / eliminations' }];
+  assert.equal(namedAnswers('How do players earn currency - idle generation, collecting resources, or combat?', options).size, 3);
+  assert.equal(namedAnswers('How do players earn currency?', options).size, 0);
+  assert.ok(repeatsAnswers('Any special traversal mechanics (rails, boosters, teleport resets)?', [{ label: 'No, just jumping' }, { label: 'Teleport back to checkpoint on fail' }]), 'a list in brackets counts');
+  assert.ok(!repeatsAnswers('Any special movement mechanics?', [{ label: 'No, just jumping' }, { label: 'Teleport back to checkpoint on fail' }]));
+  assert.equal(namedAnswers('Does the experience include locked-door puzzles?', [{ label: 'Yes, puzzles' }, { label: 'No puzzles' }]).size, 1, 'one answer word, said once, is not a list');
+});
+
+/* "How it plays" opens with an answer in every group for every game type: reviewed defaults from the library, or
+ * draft defaults inferred for the types not reviewed yet (public/data/library/inferred-defaults.json, reviewed in
+ * support/inferred-defaults.md). The drafts say what they are and never replace a reviewed entry. */
+test('every game type opens "How it plays" with a valid default in all four groups, and a tone', async () => {
+  const { loadLibrary } = await import('../public/js/gdd-library.js');
+  const { typeDefaults, applyDefaults, VALUE_LABELS, SHAPE_FIELDS } = await import('../public/js/design-record.js');
+  const lib = await loadLibrary(async (file) => JSON.parse(await readFile(path.join(PUBLIC_DIR, 'data', 'library', file), 'utf8')));
+  const blank = [];
+  for (const key of data.gameTypeKeys) {
+    const d = typeDefaults(lib, key);
+    if (!d) { blank.push(`${key}: no defaults`); continue; }
+    for (const field of SHAPE_FIELDS) if (!VALUE_LABELS[field][d[field]]) blank.push(`${key}.${field} = ${d[field]}`);
+    if (!lib.tone[d.tone]) blank.push(`${key}.tone = ${d.tone}`);
+    const filled = applyDefaults({ gameTypeKey: key, players: null, playerCount: null, world: null, session: null, tone: null }, lib);
+    for (const field of SHAPE_FIELDS) if (!filled[field]) blank.push(`${key}.${field} not filled`);
+  }
+  assert.deepEqual(blank, [], 'game types left without a full set of defaults');
+});
+
+test('inferred defaults are marked as drafts, and a reviewed entry always wins', async () => {
+  const inferred = JSON.parse(await readFile(path.join(PUBLIC_DIR, 'data', 'library', 'inferred-defaults.json'), 'utf8')).entries;
+  const reviewed = JSON.parse(await readFile(path.join(PUBLIC_DIR, 'data', 'library', 'game-types.json'), 'utf8')).entries;
+  for (const [key, e] of Object.entries(inferred)) {
+    assert.equal(e.source, 'inferred', `${key} says where it came from`);
+    assert.equal(e.reviewed, false, `${key} is not reviewed`);
+    assert.ok(!reviewed[key], `${key} has a reviewed entry, so it needs no draft`);
+  }
+  const { typeDefaults } = await import('../public/js/design-record.js');
+  const lib = { gameType: { x: { parts: { defaults: { players: 'on-your-own' } } } }, inferredDefaults: { x: { defaults: { players: 'a-few-against-many' } }, y: { defaults: { players: 'a-few-against-many' } } } };
+  assert.equal(typeDefaults(lib, 'x').players, 'on-your-own');
+  assert.equal(typeDefaults(lib, 'x').inferred, undefined);
+  assert.equal(typeDefaults(lib, 'y').inferred, true);
+  const shape = await readFile(path.join(GUIDE_DIR, 'screens', 'shape.js'), 'utf8');
+  assert.match(shape, /defaults\.inferred \? 'Best guess' : 'Usual'/, 'a guess is labelled as one on the screen');
+  assert.match(shape, /defaults\.inferred \? 'might play' : 'usually plays'/, 'and the heading does not call a guess usual');
+  const md = await readFile(path.join(PUBLIC_DIR, '..', 'support', 'inferred-defaults.md'), 'utf8');
+  for (const key of Object.keys(inferred)) assert.ok(md.includes(`| ${data.gameTypes[key].label} |`), `${key} is in the review table`);
+});
+
+/* Tycoon's third way to end: "Never ends: keep climbing". No finish line, so no session Timer and no round end; the
+ * total keeps rising and is kept between sessions. The document says how it ends instead of naming a winner. */
+test("Tycoon's endless answer is a real answer: devices, settings and the document all follow it", async () => {
+  const q = data.gameTypes.sim_tycoon_tycoon.questions.find((x) => x.id === 'win_condition');
+  assert.deepEqual(q.options.map((o) => o.value), ['goal', 'timelimit', 'endless'], 'three answers, the new one last');
+  const option = q.options.find((o) => o.value === 'endless');
+  assert.ok(option.label.split(/\s+/).length <= 5, 'a short label like the others');
+  const answers = [{ qId: q.id, qPrompt: q.prompt, optionValue: 'endless', optionLabel: option.label }];
+  const plan = rebuildDevices(data, 'sim_tycoon_tycoon', answers);
+  const names = plan.devices.map((d) => d.name);
+  assert.ok(!names.includes('Timer'), 'no session timer');
+  assert.ok(names.includes('Save Point'), 'the total is kept between sessions');
+  assert.ok(names.includes('Tracker'), 'the rising total is still shown');
+  assert.deepEqual(plan.orphans || [], [], 'no setting is left pointing at a removed device');
+  const tracker = plan.devices.find((d) => d.name === 'Tracker').settings.find((s) => s.name === 'When Target Is Reached');
+  assert.ok(tracker.rows.some((r) => r.isOverride && /Do Nothing/.test(r.text)), 'reaching a target does not end the round');
+  assert.ok(rebuildDevices(data, 'sim_tycoon_tycoon', []).devices.some((d) => d.name === 'Timer'), 'the other answers keep their Timer');
+  const earn = (value) => ({ qId: 'currency_source', qPrompt: 'How do players earn currency?', optionValue: value, optionLabel: value });
+  const idle = rebuildDevices(data, 'sim_tycoon_tycoon', [earn('idle'), ...answers]).devices.find((d) => d.name === 'Timer');
+  assert.ok(idle, 'idle income keeps its repeating Timer even in a game that never ends');
+  assert.match(idle.purpose, /idle income/, 'and the Timer says what it is for');
+  assert.ok(!rebuildDevices(data, 'sim_tycoon_tycoon', [earn('collect'), ...answers]).devices.some((d) => d.name === 'Timer'), 'collecting needs no Timer');
+
+  const { buildGddDocument } = await import('../public/js/gdd-document.js');
+  const { loadLibrary } = await import('../public/js/gdd-library.js');
+  const lib = await loadLibrary(async (file) => JSON.parse(await readFile(path.join(PUBLIC_DIR, 'data', 'library', file), 'utf8')));
+  const record = { gameTypeKey: 'sim_tycoon_tycoon', answers: [{ qId: 'win_condition', optionValue: 'endless' }], players: 'on-your-own', playerCount: '1', world: 'a-hub-with-branches', session: 'longer-than-that', tone: 'gentle-you-can-t-really-lose', setting: 'ancient-egypt', brandKey: 'original', name: 'Test' };
+  const doc = buildGddDocument({ dataset: data, lib, record });
+  const rules = doc.sections.find((s) => s.id === 'rules').blocks[0].rows;
+  const ends = rules.find((r) => r[0] === 'How it ends');
+  assert.ok(ends && /no finish line/i.test(ends[1]), 'the rules say there is no end state');
+  assert.ok(!rules.some((r) => r[0] === 'Win' || r[0] === 'Lose'), 'and name no winner or loser');
+  const loop = doc.sections.find((s) => s.id === 'summary').blocks.find((b) => b.type === 'loop');
+  assert.deepEqual(loop.outcomes.map((o) => o.label), ['ENDLESS']);
+  const devices = doc.sections.find((s) => s.id === 'systems').blocks[0].phases.flatMap((p) => p.devices.map((d) => d.name));
+  assert.ok(!devices.includes('Timer'), 'the build list has no timer');
+});
+
+/* "Who is building it" and "Time available" start as best guesses (design-record.js profileDefaults), worked out
+ * with the same rule as the document's "Rough size", and never replace what the creator picked. */
+test('every game type pre-fills "Who is building it" and "Time available" with values from the dropdowns', async () => {
+  const { loadLibrary } = await import('../public/js/gdd-library.js');
+  const { profileDefaults, typeScope, VALUE_LABELS } = await import('../public/js/design-record.js');
+  const lib = await loadLibrary(async (file) => JSON.parse(await readFile(path.join(PUBLIC_DIR, 'data', 'library', file), 'utf8')));
+  const bad = [];
+  for (const key of data.gameTypeKeys) {
+    if (!['small', 'medium', 'large'].includes(typeScope(lib, key))) bad.push(`${key}: no size`);
+    for (const experienceLevel of ['beginner', 'expert']) {
+      const g = profileDefaults(lib, { gameTypeKey: key, playerCount: '5-10', experienceLevel });
+      if (!VALUE_LABELS.team[g.team]) bad.push(`${key}.team = ${g.team}`);
+      if (!VALUE_LABELS.timeAvailable[g.timeAvailable]) bad.push(`${key}.timeAvailable = ${g.timeAvailable}`);
+    }
+  }
+  assert.deepEqual(bad, []);
+  /* The guess agrees with the document's rough size for the same record. */
+  const { scopeBand } = await import('../public/js/gdd-library.js');
+  const record = { gameTypeKey: 'combat_box_fights', playerCount: '2-4', experienceLevel: 'beginner', team: 'solo' };
+  assert.equal(VALUE_LABELS.timeAvailable[profileDefaults(lib, record).timeAvailable], scopeBand(lib, record, lib.gameType.combat_box_fights).label);
+  assert.equal(profileDefaults(lib, { ...record, gameTypeKey: 'combat_battle_royale', playerCount: '20-50' }).timeAvailable, 'longer', 'a big type takes longer');
+});
+
+test("a creator's pick of team or time is kept, \"Not given\" included, and a guess follows the game", async () => {
+  const { loadLibrary } = await import('../public/js/gdd-library.js');
+  const { applyProfileDefaults } = await import('../public/js/design-record.js');
+  const lib = await loadLibrary(async (file) => JSON.parse(await readFile(path.join(PUBLIC_DIR, 'data', 'library', file), 'utf8')));
+  const base = { gameTypeKey: 'combat_box_fights', playerCount: '2-4', experienceLevel: 'expert' };
+  const fresh = applyProfileDefaults({ ...base, team: null, timeAvailable: null, confirmed: {} }, lib);
+  assert.equal(fresh.team, 'solo');
+  assert.equal(fresh.timeAvailable, 'a-weekend');
+  const picked = applyProfileDefaults({ ...base, team: '4-or-more', timeAvailable: 'longer', confirmed: { team: true, timeAvailable: true } }, lib);
+  assert.equal(picked.team, '4-or-more');
+  assert.equal(picked.timeAvailable, 'longer');
+  const notGiven = applyProfileDefaults({ ...base, team: null, timeAvailable: null, confirmed: { team: true, timeAvailable: true } }, lib);
+  assert.equal(notGiven.team, null, 'a chosen "Not given" stays empty');
+  assert.equal(notGiven.timeAvailable, null);
+  const follows = applyProfileDefaults({ ...base, gameTypeKey: 'combat_battle_royale', playerCount: '20-50', team: 'solo', timeAvailable: 'a-weekend', confirmed: {} }, lib);
+  assert.equal(follows.timeAvailable, 'longer', 'an unchosen guess follows a change of game type');
+
+  /* Games saved before the guesses only held the creator's own picks. */
+  const stateSrc = await readFile(path.join(GUIDE_DIR, 'state.js'), 'utf8');
+  assert.equal((stateSrc.match(/\(saved\.confirmed \|\| \{\}\)\[field\] === undefined|\(record\.confirmed \|\| \{\}\)\[field\] === undefined/g) || []).length, 2, 'saved games and hand-over records keep old values as chosen');
+  const app = await readFile(path.join(GUIDE_DIR, 'app.js'), 'utf8');
+  assert.match(app, /state\.design\.confirmed = \{ \.\.\.state\.design\.confirmed, \[field\]: true \};/, 'picking on the sign-off page marks it chosen');
+  const signoff = await readFile(path.join(GUIDE_DIR, 'screens', 'signoff.js'), 'utf8');
+  assert.match(signoff, /'Best guess'/, 'a guess is marked on the page');
+  assert.match(signoff, /\{ value: '', label: 'Not given' \}/, '"Not given" is still an option');
+});

@@ -76,7 +76,8 @@ test('a flavour spin makes an original record with the setting and tone', () => 
   assert.equal(record.brandKey, 'original');
   assert.equal(record.setting, 'haunted-house');
   assert.equal(record.tone, 'dry-and-deadpan');
-  assert.deepEqual(record.confirmed, { shape: false, tone: true });
+  /* Only the tone is the spin's pick; how it is won and how it looks (2026-12-06) are still best guesses. */
+  assert.deepEqual(Object.keys(record.confirmed).filter((k) => record.confirmed[k]), ['tone']);
   const d = lib.gameType.sim_tycoon_tycoon.parts.defaults;
   for (const f of ['players', 'playerCount', 'world', 'session']) assert.equal(record[f], d[f] || null, f);
   assert.ok(record.players && record.world && record.session, 'the shape is filled from the type');

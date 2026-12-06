@@ -35,7 +35,10 @@ test('the library has the first batch', () => {
   for (const kind of ['gameType', 'setting', 'tone', 'world', 'players']) {
     assert.ok(ids(kind).length > 0, `${kind} has no entries`);
   }
-  assert.equal(ids('tone').length, randomiser.hooks.length, 'one tone per randomiser hook');
+  /* The reviewed tones are the randomiser's hooks, one each; the drafted ones (tones-drafted.json, 2026-12-06) are the
+   * guide's own and not on the reel. */
+  const reviewedTones = Object.values(lib.tone).filter((e) => e.source !== 'drafted');
+  assert.equal(reviewedTones.length, randomiser.hooks.length, 'one reviewed tone per randomiser hook');
   assert.equal(ids('world').length, lib.recipes.vocab.world.length, 'one entry per world value');
   assert.equal(ids('players').length, lib.recipes.vocab.players.length, 'one entry per players value');
 });
@@ -43,12 +46,23 @@ test('the library has the first batch', () => {
 test('ids and labels line up with the rest of the app', () => {
   for (const id of ids('gameType')) assert.ok(catalogue.game_types[id], `${id} is not a catalogue game type`);
   for (const [id, e] of Object.entries(lib.setting)) {
+    /* Drafted settings (the "Where is it set?" list) are the guide's own, not randomiser flavours: they must be in
+     * a group instead (or be "Not sure yet" / "Describe your own"). guide-settings.test.mjs checks them. */
+    if (e.source === 'drafted') {
+      const grouped = lib.settingGroups.some((g) => g.settings.some((s) => s.id === id));
+      assert.ok(grouped || ['not-sure-yet', 'your-own'].includes(id), `drafted setting ${id} is in no group`);
+      continue;
+    }
     const flavour = randomiser.flavours.find((f) => slugify(f.name) === id);
     assert.ok(flavour, `setting ${id} is not a randomiser flavour`);
     assert.equal(e.label, flavour.name, `setting ${id} label`);
     assert.equal(e.parts.phrase, flavour.phrase, `setting ${id} phrase must match the randomiser`);
   }
   for (const [id, e] of Object.entries(lib.tone)) {
+    if (e.source === 'drafted') {
+      assert.ok(lib.toneFamilies.some((f) => f.tones.includes(id)), `drafted tone ${id} is in no family`);
+      continue;
+    }
     const hook = randomiser.hooks.find((h) => slugify(h.name) === id);
     assert.ok(hook, `tone ${id} is not a randomiser hook`);
     assert.equal(e.label, hook.name, `tone ${id} label`);

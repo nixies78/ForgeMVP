@@ -123,7 +123,11 @@ export function icon(name, size = 16) {
      * one pointing down while it is shut and up while it is open, and the widget rotates this one to get there. */
     chevronDown: 'M6 9l6 6 6-6',
     close: 'M6 6l12 12M18 6L6 18',
+    /* A spanner: the sign on a game type that is under maintenance (screens/gametype.js). */
+    wrench: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z',
     play: 'M8 5.5v13l11-6.5z',
+    /* Two crossing arrows: "Show me others" on the name screen. */
+    shuffle: ['M16 3h5v5', 'M4 20 21 3', 'M21 16v5h-5', 'M15 15l6 6', 'M4 4l5 5'],
     plus: 'M12 5v14M5 12h14',
     /* The floppy disk: the body with its cut corner, the shutter at the top, the label at the foot. */
     save: ['M6 3h8l4 4v14H6z', 'M9 3v5h6V3', 'M9 13h6v6H9'],

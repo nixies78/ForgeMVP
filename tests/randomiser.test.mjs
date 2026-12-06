@@ -130,7 +130,7 @@ test('detail lines', () => {
 
 test('empty count is skipped', () => {
   const line = underneathLine(find('t', 'Tycoon'));
-  assert.equal(line, 'Underneath, that means: Building · On your own · A hub with branches · Longer than that');
+  assert.equal(line, 'Underneath, that means: Building · On your own · A hub with branches · 1 hour plus');
   assert.ok(!line.includes('·  ·'));
   assert.equal(underneathLine({ name: 'Bare' }), '');
 });

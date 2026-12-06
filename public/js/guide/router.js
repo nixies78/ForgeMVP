@@ -25,6 +25,9 @@ export function toHash(route) {
       return `${ROUTE_PREFIX}soon/${encodeURIComponent(route.mode || 'guided')}`;
     case 'home':
       return `${ROUTE_PREFIX}home`;
+    /* The setting step has two pages: the groups (#/setting), then one group's settings (#/setting/<group>). */
+    case 'setting':
+      return `${ROUTE_PREFIX}setting${route.group ? `/${encodeURIComponent(route.group)}` : ''}`;
     default:
       return `${ROUTE_PREFIX}${route.screen}`;
   }
@@ -43,6 +46,7 @@ export function parseHash(hash) {
   if (segment === 'soon') return { screen: 'placeholder', mode: value || 'guided' };
   /* Not a screen: "wherever this design goes next". The randomiser and chat pages hand over with it. */
   if (segment === 'next') return { screen: 'next' };
+  if (segment === 'setting') return { screen: 'setting', group: value || null };
   if (SCREENS.includes(segment)) return { screen: segment };
   return { screen: 'home', unknown: segment };
 }
@@ -54,7 +58,7 @@ export function parseHash(hash) {
  * cleared session) cannot be honoured, so it is reported rather than half-rendered.
  */
 export function applyRoute(dataset, state, route) {
-  const needsGameType = ['question', 'shape', 'brand', 'restriction', 'setting', 'tone', 'signoff', 'summary', 'experience', 'walkthrough'];
+  const needsGameType = ['question', 'camera', 'controls', 'win', 'shape', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'hud', 'hudcontents', 'finish', 'brand', 'restriction', 'setting', 'tone', 'name', 'team', 'ai', 'signoff', 'summary', 'experience', 'walkthrough'];
   if (needsGameType.includes(route.screen) && !state.gameTypeKey) {
     return { ok: false, reason: 'no-game-type', screen: route.screen };
   }
@@ -74,6 +78,7 @@ export function applyRoute(dataset, state, route) {
   if (route.screen === 'question') state.qId = route.qId || null;
   if (route.screen === 'walkthrough') state.stepIndex = Math.max(0, route.stepIndex || 0);
   if (route.screen === 'placeholder') state.mode = route.mode || 'guided';
+  if (route.screen === 'setting') state.settingGroup = route.group || null;
   return { ok: true };
 }
 

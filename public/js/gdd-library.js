@@ -39,7 +39,86 @@ export async function loadLibrary(fetchJson) {
       lib[kind] = {};
     }
   }
+  /* Draft "How it plays" defaults for the game types not reviewed yet (source 'inferred', reviewed false).
+   * Kept apart from the entries: they pre-select answers and nothing else, and are never offered as content. */
+  try {
+    lib.inferredDefaults = (await fetchJson('inferred-defaults.json')).entries || {};
+  } catch {
+    lib.inferredDefaults = {};
+  }
+  /* The "Where is it set?" list (2026-12-05): nine groups of settings, and a drafted entry for every setting the
+   * owner has not reviewed yet (source 'drafted', status 'draft'). A reviewed entry always wins over a draft. */
+  try {
+    const drafted = (await fetchJson('settings-drafted.json')).entries || {};
+    for (const [id, entry] of Object.entries(drafted)) if (!lib.setting[id]) lib.setting[id] = entry;
+  } catch {
+    /* no drafts: the reviewed settings only */
+  }
+  try {
+    lib.settingGroups = (await fetchJson('setting-groups.json')).groups || [];
+  } catch {
+    lib.settingGroups = [];
+  }
+  /* The tone list (2026-12-06): six drafted tones beside the 13 reviewed ones (source 'drafted', status 'draft';
+   * a reviewed entry always wins), and the five families the tone screen shows them in. */
+  try {
+    const drafted = (await fetchJson('tones-drafted.json')).entries || {};
+    for (const [id, entry] of Object.entries(drafted)) if (!lib.tone[id]) lib.tone[id] = entry;
+  } catch {
+    /* no drafts: the reviewed tones only */
+  }
+  try {
+    lib.toneFamilies = (await fetchJson('tone-families.json')).families || [];
+  } catch {
+    lib.toneFamilies = [];
+  }
+  /* Best-guess camera and controls for every game type (2026-12-06), drafted (reviewed false). */
+  try {
+    lib.playDefaults = (await fetchJson('play-defaults.json')).entries || {};
+  } catch {
+    lib.playDefaults = {};
+  }
+  /* How you win (2026-12-06): every type's best guess and what suits it, the 17 conditions and their five groups. */
+  try {
+    lib.winConditions = await fetchJson('win-conditions.json');
+  } catch {
+    lib.winConditions = null;
+  }
+  /* How it looks (2026-12-06): the art styles and every other look choice, with the defaults per type. */
+  try {
+    lib.looks = await fetchJson('looks.json');
+  } catch {
+    lib.looks = null;
+  }
   return lib;
+}
+
+/** The setting the creator described in their own words (record.settingText), when they chose "Describe your own". */
+export const OWN_SETTING = 'your-own';
+/** "Not sure yet": a neutral entry, so the document still has a look to build in until the setting is chosen. */
+export const OPEN_SETTING = 'not-sure-yet';
+
+/**
+ * The library entry a record's setting uses. For "Describe your own" it is the generic entry with the creator's
+ * words put in as the name, the phrase and the start of the direction; every other part stays generic.
+ */
+export function settingEntry(lib, record) {
+  const entry = record && record.setting ? (lib.setting || {})[record.setting] : null;
+  if (!entry) return null;
+  const text = String((record && record.settingText) || '').trim().replace(/[.!?\s]+$/, '');
+  if (record.setting !== OWN_SETTING || !text) return entry;
+  const name = text.charAt(0).toUpperCase() + text.slice(1);
+  return {
+    ...entry,
+    label: name,
+    parts: { ...entry.parts, phrase: `set in ${text.charAt(0).toLowerCase()}${text.slice(1)}`, direction: `${name}. ${entry.parts.direction}` }
+  };
+}
+
+/** The name of a record's setting, for a summary line: the creator's own words for "Describe your own". */
+export function settingName(lib, record) {
+  const entry = settingEntry(lib, record);
+  return entry ? entry.label : (record && record.setting) || '';
 }
 
 /** Entries a creator may be offered: reviewed only, or every entry in dev mode (library decision 4). */
@@ -71,7 +150,7 @@ export function assembleGdd(lib, record) {
 
   const brandChosen = record.brandKey && record.brandKey !== 'original';
   const type = pick('gameType', record.gameTypeKey);
-  const place = brandChosen ? pick('brand', record.brandKey) : pick('setting', record.setting);
+  const place = brandChosen ? pick('brand', record.brandKey) : pick('setting', record.setting) && settingEntry(lib, record);
   const placeKind = brandChosen ? 'brand' : 'setting';
   const tone = pick('tone', record.tone);
   const world = pick('world', record.world);

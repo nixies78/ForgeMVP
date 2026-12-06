@@ -20,6 +20,9 @@ import { button, buttonRow, eyebrow, lead, pageTitle, panel, noticeBox } from '.
 import { dropdown } from '../render/dropdown.js';
 import { buildGddDocument, EDITABLE, AUTHORED_QUESTIONS } from '../../gdd-document.js';
 import { FIELD_LABELS, VALUE_LABELS, missingSteps, valueLabel, isRealBrand } from '../../design-record.js';
+import { settingName } from '../../gdd-library.js';
+import { lookLabel, looksOf } from '../../design-looks.js';
+import { ideaFor } from '../../name-banks.js';
 import { recordFromState } from '../state.js';
 
 export function renderSignoff(ctx) {
@@ -59,8 +62,9 @@ export function renderSignoff(ctx) {
             'aria-label': 'Game name',
             on: { input: (e) => actions.setName(e.target.value), change: () => actions.touchDesign(true) }
           })),
-          field('Who is building it', dropdownField('team', d.team, actions)),
-          field('Time available', dropdownField('timeAvailable', d.timeAvailable, actions))
+          field('Who is building it', dropdownField('team', d.team, actions), guessNote(d, 'team')),
+          field('Time available', dropdownField('timeAvailable', d.timeAvailable, actions), guessNote(d, 'timeAvailable')),
+          field('AI use', dropdownField('aiUse', d.aiUse, actions), guessNote(d, 'aiUse'))
         ),
         nameSuggestion(ctx),
         h('dl', { class: 'g-choicelist' }, ...choiceRows(ctx, record))
@@ -124,35 +128,33 @@ export function renderSignoff(ctx) {
 /* ---------------------------------------------------------------------------------------------- */
 
 /**
- * Where the name came from. Every combination of setting, game type and tone has a reviewed island name and
- * a backup (island-names.js); the suggestion fills the name field, and either one is a click away. A name
- * the creator typed is theirs, and the suggestion stays available beside it.
+ * "Try X instead": one idea at a time from the name banks (name-banks.js), the same ideas in the same order as the
+ * "Name your game" screen, the tones taking turns. Each click takes the idea and offers the next one.
  */
 function nameSuggestion(ctx) {
   const { state, actions } = ctx;
-  const island = state.design.island;
-  if (!island) return null;
-  const current = String(state.gameName || '').trim();
-  if (!state.design.nameAuto) {
-    /* The creator's own name stays; Forge's suggestion is one click away. */
-    return h(
-      'p',
-      { class: 'g-meta-line g-name-hint' },
-      'Forge has a name for this combination too: ',
-      h('button', { class: 'g-linkbtn', type: 'button', on: { click: () => actions.useIslandName(island.name) } }, `use "${island.name}"`)
-    );
-  }
-  const other = current === island.name ? island.backup : island.name;
+  const idea = ideaFor(ctx.nameBanks, recordFromState(state), state.design.nameIdeaStep || 0, state.gameName);
+  if (!idea) return null;
+  const named = Boolean(String(state.gameName || '').trim());
   return h(
     'p',
     { class: 'g-meta-line g-name-hint' },
-    "Suggested from Forge's island names for this setting, game type and tone. ",
-    other ? h('button', { class: 'g-linkbtn', type: 'button', on: { click: () => actions.useIslandName(other) } }, `Try "${other}" instead`) : null
+    named ? 'Want another? ' : 'No name yet. ',
+    h('button', { class: 'g-linkbtn', type: 'button', on: { click: () => actions.useNameIdea(idea) } }, named ? `Try "${idea.name}" instead` : `Try "${idea.name}"`),
+    ` (${idea.label.toLowerCase()})`
   );
 }
 
-function field(label, control) {
-  return h('label', { class: 'g-field' }, h('span', { class: 'g-field-label' }, label), control);
+function field(label, control, note = null) {
+  return h('label', { class: 'g-field' }, h('span', { class: 'g-field-label' }, label, note), control);
+}
+
+/**
+ * Team and time start as Forge's best guess from the game type's size (design-record.js profileDefaults), marked
+ * the way "How it plays" marks a guess, until the creator picks one. The mark goes as soon as they do.
+ */
+function guessNote(d, fieldName) {
+  return d[fieldName] && !(d.confirmed || {})[fieldName] ? h('span', { class: 'g-option-marker g-guess' }, 'Best guess') : null;
 }
 
 /**
@@ -180,15 +182,16 @@ function choiceRows(ctx, record) {
   const brand = isRealBrand(record.brandKey) ? data.brands.find((b) => b.id === record.brandKey) : null;
   const rows = [
     ['Game type', (libType && libType.label) || data.gameTypes[record.gameTypeKey].label, 'gametype'],
-    ...record.answers.map((a) => {
+    ...record.answers.filter((a) => { const q = (data.gameTypes[record.gameTypeKey].questions || []).find((x) => x.id === a.qId); return !(q && q.answered_by); }).map((a) => {
       const q = (data.gameTypes[record.gameTypeKey].questions || []).find((x) => x.id === a.qId);
       const o = q && q.options.find((x) => x.value === a.optionValue);
       return [q ? q.prompt : a.qId, o ? o.label : a.optionValue, { qId: a.qId }];
     }),
-    ['How it plays', ['players', 'playerCount', 'world', 'session'].map((f) => valueLabel(f, record[f])).join(' · '), 'shape'],
+    ['How it plays', ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win'].map((f) => valueLabel(f, record[f])).filter(Boolean).join(' · '), 'shape'],
     ['Brand', brand ? brand.label : 'Original game', 'brand'],
-    ...(brand ? [] : [['Setting', (lib.setting[record.setting] || {}).label || record.setting, 'setting']]),
+    ...(brand ? [] : [['Setting', settingName(lib, record), 'setting']]),
     ['Tone', (lib.tone[record.tone] || {}).label || record.tone, 'tone'],
+    ...(looksOf(lib) ? [['How it looks', ['artStyle', 'palette', 'light', 'characters'].map((f) => (record[f] ? lookLabel(lib, f, record[f]) : null)).filter(Boolean).join(' · ') || 'Not chosen yet', 'look']] : []),
     ['Your UEFN experience', valueLabel('experienceLevel', record.experienceLevel), 'experience']
   ];
   return rows.map(([label, value, target]) =>
@@ -321,7 +324,7 @@ function describeMissing(step, data, record) {
       const q = (data.gameTypes[record.gameTypeKey].questions || []).find((x) => x.id === step.qId);
       return q ? q.prompt : 'A question about the game type';
     }
-    case 'shape': return 'How it plays: who against whom, how many, the world and the session length';
+    case 'shape': return 'How it plays: who against whom, how many, the world, the session length, the camera and the controls';
     case 'brandKey': return 'Whether it is an original game or a brand game';
     case 'brandRulesAccepted': return "The brand's usage rules";
     case 'setting': return 'Where it is set';

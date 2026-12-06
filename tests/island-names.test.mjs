@@ -87,8 +87,11 @@ test('every offered guided combination has a name to suggest', async () => {
   let missing = 0;
   let n = 0;
   for (const gameTypeKey of Object.keys(lib.gameType)) {
-    for (const setting of Object.keys(lib.setting)) {
-      for (const tone of Object.keys(lib.tone)) {
+    /* The island names come from the randomiser's hand-off, so they cover its settings. The guide's drafted settings
+     * (the "Where is it set?" list) have none yet: the guide suggests no name and the creator names the game. */
+    for (const setting of Object.keys(lib.setting).filter((id) => lib.setting[id].source !== 'drafted')) {
+      /* Island names are per randomiser hook, so per reviewed tone; the drafted tones (2026-12-06) are the guide's own. */
+      for (const tone of Object.keys(lib.tone).filter((id) => lib.tone[id].source !== 'drafted')) {
         n++;
         if (!(await islandFor({ ...emptyRecord(), gameTypeKey, brandKey: 'original', setting, tone }, reels, fetchNames))) missing++;
       }

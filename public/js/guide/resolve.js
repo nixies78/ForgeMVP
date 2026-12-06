@@ -110,19 +110,35 @@ export function rebuildDevices(dataset, gameTypeKey, answers) {
     }
   }
 
+  /* Devices an answer takes away again (Tycoon's "Never ends" needs no session Timer). Applied after every answer,
+   * so the order the questions were answered in does not matter, and never to a device another answer asked for:
+   * idle income still needs its repeating Timer in a game that never ends. */
+  const removed = new Set();
+  const askedFor = new Set();
+
   // 5. everything the answers asked for, in the order they were asked
   for (const answer of answers || []) {
     const option = findOption(type, answer.qId, answer.optionValue);
     if (!option || !option.effects) continue;
     const effects = option.effects;
 
-    for (const ref of effects.add_devices || []) addDevice(ref, answer.qPrompt, ref && ref.purpose);
+    for (const ref of effects.add_devices || []) {
+      addDevice(ref, answer.qPrompt, ref && ref.purpose);
+      askedFor.add(typeof ref === 'string' ? ref : ref && ref.ref);
+    }
 
     for (const text of effects.notes || []) notes.push({ text, source: answer.qPrompt });
 
     for (const row of effects.set_settings || []) {
       addOverride(row.device, row.setting, row.value, `${answer.qPrompt} → ${answer.optionLabel}`);
     }
+
+    for (const name of effects.remove_devices || []) removed.add(name);
+  }
+  for (const name of removed) {
+    if (askedFor.has(name)) continue;
+    devices.delete(name);
+    overrides.delete(name);
   }
 
   // Device-specific notes that aren't tied to one setting, from the game type itself.

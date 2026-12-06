@@ -10,7 +10,7 @@
 import { h, frag, plural, richText } from '../dom.js';
 import { effectiveLayoutTip } from '../data.js';
 import { rebuildDevices, universalPolishDevices } from '../resolve.js';
-import { UI, WALKTHROUGH_STEPS, WALKTHROUGH_BRAND_LINE } from '../content.js';
+import { UI, WALKTHROUGH_STEPS, WALKTHROUGH_BRAND_LINE, aiTipsFor } from '../content.js';
 import { walkthroughSteps } from '../state.js';
 import { button, buttonRow, eyebrow, imageSlot, lead, pageTitle, panel, paragraph, sectionHeading } from '../render/ui.js';
 import { deviceGroups, notesList, planSummary } from '../render/devices.js';
@@ -35,6 +35,10 @@ export function renderWalkthrough(ctx) {
       children: [
         videoSlot(step),
         ...step.body.map((line) => paragraph(line)),
+        /* AI tips for how the creator said they work (About you, "How much AI do you want to use?"). */
+        ...aiTipsFor((state.design || {}).aiUse, step.id).map((tip) =>
+          h('p', { class: 'g-meta-line g-ai-tip' }, h('strong', {}, 'AI option: '), tip)
+        ),
         stepConditional(ctx, step, { brand, type })
       ]
     }),

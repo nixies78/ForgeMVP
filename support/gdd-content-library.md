@@ -185,7 +185,7 @@ length, not invented times:
 |---|---|
 | Under 5 minutes | The start · The first minute · Halfway · The last minute · The end |
 | 5–15 minutes, 15–45 minutes | The start · The first few minutes · Halfway · The final stretch · The end |
-| Longer than that, As long as you like | The first session · Early on · The middle game · The late game · The finish |
+| 1 hour plus, As long as you like | The first session · Early on · The middle game · The late game · The finish |
 
 ---
 

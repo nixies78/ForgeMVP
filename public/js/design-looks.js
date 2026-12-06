@@ -1,0 +1,323 @@
+/**
+ * design-looks.js - the rules for "How it looks" (2026-12-06, support/art-style-route-proposal.md).
+ *
+ * Pure functions over the library's looks.json (`lib.looks`) and a design record: which art styles a camera allows, the
+ * best guess for every look field, and how the guesses follow the creator's earlier answers (type, tone, camera, win
+ * condition, players, controls, setting). The creator's own picks (record.confirmed[field]) are never overwritten; a
+ * pick that no longer fits gives way to the best guess.
+ *
+ * Fields: artFamily, artStyle, palette, light, fog, outfit, characters, worldBuild, menus, hudAmount, finish (one
+ * value each) and hudContents (a comma-separated list of hud element ids).
+ */
+
+/** Record field -> the collection in looks.json that holds its choices. */
+export const LOOK_COLLECTIONS = {
+  artFamily: 'families', artStyle: 'styles', palette: 'palettes', light: 'lights', fog: 'fogs', outfit: 'outfits',
+  characters: 'characters', worldBuild: 'worlds', menus: 'menus', hudAmount: 'hudAmounts', finish: 'finishes', hudContents: 'hudElements'
+};
+export const LOOK_FIELDS = Object.keys(LOOK_COLLECTIONS);
+/** What the look fields are called, for the chat and the review sheets. */
+export const LOOK_LABELS = {
+  artFamily: 'Art style family', artStyle: 'Art style', palette: 'Colours', light: 'Light', fog: 'Fog', outfit: 'Players',
+  characters: 'Characters', worldBuild: 'World', menus: 'Menus', hudAmount: 'HUD', hudContents: 'HUD contents', finish: 'Finish'
+};
+
+export const RATING_LABELS = { ready: 'Ready in UEFN', custom: 'Needs custom work', hard: 'Hard in UEFN' };
+
+const isRealBrand = (brandKey) => Boolean(brandKey && brandKey !== 'original');
+
+export const looksOf = (lib) => (lib && lib.looks) || null;
+export const lookEntry = (lib, field, id) => {
+  const looks = looksOf(lib);
+  const col = looks && looks[LOOK_COLLECTIONS[field]];
+  return (col && id && col[id]) || null;
+};
+export const lookList = (lib, field) => {
+  const looks = looksOf(lib);
+  return looks ? Object.values(looks[LOOK_COLLECTIONS[field]] || {}) : [];
+};
+export const lookLabel = (lib, field, id) => (lookEntry(lib, field, id) || {}).label || id || '';
+export const lookValid = (lib, field, id) => Boolean(lookEntry(lib, field, id));
+
+/** The hud list as an array, and back. */
+export const hudList = (value) => String(value || '').split(',').map((s) => s.trim()).filter(Boolean);
+export const hudString = (list) => [...new Set(list)].join(',');
+
+/* ---------- which styles a camera allows ---------- */
+
+/**
+ * The styles in a family that suit a camera. Flat and drawn styles need a side or top view: hidden for first person,
+ * and only "Pixel sprites in 3D" works over the shoulder. Every other family is open to every camera.
+ */
+export function stylesIn(lib, familyId, camera = null) {
+  const family = lookEntry(lib, 'artFamily', familyId);
+  if (!family) return [];
+  let ids = family.styles.slice();
+  if (familyId === 'flat-drawn') {
+    if (camera === 'first-person') ids = [];
+    else if (camera === 'over-the-shoulder') ids = ids.filter((id) => id === 'pixel-sprites-3d');
+  }
+  /* Where the camera suits some styles of a family, those come first. */
+  const suits = (id) => { const c = (lookEntry(lib, 'artStyle', id) || {}).cameras || []; return c.includes('any') || c.includes(camera); };
+  return ids.filter(suits).concat(ids.filter((id) => !suits(id)));
+}
+
+/** The families with at least one style the camera allows, in the page's order (flat styles first for flat cameras). */
+export function familiesFor(lib, camera = null) {
+  const all = lookList(lib, 'artFamily').map((f) => f.id).filter((id) => stylesIn(lib, id, camera).length);
+  if (['side-on', 'top-down', 'isometric', 'fixed'].includes(camera) && all.includes('flat-drawn')) return ['flat-drawn', ...all.filter((id) => id !== 'flat-drawn')];
+  return all;
+}
+
+export const familyOfStyle = (lib, styleId) => (lookEntry(lib, 'artStyle', styleId) || {}).family || null;
+
+/** Keep the style allowed by the camera: the value if it is, else the guess if it is, else the first style that is. */
+export function fitStyle(lib, style, guess, camera) {
+  const allowed = familiesFor(lib, camera).flatMap((f) => stylesIn(lib, f, camera));
+  if (allowed.includes(style)) return style;
+  if (allowed.includes(guess)) return guess;
+  return allowed[0] || style || null;
+}
+
+/* ---------- the best guesses ---------- */
+
+const FIRST_WORD = { combat: 'combat', survival: 'survival_horror', adventure: 'adventure_rpg', sim: 'sim_tycoon', platforming: 'platforming', puzzle: 'puzzle_mystery', party: 'party_minigames', sports: 'sports_racing', social: 'social_roleplay', strategy: 'strategy_defense' };
+const CATEGORY_OF = (key) => FIRST_WORD[String(key || '').split('_')[0]] || null;
+
+/**
+ * The best guess for every look field, from what the record already says. `record` needs gameTypeKey; camera, tone, win,
+ * players, playerCount, controls, setting, session and hudAmount improve it when present.
+ */
+export function lookGuess(lib, record) {
+  const looks = looksOf(lib);
+  if (!looks || !record || !record.gameTypeKey) return {};
+  const cat = CATEGORY_OF(record.gameTypeKey);
+  const base = { ...(looks.categoryDefaults[cat] || {}), ...(looks.typeOverrides[record.gameTypeKey] || {}) };
+  const nudge = looks.toneNudges[record.tone] || {};
+  const g = { style: base.style, light: null, fog: null, finish: null, characters: base.characters, worldBuild: base.worldBuild, menus: base.menus, hudAmount: base.hudAmount, outfit: base.outfit };
+  if (nudge.style) g.style = nudge.style;
+  g.style = fitStyle(lib, g.style, base.style, record.camera);
+  const style = lookEntry(lib, 'artStyle', g.style) || {};
+  g.light = nudge.light || style.light || 'bright-midday';
+  g.fog = nudge.fog || style.fog || 'none';
+  g.finish = nudge.finish || style.finish || 'clean';
+  /* A style that is the palette (black and white, neon) sets the finish and light itself. */
+  if (style.palette) { g.finish = style.finish; g.light = style.light; }
+  /* A space setting starts at night. */
+  if (/space|moon/.test(record.setting || '') && !style.palette) g.light = 'moonlit-night';
+  g.palette = style.palette || 'setting';
+  g.artFamily = style.family || null;
+  g.artStyle = g.style;
+  delete g.style;
+  /* No player character: nobody else to dress, and nothing to follow. */
+  if (record.camera === 'no-character') g.outfit = 'own-outfit';
+  g.hudContents = hudString(hudGuess(lib, { ...record, hudAmount: record.hudAmount || g.hudAmount, camera: record.camera }));
+  return g;
+}
+
+/** The HUD elements a game most likely needs, from the win condition, the players, the controls and the amount chosen. */
+export function hudGuess(lib, record) {
+  const looks = looksOf(lib);
+  if (!looks) return [];
+  const amount = record.hudAmount || 'trimmed';
+  if (amount === 'nothing') return [];
+  const cat = CATEGORY_OF(record.gameTypeKey);
+  const win = (looks.hudByWin[record.win] || []).slice();
+  let list = win.concat(looks.hudByCategory[cat] || []);
+  if (record.controls === 'drive') list.push('speed');
+  const teams = record.players === 'teams-against-each-other';
+  if (teams) list.push('team-scores');
+  if (record.players === 'on-your-own' || String(record.playerCount) === '1') list = list.filter((id) => id !== 'players-left');
+  if (record.camera === 'no-character') list = list.filter((id) => !['health', 'shields', 'ammo-items', 'minimap'].includes(id));
+  if (amount === 'full') list.push('health', 'shields', 'minimap');
+  if (amount === 'minimal') list = win.concat(list.includes('interaction-prompts') ? ['interaction-prompts'] : []).concat(teams ? ['team-scores'] : []);
+  /* Keep to elements that exist, once each, in the list's own order. */
+  const ids = Object.keys(looks.hudElements);
+  return ids.filter((id) => list.includes(id));
+}
+
+/**
+ * Fill the look fields of a record. A field the creator chose (record.confirmed[field]) is kept if it is still valid;
+ * every other field follows the best guess, so a changed tone or camera moves the guess along. A real brand sets the
+ * style, colours and characters itself, so those are left empty.
+ */
+export function applyLookDefaults(record, lib) {
+  if (!looksOf(lib) || !record.gameTypeKey) return record;
+  const c = record.confirmed || {};
+  const g = lookGuess(lib, record);
+  const brand = isRealBrand(record.brandKey);
+  const follow = (field) => {
+    if (brand && ['artStyle', 'artFamily', 'palette', 'characters'].includes(field)) { record[field] = null; return; }
+    if (c[field] && lookValid(lib, field, record[field])) return;
+    record[field] = g[field] || null;
+  };
+  /* The style first: it is the family, the palette and the guess for the light and finish. */
+  if (!brand && c.artStyle && lookValid(lib, 'artStyle', record.artStyle)) {
+    record.artStyle = fitStyle(lib, record.artStyle, g.artStyle, record.camera);
+    record.artFamily = familyOfStyle(lib, record.artStyle);
+  } else if (!brand && c.artFamily && lookValid(lib, 'artFamily', record.artFamily) && stylesIn(lib, record.artFamily, record.camera).length) {
+    /* A family picked, no style yet: the guess if it is in the family, else the family's first. */
+    const inFamily = stylesIn(lib, record.artFamily, record.camera);
+    record.artStyle = inFamily.includes(g.artStyle) ? g.artStyle : inFamily[0];
+  } else {
+    follow('artStyle');
+    record.artFamily = brand ? null : familyOfStyle(lib, record.artStyle) || g.artFamily;
+  }
+  /* The rest of the guess depends on the style actually in the record. */
+  const style = lookEntry(lib, 'artStyle', record.artStyle) || {};
+  const g2 = lookGuess(lib, { ...record, tone: record.tone });
+  const guessFor = { ...g2 };
+  if (!brand && style.id) {
+    guessFor.light = (looksOf(lib).toneNudges[record.tone] || {}).light || style.light || g2.light;
+    guessFor.finish = (looksOf(lib).toneNudges[record.tone] || {}).finish || style.finish || g2.finish;
+    guessFor.fog = (looksOf(lib).toneNudges[record.tone] || {}).fog || style.fog || g2.fog;
+    if (style.palette) { guessFor.light = style.light; guessFor.finish = style.finish; }
+    guessFor.palette = style.palette || 'setting';
+  }
+  for (const field of ['palette', 'light', 'fog', 'finish', 'outfit', 'characters', 'worldBuild', 'menus', 'hudAmount']) {
+    if (brand && ['palette', 'characters'].includes(field)) { record[field] = null; continue; }
+    if (c[field] && lookValid(lib, field, record[field])) continue;
+    record[field] = guessFor[field] || null;
+  }
+  /* The HUD list follows the amount, the win condition and the players until the creator ticks their own. */
+  if (!(c.hudContents && record.hudContents != null)) record.hudContents = hudString(hudGuess(lib, record));
+  else record.hudContents = hudString(hudList(record.hudContents).filter((id) => lookValid(lib, 'hudContents', id)));
+  return record;
+}
+
+/** The look fields a link, the chat or a saved game may carry, checked against the library: [field, value] that fail. */
+export function badLookValues(lib, record) {
+  const bad = [];
+  for (const field of LOOK_FIELDS) {
+    const v = record[field];
+    if (!v) continue;
+    if (field === 'hudContents') { for (const id of hudList(v)) if (!lookValid(lib, 'hudContents', id)) bad.push([field, id]); }
+    else if (!lookValid(lib, field, v)) bad.push([field, v]);
+  }
+  return bad;
+}
+
+export const PALETTE_ROLES = ['ground', 'structure', 'light', 'signal', 'objective', 'danger'];
+
+/** "#RRGGBB,..." (six colours) as an array, or null when it is not six valid colours. */
+export function ownPalette(text) {
+  const list = String(text || '').split(',').map((x) => x.trim().toUpperCase());
+  return list.length === 6 && list.every((c) => /^#[0-9A-F]{6}$/.test(c)) ? list : null;
+}
+
+/**
+ * The six colours (role, name, hex, use) the document and the colour page use. A mood set brings its own; "the
+ * setting's colours" are the place's (settingColours); "your own" keeps the setting's names and uses with the creator's
+ * hex codes (record.paletteOwn).
+ */
+export function paletteColours(lib, record, settingColours) {
+  const entry = lookEntry(lib, 'palette', record.palette);
+  if (entry && entry.colours) return entry.colours;
+  const base = settingColours || [];
+  const own = entry && entry.own ? ownPalette(record.paletteOwn) : null;
+  return own && base.length === 6 ? base.map((c, i) => ({ ...c, hex: own[i] })) : base;
+}
+
+const lum = (hex) => {
+  const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+};
+export const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+/**
+ * The one colour rule that breaks a game: the objective and the danger must stand out from the ground. Returns a plain
+ * sentence, or '' when they do.
+ */
+export function readabilityWarning(colours) {
+  const by = Object.fromEntries((colours || []).map((c) => [c.role, c.hex]));
+  if (!by.ground) return '';
+  const weak = ['objective', 'danger'].filter((r) => by[r] && contrast(by.ground, by[r]) < 1.8);
+  if (!weak.length) return '';
+  return `The ${weak.join(' and ')} colour${weak.length > 1 ? 's are' : ' is'} too close to the ground colour, so players may not see ${weak.length > 1 ? 'them' : 'it'}. Pick a lighter or darker one.`;
+}
+
+/* ---------- the document's Art direction section ---------- */
+
+const VIEW_WORDS = {
+  'first-person': 'First-person view',
+  'over-the-shoulder': 'Over-the-shoulder view',
+  'top-down': 'Top-down view',
+  isometric: 'Isometric view',
+  'side-on': 'Side-on view',
+  fixed: 'Fixed-camera view',
+  'no-character': 'Straight-on view of the board and menus'
+};
+
+const lower = (s) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : '');
+const endDot = (s) => String(s || '').trim().replace(/[.!?\s]*$/, '.');
+
+/**
+ * Everything the Art direction section says, from the record and the look data (support/art-style-route-proposal.md
+ * section 4). `place` is { colours, phrase, direction } of the setting or the brand; `brandLabel` names the brand when one
+ * sets the style, colours and characters. Returns null when the look data is not loaded.
+ *
+ *   rows     [{ title, line }]         one per heading: Art style, Colours, Light, World, Characters, Menus, HUD, Finish
+ *   colours  [{ role, name, hex, use }]
+ *   doable   { text, items: [{ title, line }] }   what is not Ready in UEFN, and what to expect
+ *   prompt   the image prompt, assembled from data
+ */
+export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) {
+  const looks = looksOf(lib);
+  if (!looks) return null;
+  const brand = Boolean(brandLabel);
+  const entry = (field) => lookEntry(lib, field, record[field]);
+  const style = brand ? null : entry('artStyle');
+  const family = style ? lookEntry(lib, 'artFamily', style.family) : null;
+  const light = entry('light');
+  const fog = entry('fog');
+  const finish = entry('finish');
+  const world = entry('worldBuild');
+  const menus = entry('menus');
+  const hudAmount = entry('hudAmount');
+  const outfit = entry('outfit');
+  const characters = brand ? null : entry('characters');
+  const colours = paletteColours(lib, record, place.colours || []);
+  const hud = hudList(record.hudContents).map((id) => lookEntry(lib, 'hudContents', id)).filter(Boolean);
+  const tag = (e) => (e && e.uefn ? ` ${RATING_LABELS[e.uefn]}${e.test ? ' (not yet tried in a test island)' : ''}.` : '');
+
+  const rows = [];
+  if (style) rows.push({ title: 'Art style', line: `${style.label}${family ? ` (${family.label})` : ''}. ${endDot(style.line)}${tag(style)}` });
+  else rows.push({ title: 'Art style', line: `Set by ${brandLabel}: the game follows its look.` });
+  rows.push({ title: 'Colours', line: brand ? `Set by ${brandLabel}.` : record.palette === 'own' ? 'Your own colours, shown below.' : `${(entry('palette') || {}).label || 'The setting’s colours'}. Shown below.` });
+  if (light) rows.push({ title: 'Light', line: `${light.label}${fog && fog.id !== 'none' ? `, ${lower(fog.label)}` : ''}. UEFN: ${endDot(light.uefn)}${fog && fog.id !== 'none' ? ` ${endDot(fog.uefn)}` : ''}` });
+  if (world) rows.push({ title: 'World', line: `${world.label}. ${endDot(world.doc)}${tag(world)}` });
+  const people = [outfit ? endDot(outfit.doc) : '', characters && record.camera !== 'no-character' ? `Characters you add: ${characters.label}. ${endDot(characters.doc)}${tag(characters)}` : ''].filter(Boolean).join(' ');
+  if (people) rows.push({ title: 'Characters', line: people });
+  if (menus) rows.push({ title: 'Menus', line: `${menus.label}. ${endDot(menus.doc)}${tag(menus)}` });
+  if (hudAmount) rows.push({ title: 'HUD', line: `${hudAmount.label}${hud.length ? `: ${hud.map((h) => lower(h.label)).join(', ')}` : ''}. ${endDot(hudAmount.doc)} The crosshair and the game-mode panel cannot be hidden in UEFN.${hud.length ? ` Drawn by: ${[...new Set(hud.map((h) => h.device))].join('; ')}.` : ''}` });
+  if (finish) rows.push({ title: 'Finish', line: `${finish.label}. ${endDot(finish.line)} UEFN: ${endDot(finish.recipe)}${finish.test ? ' Not yet tried in a test island.' : ''}` });
+
+  /* "Is it doable?": every choice that is not Ready, with what to expect. */
+  const picks = [['Art style', style], ['World', world], ['Characters', characters], ['Menus', menus], ['Players', outfit], ['Finish', finish], ['HUD', hudAmount]];
+  const notReady = picks.filter(([, e]) => e && e.uefn && e.uefn !== 'ready');
+  const items = notReady.map(([title, e]) => ({ title: `${title}: ${e.label}. ${RATING_LABELS[e.uefn]}`, line: endDot(e.takes || e.doc || e.recipe || e.line) }));
+  if (outfit && outfit.business) items.push({ title: 'Players: what you give up', line: `${endDot(outfit.business)} See the Fortnite Developer Rules.` });
+  const hard = notReady.some(([, e]) => e.uefn === 'hard');
+  const doable = {
+    text: !notReady.length ? 'Everything here is Ready in UEFN.' : hard ? 'Some of this is hard in UEFN. It is still your game: here is what to expect.' : 'All of this can be done in UEFN, and some of it needs custom work.',
+    items
+  };
+
+  /* The image prompt: the style's look words, the camera's view words, the setting, the light, the colours with their hex
+   * codes, the finish words, and no text. Never written by hand. */
+  const by = Object.fromEntries(colours.map((c) => [c.role, c]));
+  const pieces = [
+    `${VIEW_WORDS[record.camera] || 'Wide view'}${place.phrase ? ` of a place ${place.phrase}` : ''}`,
+    style ? style.look : 'a stylised 3D look',
+    light ? light.words : '',
+    fog && fog.id !== 'none' ? fog.words : '',
+    by.light ? `${lower(by.light.name)} ${by.light.hex} for the lights` : '',
+    by.objective ? `${lower(by.objective.name)} ${by.objective.hex} for what the player is after` : '',
+    by.danger ? `${lower(by.danger.name)} ${by.danger.hex} for the threat` : '',
+    finish && finish.id !== 'clean' ? finish.words : '',
+    hudAmount ? `${lower(hudAmount.label)} HUD` : '',
+    'no text, no logos'
+  ].filter(Boolean);
+  const prompt = `${pieces.join(', ')}.`;
+  return { rows, colours, doable, prompt };
+}

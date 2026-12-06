@@ -33,14 +33,14 @@ function propHunt(extra = {}) {
     ...emptyRecord(),
     gameTypeKey: 'party_prop_hunt', brandKey: 'original', setting: 'haunted-house', tone: 'tense-then-sudden',
     answers: [{ qId: 'hide_time', optionValue: 'yes' }, { qId: 'seeker_weapon', optionValue: 'melee' }, { qId: 'instructions', optionValue: 'no' }],
-    experienceLevel: 'beginner', name: 'Dust Sheets', confirmed: { shape: true, tone: true }, ...extra
+    experienceLevel: 'beginner', name: 'Dust Sheets', confirmed: { shape: true, tone: true, team: false, timeAvailable: false, aiUse: false }, ...extra
   }, lib);
 }
 
 test('an empty record starts at the game type, and steps follow the guided order', () => {
   assert.deepEqual(nextStep(emptyRecord(), dataset), { screen: 'category', qId: null });
   const r = applyDefaults({ ...emptyRecord(), gameTypeKey: 'party_prop_hunt' }, lib);
-  assert.deepEqual(missingSteps(r, dataset).map((m) => m.screen), ['question', 'question', 'question', 'shape', 'brand', 'setting', 'tone', 'experience']);
+  assert.deepEqual(missingSteps(r, dataset).map((m) => m.screen), ['question', 'question', 'question', 'camera', 'controls', 'shape', 'brand', 'setting', 'tone', 'experience']);
 });
 
 test('defaults fill the shape and tone but never overwrite a choice', () => {
@@ -71,7 +71,7 @@ test('a record survives a hand-over link exactly, and junk in a link is refused'
     assert.equal(back.record[field], r[field], field);
   }
   assert.deepEqual(back.record.answers, r.answers);
-  assert.deepEqual(back.record.confirmed, r.confirmed);
+  assert.deepEqual(back.record.confirmed, { ...emptyRecord().confirmed, ...r.confirmed });
   const junk = recordFromQuery('?from=chat&gameTypeKey=nope&tone=tense-then-sudden&answers=x:y&world=the-moon', { dataset, lib });
   assert.equal(junk.record.gameTypeKey, null);
   assert.equal(junk.record.tone, 'tense-then-sudden');
@@ -95,12 +95,12 @@ test('the same record makes the same document, whichever tool filled it', () => 
 
 test('the document has every section, the device plan and the answers in its rules', () => {
   const doc = buildGddDocument({ dataset, lib, record: propHunt(), date: '2026-12-01' });
-  assert.deepEqual(doc.sections.map((s) => s.id), ['summary', 'art', 'type', 'level', 'rules', 'systems', 'scope']);
+  assert.deepEqual(doc.sections.map((s) => s.id), ['summary', 'art', 'level', 'rules', 'systems', 'scope'] /* Art direction (2026-12-06) holds the colours and type the old Type and colour section did */);
   assert.equal(doc.cover.strapline, 'A Prop Hunt, set in a haunted house. Tense, then sudden.');
   const devices = doc.sections.find((s) => s.id === 'systems').blocks.find((b) => b.type === 'devices');
   assert.ok(devices.phases.flatMap((p) => p.devices).length > 3);
   const rules = doc.sections.find((s) => s.id === 'rules').blocks[0];
-  assert.ok(rules.rows.some((r) => r[1] === 'Melee/interact only'), 'answers appear in the rules of play');
+  assert.ok(rules.rows.some((r) => r[1] === 'Melee only'), 'answers appear in the rules of play');
   assert.deepEqual(doc.meta.missing, []);
   assert.equal(doc.meta.status, 'draft');
 });
@@ -142,6 +142,11 @@ test('the guide session and the record convert both ways', () => {
   const back = recordFromState(state);
   assert.deepEqual(back.answers, propHunt().answers);
   assert.equal(back.setting, 'haunted-house');
+  /* Named (it arrived with a name), so About you comes next: who is building it, then AI use, then the document. */
+  assert.deepEqual(nextDesignStep(dataset, state), { screen: 'team', qId: null });
+  state.design.confirmed.team = true;
+  assert.deepEqual(nextDesignStep(dataset, state), { screen: 'ai', qId: null });
+  state.design.confirmed.aiUse = true;
   assert.deepEqual(nextDesignStep(dataset, state), { screen: 'signoff' });
   assert.deepEqual(guideAnswers(dataset, back).map((a) => a.qId), ['hide_time', 'seeker_weapon', 'instructions']);
 });
@@ -153,8 +158,12 @@ test('back from each record screen goes to the step before it', () => {
     state.screen = screen;
     return predecessor(dataset, state).screen;
   };
-  assert.equal(back('signoff'), 'experience');
-  assert.equal(back('experience'), 'tone');
+  /* 2026-12-06: tone, name, About you (experience, team, AI use), then the document. */
+  assert.equal(back('signoff'), 'ai', 'the design document comes after AI use');
+  assert.equal(back('ai'), 'team');
+  assert.equal(back('team'), 'experience');
+  assert.equal(back('experience'), 'name');
+  assert.equal(back('name'), 'tone');
   assert.equal(back('tone'), 'setting');
   assert.equal(back('setting'), 'brand');
   assert.equal(back('brand'), 'shape');

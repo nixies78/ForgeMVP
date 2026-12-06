@@ -22,6 +22,8 @@ export const categoryIconPath = (categoryId) => `${CHOICE_ICON_DIR}/categories/c
 export const answerIconPath = (qId, value) => `${CHOICE_ICON_DIR}/answers/a-${qId}-${value}.webp`;
 export const GAMETYPE_ICON_DIR = 'concepts/_media/gametype-icons';
 export const gameTypeIconPath = (key) => `${GAMETYPE_ICON_DIR}/types/t-${key}.webp`;
+/** The experience-level tiles (screens/experience.js): x-<level id>, from content.js EXPERIENCE_LEVELS. */
+export const experienceIconPath = (levelId) => `${CHOICE_ICON_DIR}/experience/x-${levelId}.webp`;
 
 const ROLES = ['dark', 'main', 'light'];
 const SAFE = /^[a-z0-9_-]+$/i;
@@ -54,23 +56,88 @@ function layers(path) {
  * The corner box for one icon. Decorative: the card's own words already name the choice, so it is hidden from a
  * screen reader. Returns null when the file is known to be missing.
  */
-function cornerIcon(path) {
+function cornerIcon(path, className = 'g-choice-icon') {
   const state = known.get(path);
   if (state === false) return null;
-  const box = h('span', { class: 'g-choice-icon', 'aria-hidden': 'true' });
+  const box = h('span', { class: className, 'aria-hidden': 'true' });
   if (state === true) box.append(layers(path));
   else check(path).then((ok) => (ok ? box.append(layers(path)) : box.remove()));
   return box;
 }
 
-export function categoryIcon(categoryId) {
-  return categoryId && SAFE.test(categoryId) ? cornerIcon(categoryIconPath(categoryId)) : null;
+/** A category's picture: in a card's corner by default, or in a tile of its own with another class. */
+export function categoryIcon(categoryId, className) {
+  return categoryId && SAFE.test(categoryId) ? cornerIcon(categoryIconPath(categoryId), className) : null;
 }
 
-export function gameTypeIcon(key) {
-  return key && SAFE.test(key) ? cornerIcon(gameTypeIconPath(key)) : null;
+export function gameTypeIcon(key, className) {
+  return key && SAFE.test(key) ? cornerIcon(gameTypeIconPath(key), className) : null;
 }
 
 export function answerIcon(qId, value) {
   return qId && SAFE.test(qId) && SAFE.test(String(value ?? '')) ? cornerIcon(answerIconPath(qId, value)) : null;
+}
+
+/** The picture on an experience-level tile: the same recolourable icon, drawn in the tile rather than its corner. */
+export function experienceIcon(levelId) {
+  return levelId && SAFE.test(levelId) ? cornerIcon(experienceIconPath(levelId), 'g-xp-icon') : null;
+}
+
+/** The "How it plays" pictures (screens/shape.js): s-<field>-<value>, from design-record.js VALUE_LABELS. */
+export const shapeIconPath = (field, value) => `${CHOICE_ICON_DIR}/shape/s-${field}-${value}.webp`;
+
+export function shapeIcon(field, value, className) {
+  return field && SAFE.test(field) && SAFE.test(String(value ?? '')) ? cornerIcon(shapeIconPath(field, value), className) : null;
+}
+
+/** The tone pictures on the name screen's suggestions (screens/name.js): n-<tone>, silly / serious / epic. */
+export const nameToneIconPath = (tone) => `${CHOICE_ICON_DIR}/names/n-${tone}.webp`;
+
+export function nameToneIcon(tone, className = 'g-name-icon') {
+  return tone && SAFE.test(tone) ? cornerIcon(nameToneIconPath(tone), className) : null;
+}
+
+/** The "About you" tiles (screens/profile.js): p-<field>-<value>, field team or aiUse (design-record.js VALUE_LABELS). */
+export const profileIconPath = (field, value) => `${CHOICE_ICON_DIR}/profile/p-${field}-${value}.webp`;
+
+export function profileIcon(field, value) {
+  return field && SAFE.test(field) && SAFE.test(String(value ?? '')) ? cornerIcon(profileIconPath(field, value), 'g-xp-icon') : null;
+}
+
+/** The tone pictures (screens/tone.js). The 13 reviewed tones use the randomiser's hook-reel icons, read only; the
+ * six drafted tones (tones-drafted.json, 2026-12-06) and the five family labels have their own in choice-icons/tones/. */
+export const TONE_ICON_DIR = `${CHOICE_ICON_DIR}/tones`;
+export const toneIconPath = (entry) =>
+  entry && entry.source === 'drafted' ? `${TONE_ICON_DIR}/t-${entry.id}.webp` : `concepts/_media/randomiser/hooks/${entry && entry.id}.webp`;
+export const toneFamilyIconPath = (familyId) => `${TONE_ICON_DIR}/f-${familyId}.webp`;
+
+export function toneIcon(entry, className = 'g-tone-icon') {
+  return entry && SAFE.test(entry.id || '') ? cornerIcon(toneIconPath(entry), className) : null;
+}
+
+export function toneFamilyIcon(familyId, className = 'g-tone-family-icon') {
+  return familyId && SAFE.test(familyId) ? cornerIcon(toneFamilyIconPath(familyId), className) : null;
+}
+
+/**
+ * The "How it looks" pictures (2026-12-06). Flat three-colour icons (recolourable, like the rest) for the light, the
+ * finish, the characters, the world, the menus, the HUD amount and each HUD element, in choice-icons/look/ as
+ * <prefix>-<id>: l light, f finish, c characters, w world, m menus, h HUD amount, e HUD element. The win conditions and the
+ * player outfit are in choice-icons/shape/ (s-win-<id>, s-outfit-<id>) beside the other How it plays icons.
+ */
+export const lookIconPath = (prefix, id) => `${CHOICE_ICON_DIR}/look/${prefix}-${id}.webp`;
+
+export function lookIcon(prefix, id, className = 'g-tone-icon') {
+  return prefix && SAFE.test(prefix) && SAFE.test(String(id ?? '')) ? cornerIcon(lookIconPath(prefix, id), className) : null;
+}
+
+/** The small pictures on the art style tiles: one shared little scene drawn in each style (look-pictures/). */
+export const LOOK_PICTURE_DIR = 'concepts/_media/look-pictures';
+export const stylePicturePath = (id) => `${LOOK_PICTURE_DIR}/styles/${id}.webp`;
+export const familyPicturePath = (id) => `${LOOK_PICTURE_DIR}/families/${id}.webp`;
+
+export function lookPicture(kind, id, className = 'g-pic') {
+  if (!id || !SAFE.test(String(id))) return null;
+  const src = kind === 'families' ? familyPicturePath(id) : stylePicturePath(id);
+  return h('img', { class: className, src, alt: '', loading: 'lazy', decoding: 'async', 'aria-hidden': 'true' });
 }

@@ -27,7 +27,7 @@ test('the system prompt carries both skills, the allowed values and the record',
   assert.match(prompt, /Skill: scope guard/);
   assert.match(prompt, /party_prop_hunt: Prop Hunt/);
   assert.match(prompt, /tense-then-sudden: Tense, then sudden/);
-  assert.match(prompt, /hide_time: "Give hiders a head-start/, 'the chosen type\'s own questions are listed');
+  assert.match(prompt, /hide_time: "Do hiders get a head start/, 'the chosen type\'s own questions are listed');
   assert.match(prompt, /Usual shape for this game type/);
 });
 

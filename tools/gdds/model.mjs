@@ -309,13 +309,13 @@ export const SAMPLE_DESIGN = {
   answers: [
     {
       qId: 'puzzles',
-      qPrompt: 'Does the experience include locked-door puzzles/clues (escape-room style)?',
+      qPrompt: 'Are there locked-door puzzles and clues?',
       optionValue: 'yes',
       optionLabel: 'Yes, puzzles'
     },
     {
       qId: 'narrative',
-      qPrompt: 'Does it need narrative dialogue/clues delivered to the player?',
+      qPrompt: 'Does it need story clues for the player?',
       optionValue: 'no',
       optionLabel: 'No'
     }

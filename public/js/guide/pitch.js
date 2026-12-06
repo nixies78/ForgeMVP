@@ -68,12 +68,12 @@ export const TYPE_VOICE = {
   adventure_action_rpg: {
     noun: 'Action RPG',
     hook: { name: 'Grand and serious', description: 'Played completely straight, with scale.' },
-    facts: ['Exploring', 'On your own', 'A big open space', 'Longer than that']
+    facts: ['Exploring', 'On your own', 'A big open space', '1 hour plus']
   },
   sim_tycoon_tycoon: {
     noun: 'Tycoon',
     hook: { name: "Gentle — you can't really lose", description: 'No fail state worth worrying about.' },
-    facts: ['Building', 'On your own', 'A hub with branches', 'Longer than that']
+    facts: ['Building', 'On your own', 'A hub with branches', '1 hour plus']
   },
   platforming_parkour: {
     noun: 'Parkour',

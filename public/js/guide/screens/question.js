@@ -11,7 +11,7 @@
  */
 
 import { h, frag, plural } from '../dom.js';
-import { questions, questionIndex } from '../state.js';
+import { questions, questionIndex, askedCount } from '../state.js';
 import { UI } from '../content.js';
 import { button, buttonRow, eyebrow, pageTitle, panel, paragraph } from '../render/ui.js';
 import { answerIcon } from '../choice-icon.js';
@@ -27,12 +27,32 @@ export function renderQuestion(ctx) {
   const answered = state.answers.find((a) => a.qId === question.id);
   const isLast = index >= list.length - 1;
 
+  /* One pick per drawn screen. A click or tap on a card, Space or Enter answers the question and moves on
+   * (chooseOption); once that has happened this screen takes no more picks, so a second click before the next
+   * screen is drawn does nothing. An arrow key changes the radio but only browses: it records, and stays. */
+  let answeredHere = false;
+  let intent = null;
+  const pick = (option, advance) => {
+    if (answeredHere) return;
+    if (advance) answeredHere = true;
+    actions.chooseOption(question, option, { advance });
+  };
+  /* The radio's click. A click on the card has already said whether it was a pick (the label's own click,
+   * below); otherwise a mouse click is one (detail 1), the second click of a double-click is not (detail 2,
+   * and it may land on the next screen's options), and the click the browser sends for an arrow key has no
+   * detail at all. */
+  const clicked = (option, event) => {
+    const how = intent || (event.detail > 1 ? 'ignore' : event.detail === 1 ? 'advance' : 'browse');
+    intent = null;
+    if (how !== 'ignore') pick(option, how === 'advance');
+  };
+
   return frag(
     panel({
       eyebrowText: `Question ${index + 1} of ${list.length}`,
       /* The question itself is the screen's h1: it is what the whole screen is about, and it is where
        * focus lands when the screen changes. */
-      heading: pageTitle(question.prompt),
+      heading: pageTitle(question.prompt, { className: 'is-oneline' }),
       className: 'g-panel-question',
       children: [
         h(
@@ -57,15 +77,28 @@ export function renderQuestion(ctx) {
                 /* Both events, on purpose. One click on an option arrives as the radio's click and then its change;
                  * a click on the option that is already chosen arrives as a click alone. Recording is idempotent,
                  * so listening to both cannot double anything up - it only means a click is never lost, whichever
-                 * of the two the browser decides to send. */
+                 * of the two the browser decides to send. Whether it also moves on is decided by how it was made. */
                 on: {
-                  click: () => actions.chooseOption(question, option),
-                  change: () => actions.chooseOption(question, option)
+                  click: (event) => clicked(option, event),
+                  change: () => pick(option, false),
+                  keydown: (event) => {
+                    /* Space and Enter answer with the focused option. Both are handled here: Space on a radio that
+                     * is already chosen fires nothing, and Enter does nothing to a radio at all. */
+                    if (event.key === ' ' || event.key === 'Enter') {
+                      event.preventDefault();
+                      pick(option, true);
+                    }
+                  }
                 }
               }),
               h(
                 'label',
-                { class: 'g-option', for: id },
+                {
+                  class: 'g-option',
+                  for: id,
+                  /* A click on the card is a pick; the second click of a double-click is not a second one. */
+                  on: { click: (event) => (intent = event.detail > 1 ? 'ignore' : 'advance') }
+                },
                 /* The answer's picture, in the card's top-right corner (choice-icon.js): a-<qId>-<value>. */
                 answerIcon(question.id, option.value),
                 h(
@@ -88,9 +121,9 @@ export function renderQuestion(ctx) {
               'p',
               { class: 'g-meta-line' },
               `You chose ${answered.optionLabel}. `,
-              isLast ? 'Continue when you are ready.' : 'Change it any time — nothing after it is lost.'
+              `Pick another to change it, or press ${isLast ? 'Continue' : 'Next'} to keep it.`
             )
-          : h('p', { class: 'g-meta-line' }, 'Pick the one that fits. You can change it later without losing the rest.')
+          : h('p', { class: 'g-meta-line' }, 'Pick the one that fits and the guide moves on. You can come back and change it.')
       ]
     }),
 
@@ -111,13 +144,13 @@ export function renderQuestion(ctx) {
         h(
           'div',
           { class: 'g-btnrow-inner' },
-          /* The way on is a button now, instead of the screen moving by itself the moment an answer is picked.
-           * A reader who has gone back to check what they chose can see it and press on - which is exactly what
-           * they could not do while the only route forward was re-picking the option they had already picked. It
-           * names its destination on the last question and it is the same step either way. */
+          /* Picking an answer moves on by itself (chooseOption), so this button is for a reader who has come back
+           * to check an answer and wants to keep it, and for anyone browsing with the arrow keys. On the last question
+           * it says Continue rather than naming a step: what follows the questions depends on the game type (How it
+           * plays, Brand, ...), and it used to promise Brand while going to How it plays. */
           answered
             ? button({
-                label: isLast ? 'Continue to brand' : 'Next',
+                label: isLast ? 'Continue' : 'Next',
                 variant: 'primary',
                 iconName: 'arrow',
                 onClick: () => actions.nextQuestion()
@@ -131,7 +164,7 @@ export function renderQuestion(ctx) {
     h(
       'p',
       { class: 'g-meta-line g-small' },
-      `${plural(state.answers.length, 'answer')} given · ${plural(list.length - state.answers.length, 'question')} left`
+      `${plural(askedCount(data, state), 'answer')} given · ${plural(list.length - askedCount(data, state), 'question')} left`
     )
   );
 }

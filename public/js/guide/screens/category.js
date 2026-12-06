@@ -1,17 +1,21 @@
 /**
  * Screen 2 — Category: "What type of game do you want to make?"
  *
- * The ten categories, with counts that tell the truth about what is behind each one. v1 kept every
- * category visible by marking the ten "Just give me the basics" entries as `live`, which made the two
- * categories with no researched types look as complete as the other eight (UEFN_GUIDE_V2_HANDOFF.md,
- * Part 7 item 3). They are still reachable here — that was the product decision — but a category with
- * no researched types says "Basics only" on its face.
+ * The owner asked for this to be small and quick to decide: each category is a compact tile with its picture
+ * and its name, two rows of three on a laptop, and nothing else - no subtitle, no description sentence, no
+ * counts. What the cards used to say is not lost: the description and the counts of what is behind a category
+ * are the tile's tooltip and part of its accessible name, for anyone who wants them.
+ *
+ * The one count that is a warning stays on the face. v1 marked the "Just give me the basics" entries as live,
+ * which made categories with no researched types look as complete as the rest (UEFN_GUIDE_V2_HANDOFF.md, Part 7
+ * item 3), so a category with no researched type still says "Basics only". Outside dev mode such a category is
+ * not offered at all, so the mark is only seen with dev mode on.
  */
 
 import { h, frag, plural } from '../dom.js';
 import { categorySummaries } from '../data.js';
 import { UI } from '../content.js';
-import { badgeChip, button, buttonRow, choice, eyebrow, lead, pageTitle, paragraph } from '../render/ui.js';
+import { button, buttonRow, eyebrow, pageTitle, paragraph } from '../render/ui.js';
 import { offeredIds } from '../../design-record.js';
 import { categoryIcon } from '../choice-icon.js';
 
@@ -24,27 +28,44 @@ export function renderCategory(ctx) {
     .filter((c) => c.visible)
     .filter((c) => state.devMode || !offered || [...offered].some((key) => data.gameTypes[key].category === c.id));
 
+  /* One pick per drawn screen: the next screen is drawn when the address changes, a moment after the click,
+   * and the second click of a double-click can land before it. */
+  let leaving = false;
+
   return frag(
     eyebrow('Step 1 of 3'),
-    pageTitle('What type of game do you want to make?'),
-    lead(
-      'Pick the closest fit. You can change this later from any screen, and nothing you have answered is lost when you do.'
-    ),
+    pageTitle('What type of game do you want to make?', { className: 'is-oneline' }),
 
     h(
       'div',
-      { class: 'g-choices g-choices-2' },
-      ...summaries.map((cat) =>
-        choice({
-          label: cat.label,
-          description: cat.description,
-          badges: categoryBadges(cat),
-          meta: categoryMeta(cat),
-          icon: categoryIcon(cat.id),
-          selected: state.categoryKey === cat.id,
-          onSelect: () => actions.chooseCategory(cat.id)
-        })
-      )
+      { class: 'g-cat-grid' },
+      ...summaries.map((cat) => {
+        const selected = state.categoryKey === cat.id;
+        const about = categoryAbout(cat);
+        return h(
+          'button',
+          {
+            type: 'button',
+            class: `g-cat-tile${selected ? ' is-selected' : ''}`,
+            'aria-pressed': selected ? 'true' : 'false',
+            title: about,
+            on: {
+              click: (event) => {
+                if (leaving) return;
+                leaving = true;
+                event.currentTarget.classList.add('is-selected');
+                actions.chooseCategory(cat.id);
+              }
+            }
+          },
+          categoryIcon(cat.id, 'g-cat-icon'),
+          h('span', { class: 'g-cat-name' }, cat.label),
+          cat.baselineOnly ? h('span', { class: 'g-cat-flag' }, 'Basics only') : null,
+          /* What the tooltip says, for a screen reader: read after the name. */
+          h('span', { class: 'g-sr-only' }, `. ${about}`),
+          h('span', { class: 'g-cat-tick', 'aria-hidden': 'true' }, '✓')
+        );
+      })
     ),
 
     state.devMode
@@ -73,29 +94,17 @@ export function renderCategory(ctx) {
   );
 }
 
-function categoryBadges(cat) {
-  const badges = [];
-  /* How much of a category is researched is provenance, not a call to action, so it is stated at the same
-   * weight as the drafts it is counted against. It used to take the accent fill - the one blue the wizard
-   * spends on actions and on the selected card - and sat on that same card beside the "✓ Selected" pill,
-   * where two identical blue pills competed over which of them the reader had chosen. */
-  if (cat.researched) badges.push(badgeChip({ text: `${cat.researched} researched`, tone: 'neutral' }));
-  if (cat.baselineOnly) {
-    badges.push(
-      badgeChip({
-        text: 'Basics only',
-        tone: 'warn',
-        title: 'No game type in this category has been researched yet, so the device list comes from the category baseline alone.'
-      })
-    );
-  }
-  if (cat.drafts && cat.researched) badges.push(badgeChip({ text: `${cat.drafts} drafts`, tone: 'neutral' }));
-  return badges;
-}
-
-function categoryMeta(cat) {
-  const parts = [];
-  parts.push(plural(cat.total, 'game type'));
-  if (cat.custom) parts.push(`${cat.custom} basics`);
-  return parts.join(' · ');
+/**
+ * What the card used to say on its face, now its tooltip and part of its accessible name: the description,
+ * then what is behind the category - how much is researched, how much is still a draft, and how many game
+ * types and basics entries it holds. Provenance, not a call to action.
+ */
+export function categoryAbout(cat) {
+  const counts = [];
+  if (cat.researched) counts.push(`${cat.researched} researched`);
+  if (cat.baselineOnly) counts.push('basics only: no game type here has been researched yet');
+  if (cat.drafts && cat.researched) counts.push(`${cat.drafts} drafts`);
+  counts.push(plural(cat.total, 'game type'));
+  if (cat.custom) counts.push(`${cat.custom} basics`);
+  return [cat.description, counts.join(' · ')].filter(Boolean).join(' ');
 }

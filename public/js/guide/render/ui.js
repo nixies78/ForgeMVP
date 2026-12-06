@@ -24,7 +24,7 @@ export function eyebrow(value) {
 export function pageTitle(value, options = {}) {
   return h(
     'h1',
-    { class: `g-title${options.small ? ' is-compact' : ''}`, tabindex: '-1', id: options.id || 'screen-title' },
+    { class: `g-title${options.small ? ' is-compact' : ''}${options.className ? ` ${options.className}` : ''}`, tabindex: '-1', id: options.id || 'screen-title' },
     value
   );
 }

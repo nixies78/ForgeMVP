@@ -32,7 +32,8 @@
 import { assembleGdd } from './gdd-library.js';
 import { rebuildDevices } from './guide/resolve.js';
 import { effectiveCoreLoop, effectiveLayoutTip } from './guide/data.js';
-import { guideAnswers, isRealBrand, valueLabel } from './design-record.js';
+import { guideAnswers, isRealBrand, profileDefaults, valueLabel, winFromAnswers } from './design-record.js';
+import { artDirection } from './design-looks.js';
 
 /** Device roles in the order a build happens (the same grouping as tools/gdds/model.mjs). */
 const BUILD_PHASES = [
@@ -71,6 +72,13 @@ export const EDITABLE = {
  * @param {object} [input.signoff]  { signedBy, signedOn, version } once signed
  * @param {string} [input.date]     ISO date for the cover, so a document is reproducible
  */
+/** Team or time as the document states it: a value the creator has not chosen is Forge's best guess, and says so. */
+function profileValue(record, field) {
+  const label = valueLabel(field, record[field]);
+  if (!label) return 'Not given';
+  return (record.confirmed || {})[field] ? label : `${label} (best guess)`;
+}
+
 export function buildGddDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null }) {
   const type = dataset.gameTypes[record.gameTypeKey];
   if (!type) throw new Error(`buildGddDocument: no game type "${record.gameTypeKey}"`);
@@ -81,7 +89,7 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
   const s = asm.sections;
   const answers = guideAnswers(dataset, record);
   const plan = rebuildDevices(dataset, record.gameTypeKey, answers);
-  const loop = effectiveCoreLoop(dataset, record.gameTypeKey);
+  const loop = effectiveCoreLoop(dataset, record.gameTypeKey, answers);
   const layoutTip = effectiveLayoutTip(dataset, record.gameTypeKey);
 
   const edited = (id, text) => (typeof edits[id] === 'string' && edits[id].trim() ? { text: edits[id].trim(), edited: true } : { text, edited: false });
@@ -98,8 +106,21 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
     { label: 'Session', value: valueLabel('session', record.session) }
   ];
   const outcomes = (loop && loop.outcomes) || [];
-  const win = outcomes.filter((o) => /win/i.test(o.label));
-  const lose = outcomes.filter((o) => !/win/i.test(o.label));
+  /* How a game ends is not always a WIN: "COMPLETE" (finish the story), "ENDLESS" and "ONGOING" (no finish line) are
+   * how it ends too, so they fill that row rather than the Lose row; LOSE, RETRY and NEXT ROUND are the other side. */
+  const win = outcomes.filter((o) => /win|complete|endless|ongoing/i.test(o.label));
+  const lose = outcomes.filter((o) => !/win|complete|endless|ongoing/i.test(o.label));
+
+  /* How it is won (2026-12-06): the creator's pick, in its own wording; a game with no pick keeps what its core loop says. */
+  const winId = record.win || winFromAnswers(dataset, record.gameTypeKey, record.answers);
+  const winEntry = winId && lib.winConditions ? lib.winConditions.conditions.find((c) => c.id === winId) : null;
+  const clock = winEntry && winEntry.timed && record.session ? ` The match lasts as long as the session length chosen (${valueLabel('session', record.session).toLowerCase()}).` : '';
+  const winRows = winEntry
+    ? [[winId === 'no-win' ? 'How it ends' : 'Win', winEntry.win + clock], ...(lose.length && winId !== 'no-win' ? [['Lose', lose.map((o) => o.detail).join(' / ')]] : [])]
+    : [
+        ...(win.length ? [[win.some((o) => /endless|ongoing/i.test(o.label)) ? 'How it ends' : 'Win', win.map((o) => o.detail).join(' / ')]] : []),
+        ...(lose.length ? [['Lose', lose.map((o) => o.detail).join(' / ')]] : [])
+      ];
 
   /* ---------- the device plan, grouped by the order it is built in ---------- */
   const phases = BUILD_PHASES.map((phase) => ({
@@ -122,18 +143,40 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
     question('audience')
   ]);
 
-  add('art', 'Art style and inspirations', null, s.art ? [
-    para(s.art.lead, 'artLead'),
-    { type: 'titled', title: 'Inspirations', items: s.art.inspirations },
-    { type: 'table', title: 'Moving away from the default look', head: ['Default Fortnite', typeLabel === record.name ? 'This game' : 'This game'], rows: s.art.awayFromDefault.map((r) => [r.fortnite, r.ours]) },
-    brand ? { type: 'list', title: `${brand.label} usage rules`, items: brandRules(brand) } : null
-  ] : [para('The setting for this game has no library content yet.')]);
+  /* Art direction (2026-12-06): the setting, the tone, the art style, the colours and every look choice in one section.
+   * A record with no look choices (an older link, a library without looks) keeps the two sections it had before. */
+  const settingPlace = (lib.setting || {})[record.setting];
+  const direction = s.art && lib.looks && !(record.artStyle === undefined && record.hudAmount === undefined)
+    ? artDirection(lib, record, { place: { colours: s.typeAndColour ? s.typeAndColour.palette : [], phrase: !brand && settingPlace ? settingPlace.parts.phrase : '' }, brandLabel: brand ? brand.label : '' })
+    : null;
+  if (direction) {
+    add('art', 'Art direction', null, [
+      para(s.art.lead, 'artLead'),
+      { type: 'titled', title: 'The look, one choice at a time', items: direction.rows },
+      { type: 'swatches', items: direction.colours },
+      s.typeAndColour ? para(s.typeAndColour.colourRule, 'colourRule') : null,
+      s.typeAndColour ? { type: 'fonts', items: s.typeAndColour.fonts } : null,
+      { type: 'titled', title: 'Inspirations', items: s.art.inspirations },
+      { type: 'table', title: 'Moving away from the default look', head: ['Default Fortnite', 'This game'], rows: s.art.awayFromDefault.map((r) => [r.fortnite, r.ours]) },
+      { type: 'titled', title: 'Is it doable in UEFN?', items: [{ title: direction.doable.text.replace(/[.]$/, ''), line: '' }, ...direction.doable.items] },
+      { type: 'para', title: 'Image prompt', text: direction.prompt },
+      brand ? { type: 'list', title: `${brand.label} usage rules`, items: brandRules(brand) } : null
+    ]);
+  } else {
+    add('art', 'Art style and inspirations', null, s.art ? [
+      para(s.art.lead, 'artLead'),
+      { type: 'titled', title: 'Inspirations', items: s.art.inspirations },
+      { type: 'table', title: 'Moving away from the default look', head: ['Default Fortnite', 'This game'], rows: s.art.awayFromDefault.map((r) => [r.fortnite, r.ours]) },
+      brand ? { type: 'list', title: `${brand.label} usage rules`, items: brandRules(brand) } : null
+    ] : [para('The setting for this game has no library content yet.')]);
 
-  add('type', 'Type and colour', null, s.typeAndColour ? [
-    { type: 'swatches', items: s.typeAndColour.palette },
-    para(s.typeAndColour.colourRule, 'colourRule'),
-    { type: 'fonts', items: s.typeAndColour.fonts }
-  ] : []);
+    add('type', 'Type and colour', null, s.typeAndColour ? [
+      { type: 'swatches', items: s.typeAndColour.palette },
+      para(s.typeAndColour.colourRule, 'colourRule'),
+      { type: 'fonts', items: s.typeAndColour.fonts }
+    ] : []);
+
+  }
 
   add('level', 'Level design', null, s.level ? [
     para(s.level.layout, 'levelLayout'),
@@ -153,8 +196,10 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
       rows: [
         ['Players', `${valueLabel('playerCount', record.playerCount)}, ${valueLabel('players', record.players).toLowerCase()}`],
         ['Session', valueLabel('session', record.session)],
-        ...(win.length ? [['Win', win.map((o) => o.detail).join(' / ')]] : []),
-        ...(lose.length ? [['Lose', lose.map((o) => o.detail).join(' / ')]] : []),
+        /* Camera and controls (2026-12-06), asked after the game type's questions. */
+        ...(record.camera ? [['Camera', valueLabel('camera', record.camera)]] : []),
+        ...(record.controls ? [['Controls', valueLabel('controls', record.controls)]] : []),
+        ...winRows,
         ...answers.map((a) => [a.qPrompt, a.optionLabel])
       ]
     },
@@ -166,14 +211,18 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
     s.audio ? para(s.audio, 'audio') : null
   ]);
 
+  /* A type the library has not reviewed has a draft size (inferred-defaults.json), so its rough size is a guess too. */
+  const draftSize = !asm.scope && profileDefaults(lib, record).timeAvailable;
+  const roughSize = asm.scope ? asm.scope.label : draftSize ? `${valueLabel('timeAvailable', draftSize)} (best guess)` : '';
   add('scope', 'Scope and risks', null, [
     {
       type: 'facts',
       items: [
-        { label: 'Rough size', value: asm.scope ? asm.scope.label : '' },
+        { label: 'Rough size', value: roughSize },
         { label: 'Experience', value: valueLabel('experienceLevel', record.experienceLevel) },
-        { label: 'Team', value: valueLabel('team', record.team) || 'Not given' },
-        { label: 'Time available', value: valueLabel('timeAvailable', record.timeAvailable) || 'Not given' }
+        { label: 'Team', value: profileValue(record, 'team') },
+        { label: 'Time available', value: profileValue(record, 'timeAvailable') },
+        { label: 'AI use', value: profileValue(record, 'aiUse') }
       ]
     },
     s.risks ? { type: 'titled', title: 'Risks', items: s.risks } : null,
@@ -208,7 +257,7 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
       pillars: s.pillars || [],
       deviceCount: plan.counts.devices,
       firstDevices: phases.flatMap((p) => p.devices.map((d) => d.name)).slice(0, 8),
-      scope: asm.scope ? asm.scope.label : ''
+      scope: roughSize
     },
     sections
   };

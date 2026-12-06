@@ -39,7 +39,7 @@ export function renderSummaryNew(ctx) {
   const type = data.gameTypes[state.gameTypeKey];
   const cat = data.gameCategories.find((c) => c.id === (type && type.category));
   const brand = data.brandsById.get(state.brandKey);
-  const loop = effectiveCoreLoop(data, state.gameTypeKey);
+  const loop = effectiveCoreLoop(data, state.gameTypeKey, state.answers);
   const pitch = buildPitch({ key: state.gameTypeKey, type, category: cat, brand });
 
   /* Start Building is made once here and placed twice below — beside the name field up in the pitch band,

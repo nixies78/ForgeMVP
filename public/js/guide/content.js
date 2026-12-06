@@ -94,9 +94,12 @@ export const EXPERIENCE_LEVELS = [
   }
 ];
 
-export const EXPERIENCE_HONESTY_NOTE =
-  'Right now only the beginner path changes the walkthrough: everyone else takes the shorter route. ' +
-  'Level-specific advanced material is not written yet, so these options are worded to describe what they do.';
+/* One short line, where a paragraph used to be: the owner asked for a simpler screen. The fact it keeps is the one
+ * that matters - only the beginner level changes anything - since the advanced material is still not written. */
+export const EXPERIENCE_HONESTY_NOTE = 'For now only Complete beginner changes the walkthrough; the other levels take the same, shorter route.';
+
+/** The screen's subtitle: why it is asked, and that it is asked every time and never saved with the game. */
+export const EXPERIENCE_SUBTITLE = 'Sets how much hand-holding the walkthrough starts with. Asked every time, never saved with the game.';
 
 /* ---------------------------------- walkthrough ---------------------------------- */
 
@@ -156,6 +159,29 @@ export const WALKTHROUGH_STEPS = [
     ]
   }
 ];
+
+/**
+ * The build steps' AI tips, from "How much AI do you want to use?" (design record aiUse, 2026-12-06). Kept short
+ * and phrased as options: what the UEFN MCP can do depends on the setup the creator installed, so nothing here
+ * promises a feature. No AI gets no tips at all.
+ */
+const MCP_SETUP = 'Using the UEFN MCP? Set it up and connect your AI assistant before you start, so it can work in this project.';
+const MCP_DEVICES =
+  'You can ask your AI assistant, through the UEFN MCP, to add the devices on this list and set their options. Open each one afterwards and check it matches the plan.';
+const ART_TIP =
+  'Using AI for art? Describe the look, colours and setting from your design document in the prompt, and check you are allowed to use what it makes.';
+const CHECK_TIP = 'Play-test after every change AI makes: an assistant can get a setting wrong without saying so.';
+
+export const AI_TIPS = {
+  none: {},
+  'mcp-code': { create_project: [MCP_SETUP], core_devices: [MCP_DEVICES] },
+  'art-only': { look_good: [ART_TIP] },
+  everything: { create_project: [MCP_SETUP], core_devices: [MCP_DEVICES, CHECK_TIP], look_good: [ART_TIP] }
+};
+
+export function aiTipsFor(aiUse, stepId) {
+  return ((AI_TIPS[aiUse] || {})[stepId] || []).slice();
+}
 
 export const WALKTHROUGH_BRAND_LINE = {
   branded: (brandLabel) =>
@@ -224,3 +250,10 @@ export const UI = {
   questionCount: (n, total) => `Question ${n} of ${total}`,
   allAnswered: 'All questions answered'
 };
+
+/**
+ * While the owner is testing, a game type whose content is not built yet (the spanner on "Which one exactly?")
+ * can still be picked by everyone, not only in dev mode. Set this to false before real users get the guide: the
+ * unbuilt ones then stay listed, with their spanner, but cannot be picked outside dev mode.
+ */
+export const ALLOW_UNBUILT_TYPES = true;

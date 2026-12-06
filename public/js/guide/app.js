@@ -13,11 +13,11 @@
 
 import { loadData } from './data.js';
 import { browserStorage, createStore } from './store.js';
-import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, trailFor, walkthroughSteps } from './state.js';
+import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, syncWinAnswer, trailFor, walkthroughSteps } from './state.js';
+import { LOOK_FIELDS, familyOfStyle, hudList, hudString, lookEntry, stylesIn } from '../design-looks.js';
 import { loadLibrary } from '../gdd-library.js';
-import { applyDefaults, isRealBrand, offeredIds, readyToSign, recordFromQuery, SHAPE_FIELDS } from '../design-record.js';
+import { applyDefaults, applyProfileDefaults, isRealBrand, offeredIds, readyToSign, recordFromQuery, settingGroupOf, SHAPE_FIELDS, PLAY_FIELDS, fitControls, typeDefaults } from '../design-record.js';
 import { buildGddDocument } from '../gdd-document.js';
-import { islandFor } from '../island-names.js';
 import { applyRoute, parseHash, startRouter, toHash } from './router.js';
 import { measureHeader, measureHeight } from './chrome.js';
 import { parseShare, shareUrl } from './share.js';
@@ -40,17 +40,38 @@ import { renderShape } from './screens/shape.js';
 import { renderSetting } from './screens/setting.js';
 import { renderTone } from './screens/tone.js';
 import { renderSignoff } from './screens/signoff.js';
+import { renderName } from './screens/name.js';
+import { renderTeam, renderAi } from './screens/profile.js';
+import { renderCamera, renderControls } from './screens/play.js';
+import { renderWin, renderArtFamily, renderArtStyle, renderColours, renderLook, renderLightPage, renderCharacters, renderBuildWorld, renderMenus, renderHud, renderHudContents, renderFinish } from './screens/looks.js';
 
 const SCREENS = {
   home: renderHome,
   category: renderCategory,
   gametype: renderGameType,
   question: renderQuestion,
+  camera: renderCamera,
+  controls: renderControls,
+  win: renderWin,
   shape: renderShape,
   brand: renderBrand,
   restriction: renderRestriction,
   setting: renderSetting,
   tone: renderTone,
+  artfamily: renderArtFamily,
+  artstyle: renderArtStyle,
+  colours: renderColours,
+  look: renderLook,
+  light: renderLightPage,
+  characters: renderCharacters,
+  buildworld: renderBuildWorld,
+  menus: renderMenus,
+  hud: renderHud,
+  hudcontents: renderHudContents,
+  finish: renderFinish,
+  name: renderName,
+  team: renderTeam,
+  ai: renderAi,
   signoff: renderSignoff,
   summary: renderSummary,
   experience: renderExperience,
@@ -63,11 +84,28 @@ const SCREEN_TITLES = {
   category: 'Game category',
   gametype: 'Game type',
   question: 'Questions',
+  camera: 'Camera',
+  controls: 'Controls',
+  win: 'How you win',
   shape: 'How it plays',
   brand: 'Brand template',
   restriction: 'Usage rules',
   setting: 'Setting',
   tone: 'Tone',
+  artfamily: 'Art style',
+  artstyle: 'Art style',
+  colours: 'Colours',
+  look: 'How it looks',
+  light: 'Light',
+  characters: 'Characters',
+  buildworld: 'World',
+  menus: 'Menus',
+  hud: 'HUD',
+  hudcontents: 'HUD contents',
+  finish: 'Finish',
+  name: 'Name your game',
+  team: 'Who is building it',
+  ai: 'AI use',
   signoff: 'Design document',
   summary: 'Summary',
   experience: 'Experience level',
@@ -120,15 +158,14 @@ async function boot() {
     showBootError(error);
     return;
   }
-  /* The randomiser's reels, for the island names (island-names.js): a design's setting, game type and tone
-   * are looked up by the reel names the names were written for. Without them a game simply gets no
-   * suggested name. */
-  let reels = null;
+  /* The name ideas (public/data/library/name-banks.json, read by name-banks.js): the "Name your game" screen
+   * and the design document's "Try X instead". Without them the game is simply named by hand. */
+  let nameBanks = null;
   try {
-    const res = await fetch('data/randomiser.json', { cache: 'no-cache' });
-    if (res.ok) reels = await res.json();
+    const res = await fetch('data/library/name-banks.json', { cache: 'no-cache' });
+    if (res.ok) nameBanks = await res.json();
   } catch {
-    reels = null;
+    nameBanks = null;
   }
 
   const store = createStore(browserStorage());
@@ -186,7 +223,7 @@ async function boot() {
    * (session-keep.js) instead of starting again from nothing. */
   if (!shared.gameTypeKey && !handover.record) restoreSession(sessionStore(), state, data);
 
-  const ctx = { data, lib, reels, state, store, actions: null };
+  const ctx = { data, lib, nameBanks, state, store, actions: null };
   const actions = createActions(ctx);
   ctx.actions = actions;
 
@@ -375,12 +412,24 @@ function createActions(ctx) {
     }, FLASH_MS);
   }
 
-  return {
+  /* Coming back to the setting step with a setting chosen opens that setting's group, with it highlighted. */
+  const withSettingGroup = (route) => {
+    if (route.screen !== 'setting' || route.group) return route;
+    const group = settingGroupOf(ctx.lib, state.design.setting);
+    return group ? { ...route, group: group.id } : route;
+  };
+
+  const actions = {
     go: (route, options) => navigate(ctx, route, options),
 
     back() {
-      const target = predecessor(data, state);
-      navigate(ctx, target || { screen: 'home' });
+      /* One group's settings go back to the groups page; anything else to the screen before it. */
+      if (state.screen === 'setting' && state.settingGroup) {
+        navigate(ctx, { screen: 'setting' });
+        return;
+      }
+      const target = predecessor(data, state, ctx.lib);
+      navigate(ctx, withSettingGroup(target || { screen: 'home' }));
     },
 
     clearNotice() {
@@ -413,34 +462,41 @@ function createActions(ctx) {
       goNext(ctx);
     },
 
-    /* Choosing records the answer and nothing else. It used to carry the reader to the next question in the same
-     * breath, which - now that an option is a radio - meant the screen moved whenever a radio changed, and a radio
-     * changes under the arrow keys. Browsing the options walked you through the wizard, and going back to check
-     * what you had chosen left you with no way forward, because clicking the option you had already chosen changes
-     * nothing and so fired nothing. Movement belongs to the button under the options, where it is pressed on
-     * purpose and can be pressed again. */
-    chooseOption(question, option) {
-      /* One gesture can arrive twice - a click on an option is the radio's click and then its change - while a
-       * click on the option already chosen arrives once and changes nothing. The guard is what keeps the first
-       * case from recording and redrawing for nothing without losing the second, which is the one the reader
-       * makes when they come back to check. */
+    /* Answering is one step: a deliberate pick - a click or tap, Space or Enter (`advance`) - records the answer
+     * and moves on, in this handler, with nothing drawn in between. The screen used to record, draw its
+     * "You chose ... Continue" state, and wait for a Continue press (and, for a while, pressed it on a timer):
+     * the confirm state belongs only to a question the reader has come back to, where they can see the answer
+     * they gave and keep it with Next or pick another.
+     *
+     * An arrow key is not a pick. A radio changes under the arrow keys, and if every change moved the screen,
+     * browsing the options walked you through the wizard; so a change made that way only records, and the screen
+     * is redrawn in place with focus kept on the radio, and the Next button there is the way on.
+     *
+     * A double-click cannot answer two questions: question.js takes one pick per drawn screen, and ignores the
+     * second click of a double-click, which may land on the next screen's options. */
+    chooseOption(question, option, { advance = false } = {}) {
       const already = state.answers.find((a) => a.qId === question.id);
-      if (already && already.optionValue === option.value) return;
-
-      recordAnswer(state, {
-        qId: question.id,
-        qPrompt: question.prompt,
-        optionValue: option.value,
-        optionLabel: option.label
-      });
-
-      invalidateSignoff(ctx);
-      /* Recording is not drawing. The screen has to be told as well, or the browser draws the tick by itself while
-       * the footer still counts zero answers and the way on never appears - which is precisely what happened when
-       * the advance was taken out of this action and nothing was put in its place. Every other action in this file
-       * that changes state pairs invalidateSignoff with a render for that reason; this one was relying on the
-       * navigation it no longer does. */
+      const changed = !(already && already.optionValue === option.value);
+      if (changed) {
+        recordAnswer(state, {
+          qId: question.id,
+          qPrompt: question.prompt,
+          optionValue: option.value,
+          optionLabel: option.label
+        });
+        invalidateSignoff(ctx);
+      }
+      if (advance) {
+        actions.nextQuestion();
+        return;
+      }
+      if (!changed) return;
+      /* Browsing with the arrow keys: draw the new answer in place. The redraw puts focus on the heading, which
+       * left a keyboard reader nowhere after one press, so focus goes back to the radio they were on. */
+      const group = `q-${question.id}`;
+      const hadFocus = document.activeElement && document.activeElement.name === group;
       renderScreen(ctx);
+      if (hadFocus) [...document.querySelectorAll('.g-options input[type="radio"]')].find((r) => r.name === group && r.value === option.value)?.focus();
     },
 
     /* The step after this one, whatever it turns out to be: the next question with no answer yet, the sign-off
@@ -497,19 +553,149 @@ function createActions(ctx) {
     continueDesign: () => goNext(ctx),
 
     setShape(field, value) {
-      if (!SHAPE_FIELDS.includes(field)) return;
-      state.design[field] = value;
+      if (!SHAPE_FIELDS.includes(field) && !PLAY_FIELDS.includes(field)) return;
+      /* A pick from a card's list is the creator's: its card stops saying "Usual" or "Best guess". */
+      if (PLAY_FIELDS.includes(field)) state.design.confirmed = { ...state.design.confirmed, [field]: true };
+      else state.design.picked = { ...(state.design.picked || {}), [field]: true };
+      setPlay(ctx, field, value);
+      /* Who plays, the world or the camera can change what suits: how it is won, and how it looks, follow. */
+      fillDefaults(ctx);
       invalidateSignoff(ctx);
       renderScreen(ctx);
     },
 
     confirmShape() {
-      state.design.confirmed.shape = true;
+      /* How it plays shows the camera, controls and how it is won too, so agreeing to it agrees to them. */
+      state.design.confirmed = { ...state.design.confirmed, shape: true, camera: true, controls: true, win: true };
       goNext(ctx);
     },
 
-    chooseSetting(id) {
+    /** The Camera and Controls pages (screens/play.js): the pick is the creator's, and the flow moves on. */
+    choosePlay(field, value) {
+      if (!PLAY_FIELDS.includes(field)) return;
+      setPlay(ctx, field, value);
+      state.design.confirmed = { ...state.design.confirmed, [field]: true };
+      invalidateSignoff(ctx);
+      goNext(ctx);
+    },
+
+    /* ---------- Part 2, How it looks (screens/looks.js) ---------- */
+
+    /** The art style family: its styles come next (a family with one style left goes straight on). */
+    chooseArtFamily(id) {
+      const d = state.design;
+      d.artFamily = id;
+      d.confirmed = { ...d.confirmed, artFamily: true };
+      if (familyOfStyle(ctx.lib, d.artStyle) !== id) d.confirmed.artStyle = false;
+      fillDefaults(ctx);
+      invalidateSignoff(ctx);
+      if (stylesIn(ctx.lib, id, d.camera).length > 1) navigate(ctx, { screen: 'artstyle' });
+      else {
+        d.confirmed.artStyle = true;
+        afterLookPage(ctx);
+      }
+    },
+
+    chooseArtStyle(id) {
+      const d = state.design;
+      d.artStyle = id;
+      d.artFamily = familyOfStyle(ctx.lib, id) || d.artFamily;
+      d.confirmed = { ...d.confirmed, artStyle: true, artFamily: true };
+      /* A style that is a palette in itself (black and white, neon) sets the colours: they follow it. */
+      if ((lookEntry(ctx.lib, 'artStyle', id) || {}).palette) d.confirmed.palette = false;
+      fillDefaults(ctx);
+      invalidateSignoff(ctx);
+      afterLookPage(ctx);
+    },
+
+    chooseColours(id, own) {
+      const d = state.design;
+      d.palette = id;
+      if (id === 'own') d.paletteOwn = own || d.paletteOwn;
+      d.confirmed = { ...d.confirmed, palette: true };
+      invalidateSignoff(ctx);
+      afterLookPage(ctx);
+    },
+
+    /** One pick on a detail page (Light, World, Menus, HUD, Finish, Characters). `stay` redraws the page instead of leaving it. */
+    chooseLook(field, value, { stay = false } = {}) {
+      if (!LOOK_FIELDS.includes(field)) return;
+      const d = state.design;
+      d[field] = value;
+      d.confirmed = { ...d.confirmed, [field]: true };
+      /* A new HUD amount rewrites the best guess of what is on it; the contents page follows the amount. */
+      if (field === 'hudAmount') d.confirmed.hudContents = false;
+      fillDefaults(ctx);
+      invalidateSignoff(ctx);
+      if (stay) {
+        renderScreen(ctx);
+        return;
+      }
+      if (field === 'hudAmount' && !state.lookTour && state.fromLook) navigate(ctx, { screen: 'hudcontents' });
+      else afterLookPage(ctx);
+    },
+
+    toggleHud(id) {
+      const d = state.design;
+      const list = hudList(d.hudContents);
+      d.hudContents = hudString(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+      d.confirmed = { ...d.confirmed, hudContents: true };
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    /** "Done" on Characters and HUD contents: what is showing is the creator's. */
+    finishLookPage() {
+      const d = state.design;
+      if (state.screen === 'characters') {
+        d.confirmed = { ...d.confirmed, outfit: true, ...(d.camera === 'no-character' ? {} : { characters: true }) };
+      } else if (state.screen === 'hudcontents') {
+        d.confirmed = { ...d.confirmed, hudContents: true };
+      }
+      invalidateSignoff(ctx);
+      afterLookPage(ctx);
+    },
+
+    /** A How it looks card: its page opens, and a pick there comes back here. */
+    openLook(cardId) {
+      state.lookTour = null;
+      state.fromLook = true;
+      navigate(ctx, { screen: cardId });
+    },
+
+    /** "Go through each one": every page the creator can change, in turn, then back to the cards. */
+    startLookTour() {
+      const brand = isRealBrand(state.brandKey);
+      const d = state.design;
+      const list = [];
+      if (!brand) {
+        list.push(stylesIn(ctx.lib, d.artFamily, d.camera).length ? 'artfamily' : null);
+        if (!(lookEntry(ctx.lib, 'artStyle', d.artStyle) || {}).palette) list.push('colours');
+      }
+      list.push('light');
+      if (!brand) list.push('characters');
+      list.push('buildworld', 'menus', 'hud', 'hudcontents', 'finish');
+      state.fromLook = true;
+      state.lookTour = { list: list.filter(Boolean), i: 0 };
+      navigate(ctx, { screen: state.lookTour.list[0] });
+    },
+
+    /** "These look right": the eight cards are agreed to as they are. */
+    confirmLook() {
+      state.design.confirmed = { ...state.design.confirmed, look: true };
+      invalidateSignoff(ctx);
+      goNext(ctx);
+    },
+
+    /** Open one group's page of settings (#/setting/<group>). */
+    openSettingGroup(groupId) {
+      navigate(ctx, { screen: 'setting', group: groupId });
+    },
+
+    /** `text` is the creator's own description, for "Describe your own" (setting 'your-own'). */
+    chooseSetting(id, text = '') {
       state.design.setting = id;
+      state.design.settingText = id === 'your-own' ? String(text || '').trim().slice(0, 80) : '';
       invalidateSignoff(ctx);
       goNext(ctx);
     },
@@ -527,14 +713,28 @@ function createActions(ctx) {
         navigate(ctx, { screen: 'category' });
         return;
       }
-      navigate(ctx, { screen });
+      navigate(ctx, withSettingGroup({ screen }));
     },
 
     setDesignField(field, value) {
-      if (!['team', 'timeAvailable'].includes(field)) return;
+      if (!['team', 'timeAvailable', 'aiUse'].includes(field)) return;
       state.design[field] = value || null;
+      /* A pick is the creator's, "Not given" included: it is never guessed over again. The other field, if still a
+       * guess, follows (a bigger team needs less time). */
+      state.design.confirmed = { ...state.design.confirmed, [field]: true };
+      guessProfile(ctx);
       invalidateSignoff(ctx);
       renderScreen(ctx);
+    },
+
+    /** "About you" tiles (screens/profile.js): the pick is the creator's, and the flow moves on. */
+    chooseProfile(field, value) {
+      if (!['team', 'aiUse'].includes(field)) return;
+      state.design[field] = value;
+      state.design.confirmed = { ...state.design.confirmed, [field]: true };
+      guessProfile(ctx);
+      invalidateSignoff(ctx);
+      goNext(ctx);
     },
 
     setEditing(id) {
@@ -567,7 +767,7 @@ function createActions(ctx) {
 
     signOff() {
       const record = recordFromState(state);
-      if (!readyToSign(record, data)) {
+      if (!readyToSign(record, data, ctx.lib)) {
         state.notice = { tone: 'warn', text: 'Give the game a name before signing it off.' };
         renderScreen(ctx);
         return;
@@ -634,12 +834,46 @@ function createActions(ctx) {
       state.design.nameAuto = false;
     },
 
-    /** Take one of the island names Forge suggests for this combination (the name or its backup). */
-    useIslandName(name) {
-      state.gameName = name;
-      state.design.nameAuto = true;
+    /** The design document's "Try X instead": take the idea, and the next click offers the one after it. */
+    useNameIdea(idea) {
+      state.gameName = idea.name;
+      state.design.nameAuto = false;
+      state.design.nameIdeaStep = idea.step + 1;
       invalidateSignoff(ctx);
       renderScreen(ctx);
+    },
+
+    /* ---------- "Name your game" (screens/name.js) ---------- */
+
+    /** Typing in the name box. The screen is not redrawn, so the cursor stays where it is. */
+    typeName(name) {
+      state.gameName = String(name || '').slice(0, 60);
+      state.design.nameAuto = false;
+      invalidateSignoff(ctx);
+    },
+
+    /** One of the three ideas goes in the box, where it can still be changed. */
+    pickName(name) {
+      state.gameName = name;
+      state.design.nameAuto = false;
+      state.nameFocus = 'input';
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    /** "Show me others": the next round of ideas, one per tone. */
+    shuffleNames() {
+      state.design.nameRound = (state.design.nameRound || 0) + 1;
+      state.nameFocus = 'shuffle';
+      renderScreen(ctx);
+    },
+
+    /** Go on to the design document, named or not ("Skip, name it later" leaves the name empty). */
+    finishNaming({ skip = false } = {}) {
+      if (skip) state.gameName = '';
+      state.gameName = String(state.gameName || '').trim();
+      state.design.nameAsked = true;
+      goNext(ctx);
     },
 
     /**
@@ -776,6 +1010,7 @@ function createActions(ctx) {
       navigate(ctx, { screen: 'home' });
     }
   };
+  return actions;
 }
 
 /**
@@ -807,16 +1042,66 @@ function switchGameType(ctx, gameTypeKey) {
    * again, and its usual tone stands in unless the creator has already chosen one. The brand keeps its
    * rules acceptance only if it is still the same brand, which switching type does not change. */
   const d = state.design || createDesign();
-  for (const field of SHAPE_FIELDS) d[field] = null;
+  for (const field of [...SHAPE_FIELDS, ...PLAY_FIELDS]) d[field] = null;
   d.confirmed.shape = false;
+  d.confirmed.camera = false;
+  d.confirmed.controls = false;
+  d.picked = {};
+  /* How it is won and how it looks are the new type's own guesses too, to be agreed again. */
+  d.confirmed.win = false;
+  d.confirmed.look = false;
+  for (const field of LOOK_FIELDS) {
+    d[field] = null;
+    d.confirmed[field] = false;
+  }
+  d.paletteOwn = null;
   /* A spin's exact reel game type belongs to the spin; a type chosen here is the catalogue's own. */
   d.reelType = null;
   if (!d.confirmed.tone) d.tone = null;
-  const filled = applyDefaults({ gameTypeKey, players: null, playerCount: null, world: null, session: null, tone: d.tone }, ctx.lib);
-  for (const field of SHAPE_FIELDS) d[field] = filled[field];
-  d.tone = filled.tone;
   d.signoff = null;
   state.design = d;
+  fillDefaults(ctx);
+}
+
+/** Every record field the game type's guesses fill: the shape, how it plays, the tone and how it looks. */
+const FILLED_FIELDS = [...SHAPE_FIELDS, ...PLAY_FIELDS, 'tone', ...LOOK_FIELDS];
+
+/**
+ * Fill whatever the creator has not chosen with the best guesses, and keep what they chose only while it still suits
+ * (a win condition or style a changed camera or game no longer allows gives way to the guess, and stops counting as picked).
+ */
+function fillDefaults(ctx) {
+  const { lib, state } = ctx;
+  if (!state.gameTypeKey) return;
+  const d = state.design;
+  const rec = applyDefaults(recordFromState(state), lib);
+  for (const field of FILLED_FIELDS) {
+    const value = rec[field] || null;
+    if (d.confirmed[field] && value !== d[field] && !SHAPE_FIELDS.includes(field)) d.confirmed[field] = false;
+    d[field] = value;
+  }
+  syncWinAnswer(ctx.data, state);
+}
+
+/**
+ * After a How it looks page: the next page of "Go through each one", else the cards if the creator came from them, else
+ * wherever the design goes next.
+ */
+function afterLookPage(ctx) {
+  const { state } = ctx;
+  const tour = state.lookTour;
+  if (tour) {
+    tour.i += 1;
+    if (tour.i < tour.list.length) {
+      navigate(ctx, { screen: tour.list[tour.i] });
+      return;
+    }
+    state.lookTour = null;
+    navigate(ctx, { screen: 'look' });
+    return;
+  }
+  if (state.fromLook) navigate(ctx, { screen: 'look' });
+  else goNext(ctx);
 }
 
 /**
@@ -828,57 +1113,52 @@ function switchGameType(ctx, gameTypeKey) {
  * something to show. When the library offers no brand at all, the brand screen has nothing to ask, so
  * the game is an original one without a stop on the way.
  */
-async function goNext(ctx, options = {}) {
-  const { data, lib, state } = ctx;
-  if (state.gameTypeKey) {
-    const d = state.design;
-    const filled = applyDefaults({ gameTypeKey: state.gameTypeKey, players: d.players, playerCount: d.playerCount, world: d.world, session: d.session, tone: d.tone }, lib);
-    for (const field of [...SHAPE_FIELDS, 'tone']) d[field] = filled[field];
-  }
-  let step = nextDesignStep(data, state);
-  if (step.screen === 'brand' && !state.devMode && offeredIds(lib, { dataset: data }).brands.size === 0) {
-    state.brandKey = 'original';
-    state.previewBrandKey = 'original';
-    step = nextDesignStep(data, state);
-  }
-  if (step.screen === 'signoff') await suggestIslandName(ctx);
-  navigate(ctx, step.screen === 'question' ? { screen: 'question', qId: step.qId } : { screen: step.screen }, options);
+/**
+ * "Who is building it" and "Time available" start as best guesses (design-record.js applyProfileDefaults) and
+ * follow the game until the creator picks one on the sign-off page. Time needs the experience level, asked every
+ * session before the sign-off page, so nothing is guessed before then.
+ */
+function guessProfile(ctx) {
+  const { lib, state } = ctx;
+  const d = state.design;
+  if (!state.gameTypeKey || !d || !state.experienceChosen) return;
+  const record = { gameTypeKey: state.gameTypeKey, playerCount: d.playerCount, experienceLevel: state.experienceLevel, team: d.team, timeAvailable: d.timeAvailable, aiUse: d.aiUse, confirmed: d.confirmed };
+  applyProfileDefaults(record, lib);
+  d.team = record.team;
+  d.timeAvailable = record.timeAvailable;
+  d.aiUse = record.aiUse || null;
 }
 
 /**
- * Name the game from the island names, when the creator has not named it themselves.
- *
- * Every combination of setting (or brand), game type and tone has a reviewed name and a backup
- * (public/data/island-names/, from the island text hand-off). The suggestion fills the name only while the
- * name is empty or is still Forge's own suggestion, so a name the creator typed is never replaced; the
- * sign-off page offers the suggestion beside it either way. A combination the hand-off left unnamed gets no
- * suggestion, and the creator names it.
+ * Set one How it plays value. A new camera keeps the controls if they still fit it; if not, the controls become the
+ * game type's best guess (or the first that fits) and count as not chosen, so the Controls page asks again.
  */
-async function suggestIslandName(ctx) {
-  const { state, reels } = ctx;
-  const d = state.design;
-  if (!reels) return;
-  let island = null;
-  try {
-    island = await islandFor(recordFromState(state), reels, async (file) => {
-      const res = await fetch(`data/island-names/${file}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    });
-  } catch {
-    island = null;
+function setPlay(ctx, field, value) {
+  const d = ctx.state.design;
+  d[field] = value;
+  if (field !== 'camera') return;
+  const guess = (typeDefaults(ctx.lib, ctx.state.gameTypeKey) || {}).controls;
+  const fitted = fitControls(value, d.controls, guess, ctx.lib, ctx.state.gameTypeKey);
+  if (fitted !== d.controls) {
+    d.controls = fitted;
+    /* Forge swapped the controls, so they are a guess again, not the creator's pick. */
+    d.confirmed.controls = false;
   }
-  d.island = island ? { name: island.name, backup: island.backup, key: island.key } : null;
-  const current = String(state.gameName || '').trim();
-  if (island && (!current || d.nameAuto)) {
-    state.gameName = island.name;
-    d.nameAuto = true;
-  } else if (!island && d.nameAuto) {
-    /* The suggestion it had belonged to a different combination: take it away rather than leave a name
-     * that no longer fits. */
-    state.gameName = '';
-    d.nameAuto = false;
+}
+
+async function goNext(ctx, options = {}) {
+  const { data, lib, state } = ctx;
+  if (state.gameTypeKey) {
+    fillDefaults(ctx);
+    guessProfile(ctx);
   }
+  let step = nextDesignStep(data, state, lib);
+  if (step.screen === 'brand' && !state.devMode && offeredIds(lib, { dataset: data }).brands.size === 0) {
+    state.brandKey = 'original';
+    state.previewBrandKey = 'original';
+    step = nextDesignStep(data, state, lib);
+  }
+  navigate(ctx, step.screen === 'question' ? { screen: 'question', qId: step.qId } : { screen: step.screen }, options);
 }
 
 /** A change after signing takes the signature off. Returns true when there was one to take off. */

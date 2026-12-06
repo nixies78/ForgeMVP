@@ -15,15 +15,15 @@ name, e.g. `q-team_mode.webp`.
 
 | # | ID | Question | Answers | Asked in |
 |---|---|---|---|---|
-| 1 | `team_mode` | Free-for-all, or team-based? | Free-for-all · Team-based | Elimination / Deathmatch |
-| 2 | `loadout` | Do players start with a fixed loadout, or scavenge weapons from the map? | Fixed loadout · Scavenge from the map | Elimination / Deathmatch, Team Elimination |
-| 3 | `respawns` | Do eliminated players respawn, or are they out for the round? | Respawns allowed · Out for the round | Elimination / Deathmatch, Team Elimination |
-| 4 | `zone` | Fixed map boundary, or a shrinking storm/zone? | Fixed boundary · Shrinking zone/storm | Elimination / Deathmatch, Team Elimination |
-| 5 | `squad_size` | What squad size - solos, duos, or full squads? | Solos · Duos · Full squads | Zone Wars |
+| 1 | `team_mode` | How do players compete? | Free-for-all · Team-based | Elimination / Deathmatch |
+| 2 | `loadout` | How do players get their weapons? | Fixed loadout · Scavenge from the map | Elimination / Deathmatch, Team Elimination |
+| 3 | `respawns` | What happens when a player is eliminated? | Respawns allowed · Out for the round | Elimination / Deathmatch, Team Elimination |
+| 4 | `zone` | How does the play area work? | Fixed boundary · Shrinking zone/storm | Elimination / Deathmatch, Team Elimination |
+| 5 | `squad_size` | What squad size? | Solos · Duos · Full squads | Zone Wars |
 | 6 | `reboot` | Allow teammates to be revived/rebooted after elimination? | Yes · No | Zone Wars |
-| 7 | `rounds` | Single round decider, or best-of-series? | Single round · Best-of-series | Zone Wars |
-| 8 | `size` | What team size - 1v1, 2v2, or larger squads? | 1v1 · 2v2 · Larger squads | Box Fights |
-| 9 | `materials` | Infinite building materials, or a limited supply per round? | Infinite · Limited | Box Fights |
+| 7 | `rounds` | How many rounds decide a match? | Single round · Best-of-series | Zone Wars |
+| 8 | `size` | What team size? | 1v1 · 2v2 · Larger squads | Box Fights |
+| 9 | `materials` | How do building materials work? | Infinite · Limited | Box Fights |
 
 ## Horror and puzzles
 
@@ -39,40 +39,40 @@ name, e.g. `q-team_mode.webp`.
 |---|---|---|---|---|
 | 13 | `combat` | Does the adventure include combat encounters? | Yes · No, exploration/story only | Action RPG |
 | 14 | `economy` | Does the world include shops/economy for gear or upgrades? | Yes · No | Action RPG |
-| 15 | `gating` | Are areas/dungeons gated behind keys, quests, or progression? | Yes · No, open world | Action RPG |
+| 15 | `gating` | Are areas locked until players progress? | Yes · No, open world | Action RPG |
 | 16 | `persistence` | Should player progress persist across play sessions (save/load)? | Yes · No, single-session only | Action RPG |
 
 ## Tycoon
 
 | # | ID | Question | Answers | Asked in |
 |---|---|---|---|---|
-| 17 | `currency_source` | How do players earn currency - idle generation, collecting resources, or combat? | Idle generation over time · Collecting resources · Combat / eliminations | Tycoon |
-| 18 | `shop` | How do players spend currency - a Vending Machine style shop, or custom upgrade buttons? | Vending Machine shop · Custom upgrade buttons | Tycoon |
+| 17 | `currency_source` | How do players earn currency? | Idle generation over time · Collecting resources · Combat / eliminations | Tycoon |
+| 18 | `shop` | How do players spend currency? | Vending Machine shop · Custom upgrade buttons | Tycoon |
 | 19 | `base_expansion` | Do upgrades physically expand/change the player's base (walls dropping, new rooms revealed)? | Yes, base changes physically · No, only stat/loadout upgrades | Tycoon |
-| 20 | `win_condition` | Win by reaching a currency goal first, or highest currency when time runs out? | First to reach a goal · Highest total at time limit | Tycoon |
+| 20 | `win_condition` | How does a player win? | First to reach a goal · Highest total at time limit | Tycoon |
 
 ## Platforming
 
 | # | ID | Question | Answers | Asked in |
 |---|---|---|---|---|
-| 21 | `traversal` | Any special traversal mechanics (rails, boosters, teleport resets)? | No, just jumping · Grind rails / vines · Boost pads / launchers · Teleport back to checkpoint on fail | Parkour, Deathrun / Obby |
+| 21 | `traversal` | Any special movement mechanics? | No, just jumping · Grind rails / vines · Boost pads / launchers · Teleport back to checkpoint on fail | Parkour, Deathrun / Obby |
 
 ## Party (Prop Hunt / Hide-and-Seek)
 
 | # | ID | Question | Answers | Asked in |
 |---|---|---|---|---|
 | 22 | `hide_time` | Give hiders a head-start to hide before seekers are released? | Yes, head-start · No, release together | Prop Hunt / Hide-and-Seek |
-| 23 | `seeker_weapon` | Do seekers get a weapon/ability to eliminate hiders, or must they melee/interact? | Give seekers a weapon · Melee/interact only | Prop Hunt / Hide-and-Seek |
+| 23 | `seeker_weapon` | How do seekers catch hiders? | Give seekers a weapon · Melee/interact only | Prop Hunt / Hide-and-Seek |
 | 24 | `instructions` | Show on-screen round instructions/reminders? | Yes · No | Prop Hunt / Hide-and-Seek |
 
 ## Racing
 
 | # | ID | Question | Answers | Asked in |
 |---|---|---|---|---|
-| 25 | `vehicle_type` | Vehicle-based race, or on-foot race? | Vehicle-based · On-foot | Circuit Racing, Time Trial |
-| 26 | `boosts` | Include speed boosts or hazards along the track? | Yes, boosts · Yes, hazards · No, clean track | Circuit Racing, Time Trial |
+| 25 | `vehicle_type` | How do racers get around? | Vehicle-based · On-foot | Circuit Racing, Time Trial |
+| 26 | `boosts` | Anything extra along the track? | Yes, boosts · Yes, hazards · No, clean track | Circuit Racing, Time Trial |
 | 27 | `fuel` | Does the vehicle need fuel management? | Yes · No | Circuit Racing, Time Trial |
-| 28 | `format` | Fixed number of laps, or point-to-point race? | Fixed laps · Point-to-point | Circuit Racing |
+| 28 | `format` | How is the race laid out? | Fixed laps · Point-to-point | Circuit Racing |
 
 ## The order each game type asks them
 

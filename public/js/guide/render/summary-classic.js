@@ -20,7 +20,7 @@ export function renderSummaryClassic(ctx) {
   const type = data.gameTypes[state.gameTypeKey];
   const cat = data.gameCategories.find((c) => c.id === (type && type.category));
   const brand = data.brandsById.get(state.brandKey);
-  const loop = effectiveCoreLoop(data, state.gameTypeKey);
+  const loop = effectiveCoreLoop(data, state.gameTypeKey, state.answers);
   const saved = state.gameId ? store.get(state.gameId) : null;
   const { nameInput, startButton } = nameAndStart(ctx);
 

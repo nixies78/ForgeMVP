@@ -14,18 +14,36 @@
  */
 
 import { DESIGN_MODES, WALKTHROUGH_STEPS } from './content.js';
-import { emptyRecord, nextStep as recordNextStep, isRealBrand } from '../design-record.js';
+import { emptyRecord, nextStep as recordNextStep, isRealBrand, DEFAULT_AI_USE, controlsFor, camerasFor, winsFor, derivedAnswers, winFromAnswers } from '../design-record.js';
+import { familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS } from '../design-looks.js';
 
 export const SCREENS = [
   'home',
   'category',
   'gametype',
   'question',
+  'camera',
+  'controls',
+  'win',
   'shape',
   'brand',
   'restriction',
   'setting',
   'tone',
+  'artfamily',
+  'artstyle',
+  'colours',
+  'look',
+  'light',
+  'characters',
+  'buildworld',
+  'menus',
+  'hud',
+  'hudcontents',
+  'finish',
+  'name',
+  'team',
+  'ai',
   'signoff',
   'summary',
   'experience',
@@ -41,13 +59,25 @@ export const PROGRESS = {
   gametype: 10,
   questionBase: 16,
   questionBand: 24,
+  camera: 38,
+  controls: 39,
+  win: 40,
   shape: 41,
-  brand: 44,
-  restriction: 48,
-  setting: 50,
-  tone: 53,
+  brand: 42,
+  restriction: 43,
+  setting: 44,
+  tone: 45,
+  artfamily: 47,
+  artstyle: 49,
+  colours: 51,
+  look: 53,
+  /* The detail pages opened from a How it looks card sit at the same place as the page they came from. */
+  lookDetail: 53,
   summary: 55,
-  experience: 57,
+  name: 55,
+  experience: 56,
+  team: 57,
+  ai: 58,
   signoff: 59,
   walkthroughBase: 60,
   walkthroughBand: 40
@@ -108,12 +138,21 @@ export function createDesign() {
     playerCount: r.playerCount,
     world: r.world,
     session: r.session,
+    camera: r.camera,
+    controls: r.controls,
+    win: r.win,
+    ...Object.fromEntries(LOOK_FIELDS.map((f) => [f, r[f]])),
+    paletteOwn: r.paletteOwn || null,
     setting: r.setting,
+    settingText: r.settingText,
     tone: r.tone,
     team: r.team,
     timeAvailable: r.timeAvailable,
+    aiUse: r.aiUse,
     brandRulesAccepted: false,
     confirmed: { ...r.confirmed },
+    /** { [field]: true } - which of the first four How it plays cards the creator picked from its list (no tag then). */
+    picked: {},
     source: 'guided',
     /** { [editId]: text } - assembled paragraphs the creator rewrote on the sign-off page. */
     edits: {},
@@ -129,7 +168,14 @@ export function createDesign() {
      * True while the game's name is the one Forge suggested from the island names (island-names.js), so a
      * change of setting, type or tone can suggest again. Typing a name makes it the creator's own.
      */
-    nameAuto: false
+    nameAuto: false,
+    /**
+     * True once the creator has been past the "Name your game" screen (named it or skipped), so the flow goes
+     * on to the design document. A design that arrives with a name (a link, the chat, a saved game) has been.
+     */
+    nameAsked: false,
+    /** How many times "Show me others" was pressed: the round of name ideas showing (name-banks.js). */
+    nameRound: 0
   };
 }
 
@@ -149,12 +195,19 @@ export function recordFromState(state) {
     playerCount: d.playerCount,
     world: d.world,
     session: d.session,
+    camera: d.camera || null,
+    controls: d.controls || null,
+    win: d.win || null,
+    ...Object.fromEntries(LOOK_FIELDS.map((f) => [f, d[f] || null])),
+    paletteOwn: d.paletteOwn || null,
     setting: isRealBrand(state.brandKey) ? null : d.setting,
+    settingText: isRealBrand(state.brandKey) ? '' : d.settingText || '',
     tone: d.tone,
     name: state.gameName || '',
     experienceLevel: state.experienceChosen ? state.experienceLevel : null,
     team: d.team,
     timeAvailable: d.timeAvailable,
+    aiUse: d.aiUse || null,
     confirmed: { ...d.confirmed },
     source: d.source || 'guided',
     reelType: d.reelType || null
@@ -182,20 +235,40 @@ export function applyRecordToState(state, record, dataset) {
     state.experienceChosen = true;
   }
   const d = state.design || createDesign();
-  for (const field of ['players', 'playerCount', 'world', 'session', 'setting', 'tone', 'team', 'timeAvailable']) {
+  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'setting', 'settingText', 'tone', 'team', 'timeAvailable', 'aiUse']) {
     if (record[field]) d[field] = record[field];
   }
   d.brandRulesAccepted = Boolean(record.brandRulesAccepted);
   d.confirmed = { ...d.confirmed, ...(record.confirmed || {}) };
+  /* Games saved before team and time had best guesses only ever held the creator's own picks: keep them as chosen. */
+  for (const field of ['team', 'timeAvailable']) {
+    if (record[field] && (record.confirmed || {})[field] === undefined) d.confirmed[field] = true;
+  }
   d.source = record.source || d.source || 'guided';
   d.reelType = record.reelType || null;
+  if (record.name) d.nameAsked = true;
+  /* A link or record from before AI use was asked: the best guess, not chosen, so the AI screen still asks. */
+  if (!d.aiUse) d.aiUse = DEFAULT_AI_USE;
+  if (!d.win) d.win = winFromAnswers(dataset, state.gameTypeKey, record.answers) || d.win;
   state.design = d;
+  syncWinAnswer(dataset, state);
   return state;
 }
 
 /** The screen that fills the first thing the design still needs (or the sign-off page). */
-export function nextDesignStep(dataset, state) {
-  return recordNextStep(recordFromState(state), dataset);
+export function nextDesignStep(dataset, state, lib = null) {
+  const step = recordNextStep(recordFromState(state), dataset, lib);
+  const d = state.design || {};
+  /* The end of the flow (2026-12-06, Edward: "Name your game should be before the section that is about you"):
+   * tone, then "Name your game" once (naming or skipping passes it), then "About you": experience, who is building
+   * it, AI use, then the document. Team and AI use are asked once each; a pick on the document counts too. */
+  if ((step.screen === 'experience' || step.screen === 'signoff') && !d.nameAsked) return { screen: 'name', qId: null };
+  if (step.screen === 'signoff') {
+    const confirmed = d.confirmed || {};
+    if (!confirmed.team) return { screen: 'team', qId: null };
+    if (!confirmed.aiUse) return { screen: 'ai', qId: null };
+  }
+  return step;
 }
 
 /* --------------------------------- answers --------------------------------- */
@@ -230,7 +303,33 @@ export function clearAnswer(state, qId) {
 export function questions(dataset, state) {
   const type = dataset.gameTypes[state.gameTypeKey];
   if (!type || !Array.isArray(type.questions)) return [];
-  return type.questions;
+  /* A question the win condition page now answers (answered_by "win") is not asked as a question. */
+  return type.questions.filter((q) => !q.answered_by);
+}
+
+/**
+ * Keep the answer to a retired question in step with the win condition (Tycoon's "How does a player win?" is now the
+ * win condition page): the answer is derived from state.design.win, so the device plan and the document read the same
+ * thing as before. Call after the win condition, the game type or the answers change.
+ */
+export function syncWinAnswer(dataset, state) {
+  const type = dataset.gameTypes[state.gameTypeKey];
+  const retired = ((type && type.questions) || []).filter((q) => q.answered_by);
+  if (!retired.length) return state;
+  state.answers = state.answers.filter((a) => !retired.some((q) => q.id === a.qId));
+  const win = (state.design || {}).win;
+  for (const a of derivedAnswers(dataset, { gameTypeKey: state.gameTypeKey, win })) {
+    const q = retired.find((x) => x.id === a.qId);
+    const o = q && q.options.find((x) => x.value === a.optionValue);
+    if (q && o) state.answers.push({ qId: q.id, qPrompt: q.prompt, optionValue: o.value, optionLabel: o.label });
+  }
+  return state;
+}
+
+/** How many of the type's asked questions have an answer (the answer the win condition stands in for is not one). */
+export function askedCount(dataset, state) {
+  const list = questions(dataset, state);
+  return state.answers.filter((a) => list.some((q) => q.id === a.qId)).length;
 }
 
 /** The first question with no answer yet, or null when the list is finished. */
@@ -266,11 +365,17 @@ export function progressFor(dataset, state, options = {}) {
       return PROGRESS.gametype;
     case 'question': {
       const list = questions(dataset, state);
-      const index = state.qId ? Math.max(0, questionIndex(dataset, state, state.qId)) : state.answers.length;
+      const index = state.qId ? Math.max(0, questionIndex(dataset, state, state.qId)) : askedCount(dataset, state);
       return Math.round(
         PROGRESS.questionBase + (index / Math.max(list.length, 1)) * PROGRESS.questionBand
       );
     }
+    case 'camera':
+      return PROGRESS.camera;
+    case 'controls':
+      return PROGRESS.controls;
+    case 'win':
+      return PROGRESS.win;
     case 'shape':
       return PROGRESS.shape;
     case 'brand':
@@ -281,10 +386,32 @@ export function progressFor(dataset, state, options = {}) {
       return PROGRESS.setting;
     case 'tone':
       return PROGRESS.tone;
+    case 'artfamily':
+      return PROGRESS.artfamily;
+    case 'artstyle':
+      return PROGRESS.artstyle;
+    case 'colours':
+      return PROGRESS.colours;
+    case 'look':
+      return PROGRESS.look;
+    case 'light':
+    case 'characters':
+    case 'buildworld':
+    case 'menus':
+    case 'hud':
+    case 'hudcontents':
+    case 'finish':
+      return PROGRESS.lookDetail;
     case 'summary':
       return PROGRESS.summary;
     case 'experience':
       return PROGRESS.experience;
+    case 'name':
+      return PROGRESS.name;
+    case 'team':
+      return PROGRESS.team;
+    case 'ai':
+      return PROGRESS.ai;
     case 'signoff':
       return PROGRESS.signoff;
     case 'walkthrough': {
@@ -316,9 +443,35 @@ export function walkthroughSteps(experienceLevel, allSteps) {
  *
  * Each item is `{ label, href }`; the last one has no href because it is where you already are.
  */
+/** The part of the guide each screen belongs to (2026-12-06): Part 1 How it plays, Brand, Part 2 How it looks, Part 3 Finish. */
+const LOOK_PAGE_LABELS = { light: 'Light', characters: 'Characters', buildworld: 'World', menus: 'Menus', hud: 'HUD', hudcontents: 'HUD contents', finish: 'Finish' };
+
+export const PART_OF = {
+  question: 'Part 1 · How it plays', camera: 'Part 1 · How it plays', controls: 'Part 1 · How it plays', win: 'Part 1 · How it plays', shape: 'Part 1 · How it plays',
+  brand: 'Brand', restriction: 'Brand',
+  setting: 'Part 2 · How it looks', tone: 'Part 2 · How it looks', artfamily: 'Part 2 · How it looks', artstyle: 'Part 2 · How it looks', colours: 'Part 2 · How it looks',
+  look: 'Part 2 · How it looks', light: 'Part 2 · How it looks', characters: 'Part 2 · How it looks', buildworld: 'Part 2 · How it looks', menus: 'Part 2 · How it looks',
+  hud: 'Part 2 · How it looks', hudcontents: 'Part 2 · How it looks', finish: 'Part 2 · How it looks',
+  name: 'Part 3 · Finish', experience: 'Part 3 · Finish', team: 'Part 3 · Finish', ai: 'Part 3 · Finish', signoff: 'Part 3 · Finish'
+};
+
+/** The trail with the part named on its last item: "Part 2 · How it looks · Colours". */
 export function trailFor(dataset, state) {
+  const trail = baseTrail(dataset, state);
+  const part = PART_OF[state.screen];
+  if (part && trail.length && !trail[trail.length - 1].href) {
+    const last = trail[trail.length - 1];
+    trail[trail.length - 1] = { ...last, label: `${part} · ${last.label}` };
+  }
+  return trail;
+}
+
+function baseTrail(dataset, state) {
   const type = state.gameTypeKey ? dataset.gameTypes[state.gameTypeKey] : null;
-  const category = type ? dataset.gameCategories.find((c) => c.id === type.category) : null;
+  /* The category comes from the game type once there is one, and before that from the category picked: on the
+   * game type screen no type is chosen yet, and the trail read "Home > Category > Category". */
+  const categoryId = type ? type.category : state.categoryKey;
+  const category = categoryId ? dataset.gameCategories.find((c) => c.id === categoryId) : null;
   const catLabel = category ? category.label : 'Category';
   const typeLabel = type ? type.label : 'Game type';
   const home = { label: 'Home', href: '#/home' };
@@ -329,11 +482,11 @@ export function trailFor(dataset, state) {
       return [home, { label: 'Category' }];
 
     case 'gametype':
-      return [home, backTo('Category', '#/category'), { label: catLabel }];
+      return [home, backTo(catLabel, '#/category'), { label: 'Game type' }];
 
     case 'question': {
       const list = questions(dataset, state);
-      const index = state.qId ? questionIndex(dataset, state, state.qId) : state.answers.length;
+      const index = state.qId ? questionIndex(dataset, state, state.qId) : askedCount(dataset, state);
       return [
         home,
         backTo(catLabel, '#/category'),
@@ -342,17 +495,58 @@ export function trailFor(dataset, state) {
       ];
     }
 
+    case 'camera':
+      return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'Camera' }];
+
+    case 'controls':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Camera', '#/camera'), { label: 'Controls' }];
+
+    case 'win':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Camera', '#/camera'), { label: 'How you win' }];
+
     case 'shape':
       return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'How it plays' }];
+
+    /* Part 2, How it looks (2026-12-06). */
+    case 'artfamily':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Tone', '#/tone'), { label: 'Art style' }];
+    case 'artstyle':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Art style', '#/artfamily'), { label: 'Which style' }];
+    case 'colours':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Art style', '#/artfamily'), { label: 'Colours' }];
+    case 'look':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Tone', '#/tone'), { label: 'How it looks' }];
+    case 'light':
+    case 'characters':
+    case 'buildworld':
+    case 'menus':
+    case 'hud':
+    case 'hudcontents':
+    case 'finish':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('How it looks', '#/look'), { label: LOOK_PAGE_LABELS[state.screen] }];
 
     case 'brand':
       return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'Brand template' }];
 
     case 'setting':
+      /* One group's settings (#/setting/<group>) sit under the groups page; the setting screen names the group. */
+      if (state.settingGroup && state.settingGroupLabel) {
+        return [home, backTo(typeLabel, '#/gametype'), backTo('Setting', '#/setting'), { label: state.settingGroupLabel }];
+      }
       return [home, backTo(typeLabel, '#/gametype'), backTo('Brand template', '#/brand'), { label: 'Setting' }];
 
     case 'tone':
       return [home, backTo(typeLabel, '#/gametype'), backTo('Brand template', '#/brand'), { label: 'Tone' }];
+
+    case 'name':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('How it looks', '#/look'), { label: 'Name your game' }];
+
+    /* "About you": experience, then who is building it, then AI use (2026-12-06). */
+    case 'team':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('About you', '#/experience'), { label: 'Who is building it' }];
+
+    case 'ai':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('About you', '#/experience'), { label: 'AI use' }];
 
     case 'signoff':
       return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'Design document' }];
@@ -370,7 +564,7 @@ export function trailFor(dataset, state) {
       return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'Summary' }];
 
     case 'experience':
-      return [home, backTo(typeLabel, '#/gametype'), backTo('Tone', '#/tone'), { label: 'Experience level' }];
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Name your game', '#/name'), { label: 'About you' }];
 
     case 'walkthrough': {
       const steps = walkthroughSteps(state.experienceLevel, WALKTHROUGH_STEPS);
@@ -400,7 +594,7 @@ export function trailFor(dataset, state) {
  *   - a game type with no questions skips the question screen entirely, so its predecessor is the
  *     game-type screen.
  */
-export function predecessor(dataset, state) {
+export function predecessor(dataset, state, lib = null) {
   const list = questions(dataset, state);
   switch (state.screen) {
     case 'category':
@@ -412,9 +606,24 @@ export function predecessor(dataset, state) {
       if (previous) return { screen: 'question', qId: previous.id };
       return list.length ? { screen: 'gametype' } : { screen: 'gametype' };
     }
-    case 'shape':
+    /* The game type's questions, then Camera, then Controls (skipped when only one fits the camera), then How it plays. */
+    case 'camera':
       if (!list.length) return { screen: 'gametype' };
-      return { screen: 'question', qId: state.answers.length ? state.answers[state.answers.length - 1].qId : list[0].id };
+      {
+        /* The last question answered (not the answer the win condition stands in for). */
+        const asked = state.answers.filter((a) => list.some((q) => q.id === a.qId));
+        return { screen: 'question', qId: asked.length ? asked[asked.length - 1].qId : list[0].id };
+      }
+    /* Camera is skipped when only one suits the game type, Controls when only one suits the camera and the type. */
+    case 'controls':
+      return camerasFor(lib, state.gameTypeKey).length > 1 ? { screen: 'camera' } : predecessor(dataset, { ...state, screen: 'camera' }, lib);
+    /* How you win comes after Controls; it is skipped when only one condition suits. */
+    case 'win':
+      if (controlsFor((state.design || {}).camera, lib, state.gameTypeKey).length > 1) return { screen: 'controls' };
+      return predecessor(dataset, { ...state, screen: 'controls' }, lib);
+    case 'shape':
+      if (winsFor(lib, state.gameTypeKey, state.design || {}).length > 1) return { screen: 'win' };
+      return predecessor(dataset, { ...state, screen: 'win' }, lib);
     case 'brand':
       return { screen: 'shape' };
     case 'restriction':
@@ -425,16 +634,58 @@ export function predecessor(dataset, state) {
       return { screen: state.brandKey && state.brandKey !== 'original' ? 'restriction' : 'setting' };
     case 'summary':
       return { screen: 'signoff' };
-    case 'experience':
+    /* Part 2: tone, then the art style (a family, then a style in it), the colours, and How it looks. Each is left out when
+     * it is not asked (a brand sets the style; one choice left). */
+    case 'artfamily':
       return { screen: 'tone' };
-    case 'signoff':
+    case 'artstyle':
+    case 'colours':
+    case 'look': {
+      const chain = lookChain(state, lib);
+      const at = chain.indexOf(state.screen);
+      return { screen: at > 0 ? chain[at - 1] : 'tone' };
+    }
+    case 'light':
+    case 'characters':
+    case 'buildworld':
+    case 'menus':
+    case 'hud':
+    case 'hudcontents':
+    case 'finish':
+      return { screen: 'look' };
+    case 'name':
+      return { screen: looksOf(lib) ? 'look' : 'tone' };
+    case 'experience':
+      return { screen: 'name' };
+    case 'team':
       return { screen: 'experience' };
+    case 'ai':
+      return { screen: 'team' };
+    case 'signoff':
+      return { screen: 'ai' };
     case 'walkthrough':
       if (state.stepIndex > 0) return { screen: 'walkthrough', stepIndex: state.stepIndex - 1 };
       return { screen: 'signoff' };
     default:
       return null;
   }
+}
+
+/**
+ * The Part 2 quick-route pages that exist for this design, in order: the art style family, the style, the colours and
+ * How it looks. A real brand has no style or colour pages; a family or style page with one choice left is skipped.
+ */
+export function lookChain(state, lib) {
+  const d = state.design || {};
+  const out = [];
+  const brand = isRealBrand(state.brandKey);
+  if (!brand && looksOf(lib)) {
+    if (familiesFor(lib, d.camera).length > 1) out.push('artfamily');
+    if (stylesIn(lib, d.artFamily, d.camera).length > 1) out.push('artstyle');
+    if (!(lookEntry(lib, 'artStyle', d.artStyle) || {}).palette) out.push('colours');
+  }
+  out.push('look');
+  return out;
 }
 
 /** Load a saved game back into a session. Per v1, a saved game jumps straight to the summary. */
@@ -448,7 +699,7 @@ export function applySavedGame(state, record, dataset) {
   /* Keep only answers the target type still asks. A save that points at a now-different question
    * list must not resurrect stale answers, but the user is told how many were dropped rather than
    * finding out by comparing. */
-  const asked = new Set(questions(dataset, state).map((q) => q.id));
+  const asked = new Set(((dataset.gameTypes[state.gameTypeKey] || {}).questions || []).map((q) => q.id));
   const kept = (record.answers || []).filter((a) => asked.has(a.qId));
   state.answers = kept.map((a) => ({ ...a }));
   state.stepIndex = 0;
@@ -456,6 +707,15 @@ export function applySavedGame(state, record, dataset) {
    * are taken through the screens that fill it. */
   const saved = record.design || {};
   state.design = { ...createDesign(), ...saved, confirmed: { ...createDesign().confirmed, ...(saved.confirmed || {}) } };
+  /* A team or time in a game saved before they had best guesses was the creator's own pick: keep it as chosen. */
+  for (const field of ['team', 'timeAvailable']) {
+    if (saved[field] && (saved.confirmed || {})[field] === undefined) state.design.confirmed[field] = true;
+  }
+  if (record.name) state.design.nameAsked = true;
+  if (!state.design.aiUse) state.design.aiUse = DEFAULT_AI_USE;
+  /* A game saved before the win condition page: its answer to Tycoon's retired question carries over. */
+  if (!state.design.win) state.design.win = winFromAnswers(dataset, state.gameTypeKey, kept) || null;
+  syncWinAnswer(dataset, state);
   if (saved.experienceLevel) {
     state.experienceLevel = saved.experienceLevel;
     state.experienceChosen = true;

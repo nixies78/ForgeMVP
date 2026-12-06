@@ -23,7 +23,8 @@ import { fileURLToPath } from 'node:url';
 
 import { parseData } from '../public/js/guide/data.js';
 import { loadLibrary } from '../public/js/gdd-library.js';
-import { emptyRecord, offeredIds, missingSteps, typeQuestions, VALUE_LABELS, isRealBrand } from '../public/js/design-record.js';
+import { emptyRecord, offeredIds, missingSteps, typeQuestions, VALUE_LABELS, isRealBrand, controlsFor, camerasFor, winsFor } from '../public/js/design-record.js';
+import { LOOK_FIELDS, LOOK_LABELS, lookEntry, lookList, hudList, hudString, familiesFor, stylesIn, familyOfStyle } from '../public/js/design-looks.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -61,6 +62,9 @@ export async function loadChatContext(publicDir = PUBLIC) {
 /* ------------------------------------------------------------------------------------------------ */
 
 /** The live part of the system prompt: what may be chosen, what is set, and what is still missing. */
+/** The settings the chat may set: the guide's own list, less "Describe your own" (it needs the creator's words). */
+export const chatSettings = (offered) => [...(offered.settingChoices || offered.settings)].filter((id) => id !== 'your-own');
+
 export function buildSystemPrompt(context, record, { devMode = false } = {}) {
   const { dataset, lib, skills } = context;
   const offered = offeredIds(lib, { devMode, dataset });
@@ -73,16 +77,35 @@ export function buildSystemPrompt(context, record, { devMode = false } = {}) {
 
   lines.push('## Allowed values', 'Use only these ids in "set". The text after each id is what to call it in conversation.', '');
   list('Game types (gameTypeKey)', [...offered.gameTypes].map((id) => `${id}: ${lib.gameType[id].label} - ${dataset.gameTypes[id].description}`));
-  list('Settings (setting) - for an original game', [...offered.settings].map((id) => `${id}: ${lib.setting[id].label}`));
+  /* Every setting the guide offers (the groups in setting-groups.json), not only the randomiser's reviewed ones. "Describe
+   * your own" needs the creator's words, which the chat does not collect, so it is left out. */
+  list('Settings (setting) - for an original game', chatSettings(offered).map((id) => `${id}: ${lib.setting[id].label}`));
   list('Brands (brandKey) - a game in a brand\'s world, instead of a setting. Use "original" for no brand', [
     'original: An original game (then a setting is needed)',
     ...[...offered.brands].map((id) => `${id}: ${(dataset.brands.find((b) => b.id === id) || {}).label || id}`)
   ]);
-  list('Tones (tone)', [...offered.tones].map((id) => `${id}: ${lib.tone[id].label}`));
-  for (const field of ['players', 'playerCount', 'world', 'session', 'experienceLevel']) {
+  list('Tones (tone)', [...offered.toneChoices].map((id) => `${id}: ${lib.tone[id].label}`));
+  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'experienceLevel']) {
     list(`${field}`, Object.entries(VALUE_LABELS[field]).map(([id, label]) => `${id}: ${label}`));
   }
 
+  if (record.gameTypeKey) {
+    /* How it is won, and how it looks (2026-12-06): only values that suit this game are accepted; the guide asks or guesses the rest. */
+    const wins = winsFor(lib, record.gameTypeKey, record);
+    lines.push('### How it is won that suits this game type (win - only these are accepted)', wins.map((id) => `${id}: ${VALUE_LABELS.win[id]}`).join('; '), '');
+    if (lib.looks) {
+      const looks = [];
+      for (const field of LOOK_FIELDS) {
+        if (field === 'artFamily' || field === 'hudContents') continue;
+        looks.push(`- ${field} (${LOOK_LABELS[field]}): ${lookList(lib, field).map((e) => e.id).join(', ')}`);
+      }
+      looks.push(`- hudContents (a comma-separated list): ${lookList(lib, 'hudContents').map((e) => e.id).join(', ')}`);
+      lines.push('### How it looks (all optional; the guide gives a best guess for anything not set)', ...looks, 'A brand game takes its art style, colours and characters from the brand: do not set artStyle, palette or characters for one.', 'A custom outfit for every player (outfit custom-everyone) costs the game its engagement payouts: say so before setting it.', '');
+    }
+    const cams = camerasFor(lib, record.gameTypeKey);
+    const ctrls = [...new Set(cams.flatMap((c) => controlsFor(c, lib, record.gameTypeKey)))];
+    lines.push('### Camera and controls that suit this game type (only these are accepted)', `camera: ${cams.join(', ')}`, `controls: ${ctrls.join(', ')}`, '');
+  }
   const type = record.gameTypeKey && lib.gameType[record.gameTypeKey];
   if (type) {
     const d = type.parts.defaults;
@@ -114,7 +137,7 @@ export function buildSystemPrompt(context, record, { devMode = false } = {}) {
 /** The record fields the model needs to see (no source, no confirmation flags). */
 function publicRecord(record) {
   const out = {};
-  for (const key of ['gameTypeKey', 'brandKey', 'setting', 'tone', 'answers', 'players', 'playerCount', 'world', 'session', 'experienceLevel']) out[key] = record[key] ?? null;
+  for (const key of ['gameTypeKey', 'brandKey', 'setting', 'tone', 'answers', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel']) out[key] = record[key] ?? null;
   return out;
 }
 
@@ -132,6 +155,7 @@ export function chatMissing(record, dataset) {
     else if (step.field === 'setting') words.push('Setting');
     else if (step.field === 'tone') { if (!record.tone) words.push('Tone'); }
     else if (step.field === 'experienceLevel') words.push('UEFN experience');
+    /* camera and controls: optional here, the guide asks or guesses them after the hand-over */
   }
   return words;
 }
@@ -155,12 +179,16 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
   const checks = {
     gameTypeKey: (v) => offered.gameTypes.has(v),
     brandKey: (v) => v === 'original' || offered.brands.has(v),
-    setting: (v) => offered.settings.has(v),
-    tone: (v) => offered.tones.has(v),
+    setting: (v) => chatSettings(offered).includes(v),
+    tone: (v) => offered.toneChoices.has(v),
     players: (v) => vocab.players.includes(v),
     playerCount: (v) => vocab.playerCount.includes(v),
     world: (v) => vocab.world.includes(v),
     session: (v) => vocab.session.includes(v),
+    camera: (v) => Object.hasOwn(VALUE_LABELS.camera, v),
+    controls: (v) => Object.hasOwn(VALUE_LABELS.controls, v),
+    win: (v) => Object.hasOwn(VALUE_LABELS.win, v),
+    ...Object.fromEntries(LOOK_FIELDS.map((f) => [f, f === 'hudContents' ? (v) => hudList(v).length > 0 && hudList(v).every((id) => lookEntry(lib, 'hudContents', id)) : (v) => Boolean(lookEntry(lib, f, v))])),
     experienceLevel: (v) => vocab.experienceLevel.includes(v)
   };
 
@@ -184,6 +212,38 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
   if ('brandKey' in set && isRealBrand(next.brandKey)) next.setting = null;
   if ('setting' in set && next.setting) next.brandKey = 'original';
   if (isRealBrand(next.brandKey) && next.brandKey !== record.brandKey) next.brandRulesAccepted = false;
+  /* The camera has to suit the game type, and the controls the camera and the game type (a side-scroller cannot
+   * have click to move; a tycoon is not an auto-runner). */
+  const key = next.gameTypeKey;
+  if (next.camera && !camerasFor(lib, key).includes(next.camera)) {
+    refused.push(`camera=${JSON.stringify(next.camera)} (does not suit game type ${key})`);
+    next.camera = record.camera && camerasFor(lib, key).includes(record.camera) ? record.camera : null;
+  }
+  if (next.controls && !controlsFor(next.camera, lib, key).includes(next.controls)) {
+    refused.push(`controls=${JSON.stringify(next.controls)} (does not fit camera ${next.camera} or game type ${key})`);
+    next.controls = record.controls && controlsFor(next.camera, lib, key).includes(record.controls) ? record.controls : null;
+  }
+  /* How it is won has to suit the game type and the players (one player has no one to beat). */
+  if (next.win && key && !winsFor(lib, key, next).includes(next.win)) {
+    refused.push(`win=${JSON.stringify(next.win)} (does not suit game type ${key} and these players)`);
+    next.win = record.win && winsFor(lib, key, next).includes(record.win) ? record.win : null;
+  }
+  if (lib.looks) {
+    /* A brand sets its own art style, colours and characters. */
+    if (isRealBrand(next.brandKey)) {
+      for (const f of ['artFamily', 'artStyle', 'palette', 'characters']) {
+        if (next[f] && next[f] !== record[f]) refused.push(`${f}=${JSON.stringify(next[f])} (the brand sets it)`);
+        next[f] = null;
+      }
+    }
+    /* A style the camera cannot show (a flat drawn style in first person) is refused. */
+    if (next.artStyle && !familiesFor(lib, next.camera).flatMap((f) => stylesIn(lib, f, next.camera)).includes(next.artStyle)) {
+      refused.push(`artStyle=${JSON.stringify(next.artStyle)} (does not suit camera ${next.camera})`);
+      next.artStyle = record.artStyle || null;
+    }
+    if (next.artStyle) next.artFamily = familyOfStyle(lib, next.artStyle);
+    if (next.hudContents) next.hudContents = hudString(hudList(next.hudContents));
+  }
 
   if (Array.isArray(set.answers)) {
     const questions = typeQuestions(dataset, next);
@@ -255,7 +315,7 @@ export async function chatTurn(context, { messages, record }, { apiKey, model = 
   /* Start from a record the server has checked itself: a page cannot smuggle in a value the model
    * would then treat as settled. */
   const checked = applyModelSet(context, emptyRecord(), {
-    ...Object.fromEntries(['gameTypeKey', 'brandKey', 'setting', 'tone', 'players', 'playerCount', 'world', 'session', 'experienceLevel'].filter((k) => record[k]).map((k) => [k, record[k]])),
+    ...Object.fromEntries(['gameTypeKey', 'brandKey', 'setting', 'tone', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel'].filter((k) => record[k]).map((k) => [k, record[k]])),
     answers: record.answers
   }, { devMode }).record;
   checked.confirmed = { ...checked.confirmed, ...(record.confirmed || {}) };

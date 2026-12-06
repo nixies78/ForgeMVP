@@ -11,7 +11,9 @@ import path from 'node:path';
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-import { categoryIconPath, answerIconPath, gameTypeIconPath } from '../public/js/guide/choice-icon.js';
+import { categoryIconPath, answerIconPath, gameTypeIconPath, experienceIconPath, shapeIconPath } from '../public/js/guide/choice-icon.js';
+import { SHAPE_FIELDS, VALUE_LABELS } from '../public/js/design-record.js';
+import { EXPERIENCE_LEVELS } from '../public/js/guide/content.js';
 import { maskPaths } from '../public/concepts/randomiser-1-slots/reel-icon.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -63,11 +65,11 @@ test('a question two game types share has the same options, so both find the sam
     byId.set(q.id, values);
   }
   const unique = new Set(answers.map((a) => `${a.qId}-${a.value}`));
-  assert.equal(unique.size, 62);
+  assert.equal(unique.size, 63);
 });
 
 test('the manifest is one icon per choice, at the path the page builds', () => {
-  assert.equal(manifest.items.length, 72);
+  assert.equal(manifest.items.length, 73);
   for (const item of manifest.items) {
     const built = item.kind === 'category' ? categoryIconPath(item.categoryId) : answerIconPath(item.qId, item.value);
     assert.equal(item.image, `/${built}`, item.slug);
@@ -81,7 +83,52 @@ test('the guide loads the kit, puts the icon on the cards, and recolours with th
   for (const role of ['dark', 'main', 'light']) assert.match(css, new RegExp(`--icon-${role}:`));
   assert.doesNotMatch(css, /\.g-choice-icon[^{]*\{[^}]*filter\s*:/, 'never a CSS filter');
   const category = await readFile(path.join(PUBLIC, 'js/guide/screens/category.js'), 'utf8');
-  assert.match(category, /icon: categoryIcon\(cat\.id\)/);
+  assert.match(category, /categoryIcon\(cat\.id, 'g-cat-icon'\)/);
   const question = await readFile(path.join(PUBLIC, 'js/guide/screens/question.js'), 'utf8');
   assert.match(question, /answerIcon\(question\.id, option\.value\)/);
+});
+
+test('every experience level has its picture and its three masks on disk', async () => {
+  assert.equal(EXPERIENCE_LEVELS.length, 4);
+  for (const level of EXPERIENCE_LEVELS) await onDisk(experienceIconPath(level.id), level.id);
+});
+
+test('the experience screen is a row of picture tiles that moves on when one is picked', async () => {
+  const screen = await readFile(path.join(PUBLIC, 'js/guide/screens/experience.js'), 'utf8');
+  assert.match(screen, /experienceIcon\(level\.id\)/, 'each tile shows its picture');
+  assert.doesNotMatch(screen, /choice\(\{/, 'no large text cards any more');
+  assert.match(screen, /actions\.chooseExperience\(level\.id\)/, 'picking a tile moves on');
+  assert.match(screen, /if \(leaving\) return;/, 'a double-click picks once');
+  assert.match(screen, /actions\.back\(\)/, 'Back stays');
+  const css = await readFile(path.join(PUBLIC, 'css/guide.css'), 'utf8');
+  assert.match(css, /\.g-xp-row \{[^}]*repeat\(4,/, 'one row of four');
+  assert.match(css, /max-width: 560px\)[^@]*\.g-xp-row \{ grid-template-columns: repeat\(2,/, 'two by two on a narrow screen');
+});
+
+/* "How it plays" is one row of four picture cards (screens/shape.js), so every option of the four has a picture. */
+test('every "How it plays" option has its picture and its three masks on disk', async () => {
+  let count = 0;
+  for (const field of [...SHAPE_FIELDS, 'camera', 'controls', 'win']) {
+    for (const value of Object.keys(VALUE_LABELS[field])) {
+      await onDisk(shapeIconPath(field, value), `${field} = ${value}`);
+      count += 1;
+    }
+  }
+  assert.equal(count, 34 + 17, '5 + 5 + 6 + 5, camera 7, controls 6 and 17 ways to win (2026-12-06)');
+});
+
+test('"How it plays" is one row of seven cards (four, then camera, controls and how you win, 2026-12-06), each opening a list of the options with their pictures', async () => {
+  const shape = await readFile(path.join(PUBLIC, 'js/guide/screens/shape.js'), 'utf8');
+  assert.match(shape, /h\(\s*'div',\s*\{ class: 'g-shape-row g-shape-row-7' \},\s*\.\.\.\[\.\.\.SHAPE_FIELDS, \.\.\.PLAY_FIELDS\]\.map/, 'one row, one card per field');
+  assert.doesNotMatch(shape, /panel\(/, 'no longer four panels of every option');
+  assert.match(shape, /shapeIcon\(field, current\.value, 'g-shape-icon'\)/, 'the card shows the chosen option\'s picture');
+  assert.match(shape, /shapeIcon\(field, item\.value, 'g-shape-option-icon'\)/, 'each option in the list has its picture');
+  assert.match(shape, /role: 'combobox'[\s\S]*'aria-haspopup': 'listbox'/, 'the card owns a listbox');
+  assert.match(shape, /role: 'option'/);
+  for (const key of ['ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Home', 'End']) assert.ok(shape.includes(`'${key}'`), `${key} works`);
+  assert.match(shape, /article\(label\)\.toLowerCase\(\)/, '"an Elimination", not "a Elimination"');
+  const css = await readFile(path.join(PUBLIC, 'css/guide.css'), 'utf8');
+  assert.match(css, /\.g-shape-row \{[^}]*grid-template-columns: repeat\(4,/, 'four across');
+  assert.match(css, /max-width: 760px\) \{ \.g-shape-row \{ grid-template-columns: repeat\(2,/, 'two by two on a narrow screen');
+  assert.match(css, /\.g-shape-row\.g-shape-row-7 \{ grid-template-columns: repeat\(7,/, 'seven across on a wide screen');
 });

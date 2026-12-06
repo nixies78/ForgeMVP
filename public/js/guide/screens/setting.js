@@ -2,38 +2,165 @@
  * Screen - Setting: the world an original game is set in (design record C1).
  *
  * Only for an original game: a brand game is set in the brand's own world, so the brand screen's choice
- * skips this one (design-record decision 3, "one or the other"). Only settings the content library has
- * reviewed content for are offered (library decision 4), each with the reel icon the randomiser uses.
+ * skips this one (design-record decision 3, "one or the other").
+ *
+ * Two pages, one step (2026-12-05, Edward: "add a category page above this and then go into a subcategory"):
+ *   #/setting          nine groups (Modern day, Nature and wild places, ...), plus "Not sure yet" and
+ *                      "Describe your own";
+ *   #/setting/<group>  that group's settings, as the same picture cards the screen always had.
+ * The groups and their settings are public/data/library/setting-groups.json. Every setting has a library entry:
+ * reviewed (settings.json) or drafted (settings-drafted.json, marked "Draft" in dev mode only). The randomiser
+ * keeps its own short list and never reads the groups (offeredIds: `settings` vs `settingChoices`).
  */
 
 import { h, frag } from '../dom.js';
 import { button, buttonRow, choice, eyebrow, lead, pageTitle } from '../render/ui.js';
-import { offeredIds } from '../../design-record.js';
+import { offeredIds, settingGroupOf } from '../../design-record.js';
+import { OPEN_SETTING, OWN_SETTING } from '../../gdd-library.js';
+
+export const settingArt = (icon) => `concepts/_media/${icon}.webp`;
 
 export function renderSetting(ctx) {
-  const { data, state, actions, lib } = ctx;
+  const { data, state, lib } = ctx;
   const offered = offeredIds(lib, { devMode: state.devMode, dataset: data });
-  const settings = [...offered.settings].map((id) => lib.setting[id]).sort((a, b) => a.label.localeCompare(b.label));
+  const groups = (lib.settingGroups || [])
+    .map((g) => ({ ...g, settings: g.settings.filter((s) => offered.settingChoices.has(s.id)) }))
+    .filter((g) => g.settings.length);
+  const group = groups.find((g) => g.id === state.settingGroup) || null;
+  /* The trail names the group on its own page (state.js trailFor). */
+  state.settingGroupLabel = group ? group.label : null;
+  return group ? renderGroup(ctx, group) : renderGroups(ctx, groups, offered);
+}
+
+/** Page one: the groups, then "Not sure yet" and "Describe your own" sharing the last cell. */
+function renderGroups(ctx, groups, offered) {
+  const { state, actions, lib } = ctx;
+  const chosen = state.design.setting;
+  const chosenGroupId = (settingGroupOf(lib, chosen) || {}).id || null;
+  const ownOpen = state.settingOwnOpen || chosen === OWN_SETTING;
+
+  const extras = h(
+    'div',
+    { class: 'g-setting-extras' },
+    offered.settingChoices.has(OPEN_SETTING)
+      ? extraTile({
+          label: 'Not sure yet',
+          line: 'Decide later; build in the familiar look.',
+          selected: chosen === OPEN_SETTING,
+          onSelect: () => actions.chooseSetting(OPEN_SETTING)
+        })
+      : null,
+    offered.settingChoices.has(OWN_SETTING)
+      ? extraTile({
+          label: 'Describe your own',
+          line: 'A place not on the list.',
+          selected: chosen === OWN_SETTING,
+          expanded: ownOpen,
+          onSelect: () => {
+            state.settingOwnOpen = !ownOpen;
+            state.settingOwnFocus = state.settingOwnOpen;
+            actions.go({ screen: 'setting' }, { replace: true });
+          }
+        })
+      : null
+  );
 
   return frag(
     eyebrow('Setting'),
-    pageTitle('Where is it set?'),
-    lead('The world your game takes place in. It decides the look, the colours, the key locations and the sound of the place.'),
+    pageTitle('Where is it set?', { className: 'is-oneline g-setting-title' }),
+    lead('Pick the kind of place, then the place. It sets the look, the colours and the sound.'),
     h(
       'div',
-      { class: 'g-choices g-choices-4' },
-      ...settings.map((entry) =>
+      { class: 'g-setting-grid g-setting-groups' },
+      ...groups.map((g) =>
         choice({
-          label: entry.label,
-          description: firstSentence(entry.parts.direction),
-          art: { src: `concepts/_media/randomiser/flavours/${entry.id}.webp` },
-          selected: state.design.setting === entry.id,
-          badges: entry.status === 'reviewed' ? [] : [{ text: 'Draft', tone: 'neutral' }],
-          onSelect: () => actions.chooseSetting(entry.id)
+          label: g.label,
+          description: g.id === chosenGroupId ? `Chosen: ${(g.settings.find((s) => s.id === chosen) || {}).label || ''}` : g.line,
+          art: { src: settingArt(g.icon) },
+          selected: g.id === chosenGroupId,
+          onSelect: () => actions.openSettingGroup(g.id)
         })
-      )
+      ),
+      extras
     ),
-    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })])
+    /* The text box shares the row with Back, so opening it does not push the page past the window. */
+    h('div', { class: 'g-setting-foot' }, button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }), ownOpen ? ownForm(ctx) : null)
+  );
+}
+
+/** A small tile in the shared last cell. */
+function extraTile({ label, line, selected, expanded, onSelect }) {
+  const props = { type: 'button', class: `g-setting-extra${selected ? ' is-selected' : ''}`, 'aria-pressed': selected ? 'true' : 'false' };
+  if (expanded !== undefined) props['aria-expanded'] = expanded ? 'true' : 'false';
+  const el = h('button', props, h('span', { class: 'g-setting-extra-label' }, label, selected ? h('span', { class: 'g-choice-marker' }, '✓') : null), h('span', { class: 'g-setting-extra-line' }, line));
+  el.addEventListener('click', onSelect);
+  return el;
+}
+
+/** "Describe your own": one line of text, kept in the record as settingText. */
+function ownForm(ctx) {
+  const { state, actions } = ctx;
+  const current = state.design.setting === OWN_SETTING ? state.design.settingText || '' : '';
+  const input = h('input', {
+    type: 'text',
+    id: 'g-setting-own',
+    class: 'g-input',
+    maxlength: '80',
+    value: current,
+    placeholder: 'For example: a floating market above the clouds',
+    autocomplete: 'off',
+    'aria-label': 'Where is your game set? In your own words'
+  });
+  const use = () => {
+    const text = input.value.trim();
+    if (!text) {
+      input.focus();
+      return;
+    }
+    state.settingOwnOpen = false;
+    actions.chooseSetting(OWN_SETTING, text);
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      use();
+    }
+  });
+  /* Opened from its tile: the box takes the focus, so the creator can type at once. */
+  if (state.settingOwnFocus) {
+    state.settingOwnFocus = false;
+    setTimeout(() => input.focus(), 0);
+  }
+  return h(
+    'div',
+    { class: 'g-setting-own' },
+    h('div', { class: 'g-setting-own-row' }, input, button({ label: 'Use this', variant: 'primary', iconName: 'arrow', onClick: use }))
+  );
+}
+
+/** Page two: one group's settings. */
+function renderGroup(ctx, group) {
+  const { state, actions, lib } = ctx;
+  return frag(
+    eyebrow('Setting'),
+    pageTitle(group.label, { className: 'is-oneline g-setting-title' }),
+    lead('Pick the place your game is set in.'),
+    h(
+      'div',
+      { class: 'g-setting-grid' },
+      ...group.settings.map((s) => {
+        const entry = lib.setting[s.id];
+        return choice({
+          label: s.label,
+          description: s.line || firstSentence(entry.parts.direction),
+          art: { src: settingArt(s.icon) },
+          selected: state.design.setting === s.id,
+          badges: state.devMode && entry.status !== 'reviewed' ? [{ text: 'Draft', tone: 'neutral' }] : [],
+          onSelect: () => actions.chooseSetting(s.id)
+        });
+      })
+    ),
+    buttonRow([button({ label: 'All kinds of place', iconName: 'arrowLeft', onClick: () => actions.back() })])
   );
 }
 
