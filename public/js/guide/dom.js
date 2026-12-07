@@ -131,6 +131,11 @@ export function icon(name, size = 16) {
     plus: 'M12 5v14M5 12h14',
     /* The floppy disk: the body with its cut corner, the shutter at the top, the label at the foot. */
     save: ['M6 3h8l4 4v14H6z', 'M9 3v5h6V3', 'M9 13h6v6H9'],
+    /* A page with its corner turned: the document the two downloads produce, drawn on the same 6-to-18 page
+     * the floppy above uses so the two read as one family. The format is deliberately not in the glyph - at
+     * 16px the three letters of "PDF" would be four pixels tall - so the control keeps it in its title and the
+     * file that arrives is named `.pdf` already. */
+    document: ['M6 3h7l5 5v13H6z', 'M13 3v5h5'],
     /* A chain link. It is one shape made of two arcs, and a single `d` cannot hold it without the two
      * overlapping into a blob at the join, which is why an icon here may be several paths. */
     link: [

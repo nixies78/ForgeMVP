@@ -10,7 +10,7 @@
 
 import { h, frag } from '../dom.js';
 import { effectiveCoreLoop } from '../data.js';
-import { eyebrow, lead, noticeBox, pageTitle, panel, paragraph } from './ui.js';
+import { eyebrow, lead, pageTitle, panel, paragraph } from './ui.js';
 import { renderCoreLoop } from './loop.js';
 import { loopLegend } from './loop-legend.js';
 import { backRow, nameAndStart, planPanel, recapPanel, saveControls, walkthroughNote } from './summary-parts.js';
@@ -29,7 +29,8 @@ export function renderSummaryClassic(ctx) {
     pageTitle('Here is your game.'),
     lead(`${type ? type.label : 'Your game'} · ${cat ? cat.label : ''} · ${brand ? brand.label : 'no brand'} — one page you can come back to.`),
 
-    noticeBox(state.notice, () => actions.clearNotice()),
+    /* Receipts and the messages the reader has to deal with are both drawn by the shell now, at the foot of the
+     * window (`renderFootNotice` in app.js). This layout has nothing to hang a notice on, so it has no slot. */
 
     panel({
       eyebrowText: 'Core loop',

@@ -23,6 +23,7 @@ import { measureHeader, measureHeight } from './chrome.js';
 import { parseShare, shareUrl } from './share.js';
 import { saveSession, restoreSession, sessionStore } from './session-keep.js';
 import { UI, WALKTHROUGH_STEPS } from './content.js';
+import { noticeBox } from './render/ui.js';
 import { fill } from './dom.js';
 import { crumbs } from './render/ui.js';
 
@@ -357,8 +358,8 @@ function wireShell(ctx) {
 /* ------------------------------------ actions ------------------------------------ */
 
 /**
- * How long a receipt stays on screen. The stylesheet's `g-toast-life` animation is the same length, so
- * the fade and the removal end together; this is the one that decides.
+ * How long a receipt stays on screen. The stylesheet's `g-toast-life` and `g-flash-life` animations are the
+ * same length, so the fade and the removal end together; this is the one that decides.
  */
 const FLASH_MS = 2600;
 
@@ -382,6 +383,61 @@ function quietFlash() {
     el.textContent = '';
     el.className = 'g-toast is-quiet';
   }
+  const foot = document.querySelector('.g-flash');
+  if (foot) {
+    foot.textContent = '';
+    foot.className = 'g-flash is-quiet';
+  }
+}
+
+/**
+ * The session's message, drawn at the foot of the window.
+ *
+ * The screens used to put `state.notice` into a slot at the top of the page, which on a screen several screens
+ * long is the one place a reader is not looking — and receipts had to be drawn separately for the screens with
+ * no control to hang one on. Both kinds are here now, in one element, because they are the same message with
+ * the same look and they differ in exactly one thing:
+ *
+ *   - a **receipt** (a notice carrying `flash`) is a card that springs in, holds on the same 2.6s timer the
+ *     summary's chip uses, and takes itself away. It has no Dismiss, because there is nothing to decide.
+ *   - a **notice** has no timer at all and keeps its Dismiss, because it is asking for something and a message
+ *     that asks must not disappear while the reader is reading it. That is the WCAG 2.2.1 rule as much as it
+ *     is a courtesy.
+ *
+ * The wrapper is made once and then kept, empty, for the same reason the summary's chip is: a live region
+ * already in the page is what makes the next message reliably announced, and one added at the same moment as
+ * its text is not always announced at all. It is lifted clear of the status footer by that footer's own
+ * measured height, so it sits above the bar rather than on top of it, whatever the bar is today.
+ *
+ * A flash that the redesigned summary has drawn as a chip beside its own button is not repeated here — the
+ * screen that owns a control to hang the receipt on keeps it.
+ */
+function renderFootNotice(ctx) {
+  if (typeof document === 'undefined') return;
+
+  let root = document.querySelector('.g-flash');
+  if (!root) {
+    root = document.createElement('div');
+    root.setAttribute('role', 'status');
+    root.setAttribute('aria-live', 'polite');
+    document.body.append(root);
+  }
+
+  const footer = document.querySelector('.sh-footer');
+  if (footer) document.documentElement.style.setProperty('--foot-lift', `${footer.offsetHeight + 24}px`);
+
+  const notice = ctx.state.notice;
+  const drawnElsewhere = notice && notice.flash && document.querySelector('.g-toast');
+
+  /* Through the quiet state first, so a message arriving before its predecessor has gone restarts the
+   * animation instead of inheriting the first one's place in its fade. */
+  root.textContent = '';
+  root.className = 'g-flash is-quiet';
+  if (!notice || drawnElsewhere) return;
+
+  root.append(noticeBox(notice, notice.flash ? null : () => ctx.actions.clearNotice()));
+  void root.offsetWidth; /* One forced recalculation, so the animation starts from its first keyframe. */
+  root.className = notice.flash ? 'g-flash' : 'g-flash is-persistent';
 }
 
 function createActions(ctx) {
@@ -397,11 +453,14 @@ function createActions(ctx) {
    * saved-game limit, the game could not be found), and those stay on screen until they are dismissed.
    *
    * `flash` also names the control it belongs to, so the redesigned summary can draw the receipt beside
-   * the button that was pressed rather than pushing a line into the top of the page. The classic layout
-   * has no anchor to hang it on and draws it in its usual notice slot; both get the same message.
+   * the button that was pressed rather than pushing a line into the top of the page. Everywhere else — the
+   * classic layout, and every long screen with no control at the point the receipt is earned — the shell
+   * draws it at the foot of the window; `renderFootNotice` above is that one place.
    */
   function flash(text, anchor) {
-    const token = { tone: 'info', text, flash: anchor };
+    /* Every caller of this is a confirmation - saved, copied, signed off - so it carries the confirming tone,
+     * which is what puts the green marking on it wherever a screen draws it. */
+    const token = { tone: 'success', text, flash: anchor };
     state.notice = token;
     renderScreen(ctx);
     setTimeout(() => {
@@ -1166,7 +1225,9 @@ function invalidateSignoff(ctx) {
   const d = ctx.state.design;
   if (!d || !d.signoff) return false;
   d.signoff = null;
-  ctx.state.notice = { tone: 'info', text: 'You changed the design after signing it, so it needs signing again.' };
+  /* `warn`, not `info`: this one is asking the reader to act, so it takes the yellow border and keeps its
+   * Dismiss until they do. The verb is "sign off" to match the button it is pointing at. */
+  ctx.state.notice = { tone: 'warn', text: 'You changed the design after sign off. Please sign it off again.' };
   return true;
 }
 
@@ -1254,6 +1315,11 @@ function renderScreen(ctx) {
    * quietly breaking the focus handoff. */
   const heading = els.screen && els.screen.querySelector('#screen-title');
   if (heading) heading.focus({ preventScroll: true });
+
+  /* Last, and on every render: the screen has no notice slot of its own, so the session's message is drawn at
+   * the foot of the window here. Anything that sets `state.notice` and renders gets it, including the timer
+   * that takes a receipt away. */
+  renderFootNotice(ctx);
 }
 
 /** The breadcrumb trail lives in the app container's sticky header, not inside each screen. */

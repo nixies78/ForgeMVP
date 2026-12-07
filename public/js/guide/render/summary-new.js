@@ -29,7 +29,7 @@ import { h, frag } from '../dom.js';
 import { effectiveCoreLoop } from '../data.js';
 import { UI } from '../content.js';
 import { buildPitch, factsLine } from '../pitch.js';
-import { button, eyebrow, noticeBox, pageTitle, panel, paragraph } from './ui.js';
+import { button, eyebrow, pageTitle, panel, paragraph } from './ui.js';
 import { renderCoreLoop } from './loop.js';
 import { loopLegend } from './loop-legend.js';
 import { backRow, nameAndStart, planColumns, startButtons, walkthroughNote } from './summary-parts.js';
@@ -51,9 +51,9 @@ export function renderSummaryNew(ctx) {
   return frag(
     pitchBand(ctx, pitch, { type, cat, brand }, start),
 
-    /* A receipt is drawn beside the button that earned it, inside the panel above; this slot is left for
-     * the messages that are not receipts — the ones the user has to do something about. */
-    state.notice && !state.notice.flash ? noticeBox(state.notice, () => actions.clearNotice()) : null,
+    /* A receipt is drawn beside the button that earned it, inside the panel above. Everything else the session
+     * has to say — including the messages that are not receipts — is drawn by the shell at the foot of the
+     * window, so this screen has no notice slot of its own any more. */
 
     panel({
       eyebrowText: 'Core loop',

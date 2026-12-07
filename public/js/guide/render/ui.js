@@ -98,6 +98,12 @@ const VARIANTS = {
  * `iconOnly` hides the label rather than dropping it, so the control keeps the same accessible name
  * and tooltip as the labelled version and only the pixels change. It is a presentation flag, not a
  * second kind of button.
+ *
+ * `isFinal` marks the action that closes the step - the one the screen is actually for. It is a state
+ * rather than a variant, so it can sit on any of them, and there is one a screen: guide.css gives it a
+ * glow so the marker is legible with no pointer over it. A screen that changes what its last step is
+ * (the sign-off panel signs, and then the design is finished and the next thing is the build) moves the
+ * marker to whatever now closes it, rather than showing two.
  */
 export function button({
   label,
@@ -108,7 +114,8 @@ export function button({
   disabled = false,
   title = null,
   type = 'button',
-  iconOnly = false
+  iconOnly = false,
+  isFinal = false
 }) {
   const content = [];
   if (iconName && iconName === 'arrowLeft') content.push(icon(iconName, 16));
@@ -116,7 +123,7 @@ export function button({
   if (iconName && iconName !== 'arrowLeft') content.push(icon(iconName, 16));
 
   const props = {
-    class: `${VARIANTS[variant] || VARIANTS.secondary}${disabled ? ' is-disabled' : ''}${iconOnly ? ' is-icononly' : ''}`,
+    class: `${VARIANTS[variant] || VARIANTS.secondary}${isFinal ? ' is-final' : ''}${disabled ? ' is-disabled' : ''}${iconOnly ? ' is-icononly' : ''}`,
     title: title || (iconOnly ? label : null)
   };
   if (href && !disabled) {

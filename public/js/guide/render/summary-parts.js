@@ -135,6 +135,7 @@ export function saveControls(ctx, { nameInput, startButton }) {
     ),
     buttonRow([
       button({
+        iconName: 'save',
         label: saved ? 'Save changes' : UI.save,
         variant: 'secondary',
         onClick: () => actions.saveGame(nameInput.value)

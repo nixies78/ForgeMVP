@@ -89,9 +89,23 @@ requirement rather than a later retrofit.
    screen. It is not a decorative colour and there is no second accent.
 2. **Surfaces step in threes.** Canvas → card → control, each lighter than the last, replace what
    would otherwise be borders and drop shadows.
-3. **No hue-coding.** Because the palette has no second hue, status and grouping must be carried by
-   text, weight, labels and position — never by colour alone. (This is also what makes the
-   redrawn core-loop diagram legible to colour-blind users.)
+3. **No hue-coding — but the role hues report on state.** Status and grouping are carried by text, weight,
+   labels and position, never by colour alone, and there is no decorative second hue. Since
+   `--fn-alternate` was added the palette does have four *role* colours, and the owner's model for them
+   settles every "should this be green?" question:
+   - **Blue and indigo are static and report nothing.** `--fn-action` is the thing to press.
+     `--fn-alternate` is the second accent, used as a marking: the border of the panel that asks for an
+     action, the primary button that ends a flow, the current step. They say "you can", "this is selected",
+     "this is where you are".
+   - **The traffic lights report.** `--fn-warning` (yellow) is *act on this*. `--fn-success` (green) is
+     *that worked* — a receipt. `--fn-alert` (red) is *this destroys something*. They appear only as a
+     border and a wash on the message that carries them, never as a fill under body text.
+
+   So nothing has to move when green comes to mean confirmed: the status dot and the progress ramp stay blue,
+   because they show the reader where they are rather than reporting on what they did. Green is only ever a
+   receipt, and it always arrives with words — which is the part of this rule that still matters most, since a
+   colour-blind reader must lose nothing by it. *(Written up after the owner was asked, on the sign-off
+   screen: "I wouldn't define 'good' in the app but 'action this' and 'done'.")*
 4. **[derived] Hover never repaints a fill.** A hover state may only strengthen the border and lift the
    element. The fill a label sits on must be identical at rest and under the cursor, so a hover can
    never move text onto a background its contrast was not measured against. This is not theory: a

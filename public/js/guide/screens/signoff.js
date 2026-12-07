@@ -16,7 +16,7 @@
  */
 
 import { h, frag , richText } from '../dom.js';
-import { button, buttonRow, eyebrow, lead, pageTitle, panel, noticeBox } from '../render/ui.js';
+import { button, buttonRow, eyebrow, lead, pageTitle, panel } from '../render/ui.js';
 import { dropdown } from '../render/dropdown.js';
 import { buildGddDocument, EDITABLE, AUTHORED_QUESTIONS } from '../../gdd-document.js';
 import { FIELD_LABELS, VALUE_LABELS, missingSteps, valueLabel, isRealBrand } from '../../design-record.js';
@@ -47,7 +47,8 @@ export function renderSignoff(ctx) {
     eyebrow(doc.cover.eyebrow),
     pageTitle(doc.cover.name === 'Untitled game' ? 'Your game design document' : doc.cover.name),
     lead('Read it through. Change anything that is not right, then sign it off and download it.'),
-    state.notice ? noticeBox(state.notice, () => actions.clearNotice()) : null,
+    /* No notice slot here any more: the session's message — a receipt or a warning — is drawn by the shell at
+     * the foot of the window (`renderFootNotice` in app.js), where a reader this far down the page can see it. */
 
     /* ---------- the controls: name, choices, signature, downloads ---------- */
     panel({
@@ -87,9 +88,12 @@ export function renderSignoff(ctx) {
     ),
 
     /* ---------- sign-off ---------- */
+
+    /* `g-signoff-final` is what marks this panel as the one that needs an action; the class above it is shared
+     * with the "Your game" panel at the top of the screen, which is why the highlight cannot hang off that. */
     panel({
       eyebrowText: 'Sign-off',
-      className: 'g-signoff-panel',
+      className: 'g-signoff-panel g-signoff-final',
       children: [
         signed
           ? h('p', { class: 'g-signoff-done' }, `Signed off by ${d.signoff.signedBy} on ${formatDate(d.signoff.signedOn)} · ${d.signoff.version}`)
@@ -104,22 +108,35 @@ export function renderSignoff(ctx) {
                 on: { input: (e) => actions.setSigner(e.target.value) }
               }))
             ),
+        /* One row, one primary, and the primary last: the action that finishes this step. Before signing
+         * that is the signature; afterwards the design is finished, so the same slot holds the way on to
+         * UEFN. Downloading a signed document is the record of the step rather than the next one, so it is
+         * secondary; the one-page brief and Save are quiet. Nothing sits after the primary, because the eye
+         * should end on the commitment - which is the order the shell's own header rule uses as well
+         * (Forge--architecture_specification_v1.md: secondary before primary, primary rightmost).
+         *
+         * Editing the design after signing clears the signature (invalidateSignoff), so this row reads its
+         * shape from `signed` in all three states rather than owning a transition between them. */
         buttonRow([
+          button({
+            iconName: 'document',
+            title: 'PDF',
+            label: signed ? 'Download design document' : 'Download a draft',
+            variant: 'secondary',
+            onClick: () => actions.downloadPdf('full')
+          }),
+          button({ iconName: 'document', title: 'PDF', label: 'Download one-page brief', variant: 'quiet', onClick: () => actions.downloadPdf('brief') }),
+          button({ iconName: 'save', label: state.gameId ? 'Save changes' : 'Save to this browser', variant: 'quiet', onClick: () => actions.saveGame(state.gameName) }),
           signed
-            ? null
+            ? button({ label: 'Start building in UEFN', variant: 'primary', iconName: 'arrow', isFinal: true, onClick: () => actions.startBuilding() })
             : button({
                 label: 'Sign off this design',
                 variant: 'primary',
                 iconName: 'check',
+                isFinal: true,
                 onClick: () => actions.signOff()
-              }),
-          button({ label: signed ? 'Download the design document (PDF)' : 'Download a draft (PDF)', variant: signed ? 'primary' : 'secondary', onClick: () => actions.downloadPdf('full') }),
-          button({ label: 'Download the one-page brief', variant: 'secondary', onClick: () => actions.downloadPdf('brief') }),
-          button({ label: state.gameId ? 'Save changes' : 'Save to this browser', variant: 'quiet', onClick: () => actions.saveGame(state.gameName) })
-        ]),
-        signed
-          ? buttonRow([button({ label: 'Start building it in UEFN', variant: 'primary', iconName: 'arrow', onClick: () => actions.startBuilding() })])
-          : null
+              })
+        ])
       ]
     })
   );
