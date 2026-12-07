@@ -15,6 +15,7 @@ import { parseData, DATA_URL } from './guide/data.js';
 import { filterReelsByLibrary, recordFromSpin, handOverUrl } from './randomise-page.js';
 import { islandFor } from './island-names.js';
 import { mountExampleThumbnail } from './example-thumbnail.js';
+import { mountStepGradient } from './steps-gradient.js';
 
 const fetchJson = async (url) => {
   const res = await fetch(url, { cache: 'no-cache' });
@@ -32,6 +33,11 @@ const exampleThumb = mountExampleThumbnail({
   frame: document.getElementById('example-thumb'),
   anotherBtn: document.getElementById('example-thumb-another')
 });
+
+/* The "How this works" dots, coloured along the accent ramp (js/steps-gradient.js): one --mix per bullet, so a
+   fourth <li> interpolates without a rule of its own. Mounted here rather than inside main() because it is
+   page furniture - the section is drawn whatever the reels do, and it is the sheet that owns the colour. */
+mountStepGradient();
 
 async function main() {
   let lib, offered;
@@ -59,6 +65,16 @@ async function main() {
     dataUrl: 'data/randomiser.json',
     imageRoot: 'concepts/_media/randomiser',
     filterReels: (reels) => filterReelsByLibrary(reels, offered),
+    /* THE HOLDS DO NOT COME BACK THROUGH A RELOAD. This page spins the moment it opens, and the machine
+       writes the spin - and, until this option existed, the holds with it - into the URL, so a refresh
+       handed the visitor back a machine with one reel frozen and the other two turning. The owner's report:
+       "i also reloaded the page and one reel stayed locked. is this intentional? i feel that should reset."
+       It should, and it was not: nothing in this page holds a reel by design. `restoreHolds: false` keeps
+       the URL as the description of the pitch alone - the flavour, the game type and the hook are still
+       written and still read back, so a deep link to a spin lands on that spin exactly as it did - and
+       leaves the holds out of it, so a reload starts with nothing held. See reel-machine.js for the
+       mechanism and the mockups that still want the old behaviour. */
+    restoreHolds: false,
     onResult: (r) => {
       current = r ? { flavour: r.flavour, type: r.type, hook: r.hook } : null;
       startBtn.disabled = !current;

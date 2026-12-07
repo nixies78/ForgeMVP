@@ -11,7 +11,32 @@ import { toneText, toneTextHTML, placeText, fitText, TONE_TEXT_CSS } from './ton
 import { moodOfTone, inkFor, TONES } from './tone-rules.js';
 import { loadFonts } from './fonts.js';
 
-export const DISCLAIMER = "Example thumbnail · AI-generated. This picture is here to give you a feel for your game. Use it for inspiration only. If you use it, or anything based on it, check that it meets Epic's thumbnail rules and Island Creator Rules first. You use it at your own risk.";
+// The legal caption under every example picture, in the owner's own words. The wording it replaced was filler
+// (a model's draft, never reviewed copy); the original is kept for the record in support/example-thumbnail-disclaimer.txt.
+// It is the one place the caption's words live - renderThumb below prints this string and nothing else - and the one
+// link in it is written INTO the sentence rather than kept beside it: "[the words](the url)" is a marker that the
+// caption helper below turns into an <a>, which is what lets the sentence stay one readable string here (it can be
+// read in full without following the markup) and what stops the link's words being written a second time, free to
+// drift away from the words the caption prints. The link is Epic's published thumbnail policy - the page that
+// actually answers "Check Epic's thumbnail and Island Creator rules before use."
+// The sentence that used to close the caption asked the reader to use the picture at their own risk. The owner cut
+// it - "seems pointless without 'use' before ... i say we just remove for now" - so it is REMOVED rather than
+// reworded: no trace of it is left in this file, and nothing stands in its place.
+export const DISCLAIMER = "AI-generated example, inspiration only. [Check Epic's thumbnail and Island Creator rules](https://dev.epicgames.com/documentation/fortnite/thumbnail-image-policies) before use.";
+
+// The caption is drawn the way it always was - its opening sentence in bold (.xt-note b), the rest of it in the
+// note's own ink - and where that break falls is read off the constant, so the wording still lives in one place
+// and a change of wording cannot leave half an old sentence printed behind it. The one marked-up run in the text
+// is the external link, turned into an anchor here: target and rel are stated because this one leaves the mockup
+// for Epic's own documentation, and noopener is what stops the opened page reaching back through window.opener.
+const LINK = /\[([^\]]+)\]\(([^)\s]+)\)/g;
+const anchors = (s) => s.replace(LINK, (_, words, href) => `<a href="${href}" target="_blank" rel="noopener">${words}</a>`);
+
+function disclaimerHTML(text = DISCLAIMER) {
+  const lead = (text.match(/^[^.]+\./) || [''])[0];
+  const rest = text.slice(lead.length).trim();
+  return lead ? `<b>${lead}</b> ${anchors(rest)}` : anchors(text);
+}
 
 const KIT_CSS = `
 .xt { margin: 0; }
@@ -19,7 +44,16 @@ const KIT_CSS = `
 .xt-scale { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform: scale(var(--s)); transform-origin: 0 0; }
 .xt-scale > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .xt-note { margin-top: 6px; font: 12px/1.4 system-ui, sans-serif; opacity: .75; }
-.xt-note b { font-weight: 600; }`;
+.xt-note b { font-weight: 600; }
+/* The caption's one link, and it is meant to read as small print rather than as a button: it takes the note's own
+   ink (color: inherit, so it is the same --fn-text/--fn-text-muted the caption is already set in, not the page's
+   accent) and gains nothing but an underline, lifted 2px off the descenders so 12px text stays readable. The
+   pointer and the keyboard both get a second step - a 2px rule and the note's own ink at full strength - rather
+   than a colour change, because a link that only changes colour on hover is invisible to a keyboard or a
+   colour-blind eye. Scoped to .xt-note, which is the caption alone: no other link on any page that mounts this
+   kit can be reached by these two rules. */
+.xt-note a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.xt-note a:hover, .xt-note a:focus-visible { color: var(--fn-text, #fff); text-decoration-thickness: 2px; }`;
 
 let ready = false;
 function setup() {
@@ -65,7 +99,7 @@ export function pickThumb(lib, spin, { tiers = ['current', 'earlier'], rng = Mat
 export async function renderThumb(container, thumb, spin, { title, base, disclaimer = true } = {}) {
   setup();
   const src = new URL(thumb.file, base || container.dataset.base || location.href).href;
-  container.innerHTML = `<figure class="xt"><div class="xt-frame"><div class="xt-scale"><img alt="" crossorigin="anonymous"></div></div>${disclaimer ? `<figcaption class="xt-note"><b>Example thumbnail · AI-generated.</b> ${DISCLAIMER.split('AI-generated. ')[1]}</figcaption>` : ''}</figure>`;
+  container.innerHTML = `<figure class="xt"><div class="xt-frame"><div class="xt-scale"><img alt="" crossorigin="anonymous"></div></div>${disclaimer ? `<figcaption class="xt-note">${disclaimerHTML()}</figcaption>` : ''}</figure>`;
   const frame = container.querySelector('.xt-frame'), scale = container.querySelector('.xt-scale'), img = scale.querySelector('img');
   const resize = () => frame.style.setProperty('--s', frame.clientWidth / 1920);
   new ResizeObserver(resize).observe(frame); resize();

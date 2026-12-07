@@ -1434,17 +1434,19 @@ test('the page follows the architecture spec it was rebuilt from', async () => {
     !/class="logo-link/.test(html),
     'the app no longer carries the legacy class whose pill border and navy hover 1.2.1 removed'
   );
-  assert.ok(!/navMore|navList/.test(html), 'and no overflow menu: all three items fit in the bar');
-  /* Named and ordered rather than counted. Randomiser and AI Chat are pages, not app screens, which is why
-   * they are the only links here with a file to go to. */
+  assert.ok(!/navMore|navList/.test(html), 'and no overflow menu: all four items fit in the bar');
+  /* Named and ordered rather than counted. Wizard sits between Home and Randomiser: it is the app's own
+   * journey, entered at its first step, so on this page it is a route like Home and carries no file. The two
+   * pages where it does carry one are checked by their own test. */
   assert.deepEqual(
     (html.match(/class="sh-nav-link[^"]*" href="[^"]*">[^<]*/g) || []).map((link) => link.slice(link.indexOf('>') + 1)),
-    ['Home', 'Randomiser', 'AI Chat'],
-    'the navigation names Home, Randomiser and AI Chat, in that order'
+    ['Home', 'Wizard', 'Randomiser', 'AI Chat'],
+    'the navigation names Home, Wizard, Randomiser and AI Chat, in that order'
   );
   assert.match(html, /class="sh-nav-link" href="#\/home">Home</, 'and Home is the app route');
   /* The two tool links carry a second class so the responsive block can take them out of the bar on a phone,
-   * where three items do not fit - the failure the v1 four-item bar was caught by. */
+   * where the tool links do not fit - the failure the v1 four-item bar was caught by. Wizard is not a tool
+   * link, so a phone keeps it whole: the journey is the one thing on that bar a phone most needs to reach. */
   assert.match(html, /class="sh-nav-link sh-nav-tool" href="randomise\.html">Randomiser</, 'Randomiser is the tool page');
   assert.match(html, /class="sh-nav-link sh-nav-tool" href="design-chat\.html">AI Chat</, 'and AI Chat is the design chat');
   /* Read straight out of the responsive block rather than through ruleBody: that helper stops at the media

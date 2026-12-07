@@ -593,8 +593,8 @@ async function main() {
     /* The navigation is Home, Randomiser and AI Chat, and the footer is the utility bar: the status, the Dev
      * mode link 1.2.0 moved down here, and the admin entry point. Named rather than counted, and matched against
      * the whole nav's text - which still holds all three on a phone, where the two tool links are only hidden. */
-    if (state.shell.navItems !== 3 || !/^home randomiser ai chat$/i.test(state.shell.navText)) {
-      problems.push(`the header navigation is Home, Randomiser and AI Chat, found ${state.shell.navItems}: "${state.shell.navText}"`);
+    if (state.shell.navItems !== 4 || !/^home wizard randomiser ai chat$/i.test(state.shell.navText)) {
+      problems.push(`the header navigation is Home, Wizard, Randomiser and AI Chat, found ${state.shell.navItems}: "${state.shell.navText}"`);
     }
     if (state.shell.footerAdminLinks < 1) problems.push('the footer carries no "Go to admin page" link');
     if (!/go to admin page/i.test(state.shell.footerText)) problems.push('the footer admin link is not labelled "Go to admin page"');

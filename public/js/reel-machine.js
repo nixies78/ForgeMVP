@@ -87,13 +87,19 @@
  *   machine.reels              // { f: [...], t: [...], h: [...], } once loaded
  *   machine.state              // { f, t, h: index|null, locked: { f, t, h } }
  *
- * Two optional extras, for a page that is not two folders deep or that offers only part of the data:
+ * Optional extras, for a page that is not two folders deep, that offers only part of the data, or that spins
+ * the moment it opens:
  *
  *   imageRoot: 'concepts/_media/randomiser'   // where the reel images are, as seen from the page
  *                                             // (default: randomiser.js's IMAGE_ROOT, for the mockups)
  *   filterReels: reels => reels               // given { f, t, h } once built, returns the reels to spin
  *                                             // (default: no filtering). The counts, the hash and every
  *                                             // spin use what it returns. It may return a promise.
+ *   restoreHolds: false                       // keep the holds out of the URL hash altogether - not read
+ *                                             // back on load, not written on a spin or a hold. For a page
+ *                                             // that spins on load, where a refresh that came back half
+ *                                             // frozen is a fault rather than a state (default: true).
+ *                                             // The pitch's own values are unaffected either way.
  *
  * `createMachine` resolves once the data is in and the drums are built. If the fetch fails it
  * reports through `status` and resolves to null, so a page can simply do nothing more.
@@ -179,6 +185,7 @@ export async function createMachine(options) {
     wheelTicks = 3,                            // of those turns, the last sectors it ticks round one at a time
     imageRoot = undefined,                     // undefined: buildReels' own default (pages two folders deep)
     filterReels = reels => reels,              // the reels to spin, from the reels the data builds
+    restoreHolds = true,                       // false: the URL hash describes the pitch, never the holds
     renderEntry = entry => entryImage(entry),
     onState = () => {},
     onResult = () => {},
@@ -364,13 +371,29 @@ export async function createMachine(options) {
     saveHash();
   }
 
+  /* The URL is the machine's own description of the spin: saveHash writes it after every hold and every
+     spin, and loadHash reads it at boot, on a hashchange, and - because the browser re-runs the page - on a
+     refresh. The holds travel in it as well (`#f=..&t=..&h=..&lock=f` is encodeHash's documented format), and
+     on a page that spins the moment it opens that is a trap rather than a feature, which is the owner's
+     report: "i also reloaded the page and one reel stayed locked. is this intentional? i feel that should
+     reset." What happened: the hold was written into the address bar when the key was pressed, the refresh
+     handed that URL straight back to loadHash, and the spin that follows only turns the reels that are not
+     held - so the machine came back with one reel frozen and the other two turning, with nothing on the page
+     to say why. Nothing in the page's own markup or boot data ever holds a reel: the state above starts with
+     all three free and the `is-locked` class is painted from that state and from nothing else.
+     A page therefore says which it wants. `restoreHolds: false` keeps the URL as the description of the
+     PITCH and nothing else: the values are still written and still read back, so a deep link naming a
+     flavour, a game type and a hook lands on that pitch exactly as it always did, while the holds stay out of
+     both halves - they belong to the visit, and a reload starts with nothing held. Left at its default the
+     pair behaves exactly as it always has, which is what the mockups that share this module still get. */
   function saveHash() {
-    const hash = encodeHash(state, reels);
+    const hash = encodeHash(restoreHolds ? state : { ...state, locked: {} }, reels);
     history.replaceState(null, '', hash || location.pathname + location.search);
   }
 
   function loadHash() {
     const next = decodeHash(location.hash, reels);
+    if (!restoreHolds) next.locked = { f: false, t: false, h: false };
     Object.assign(state, next);
     for (const key of REEL_KEYS) showStill(key);
     paint();

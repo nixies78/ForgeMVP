@@ -84,7 +84,10 @@ if (hasDocument && (!root || !spinBtn)) {
  * A page that needs more - the app's own randomiser page (public/randomise.html) - marks its deck
  * `data-rm-mount="manual"` and calls this itself, with any of these (all optional, all additive):
  *
- *   dataUrl, imageRoot, filterReels   passed straight to createMachine (see reel-machine.js)
+ *   dataUrl, imageRoot, filterReels   passed straight to createMachine (see reel-machine.js), and so is
+ *   restoreHolds                      restoreHolds: false, which keeps the holds out of the URL hash, for
+ *                                     a page that spins the moment it opens. See the note above loadHash
+ *                                     in that module - the pitch's own values are unaffected either way.
  *   onResult(result | null)           called after the result block is written, with what the machine reported
  *
  * Resolves to the machine, or null when there is no machine to mount (or it could not load).
@@ -408,6 +411,9 @@ export async function mountRandomiserTool(pageOptions = {}) {
     ...(pageOptions.dataUrl ? { dataUrl: pageOptions.dataUrl } : {}),
     ...(pageOptions.imageRoot ? { imageRoot: pageOptions.imageRoot } : {}),
     ...(pageOptions.filterReels ? { filterReels: pageOptions.filterReels } : {}),
+    /* A boolean whose FALSE is the whole point, so it is passed on whether it is true or false and only
+       left out when the page never asked. */
+    ...(pageOptions.restoreHolds === undefined ? {} : { restoreHolds: pageOptions.restoreHolds }),
     /* The same numbers the sound schedules its ticks with, so the two never drift apart. */
     spinMs: SPIN_MS,
     stripBase: STRIP_STEPS,

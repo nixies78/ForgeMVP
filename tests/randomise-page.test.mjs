@@ -120,3 +120,43 @@ test('randomise.html is a page of the app, wired to its module', async () => {
   assert.match(html, /id="start-doc"[^>]*>\s*<span class="btn-label">Start a design document from this</);
   assert.doesNotMatch(html, /Suggest a pitch|class="tag"|\.\.\//);
 });
+
+/* The owner's specification for the marker on this page, in their words: the step-closing CTA keeps the lift, the
+ * lighter colour on hover, AND the glow. It is pinned here because both CTAs are styled by ID, and an id-scoped rule
+ * outranks every class-level rule on the page: an earlier pass put the lighter fill on .btn-primary:hover and saw
+ * nothing change, because #start-doc's own rest rule (specificity 100) beat it (30) even while the pointer was down,
+ * and the glow could not be taken off #spin-again by any class either. So the assertions below pin what each id
+ * rule must resolve to, and that only one button on the page carries the marker at all. */
+test('the randomiser CTAs resolve to the lift, the lighter fill and the glow', async () => {
+  const css = await readFile(path.join(root, 'public/css/randomiser-tool.css'), 'utf8');
+  const tokens = await readFile(path.join(root, 'public/css/tokens.css'), 'utf8');
+  const page = await readFile(path.join(root, 'public/randomise.html'), 'utf8');
+  const bodyOf = (re) => {
+    const m = re.exec(css);
+    return m ? m[1].replace(/\s+/g, ' ').trim() : null;
+  };
+
+  /* The marker's vocabulary is real, and shared with the guide's family rather than invented here. */
+  assert.match(tokens, /--fn-action-hover\s*:/, 'the library has a lighter action step to hover to');
+  assert.match(tokens, /--fn-glow-final-rest\s*:/, 'and a token for the glow a step-closing action carries');
+  assert.match(tokens, /--fn-glow-final-hover\s*:/, 'in two steps, rest and under the pointer');
+
+  /* Both id-named CTAs: the lighter fill, and nothing that glows. */
+  const idHover = bodyOf(/#start-doc:hover:not\(:disabled\),\s*#spin-again:hover:not\(:disabled\)\s*\{([^}]*)\}/);
+  assert.ok(idHover, 'the two CTAs are named by id, so their hover states are stated by id');
+  assert.match(idHover, /background:\s*var\(--fn-action-hover\)/, 'and the pointer lightens the fill, as on the wizard\'s primaries');
+  assert.ok(!/box-shadow/.test(idHover), 'while the id rule leaves the glow alone, so an ordinary CTA cannot inherit one');
+
+  /* The marker itself: lift AND glow, the owner's three, on the one action that closes the step. */
+  const markerRest = bodyOf(/\.btn-primary\.is-final:not\(:disabled\)\s*\{([^}]*)\}/);
+  assert.ok(markerRest, 'the marker is a state class, so any family of primary can carry it');
+  assert.match(markerRest, /var\(--fn-glow-final-rest\)/, 'it is lit at rest, so the signal survives a touch screen');
+  const markerHover = bodyOf(/\.btn-primary\.is-final:not\(:disabled\):hover\s*\{([^}]*)\}/);
+  assert.ok(markerHover, 'and it has its own hover');
+  assert.match(markerHover, /translateY\(-1px\)/, 'which lifts');
+  assert.match(markerHover, /var\(--fn-glow-final-hover\)/, 'and glows harder');
+
+  /* One a screen, or the marker means nothing. */
+  assert.equal((page.match(/is-final/g) || []).length, 1, 'exactly one button on the page carries the marker');
+  assert.match(page, /class="btn btn-primary is-final" id="start-doc"/, 'and it is the action that closes the step, not the repeat of the spin');
+});
