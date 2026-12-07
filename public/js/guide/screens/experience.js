@@ -68,7 +68,7 @@ export function renderExperience(ctx) {
   line.id = 'g-xp-explain';
 
   return frag(
-    eyebrow('About you · 1 of 3'),
+    eyebrow('About you · 1 of 4'),
     pageTitle("What's your experience level with UEFN?"),
     lead(EXPERIENCE_SUBTITLE),
     h('div', { class: 'g-xp-row', role: 'group', 'aria-label': 'Experience level, from beginner to expert' }, ...tiles),

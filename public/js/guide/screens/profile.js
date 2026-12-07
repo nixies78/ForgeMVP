@@ -1,13 +1,15 @@
 /**
- * Screens - "About you", steps 2 and 3: who is building it (#/team) and how much AI they want to use (#/ai).
+ * Screens - "About you", steps 2 to 4: who is building it (#/team), how the game logic is made (#/logic) and how the
+ * assets are made (#/assets). The last two replaced the single flat AI question on 2026-12-06
+ * (Edward: ask how they want to program the logic and how they want to create the assets, with AI as one choice in each).
  *
  * 2026-12-06, Edward: "in the about you, it should ask firstly what your level is. Secondly, if you're working in a
  * team. Thirdly, it should ask you how much AI you want to use. And if it is none, that should be the first
  * selection." Step 1 is the experience screen (screens/experience.js); these two use the same picture tiles.
  *
- * The values are the design record's (design-record.js VALUE_LABELS team and aiUse), the same ones the design
+ * The values are the design record's (design-record.js VALUE_LABELS team, logicBy and assetsBy), the same ones the design
  * document's dropdowns use, so a pick here and a pick there are one choice. Until the creator picks, the record
- * holds a best guess (one builder; no AI), marked "Best guess" on its tile, not shown as chosen. Picking a tile
+ * holds a best guess (one builder; devices or Verse; Fortnite's own assets), marked "Best guess" on its tile, not shown as chosen. Picking a tile
  * moves straight on, like the experience tiles. "Time available" stays on the document with its own best guess.
  */
 
@@ -29,23 +31,39 @@ export const PROFILE_SCREENS = {
       '4-or-more': 'A bigger team, with the jobs split up.'
     }
   },
-  ai: {
-    field: 'aiUse',
+  logic: {
+    field: 'logicBy',
     step: 3,
-    title: 'How much AI do you want to use?',
-    lead: 'It decides which AI tips the build steps offer. None is fine.',
+    title: 'How do you want to program the game logic?',
+    lead: 'It decides which tips the build steps offer for the devices and the code.',
     prompt: 'Pick the one closest to how you work.',
     lines: {
-      none: 'No AI tools. You build and make everything yourself.',
-      'mcp-code': 'An AI assistant works in UEFN through the MCP, helping with devices and Verse.',
-      'art-only': 'AI helps make art such as textures, icons and thumbnails. You build the game.',
-      everything: 'AI helps with the code and the art, and you check what it makes.'
+      devices: 'Devices only. You wire up what Fortnite already provides and write no Verse.',
+      verse: 'You write the Verse code yourself, with devices where they help.',
+      mcp: 'An AI assistant works in UEFN through the MCP, helping with devices and Verse. You steer.',
+      ai: 'AI writes the logic, and you check what it makes.',
+      mix: 'AI writes some of it and you write the rest yourself.'
+    }
+  },
+  assets: {
+    field: 'assetsBy',
+    step: 4,
+    title: 'How do you want to create the assets?',
+    lead: 'Props, textures, icons and sounds. It decides which tips the look step offers.',
+    prompt: 'Pick the one closest to how you work.',
+    lines: {
+      fortnite: "Only what Fortnite and Epic's own libraries and brand templates provide.",
+      bought: 'You buy assets or import your own, and use no Fortnite ones.',
+      'fortnite-plus': "Fortnite and Epic's assets, plus some you buy or import.",
+      ai: 'AI creates the assets, and you check what it makes and that you may use it.',
+      'mix-ai': 'AI makes some, and the rest come from Fortnite and the brand.'
     }
   }
 };
 
 export const renderTeam = (ctx) => renderProfile(ctx, PROFILE_SCREENS.team);
-export const renderAi = (ctx) => renderProfile(ctx, PROFILE_SCREENS.ai);
+export const renderLogic = (ctx) => renderProfile(ctx, PROFILE_SCREENS.logic);
+export const renderAssets = (ctx) => renderProfile(ctx, PROFILE_SCREENS.assets);
 
 function renderProfile(ctx, screen) {
   const { state, actions } = ctx;
@@ -94,7 +112,7 @@ function renderProfile(ctx, screen) {
   });
 
   return frag(
-    eyebrow(`About you · ${screen.step} of 3`),
+    eyebrow(`About you · ${screen.step} of 4`),
     pageTitle(screen.title, { className: 'is-oneline' }),
     lead(screen.lead),
     h('div', { class: `g-xp-row g-xp-row-${options.length}`, role: 'group', 'aria-label': screen.title }, ...tiles),

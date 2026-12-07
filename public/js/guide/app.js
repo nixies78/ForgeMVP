@@ -42,7 +42,7 @@ import { renderSetting } from './screens/setting.js';
 import { renderTone } from './screens/tone.js';
 import { renderSignoff } from './screens/signoff.js';
 import { renderName } from './screens/name.js';
-import { renderTeam, renderAi } from './screens/profile.js';
+import { renderTeam, renderLogic, renderAssets } from './screens/profile.js';
 import { renderCamera, renderControls } from './screens/play.js';
 import { renderWin, renderArtFamily, renderArtStyle, renderColours, renderLook, renderLightPage, renderCharacters, renderBuildWorld, renderMenus, renderHud, renderHudContents, renderFinish } from './screens/looks.js';
 
@@ -72,7 +72,8 @@ const SCREENS = {
   finish: renderFinish,
   name: renderName,
   team: renderTeam,
-  ai: renderAi,
+  logic: renderLogic,
+  assets: renderAssets,
   signoff: renderSignoff,
   summary: renderSummary,
   experience: renderExperience,
@@ -106,7 +107,8 @@ const SCREEN_TITLES = {
   finish: 'Finish',
   name: 'Name your game',
   team: 'Who is building it',
-  ai: 'AI use',
+  logic: 'Game logic',
+  assets: 'Assets',
   signoff: 'Design document',
   summary: 'Summary',
   experience: 'Experience level',
@@ -776,7 +778,7 @@ function createActions(ctx) {
     },
 
     setDesignField(field, value) {
-      if (!['team', 'timeAvailable', 'aiUse'].includes(field)) return;
+      if (!['team', 'timeAvailable', 'logicBy', 'assetsBy'].includes(field)) return;
       state.design[field] = value || null;
       /* A pick is the creator's, "Not given" included: it is never guessed over again. The other field, if still a
        * guess, follows (a bigger team needs less time). */
@@ -788,7 +790,7 @@ function createActions(ctx) {
 
     /** "About you" tiles (screens/profile.js): the pick is the creator's, and the flow moves on. */
     chooseProfile(field, value) {
-      if (!['team', 'aiUse'].includes(field)) return;
+      if (!['team', 'logicBy', 'assetsBy'].includes(field)) return;
       state.design[field] = value;
       state.design.confirmed = { ...state.design.confirmed, [field]: true };
       guessProfile(ctx);
@@ -1181,11 +1183,12 @@ function guessProfile(ctx) {
   const { lib, state } = ctx;
   const d = state.design;
   if (!state.gameTypeKey || !d || !state.experienceChosen) return;
-  const record = { gameTypeKey: state.gameTypeKey, playerCount: d.playerCount, experienceLevel: state.experienceLevel, team: d.team, timeAvailable: d.timeAvailable, aiUse: d.aiUse, confirmed: d.confirmed };
+  const record = { gameTypeKey: state.gameTypeKey, playerCount: d.playerCount, experienceLevel: state.experienceLevel, team: d.team, timeAvailable: d.timeAvailable, logicBy: d.logicBy, assetsBy: d.assetsBy, brandKey: state.brandKey, confirmed: d.confirmed };
   applyProfileDefaults(record, lib);
   d.team = record.team;
   d.timeAvailable = record.timeAvailable;
-  d.aiUse = record.aiUse || null;
+  d.logicBy = record.logicBy || null;
+  d.assetsBy = record.assetsBy || null;
 }
 
 /**

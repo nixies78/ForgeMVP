@@ -33,7 +33,7 @@ function propHunt(extra = {}) {
     ...emptyRecord(),
     gameTypeKey: 'party_prop_hunt', brandKey: 'original', setting: 'haunted-house', tone: 'tense-then-sudden',
     answers: [{ qId: 'hide_time', optionValue: 'yes' }, { qId: 'seeker_weapon', optionValue: 'melee' }, { qId: 'instructions', optionValue: 'no' }],
-    experienceLevel: 'beginner', name: 'Dust Sheets', confirmed: { shape: true, tone: true, team: false, timeAvailable: false, aiUse: false }, ...extra
+    experienceLevel: 'beginner', name: 'Dust Sheets', confirmed: { shape: true, tone: true, team: false, timeAvailable: false, logicBy: false, assetsBy: false }, ...extra
   }, lib);
 }
 
@@ -142,11 +142,13 @@ test('the guide session and the record convert both ways', () => {
   const back = recordFromState(state);
   assert.deepEqual(back.answers, propHunt().answers);
   assert.equal(back.setting, 'haunted-house');
-  /* Named (it arrived with a name), so About you comes next: who is building it, then AI use, then the document. */
+  /* Named (it arrived with a name), so About you comes next: who is building it, then the logic and the assets, then the document. */
   assert.deepEqual(nextDesignStep(dataset, state), { screen: 'team', qId: null });
   state.design.confirmed.team = true;
-  assert.deepEqual(nextDesignStep(dataset, state), { screen: 'ai', qId: null });
-  state.design.confirmed.aiUse = true;
+  assert.deepEqual(nextDesignStep(dataset, state), { screen: 'logic', qId: null });
+  state.design.confirmed.logicBy = true;
+  assert.deepEqual(nextDesignStep(dataset, state), { screen: 'assets', qId: null });
+  state.design.confirmed.assetsBy = true;
   assert.deepEqual(nextDesignStep(dataset, state), { screen: 'signoff' });
   assert.deepEqual(guideAnswers(dataset, back).map((a) => a.qId), ['hide_time', 'seeker_weapon', 'instructions']);
 });
@@ -158,9 +160,10 @@ test('back from each record screen goes to the step before it', () => {
     state.screen = screen;
     return predecessor(dataset, state).screen;
   };
-  /* 2026-12-06: tone, name, About you (experience, team, AI use), then the document. */
-  assert.equal(back('signoff'), 'ai', 'the design document comes after AI use');
-  assert.equal(back('ai'), 'team');
+  /* 2026-12-06: tone, name, About you (experience, team, logic, assets), then the document. */
+  assert.equal(back('signoff'), 'assets', 'the design document comes after the assets');
+  assert.equal(back('assets'), 'logic');
+  assert.equal(back('logic'), 'team');
   assert.equal(back('team'), 'experience');
   assert.equal(back('experience'), 'name');
   assert.equal(back('name'), 'tone');

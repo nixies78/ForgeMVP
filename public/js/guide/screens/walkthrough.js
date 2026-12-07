@@ -35,8 +35,8 @@ export function renderWalkthrough(ctx) {
       children: [
         videoSlot(step),
         ...step.body.map((line) => paragraph(line)),
-        /* AI tips for how the creator said they work (About you, "How much AI do you want to use?"). */
-        ...aiTipsFor((state.design || {}).aiUse, step.id).map((tip) =>
+        /* Tips for how the creator said they make the logic and the assets (About you). */
+        ...aiTipsFor((state.design || {}).logicBy, (state.design || {}).assetsBy, step.id).map((tip) =>
           h('p', { class: 'g-meta-line g-ai-tip' }, h('strong', {}, 'AI option: '), tip)
         ),
         stepConditional(ctx, step, { brand, type })

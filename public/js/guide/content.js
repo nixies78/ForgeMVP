@@ -161,9 +161,10 @@ export const WALKTHROUGH_STEPS = [
 ];
 
 /**
- * The build steps' AI tips, from "How much AI do you want to use?" (design record aiUse, 2026-12-06). Kept short
- * and phrased as options: what the UEFN MCP can do depends on the setup the creator installed, so nothing here
- * promises a feature. No AI gets no tips at all.
+ * The build steps' tips, from "How do you want to program the game logic?" and "How do you want to create the assets?"
+ * (design record logicBy and assetsBy, 2026-12-06). Kept short and phrased as options: what the UEFN MCP can do
+ * depends on the setup the creator installed, so nothing here promises a feature. Devices, Verse, and Fortnite's own
+ * assets get no tips at all.
  */
 const MCP_SETUP = 'Using the UEFN MCP? Set it up and connect your AI assistant before you start, so it can work in this project.';
 const MCP_DEVICES =
@@ -172,15 +173,26 @@ const ART_TIP =
   'Using AI for art? Describe the look, colours and setting from your design document in the prompt, and check you are allowed to use what it makes.';
 const CHECK_TIP = 'Play-test after every change AI makes: an assistant can get a setting wrong without saying so.';
 
-export const AI_TIPS = {
-  none: {},
-  'mcp-code': { create_project: [MCP_SETUP], core_devices: [MCP_DEVICES] },
-  'art-only': { look_good: [ART_TIP] },
-  everything: { create_project: [MCP_SETUP], core_devices: [MCP_DEVICES, CHECK_TIP], look_good: [ART_TIP] }
+const BOUGHT_TIP = 'Bought or imported assets? Check the licence allows use in a Fortnite island before you build with them.';
+
+export const LOGIC_TIPS = {
+  devices: {},
+  verse: {},
+  mcp: { create_project: [MCP_SETUP], core_devices: [MCP_DEVICES] },
+  ai: { create_project: [MCP_SETUP], core_devices: [MCP_DEVICES, CHECK_TIP] },
+  mix: { create_project: [MCP_SETUP], core_devices: [MCP_DEVICES, CHECK_TIP] }
 };
 
-export function aiTipsFor(aiUse, stepId) {
-  return ((AI_TIPS[aiUse] || {})[stepId] || []).slice();
+export const ASSET_TIPS = {
+  fortnite: {},
+  bought: { look_good: [BOUGHT_TIP] },
+  'fortnite-plus': { look_good: [BOUGHT_TIP] },
+  ai: { look_good: [ART_TIP] },
+  'mix-ai': { look_good: [ART_TIP] }
+};
+
+export function aiTipsFor(logicBy, assetsBy, stepId) {
+  return [...((LOGIC_TIPS[logicBy] || {})[stepId] || []), ...((ASSET_TIPS[assetsBy] || {})[stepId] || [])];
 }
 
 export const WALKTHROUGH_BRAND_LINE = {

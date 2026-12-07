@@ -50,12 +50,14 @@ export function emptyRecord() {
     experienceLevel: null,
     team: null,
     timeAvailable: null,
-    /** How much AI the creator means to use (VALUE_LABELS.aiUse), asked on "About you" (2026-12-06). */
-    aiUse: null,
+    /** How the creator means to program the game logic (VALUE_LABELS.logicBy) and to make the assets
+     *  (VALUE_LABELS.assetsBy), asked on "About you" (2026-12-06). They replaced the one flat "How much AI" question. */
+    logicBy: null,
+    assetsBy: null,
     /** Which of the defaulted choices the creator has actually seen and accepted (team and timeAvailable: chosen
      *  on the sign-off page, "Not given" included, so a best guess never replaces it). */
     confirmed: {
-      shape: false, camera: false, controls: false, win: false, tone: false, team: false, timeAvailable: false, aiUse: false,
+      shape: false, camera: false, controls: false, win: false, tone: false, team: false, timeAvailable: false, logicBy: false, assetsBy: false,
       /* The look pages the creator has been through or picked on: artFamily, artStyle, palette (the colours page) and look
        * (the How it looks page), then each field picked on its own page. */
       artFamily: false, artStyle: false, palette: false, look: false, light: false, fog: false, outfit: false, characters: false,
@@ -226,9 +228,41 @@ export const VALUE_LABELS = {
   experienceLevel: { beginner: 'Complete beginner', some: 'Some experience', experienced: 'Experienced', expert: 'Expert' },
   team: { solo: 'Just me', '2-3': 'Two or three of us', '4-or-more': 'Four or more' },
   timeAvailable: { 'a-weekend': 'A weekend', 'a-few-weeks': 'A few weeks', longer: 'Longer' },
-  /* In the order Edward asked for (2026-12-06): none first, then code help through the MCP, art only, everything. */
-  aiUse: { none: 'No AI', 'mcp-code': 'MCP helps with the code', 'art-only': 'AI for the art only', everything: 'AI for everything' }
+  /* "How do you want to program the game logic?" (2026-12-06, Edward: devices, Verse, MCP, AI, or a mix of AI and
+   * your own code): the no-AI choices first. */
+  logicBy: { devices: 'Devices only', verse: 'Verse myself', mcp: 'MCP helps me', ai: 'AI writes it', mix: 'AI and my own code' },
+  /* "How do you want to create the assets?": Fortnite and Epic's own, bought or imported, the two together, AI, or AI
+   * with the Fortnite brand. */
+  assetsBy: { fortnite: 'Fortnite and Epic', bought: 'Buy or import', 'fortnite-plus': 'Fortnite plus bought', ai: 'AI creates them', 'mix-ai': 'AI and Fortnite mix' }
 };
+
+/**
+ * The old single AI answer (aiUse, until 2026-12-06) as the two answers that replaced it. Only what the old answer said
+ * is carried over as chosen (`confirmed`); the other side starts as a best guess, so that screen still asks. "No AI"
+ * said nothing about devices or Verse, or about bought assets, so neither side is carried as chosen.
+ */
+export const LEGACY_AI_USE = {
+  none: { logicBy: 'devices', assetsBy: 'fortnite', confirm: [] },
+  'mcp-code': { logicBy: 'mcp', assetsBy: null, confirm: ['logicBy'] },
+  'art-only': { logicBy: null, assetsBy: 'ai', confirm: ['assetsBy'] },
+  everything: { logicBy: 'ai', assetsBy: 'ai', confirm: ['logicBy', 'assetsBy'] }
+};
+
+/** Move an old record's aiUse (and its confirmed flag) onto logicBy and assetsBy, without overwriting a new answer. */
+export function migrateAiUse(record) {
+  if (!record || !Object.hasOwn(record, 'aiUse')) return record;
+  const old = LEGACY_AI_USE[record.aiUse];
+  const wasAsked = record.confirmed && record.confirmed.aiUse;
+  if (old) {
+    for (const field of ['logicBy', 'assetsBy']) {
+      if (!record[field] && old[field]) record[field] = old[field];
+      if (wasAsked && old.confirm.includes(field)) record.confirmed[field] = true;
+    }
+  }
+  delete record.aiUse;
+  if (record.confirmed) delete record.confirmed.aiUse;
+  return record;
+}
 
 /** What each shape field asks, for the confirm screen and the chat panel. */
 export const FIELD_LABELS = {
@@ -236,7 +270,7 @@ export const FIELD_LABELS = {
   playerCount: 'How many players', world: 'The shape of the world', session: 'How long a session lasts',
   camera: 'Camera', controls: 'Controls', win: 'How you win',
   experienceLevel: 'Your UEFN experience', name: 'Game name', team: 'Who is building it', timeAvailable: 'Time available',
-  aiUse: 'AI use'
+  logicBy: 'Game logic', assetsBy: 'Assets'
 };
 
 export const valueLabel = (field, value) => (VALUE_LABELS[field] && VALUE_LABELS[field][value]) || value || '';
@@ -315,13 +349,28 @@ export function applyDefaults(record, lib) {
 /* "Who is building it" and "Time available": best guesses until the creator picks                   */
 /* ------------------------------------------------------------------------------------------------ */
 
-export const PROFILE_FIELDS = ['team', 'timeAvailable', 'aiUse'];
+export const PROFILE_FIELDS = ['team', 'timeAvailable', 'logicBy', 'assetsBy'];
 
 /** Who the guide assumes is building, until told otherwise: one creator. Most people using it build alone. */
 export const DEFAULT_TEAM = 'solo';
 
-/** How much AI the guide assumes until told: none. The safe first choice, and the first tile on the AI screen. */
-export const DEFAULT_AI_USE = 'none';
+/**
+ * How the guide assumes the game logic is made until told, per game type and experience: devices for a beginner, a
+ * small or a medium game; Verse for an experienced or expert creator, or a large game that is not for a beginner. AI is
+ * never the guess: the creator opts in.
+ */
+export function guessLogicBy(lib, record) {
+  const level = record.experienceLevel;
+  if (level === 'experienced' || level === 'expert') return 'verse';
+  if (level !== 'beginner' && typeScope(lib, record.gameTypeKey) === 'large') return 'verse';
+  return 'devices';
+}
+
+/** The assets guess: Fortnite and Epic's own, with some bought for a large game (more art to fill). A real brand's game uses the brand. */
+export function guessAssetsBy(lib, record) {
+  if (isRealBrand(record.brandKey)) return 'fortnite';
+  return typeScope(lib, record.gameTypeKey) === 'large' ? 'fortnite-plus' : 'fortnite';
+}
 
 /** A game type's rough size (small, medium or large): the reviewed entry's, or the draft inferred for it. */
 export function typeScope(lib, gameTypeKey) {
@@ -340,14 +389,16 @@ export function typeScope(lib, gameTypeKey) {
 export function profileDefaults(lib, record) {
   const scope = typeScope(lib, record.gameTypeKey);
   const rule = lib && lib.recipes && lib.recipes.scopeRule;
-  if (!scope || !rule) return { aiUse: DEFAULT_AI_USE };
+  const logicBy = guessLogicBy(lib, record);
+  const assetsBy = guessAssetsBy(lib, record);
+  if (!scope || !rule) return { logicBy, assetsBy };
   const team = record.team || DEFAULT_TEAM;
   const sized = { ...record, team };
   let points = rule.base[scope] || 0;
   for (const add of rule.add) if (sized[add.field] === add.equals) points += add.points;
   const band = rule.bands.find((b) => points <= b.upTo);
   const timeAvailable = band ? Object.keys(VALUE_LABELS.timeAvailable).find((id) => VALUE_LABELS.timeAvailable[id] === band.label) : null;
-  return { team: DEFAULT_TEAM, timeAvailable: timeAvailable || null, aiUse: DEFAULT_AI_USE };
+  return { team: DEFAULT_TEAM, timeAvailable: timeAvailable || null, logicBy, assetsBy };
 }
 
 /**
@@ -459,7 +510,7 @@ export function readyToSign(record, dataset, lib = null) {
 /* Handing a record from one tool to another                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
-const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'setting', 'settingText', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'experienceLevel', 'team', 'timeAvailable', 'aiUse', 'name', 'reelType', 'source'];
+const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'setting', 'settingText', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'experienceLevel', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'name', 'reelType', 'source'];
 
 /**
  * The record as URL query parameters, so the randomiser and chat pages can hand over to the guide with a
@@ -504,7 +555,8 @@ export function recordFromQuery(search, { dataset, lib }) {
     experienceLevel: (v) => vocab.experienceLevel.includes(v),
     team: (v) => vocab.team.includes(v),
     timeAvailable: (v) => ['a-weekend', 'a-few-weeks', 'longer'].includes(v),
-    aiUse: (v) => Object.hasOwn(VALUE_LABELS.aiUse, v),
+    logicBy: (v) => Object.hasOwn(VALUE_LABELS.logicBy, v),
+    assetsBy: (v) => Object.hasOwn(VALUE_LABELS.assetsBy, v),
     name: (v) => v.length <= 60,
     reelType: (v) => v.length <= 40
   };
@@ -542,7 +594,17 @@ export function recordFromQuery(search, { dataset, lib }) {
     record.controls = null;
   }
   record.brandRulesAccepted = params.get('brandRulesAccepted') === '1';
-  for (const key of (params.get('confirmed') || '').split(',')) if (key in record.confirmed) record.confirmed[key] = true;
+  const confirmedKeys = (params.get('confirmed') || '').split(',');
+  for (const key of confirmedKeys) if (key in record.confirmed) record.confirmed[key] = true;
+  /* A link from before the AI question was split (aiUse=...): carried over as the two answers that replaced it. */
+  const oldAi = params.get('aiUse');
+  if (oldAi) {
+    if (Object.hasOwn(LEGACY_AI_USE, oldAi)) {
+      record.aiUse = oldAi;
+      record.confirmed.aiUse = confirmedKeys.includes('aiUse');
+      migrateAiUse(record);
+    } else ignored.push(`aiUse=${oldAi}`);
+  }
   return { record, ignored };
 }
 

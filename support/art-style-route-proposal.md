@@ -21,7 +21,7 @@ Written 2026-12-06 for Edward: "I want to figure out the style that they're goin
 
 ### Today's flow
 
-Category → Game type → its questions → Camera → Controls → How it plays (6 cards) → Brand → (brand rules) → Setting → Tone → Name → Experience → Who's building it → AI use → Document.
+Category → Game type → its questions → Camera → Controls → How it plays (6 cards) → Brand → (brand rules) → Setting → Tone → Name → Experience → Who's building it → Game logic → Assets → Document.
 
 ### Proposed
 
@@ -30,7 +30,7 @@ Category → Game type → its questions → Camera → Controls → How it play
 | **Part 1: How it plays** | Category → Game type → its questions → Camera → Controls → **Win condition** → How it plays (7 cards) | Win condition added (proposed separately in `win-condition-proposal.md`). Otherwise as today. |
 | **Brand** (its own step) | Use a brand? → which brand → the brand's rules | Same pages as today, now with a heading of their own between the parts. A brand **locks** most of Part 2 (see section 4). |
 | **Part 2: How it looks** | Setting → Tone → Art style family → Art style → Colours → **How it looks** (8 cards) | Setting and Tone move here: they already feed the document's art section, and Tone *is* the emotion Edward wants, so it is never asked twice. Setting is skipped when a brand is chosen, as today. |
-| **Part 3: Finish** | Name → Experience → Who's building it → AI use → Document | Name moves out of the old Tone position to open Part 3. Its name ideas need the setting and tone, which by then are known. |
+| **Part 3: Finish** | Name → Experience → Who's building it → Game logic → Assets → Document | Name moves out of the old Tone position to open Part 3. Its name ideas need the setting and tone, which by then are known. |
 | Part 4: Business (later) | Monetising, brand business rules | Out of scope now. |
 
 **Why this order**

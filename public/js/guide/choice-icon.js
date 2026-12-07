@@ -97,7 +97,7 @@ export function nameToneIcon(tone, className = 'g-name-icon') {
   return tone && SAFE.test(tone) ? cornerIcon(nameToneIconPath(tone), className) : null;
 }
 
-/** The "About you" tiles (screens/profile.js): p-<field>-<value>, field team or aiUse (design-record.js VALUE_LABELS). */
+/** The "About you" tiles (screens/profile.js): p-<field>-<value>, field team, logicBy or assetsBy (design-record.js VALUE_LABELS). */
 export const profileIconPath = (field, value) => `${CHOICE_ICON_DIR}/profile/p-${field}-${value}.webp`;
 
 export function profileIcon(field, value) {

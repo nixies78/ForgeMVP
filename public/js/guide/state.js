@@ -14,7 +14,7 @@
  */
 
 import { DESIGN_MODES, WALKTHROUGH_STEPS } from './content.js';
-import { emptyRecord, nextStep as recordNextStep, isRealBrand, DEFAULT_AI_USE, controlsFor, camerasFor, winsFor, derivedAnswers, winFromAnswers } from '../design-record.js';
+import { emptyRecord, nextStep as recordNextStep, isRealBrand, migrateAiUse, controlsFor, camerasFor, winsFor, derivedAnswers, winFromAnswers } from '../design-record.js';
 import { familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS } from '../design-looks.js';
 
 export const SCREENS = [
@@ -43,7 +43,8 @@ export const SCREENS = [
   'finish',
   'name',
   'team',
-  'ai',
+  'logic',
+  'assets',
   'signoff',
   'summary',
   'experience',
@@ -77,10 +78,11 @@ export const PROGRESS = {
   name: 55,
   experience: 56,
   team: 57,
-  ai: 58,
-  signoff: 59,
-  walkthroughBase: 60,
-  walkthroughBand: 40
+  logic: 58,
+  assets: 59,
+  signoff: 60,
+  walkthroughBase: 61,
+  walkthroughBand: 39
 };
 
 export function createState(dataset, options = {}) {
@@ -148,7 +150,8 @@ export function createDesign() {
     tone: r.tone,
     team: r.team,
     timeAvailable: r.timeAvailable,
-    aiUse: r.aiUse,
+    logicBy: r.logicBy,
+    assetsBy: r.assetsBy,
     brandRulesAccepted: false,
     confirmed: { ...r.confirmed },
     /** { [field]: true } - which of the first four How it plays cards the creator picked from its list (no tag then). */
@@ -207,7 +210,8 @@ export function recordFromState(state) {
     experienceLevel: state.experienceChosen ? state.experienceLevel : null,
     team: d.team,
     timeAvailable: d.timeAvailable,
-    aiUse: d.aiUse || null,
+    logicBy: d.logicBy || null,
+    assetsBy: d.assetsBy || null,
     confirmed: { ...d.confirmed },
     source: d.source || 'guided',
     reelType: d.reelType || null
@@ -216,6 +220,7 @@ export function recordFromState(state) {
 
 /** Load a design record (from the randomiser, the chat, or a link) into the session. */
 export function applyRecordToState(state, record, dataset) {
+  migrateAiUse(record);
   const type = record.gameTypeKey ? dataset.gameTypes[record.gameTypeKey] : null;
   state.categoryKey = type ? type.category : record.categoryKey || null;
   state.gameTypeKey = type ? record.gameTypeKey : null;
@@ -235,11 +240,12 @@ export function applyRecordToState(state, record, dataset) {
     state.experienceChosen = true;
   }
   const d = state.design || createDesign();
-  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'setting', 'settingText', 'tone', 'team', 'timeAvailable', 'aiUse']) {
+  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'setting', 'settingText', 'tone', 'team', 'timeAvailable', 'logicBy', 'assetsBy']) {
     if (record[field]) d[field] = record[field];
   }
   d.brandRulesAccepted = Boolean(record.brandRulesAccepted);
   d.confirmed = { ...d.confirmed, ...(record.confirmed || {}) };
+  delete d.confirmed.aiUse;
   /* Games saved before team and time had best guesses only ever held the creator's own picks: keep them as chosen. */
   for (const field of ['team', 'timeAvailable']) {
     if (record[field] && (record.confirmed || {})[field] === undefined) d.confirmed[field] = true;
@@ -247,8 +253,8 @@ export function applyRecordToState(state, record, dataset) {
   d.source = record.source || d.source || 'guided';
   d.reelType = record.reelType || null;
   if (record.name) d.nameAsked = true;
-  /* A link or record from before AI use was asked: the best guess, not chosen, so the AI screen still asks. */
-  if (!d.aiUse) d.aiUse = DEFAULT_AI_USE;
+  /* A link or record from before the logic and assets questions: nothing chosen, so those screens still ask, and
+   * guessProfile fills the best guess. */
   if (!d.win) d.win = winFromAnswers(dataset, state.gameTypeKey, record.answers) || d.win;
   state.design = d;
   syncWinAnswer(dataset, state);
@@ -261,12 +267,13 @@ export function nextDesignStep(dataset, state, lib = null) {
   const d = state.design || {};
   /* The end of the flow (2026-12-06, Edward: "Name your game should be before the section that is about you"):
    * tone, then "Name your game" once (naming or skipping passes it), then "About you": experience, who is building
-   * it, AI use, then the document. Team and AI use are asked once each; a pick on the document counts too. */
+   * it, how the logic and the assets are made, then the document. Each is asked once; a pick on the document counts too. */
   if ((step.screen === 'experience' || step.screen === 'signoff') && !d.nameAsked) return { screen: 'name', qId: null };
   if (step.screen === 'signoff') {
     const confirmed = d.confirmed || {};
     if (!confirmed.team) return { screen: 'team', qId: null };
-    if (!confirmed.aiUse) return { screen: 'ai', qId: null };
+    if (!confirmed.logicBy) return { screen: 'logic', qId: null };
+    if (!confirmed.assetsBy) return { screen: 'assets', qId: null };
   }
   return step;
 }
@@ -410,8 +417,10 @@ export function progressFor(dataset, state, options = {}) {
       return PROGRESS.name;
     case 'team':
       return PROGRESS.team;
-    case 'ai':
-      return PROGRESS.ai;
+    case 'logic':
+      return PROGRESS.logic;
+    case 'assets':
+      return PROGRESS.assets;
     case 'signoff':
       return PROGRESS.signoff;
     case 'walkthrough': {
@@ -452,7 +461,7 @@ export const PART_OF = {
   setting: 'Part 2 · How it looks', tone: 'Part 2 · How it looks', artfamily: 'Part 2 · How it looks', artstyle: 'Part 2 · How it looks', colours: 'Part 2 · How it looks',
   look: 'Part 2 · How it looks', light: 'Part 2 · How it looks', characters: 'Part 2 · How it looks', buildworld: 'Part 2 · How it looks', menus: 'Part 2 · How it looks',
   hud: 'Part 2 · How it looks', hudcontents: 'Part 2 · How it looks', finish: 'Part 2 · How it looks',
-  name: 'Part 3 · Finish', experience: 'Part 3 · Finish', team: 'Part 3 · Finish', ai: 'Part 3 · Finish', signoff: 'Part 3 · Finish'
+  name: 'Part 3 · Finish', experience: 'Part 3 · Finish', team: 'Part 3 · Finish', logic: 'Part 3 · Finish', assets: 'Part 3 · Finish', signoff: 'Part 3 · Finish'
 };
 
 /** The trail with the part named on its last item: "Part 2 · How it looks · Colours". */
@@ -541,12 +550,15 @@ function baseTrail(dataset, state) {
     case 'name':
       return [home, backTo(typeLabel, '#/gametype'), backTo('How it looks', '#/look'), { label: 'Name your game' }];
 
-    /* "About you": experience, then who is building it, then AI use (2026-12-06). */
+    /* "About you": experience, then who is building it, then how the logic and the assets are made (2026-12-06). */
     case 'team':
       return [home, backTo(typeLabel, '#/gametype'), backTo('About you', '#/experience'), { label: 'Who is building it' }];
 
-    case 'ai':
-      return [home, backTo(typeLabel, '#/gametype'), backTo('About you', '#/experience'), { label: 'AI use' }];
+    case 'logic':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('About you', '#/experience'), { label: 'Game logic' }];
+
+    case 'assets':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('About you', '#/experience'), { label: 'Assets' }];
 
     case 'signoff':
       return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'Design document' }];
@@ -659,10 +671,12 @@ export function predecessor(dataset, state, lib = null) {
       return { screen: 'name' };
     case 'team':
       return { screen: 'experience' };
-    case 'ai':
+    case 'logic':
       return { screen: 'team' };
+    case 'assets':
+      return { screen: 'logic' };
     case 'signoff':
-      return { screen: 'ai' };
+      return { screen: 'assets' };
     case 'walkthrough':
       if (state.stepIndex > 0) return { screen: 'walkthrough', stepIndex: state.stepIndex - 1 };
       return { screen: 'signoff' };
@@ -712,7 +726,8 @@ export function applySavedGame(state, record, dataset) {
     if (saved[field] && (saved.confirmed || {})[field] === undefined) state.design.confirmed[field] = true;
   }
   if (record.name) state.design.nameAsked = true;
-  if (!state.design.aiUse) state.design.aiUse = DEFAULT_AI_USE;
+  /* A game saved with the old single AI answer: carried over as the logic and assets answers that replaced it. */
+  migrateAiUse(state.design);
   /* A game saved before the win condition page: its answer to Tycoon's retired question carries over. */
   if (!state.design.win) state.design.win = winFromAnswers(dataset, state.gameTypeKey, kept) || null;
   syncWinAnswer(dataset, state);

@@ -541,16 +541,16 @@ test('progress lands inside its documented band', () => {
   }
   state.screen = 'summary';
   assert.equal(progressFor(data, state), 55);
-  /* The end of the flow since 2026-12-06: name, then About you (experience, team, AI use), then the document. */
-  for (const [screen, at] of [['name', 55], ['experience', 56], ['team', 57], ['ai', 58]]) {
+  /* The end of the flow since 2026-12-06: name, then About you (experience, team, logic, assets), then the document. */
+  for (const [screen, at] of [['name', 55], ['experience', 56], ['team', 57], ['logic', 58], ['assets', 59]]) {
     state.screen = screen;
     assert.equal(progressFor(data, state), at, screen);
   }
   state.screen = 'signoff';
-  assert.equal(progressFor(data, state), 59);
+  assert.equal(progressFor(data, state), 60);
   state.screen = 'walkthrough';
   state.stepIndex = 0;
-  assert.equal(progressFor(data, state), 60, 'the walkthrough starts at 60');
+  assert.equal(progressFor(data, state), 61, 'the walkthrough starts at 61');
 });
 
 test('back from the screen after the questions keeps every answer', () => {
@@ -1128,7 +1128,7 @@ test('the screen list in the router matches the screens that exist', async () =>
   assert.equal(modules.length, 18, 'eighteen screen modules (Name your game 2026-12-05; profile.js, the team and AI screens, play.js, camera and controls, and looks.js, How you win and Part 2, 2026-12-06)');
 
   const app = await readFile(path.join(GUIDE_DIR, 'app.js'), 'utf8');
-  for (const screen of ['home', 'category', 'gametype', 'question', 'camera', 'controls', 'win', 'shape', 'brand', 'restriction', 'setting', 'tone', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'hud', 'hudcontents', 'finish', 'name', 'team', 'ai', 'signoff', 'summary', 'experience', 'walkthrough', 'placeholder']) {
+  for (const screen of ['home', 'category', 'gametype', 'question', 'camera', 'controls', 'win', 'shape', 'brand', 'restriction', 'setting', 'tone', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'hud', 'hudcontents', 'finish', 'name', 'team', 'logic', 'assets', 'signoff', 'summary', 'experience', 'walkthrough', 'placeholder']) {
     assert.ok(app.includes(`${screen}: render`), `app.js wires the ${screen} screen`);
   }
 });

@@ -58,7 +58,7 @@ export function parseHash(hash) {
  * cleared session) cannot be honoured, so it is reported rather than half-rendered.
  */
 export function applyRoute(dataset, state, route) {
-  const needsGameType = ['question', 'camera', 'controls', 'win', 'shape', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'hud', 'hudcontents', 'finish', 'brand', 'restriction', 'setting', 'tone', 'name', 'team', 'ai', 'signoff', 'summary', 'experience', 'walkthrough'];
+  const needsGameType = ['question', 'camera', 'controls', 'win', 'shape', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'hud', 'hudcontents', 'finish', 'brand', 'restriction', 'setting', 'tone', 'name', 'team', 'logic', 'assets', 'signoff', 'summary', 'experience', 'walkthrough'];
   if (needsGameType.includes(route.screen) && !state.gameTypeKey) {
     return { ok: false, reason: 'no-game-type', screen: route.screen };
   }

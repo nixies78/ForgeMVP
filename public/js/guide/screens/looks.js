@@ -78,10 +78,7 @@ function tilePage(ctx, o) {
     );
     return node;
   };
-  return frag(
-    eyebrow(o.eyebrow),
-    pageTitle(o.title, { className: 'is-oneline' }),
-    o.lead ? lead(o.lead) : null,
+  const guessPanel =
     guess && !o.noGuessPanel
       ? h(
           'div',
@@ -96,7 +93,8 @@ function tilePage(ctx, o) {
           ),
           button({ label: 'Use this', variant: 'primary', iconName: 'arrow', onClick: () => pick(guess.id, null) })
         )
-      : null,
+      : null;
+  const familiesBox =
     h(
       'div',
       { class: `g-tone-families${o.pictures ? ' is-pics' : ''}`, role: 'group', 'aria-label': o.title },
@@ -108,7 +106,13 @@ function tilePage(ctx, o) {
           h('div', { class: `g-tone-row${o.pictures ? ' is-pics' : ''}${o.stack ? ' is-pics is-wide' : ''}` }, ...g.items.map(tile))
         )
       )
-    ),
+    );
+  /* The picture pages (art style families and styles) put the best guess beside the grid, so both can show bigger pictures. */
+  return frag(
+    eyebrow(o.eyebrow),
+    pageTitle(o.title, { className: 'is-oneline' }),
+    o.lead ? lead(o.lead) : null,
+    o.pictures ? h('div', { class: 'g-pics-layout' }, guessPanel, familiesBox) : frag(guessPanel, familiesBox),
     line,
     o.footer || null,
     buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })])

@@ -65,7 +65,8 @@ export function renderSignoff(ctx) {
           })),
           field('Who is building it', dropdownField('team', d.team, actions), guessNote(d, 'team')),
           field('Time available', dropdownField('timeAvailable', d.timeAvailable, actions), guessNote(d, 'timeAvailable')),
-          field('AI use', dropdownField('aiUse', d.aiUse, actions), guessNote(d, 'aiUse'))
+          field('Game logic', dropdownField('logicBy', d.logicBy, actions), guessNote(d, 'logicBy')),
+          field('Assets', dropdownField('assetsBy', d.assetsBy, actions), guessNote(d, 'assetsBy'))
         ),
         nameSuggestion(ctx),
         h('dl', { class: 'g-choicelist' }, ...choiceRows(ctx, record))

@@ -222,7 +222,8 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
         { label: 'Experience', value: valueLabel('experienceLevel', record.experienceLevel) },
         { label: 'Team', value: profileValue(record, 'team') },
         { label: 'Time available', value: profileValue(record, 'timeAvailable') },
-        { label: 'AI use', value: profileValue(record, 'aiUse') }
+        { label: 'Game logic', value: profileValue(record, 'logicBy') },
+        { label: 'Assets', value: profileValue(record, 'assetsBy') }
       ]
     },
     s.risks ? { type: 'titled', title: 'Risks', items: s.risks } : null,
