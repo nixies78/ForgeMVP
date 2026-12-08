@@ -24,6 +24,7 @@ const FIELDS = [
   'brandKey',
   'previewBrandKey',
   'qId',
+  'routeStep',
   'answers',
   'answerHistory',
   'stepIndex',

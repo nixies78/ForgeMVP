@@ -16,9 +16,12 @@
 import { DESIGN_MODES, WALKTHROUGH_STEPS } from './content.js';
 import { emptyRecord, nextStep as recordNextStep, isRealBrand, migrateAiUse, controlsFor, camerasFor, winsFor, derivedAnswers, winFromAnswers } from '../design-record.js';
 import { familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS } from '../design-looks.js';
+import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
 
 export const SCREENS = [
   'home',
+  /* The gameplay question route (route/, screens/route.js): one screen, one step at a time (#/route/<step>). */
+  'route',
   'category',
   'gametype',
   'question',
@@ -38,6 +41,7 @@ export const SCREENS = [
   'characters',
   'buildworld',
   'menus',
+  'minimap',
   'hud',
   'hudcontents',
   'finish',
@@ -45,6 +49,7 @@ export const SCREENS = [
   'team',
   'logic',
   'assets',
+  'business',
   'signoff',
   'summary',
   'experience',
@@ -56,6 +61,9 @@ export const SCREENS = [
  *  selection occupies a fixed band however many questions were asked. */
 export const PROGRESS = {
   home: 0,
+  /* The route's steps share the band between Home and Camera. */
+  routeBase: 3,
+  routeBand: 34,
   category: 4,
   gametype: 10,
   questionBase: 16,
@@ -80,6 +88,7 @@ export const PROGRESS = {
   team: 57,
   logic: 58,
   assets: 59,
+  business: 59,
   signoff: 60,
   walkthroughBase: 61,
   walkthroughBand: 39
@@ -94,6 +103,8 @@ export function createState(dataset, options = {}) {
     previewBrandKey: null,
     /** The question currently on screen or being edited, e.g. after "Edit" from the summary. */
     qId: null,
+    /** The gameplay question route's step on screen (#/route/<step>), or null for "the first one not answered yet". */
+    routeStep: null,
     /** [{ qId, qPrompt, optionValue, optionLabel }] in the order answered. */
     answers: [],
     /**
@@ -136,6 +147,7 @@ export function createState(dataset, options = {}) {
 export function createDesign() {
   const r = emptyRecord();
   return {
+    route: null,
     players: r.players,
     playerCount: r.playerCount,
     world: r.world,
@@ -145,6 +157,7 @@ export function createDesign() {
     win: r.win,
     ...Object.fromEntries(LOOK_FIELDS.map((f) => [f, r[f]])),
     paletteOwn: r.paletteOwn || null,
+    paletteMade: r.paletteMade || null,
     setting: r.setting,
     settingText: r.settingText,
     tone: r.tone,
@@ -152,6 +165,19 @@ export function createDesign() {
     timeAvailable: r.timeAvailable,
     logicBy: r.logicBy,
     assetsBy: r.assetsBy,
+    /** The creator's own description and content limits, shared with the AI chat (design-record.js), 2026-12-07. */
+    desc: '',
+    ageBand: null,
+    scare: null,
+    violence: null,
+    flashing: null,
+    progress: null,
+    /** The business case cards (business/engine.js), or null until the page has opened. */
+    business: null,
+    /** { [field]: true } - fields the creator said or corrected themselves (the rest are guesses). */
+    sure: {},
+    /** The AI-drafted detailed sections: { data, key, stamp, source, model, at } once "Generate the detailed document" has run. */
+    ai: null,
     brandRulesAccepted: false,
     confirmed: { ...r.confirmed },
     /** { [field]: true } - which of the first four How it plays cards the creator picked from its list (no tag then). */
@@ -189,6 +215,7 @@ export function recordFromState(state) {
   const d = state.design || createDesign();
   return {
     ...emptyRecord(),
+    route: looksLikeRoute(d.route) ? d.route : null,
     categoryKey: state.categoryKey,
     gameTypeKey: state.gameTypeKey,
     brandKey: state.brandKey,
@@ -203,6 +230,7 @@ export function recordFromState(state) {
     win: d.win || null,
     ...Object.fromEntries(LOOK_FIELDS.map((f) => [f, d[f] || null])),
     paletteOwn: d.paletteOwn || null,
+    paletteMade: d.paletteMade || null,
     setting: isRealBrand(state.brandKey) ? null : d.setting,
     settingText: isRealBrand(state.brandKey) ? '' : d.settingText || '',
     tone: d.tone,
@@ -212,6 +240,14 @@ export function recordFromState(state) {
     timeAvailable: d.timeAvailable,
     logicBy: d.logicBy || null,
     assetsBy: d.assetsBy || null,
+    desc: d.desc || '',
+    ageBand: d.ageBand || null,
+    scare: d.scare || null,
+    violence: d.violence || null,
+    flashing: d.flashing || null,
+    progress: d.progress || null,
+    business: d.business || null,
+    sure: { ...(d.sure || {}) },
     confirmed: { ...d.confirmed },
     source: d.source || 'guided',
     reelType: d.reelType || null
@@ -240,9 +276,12 @@ export function applyRecordToState(state, record, dataset) {
     state.experienceChosen = true;
   }
   const d = state.design || createDesign();
-  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'setting', 'settingText', 'tone', 'team', 'timeAvailable', 'logicBy', 'assetsBy']) {
+  if (looksLikeRoute(record.route)) d.route = record.route;
+  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'setting', 'settingText', 'tone', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'desc', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
     if (record[field]) d[field] = record[field];
   }
+  if (record.business && typeof record.business === 'object') d.business = record.business;
+  if (record.sure && typeof record.sure === 'object') d.sure = { ...(d.sure || {}), ...record.sure };
   d.brandRulesAccepted = Boolean(record.brandRulesAccepted);
   d.confirmed = { ...d.confirmed, ...(record.confirmed || {}) };
   delete d.confirmed.aiUse;
@@ -274,6 +313,8 @@ export function nextDesignStep(dataset, state, lib = null) {
     if (!confirmed.team) return { screen: 'team', qId: null };
     if (!confirmed.logicBy) return { screen: 'logic', qId: null };
     if (!confirmed.assetsBy) return { screen: 'assets', qId: null };
+    /* Then the business case, once (accepting it, skipping it or generating the detailed document passes it). */
+    if (!(d.business && d.business.done)) return { screen: 'business', qId: null };
   }
   return step;
 }
@@ -366,6 +407,11 @@ export function progressFor(dataset, state, options = {}) {
   switch (state.screen) {
     case 'home':
       return PROGRESS.home;
+    case 'route': {
+      const list = routeSteps(dataset, state);
+      const at = Math.max(0, list.indexOf(routeStepOf(dataset, state)));
+      return Math.round(PROGRESS.routeBase + (at / Math.max(list.length, 1)) * PROGRESS.routeBand);
+    }
     case 'category':
       return PROGRESS.category;
     case 'gametype':
@@ -405,6 +451,7 @@ export function progressFor(dataset, state, options = {}) {
     case 'characters':
     case 'buildworld':
     case 'menus':
+    case 'minimap':
     case 'hud':
     case 'hudcontents':
     case 'finish':
@@ -421,6 +468,8 @@ export function progressFor(dataset, state, options = {}) {
       return PROGRESS.logic;
     case 'assets':
       return PROGRESS.assets;
+    case 'business':
+      return PROGRESS.business;
     case 'signoff':
       return PROGRESS.signoff;
     case 'walkthrough': {
@@ -430,6 +479,45 @@ export function progressFor(dataset, state, options = {}) {
     default:
       return PROGRESS.home;
   }
+}
+
+/* ------------------------------- the gameplay question route ------------------------------- */
+
+/** The route's answers for this session, kept in step with the data; null before the route is started. */
+export function routeAnswers(dataset, state) {
+  const d = state.design;
+  if (!d || !looksLikeRoute(d.route)) return null;
+  connectRoute(dataset);
+  d.route = Object.assign(RE.newState(), d.route);
+  RE.normalize(d.route);
+  return d.route;
+}
+
+/** The route's steps for the answers so far, in order (the summary step is not a screen: the document shows it). */
+export function routeSteps(dataset, state) {
+  connectRoute(dataset);
+  const a = routeAnswers(dataset, state) || RE.newState();
+  return RE.stepsFor(a).filter((s) => s !== 'summary');
+}
+
+/** The step on screen: the one named in the address, else the first step not yet complete (or the last one). */
+export function routeStepOf(dataset, state) {
+  const steps = routeSteps(dataset, state);
+  if (state.routeStep && steps.includes(state.routeStep)) return state.routeStep;
+  const a = routeAnswers(dataset, state) || RE.newState();
+  return steps.find((s) => !RE.stepComplete(a, s)) || steps[steps.length - 1];
+}
+
+/** True when the game type came through the route (then Back and the trail lead into it, not the type lists). */
+export function cameThroughRoute(dataset, state) {
+  const a = routeAnswers(dataset, state);
+  return Boolean(a && RE.typeObj(a) && state.gameTypeKey);
+}
+
+/** The last step of the route, where Back from the first page after it goes. */
+export function routeExit(dataset, state) {
+  const steps = routeSteps(dataset, state);
+  return { screen: 'route', step: steps[steps.length - 1] };
 }
 
 /* ------------------------------- walkthrough ------------------------------- */
@@ -453,20 +541,26 @@ export function walkthroughSteps(experienceLevel, allSteps) {
  * Each item is `{ label, href }`; the last one has no href because it is where you already are.
  */
 /** The part of the guide each screen belongs to (2026-12-06): Part 1 How it plays, Brand, Part 2 How it looks, Part 3 Finish. */
-const LOOK_PAGE_LABELS = { light: 'Light', characters: 'Characters', buildworld: 'World', menus: 'Menus', hud: 'HUD', hudcontents: 'HUD contents', finish: 'Finish' };
+const LOOK_PAGE_LABELS = { light: 'Light', characters: 'Characters', buildworld: 'World', menus: 'UI style', minimap: 'Minimap', hud: 'HUD', hudcontents: 'HUD contents', finish: 'Finish' };
 
 export const PART_OF = {
-  question: 'Part 1 · How it plays', camera: 'Part 1 · How it plays', controls: 'Part 1 · How it plays', win: 'Part 1 · How it plays', shape: 'Part 1 · How it plays',
+  route: 'Part 1 · How it plays', question: 'Part 1 · How it plays', camera: 'Part 1 · How it plays', controls: 'Part 1 · How it plays', win: 'Part 1 · How it plays', shape: 'Part 1 · How it plays',
   brand: 'Brand', restriction: 'Brand',
   setting: 'Part 2 · How it looks', tone: 'Part 2 · How it looks', artfamily: 'Part 2 · How it looks', artstyle: 'Part 2 · How it looks', colours: 'Part 2 · How it looks',
-  look: 'Part 2 · How it looks', light: 'Part 2 · How it looks', characters: 'Part 2 · How it looks', buildworld: 'Part 2 · How it looks', menus: 'Part 2 · How it looks',
+  look: 'Part 2 · How it looks', light: 'Part 2 · How it looks', characters: 'Part 2 · How it looks', buildworld: 'Part 2 · How it looks', menus: 'Part 2 · How it looks', minimap: 'Part 2 · How it looks',
   hud: 'Part 2 · How it looks', hudcontents: 'Part 2 · How it looks', finish: 'Part 2 · How it looks',
-  name: 'Part 3 · Finish', experience: 'Part 3 · Finish', team: 'Part 3 · Finish', logic: 'Part 3 · Finish', assets: 'Part 3 · Finish', signoff: 'Part 3 · Finish'
+  name: 'Part 3 · Finish', experience: 'Part 3 · Finish', team: 'Part 3 · Finish', logic: 'Part 3 · Finish', assets: 'Part 3 · Finish', business: 'Part 3 · Finish', signoff: 'Part 3 · Finish'
 };
 
 /** The trail with the part named on its last item: "Part 2 · How it looks · Colours". */
 export function trailFor(dataset, state) {
-  const trail = baseTrail(dataset, state);
+  let trail = baseTrail(dataset, state);
+  /* A game that came through the route has no category or type list to go back to: those crumbs lead into the route instead. */
+  if (cameThroughRoute(dataset, state)) {
+    trail = trail
+      .filter((item) => item.href !== '#/category')
+      .map((item) => (item.href === '#/gametype' ? { ...item, href: '#/route/type' } : item));
+  }
   const part = PART_OF[state.screen];
   if (part && trail.length && !trail[trail.length - 1].href) {
     const last = trail[trail.length - 1];
@@ -487,6 +581,10 @@ function baseTrail(dataset, state) {
   const backTo = (label, href) => ({ label, href });
 
   switch (state.screen) {
+    case 'route': {
+      const step = routeStepOf(dataset, state);
+      return [home, { label: RE.STEP_TITLE[step] || 'What players do' }];
+    }
     case 'category':
       return [home, { label: 'Category' }];
 
@@ -529,6 +627,7 @@ function baseTrail(dataset, state) {
     case 'characters':
     case 'buildworld':
     case 'menus':
+    case 'minimap':
     case 'hud':
     case 'hudcontents':
     case 'finish':
@@ -559,6 +658,9 @@ function baseTrail(dataset, state) {
 
     case 'assets':
       return [home, backTo(typeLabel, '#/gametype'), backTo('About you', '#/experience'), { label: 'Assets' }];
+
+    case 'business':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('About you', '#/experience'), { label: 'Business case' }];
 
     case 'signoff':
       return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'Design document' }];
@@ -608,7 +710,13 @@ function baseTrail(dataset, state) {
  */
 export function predecessor(dataset, state, lib = null) {
   const list = questions(dataset, state);
+  const viaRoute = cameThroughRoute(dataset, state);
   switch (state.screen) {
+    case 'route': {
+      const steps = routeSteps(dataset, state);
+      const at = steps.indexOf(routeStepOf(dataset, state));
+      return at > 0 ? { screen: 'route', step: steps[at - 1] } : { screen: 'home' };
+    }
     case 'category':
       return { screen: 'home' };
     case 'gametype':
@@ -616,10 +724,12 @@ export function predecessor(dataset, state, lib = null) {
     case 'question': {
       const previous = state.qId ? previousQuestion(dataset, state, state.qId) : null;
       if (previous) return { screen: 'question', qId: previous.id };
-      return list.length ? { screen: 'gametype' } : { screen: 'gametype' };
+      return viaRoute ? routeExit(dataset, state) : { screen: 'gametype' };
     }
     /* The game type's questions, then Camera, then Controls (skipped when only one fits the camera), then How it plays. */
     case 'camera':
+      /* The route asked the type's own questions itself, so Back goes into it. */
+      if (viaRoute) return routeExit(dataset, state);
       if (!list.length) return { screen: 'gametype' };
       {
         /* The last question answered (not the answer the win condition stands in for). */
@@ -665,6 +775,8 @@ export function predecessor(dataset, state, lib = null) {
     case 'hudcontents':
     case 'finish':
       return { screen: 'look' };
+    case 'minimap':
+      return { screen: 'hudcontents' };
     case 'name':
       return { screen: looksOf(lib) ? 'look' : 'tone' };
     case 'experience':
@@ -675,8 +787,10 @@ export function predecessor(dataset, state, lib = null) {
       return { screen: 'team' };
     case 'assets':
       return { screen: 'logic' };
-    case 'signoff':
+    case 'business':
       return { screen: 'assets' };
+    case 'signoff':
+      return { screen: state.design && state.design.business ? 'business' : 'assets' };
     case 'walkthrough':
       if (state.stepIndex > 0) return { screen: 'walkthrough', stepIndex: state.stepIndex - 1 };
       return { screen: 'signoff' };

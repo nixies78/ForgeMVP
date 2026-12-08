@@ -31,7 +31,7 @@ export function uefnTag(item) {
 
 const typeName = (ctx) => ((ctx.lib.gameType || {})[ctx.state.gameTypeKey] || {}).label || (ctx.data.gameTypes[ctx.state.gameTypeKey] || {}).label || 'this game type';
 const brandLabel = (ctx) => ((ctx.data.brands || []).find((b) => b.id === ctx.state.brandKey) || {}).label || 'the brand';
-const asRecord = (ctx) => ({ ...recordFromState(ctx.state), confirmed: { ...ctx.state.design.confirmed } });
+export const asRecord = (ctx) => ({ ...recordFromState(ctx.state), confirmed: { ...ctx.state.design.confirmed } });
 
 /* ------------------------------------------------------------------------------------------------ */
 /* A page of tiles: one pick moves on                                                                */
@@ -194,67 +194,8 @@ export function renderArtStyle(ctx) {
   });
 }
 
-/* ------------------------------------------------------------------------------------------------ */
-/* Colours                                                                                           */
-/* ------------------------------------------------------------------------------------------------ */
-
+/** A strip of swatches for a six-colour list (the How it looks Colours card). */
 const strip = (colours) => h('span', { class: 'g-swatch-strip', 'aria-hidden': 'true' }, ...colours.map((c) => h('span', { class: 'g-swatch', style: `background:${c.hex}` })));
-
-export function renderColours(ctx) {
-  const { state, actions, lib } = ctx;
-  const d = state.design;
-  const place = settingEntry(lib, { setting: d.setting, settingText: d.settingText });
-  const settingColours = place ? place.parts.palette : [];
-  const style = lookEntry(lib, 'artStyle', d.artStyle) || {};
-  const guessId = style.palette || 'setting';
-  const chosen = d.confirmed.palette ? d.palette : null;
-  const warnBox = h('p', { class: 'g-notice-text g-colour-warning', role: 'status', 'aria-live': 'polite' });
-  const show = (colours) => (warnBox.textContent = readabilityWarning(colours));
-  show(paletteColours(lib, d, settingColours));
-  let leaving = false;
-  const choose = (id, own) => {
-    if (leaving) return;
-    leaving = true;
-    actions.chooseColours(id, own);
-  };
-  const options = lookList(lib, 'palette').filter((p) => !p.own);
-  const card = (p) => {
-    const colours = p.colours || settingColours;
-    return h(
-      'button',
-      {
-        type: 'button',
-        class: `g-colour-card${p.id === chosen ? ' is-selected' : ''}`,
-        'aria-pressed': p.id === chosen ? 'true' : 'false',
-        'data-id': p.id,
-        on: { mouseenter: () => show(colours), focus: () => show(colours), click: () => choose(p.id) }
-      },
-      strip(colours),
-      h('span', { class: 'g-colour-name' }, p.label),
-      h('span', { class: 'g-colour-line' }, p.line),
-      p.id === guessId && p.id !== chosen ? h('span', { class: 'g-tone-usual' }, 'Best guess') : null
-    );
-  };
-  /* Pick your own: six colour inputs, starting from what is in use now. */
-  const startFrom = paletteColours(lib, d, settingColours);
-  const inputs = PALETTE_ROLES.map((role, i) => h('input', { type: 'color', class: 'g-colour-input', 'aria-label': `${role} colour`, value: (ownPalette(d.paletteOwn) || startFrom.map((c) => c.hex))[i] || '#808080' }));
-  const own = h(
-    'div',
-    { class: `g-colour-own${d.palette === 'own' ? ' is-selected' : ''}` },
-    h('span', { class: 'g-colour-name' }, 'Pick your own'),
-    h('span', { class: 'g-colour-line' }, 'Change any of the six: ground, structure, light, signal, objective, danger.'),
-    h('span', { class: 'g-colour-inputs' }, ...inputs),
-    button({ label: 'Use these', variant: 'primary', onClick: () => choose('own', inputs.map((i) => i.value.toUpperCase()).join(',')) })
-  );
-  return frag(
-    eyebrow('How it looks · Colours'),
-    pageTitle('Which colours?', { className: 'is-oneline' }),
-    lead(style.palette ? 'The art style sets the colours for you, but you can still change them.' : 'Start from the setting’s colours, or pick a mood. The six colours are used for the ground, the buildings, the light, signs, the goal and the danger.'),
-    h('div', { class: 'g-colour-grid' }, ...options.map(card), own),
-    warnBox,
-    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })])
-  );
-}
 
 /* ------------------------------------------------------------------------------------------------ */
 /* How it looks: eight cards                                                                         */
@@ -277,7 +218,7 @@ export function renderLook(ctx) {
     { id: 'light', label: 'Light', field: 'light', prefix: 'l', entry: lookEntry(lib, 'light', d.light), mine: m('light'), sub: (lookEntry(lib, 'fog', d.fog) || {}).label },
     { id: 'characters', label: 'Characters', field: 'characters', prefix: 'c', locked: brand, entry: lookEntry(lib, 'characters', d.characters), mine: m('characters'), sub: `Players: ${((lookEntry(lib, 'outfit', d.outfit) || {}).label || '').replace('Players keep their own Fortnite outfit', 'own outfit')}` },
     { id: 'buildworld', label: 'World', field: 'worldBuild', prefix: 'w', entry: lookEntry(lib, 'worldBuild', d.worldBuild), mine: m('worldBuild') },
-    { id: 'menus', label: 'Menus', field: 'menus', prefix: 'm', entry: lookEntry(lib, 'menus', d.menus), mine: m('menus') },
+    { id: 'menus', label: 'UI style', field: 'menus', prefix: 'm', entry: lookEntry(lib, 'menus', d.menus), mine: m('menus') },
     { id: 'hud', label: 'HUD', field: 'hudAmount', prefix: 'h', entry: lookEntry(lib, 'hudAmount', d.hudAmount), mine: m('hudAmount'), sub: `${hudCount} shown` },
     { id: 'finish', label: 'Finish', field: 'finish', prefix: 'f', entry: lookEntry(lib, 'finish', d.finish), mine: m('finish') }
   ];
@@ -358,8 +299,6 @@ export function renderLightPage(ctx) {
 
 export const renderBuildWorld = (ctx) =>
   simplePage(ctx, { field: 'worldBuild', prefix: 'w', eyebrowText: 'World', title: 'What is the world built from?' });
-export const renderMenus = (ctx) =>
-  simplePage(ctx, { field: 'menus', prefix: 'm', eyebrowText: 'Menus', title: 'What should the menus look like?' });
 export const renderFinish = (ctx) =>
   simplePage(ctx, { field: 'finish', prefix: 'f', eyebrowText: 'Finish', title: 'What finish should the picture have?' });
 export const renderHud = (ctx) => {

@@ -37,8 +37,8 @@ function propHunt(extra = {}) {
   }, lib);
 }
 
-test('an empty record starts at the game type, and steps follow the guided order', () => {
-  assert.deepEqual(nextStep(emptyRecord(), dataset), { screen: 'category', qId: null });
+test('an empty record starts at the gameplay question route, and steps follow the guided order', () => {
+  assert.deepEqual(nextStep(emptyRecord(), dataset), { screen: 'route', qId: null });
   const r = applyDefaults({ ...emptyRecord(), gameTypeKey: 'party_prop_hunt' }, lib);
   assert.deepEqual(missingSteps(r, dataset).map((m) => m.screen), ['question', 'question', 'question', 'camera', 'controls', 'shape', 'brand', 'setting', 'tone', 'experience']);
 });
@@ -149,6 +149,9 @@ test('the guide session and the record convert both ways', () => {
   state.design.confirmed.logicBy = true;
   assert.deepEqual(nextDesignStep(dataset, state), { screen: 'assets', qId: null });
   state.design.confirmed.assetsBy = true;
+  /* Then the business case page, once (2026-12-07); passing it (accepting, skipping or generating the detailed document) goes on. */
+  assert.deepEqual(nextDesignStep(dataset, state), { screen: 'business', qId: null });
+  state.design.business = { done: true };
   assert.deepEqual(nextDesignStep(dataset, state), { screen: 'signoff' });
   assert.deepEqual(guideAnswers(dataset, back).map((a) => a.qId), ['hide_time', 'seeker_weapon', 'instructions']);
 });

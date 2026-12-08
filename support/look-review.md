@@ -15,8 +15,8 @@ How it looks is 8 best-guess cards. "Go through each one" opens the detail pages
 - Sign-off lists a "How it looks" row and "Win" with Change links. The AI chat and links carry all the new fields.
 - Bug found and fixed on the way: game types starting `adventure_action`, `puzzle_escape`, `party_prop` and `sports_circuit/time` had no look best guesses (category lookup missed them).
 
-## Players' outfits (unverified)
-Custom outfits are now allowed. The Characters page offers three choices; the custom one carries the Business line (what you give up). I could not reach Epic's two pages (news page refused, developer rules behind a login), so the claims are conservative and **unverified**. No cutoff date is quoted. The page links to the Developer Rules: https://legal.epicgames.com/fortnite/developer-rules. No financial advice. Please check the wording against those pages.
+## Players' outfits (verified)
+Wording verified by Edward on 2026-12-07 ("the claims to check ... are all correct"); no longer unverified. Custom outfits are now allowed. The Characters page offers three choices; the custom one carries the Business line (what you give up). Role-based swaps are exempt. A "Business case" section now appears in the design document, PDF and sign-off only when the picks use custom player outfits (wording in `public/data/library/looks.json`, `outfits.custom-everyone.businessCase`). It is marked as Edward's summary and tells the creator to check the current Fortnite Developer Rules before publishing: https://legal.epicgames.com/fortnite/developer-rules. No cutoff date is quoted. No financial advice.
 
 ## Image log (model gpt-image-2.6-flare, about $0.03 each, cap $10)
 | Stage | Images | Cost |

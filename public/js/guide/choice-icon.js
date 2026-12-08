@@ -141,3 +141,16 @@ export function lookPicture(kind, id, className = 'g-pic') {
   const src = kind === 'families' ? familyPicturePath(id) : stylePicturePath(id);
   return h('img', { class: className, src, alt: '', loading: 'lazy', decoding: 'async', 'aria-hidden': 'true' });
 }
+
+/**
+ * The gameplay question route's pictures (2026-12-07, screens/route.js): <prefix>-<id> in choice-icons/route/. v what players do,
+ * b how many, g age, k what else is in it, s structure, p progress, m playing together, h big match flow, d session, r match
+ * length, x scariness, y violence, f flashing lights, e what players earn, o rounds, w how it is won, z an answer to a
+ * follow-up that shares a game type with another. The game setups reuse the game type pictures (t-<key>) and the Rules
+ * questions the game types already ask reuse their answer pictures (a-<question>-<value>).
+ */
+export const routeIconPath = (prefix, id) => `${CHOICE_ICON_DIR}/route/${prefix}-${id}.webp`;
+
+export function routeIcon(prefix, id, className) {
+  return prefix && SAFE.test(prefix) && SAFE.test(String(id ?? '')) ? cornerIcon(routeIconPath(prefix, id), className) : null;
+}

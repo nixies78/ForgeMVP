@@ -33,7 +33,9 @@ import { assembleGdd } from './gdd-library.js';
 import { rebuildDevices } from './guide/resolve.js';
 import { effectiveCoreLoop, effectiveLayoutTip } from './guide/data.js';
 import { guideAnswers, isRealBrand, profileDefaults, valueLabel, winFromAnswers } from './design-record.js';
-import { artDirection } from './design-looks.js';
+import { artDirection, lookEntry } from './design-looks.js';
+import { routeSummary } from './route/apply.js';
+import { businessSummary } from './business/engine.js';
 
 /** Device roles in the order a build happens (the same grouping as tools/gdds/model.mjs). */
 const BUILD_PHASES = [
@@ -57,8 +59,25 @@ export const EDITABLE = {
   colourRule: 'Colour rule',
   levelLayout: 'Level layout',
   pacingNote: 'Pacing note',
-  audio: 'Audio'
+  audio: 'Audio',
+  /* The AI-drafted detailed sections (2026-12-07): every one can be rewritten on the sign-off page like the assembled ones. */
+  ai_overview: 'Overview',
+  ai_pillars: 'Pillars',
+  ai_coreLoop: 'Core loop',
+  ai_progression: 'Progression',
+  ai_artDirection: 'Art direction notes',
+  ai_audience: 'Audience',
+  ai_monetisation: 'Monetisation',
+  ai_scopeRisks: 'Scope and risks',
+  ai_devicesVerse: 'Devices and Verse notes'
 };
+
+/** The AI sections in the order the detailed design reads, each with the title it prints under. */
+export const AI_SECTIONS = [
+  ['overview', 'Overview'], ['pillars', 'Pillars'], ['coreLoop', 'Core loop'], ['progression', 'Progression'],
+  ['artDirection', 'Art direction notes'], ['audience', 'Audience'], ['monetisation', 'Monetisation'],
+  ['scopeRisks', 'Scope and risks'], ['devicesVerse', 'Devices and Verse notes']
+];
 
 /**
  * Build the document.
@@ -71,6 +90,7 @@ export const EDITABLE = {
  * @param {object} [input.authored] { audience, market } - the creator's answers to the authored questions
  * @param {object} [input.signoff]  { signedBy, signedOn, version } once signed
  * @param {string} [input.date]     ISO date for the cover, so a document is reproducible
+ * @param {object} [input.ai]       the AI-drafted detailed sections ({ overview, pillars, ... }, server/gdd-write.mjs); none means today's document, unchanged
  */
 /** Team or time as the document states it: a value the creator has not chosen is Forge's best guess, and says so. */
 function profileValue(record, field) {
@@ -79,7 +99,7 @@ function profileValue(record, field) {
   return (record.confirmed || {})[field] ? label : `${label} (best guess)`;
 }
 
-export function buildGddDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null }) {
+export function buildGddDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null }) {
   const type = dataset.gameTypes[record.gameTypeKey];
   if (!type) throw new Error(`buildGddDocument: no game type "${record.gameTypeKey}"`);
   const category = dataset.gameCategories.find((c) => c.id === type.category) || null;
@@ -142,6 +162,30 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
     s.pillars ? { type: 'cards', title: 'Pillars', items: s.pillars } : null,
     question('audience')
   ]);
+
+  /* The detailed design (2026-12-07): prose an AI drafted from every answer and the business case, only when it was asked for
+   * and came back. Marked as an AI draft and editable like any assembled paragraph; with no AI the document is as before. */
+  if (ai && typeof ai === 'object') {
+    const aiPara = (key, title, text) => ({ ...para(text, `ai_${key}`), title: `${title} (AI draft)`, aiDraft: true });
+    const blocks = AI_SECTIONS.map(([key, title]) => {
+      if (key === 'pillars') {
+        const items = Array.isArray(ai.pillars) ? ai.pillars.filter((p) => p && p.title && p.line) : [];
+        return items.length ? aiPara('pillars', title, items.map((p) => `${String(p.title).replace(/[.]$/, '')}. ${p.line}`).join(' ')) : null;
+      }
+      return typeof ai[key] === 'string' && ai[key].trim() ? aiPara(key, title, ai[key].trim()) : null;
+    });
+    if (blocks.some(Boolean)) {
+      add('detail', 'Detailed design', 'Written by an AI from your answers and your business case. It is a draft: check every line, and rewrite any paragraph that is not right.', blocks);
+    }
+  }
+
+  /* The gameplay question route's answers (2026-12-07), in words: what players do, who it is for, how it is structured and
+   * progresses, how players play together, how long it lasts, the rules and how it is won. Every line comes from an answer. A
+   * design that did not come through the route (the randomiser, the chat, an older link) has none, and no section is made. */
+  const gameplay = routeSummary(record.route, dataset);
+  if (gameplay.sections.length) {
+    add('gameplay', 'How it plays', 'Built only from your answers to the gameplay questions.', gameplay.sections.map((sec) => ({ type: 'list', title: sec.title, items: sec.lines })));
+  }
 
   /* Art direction (2026-12-06): the setting, the tone, the art style, the colours and every look choice in one section.
    * A record with no look choices (an older link, a library without looks) keeps the two sections it had before. */
@@ -210,6 +254,23 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
     { type: 'devices', phases },
     s.audio ? para(s.audio, 'audio') : null
   ]);
+
+  /* Business case (2026-12-07): only when the creator's picks replace the players' outfits with custom ones, because that
+   * costs engagement payouts. No custom outfit, no section (never an empty one). Wording is library data (looks.json,
+   * outfits.custom-everyone.businessCase): Edward's summary of Epic's policy, checked 2026-12-07. */
+  const outfitPick = record.outfit && lib.looks ? lookEntry(lib, 'outfit', record.outfit) : null;
+  const biz = outfitPick && outfitPick.businessCase ? outfitPick.businessCase : null;
+  /* The business case cards (2026-12-07), when the creator made one: audience, what is different, pitch, similar games, how it
+   * earns and the risks, each marked where a model wrote it. Always the first thing in the section. */
+  const cards = record.business && lib.business ? businessSummary(record, record.business, lib) : [];
+  if (biz || cards.length) {
+    add('business', 'Business case', biz ? biz.lead : 'A rough business case, from the few details the guide holds. Guesses are marked.', [
+      cards.length ? { type: 'titled', title: 'The business case cards', items: cards.map((c) => ({ title: `${c.title}${c.source === 'ai' ? ' (AI draft)' : ''}`, line: c.lines.join(' ') })) } : null,
+      biz ? { type: 'titled', title: biz.title, items: biz.points } : null,
+      biz ? { type: 'para', title: 'When it is worth it', text: biz.worthIt } : null,
+      biz ? { type: 'para', title: 'Check before you publish', text: `${biz.note} https://legal.epicgames.com/fortnite/developer-rules` } : null
+    ]);
+  }
 
   /* A type the library has not reviewed has a draft size (inferred-defaults.json), so its rough size is a guess too. */
   const draftSize = !asm.scope && profileDefaults(lib, record).timeAvailable;

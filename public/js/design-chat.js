@@ -32,6 +32,7 @@ import {
 } from './design-record.js';
 import { settingName } from './gdd-library.js';
 import { LOOK_FIELDS } from './design-looks.js';
+import { panelModel, optionsFor, editValue, applyEdit } from './design-fields.js';
 
 /* ================================================================================================ */
 /* The pure part                                                                                     */
@@ -69,7 +70,10 @@ export function normaliseRecord(raw) {
     const value = raw[key];
     if (value === undefined) continue;
     if (key === 'brandRulesAccepted') record[key] = value === true;
-    else if (key === 'name' || key === 'settingText') record[key] = typeof value === 'string' ? value : '';
+    else if (key === 'name' || key === 'settingText' || key === 'desc') record[key] = typeof value === 'string' ? value : '';
+    else if (key === 'sure') record[key] = isPlainObject(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => v === true)) : {};
+    else if (key === 'business') record[key] = isPlainObject(value) ? value : null;
+    else if (key === 'route') record[key] = isPlainObject(value) ? value : null;
     else if (key === 'source') record[key] = ['guided', 'randomiser', 'chat'].includes(value) ? value : record.source;
     else record[key] = typeof value === 'string' || typeof value === 'number' ? String(value) || null : null;
   }
@@ -210,8 +214,9 @@ export function handoverRecord(record) {
 }
 
 /** The link the build key follows: the guide, with the record in the query, going to its next step. */
-export function handoverHref(record) {
-  return `index.html?${recordToQuery(handoverRecord(record))}#/next`;
+export function handoverHref(record, go = null) {
+  const extra = go === 'business' || go === 'detailed' ? `&go=${go}` : '';
+  return `index.html?${recordToQuery(handoverRecord(record))}${extra}#/next`;
 }
 
 /* ---------- the conversation ---------- */
@@ -220,18 +225,21 @@ export function handoverHref(record) {
  * The opening message, which is local rather than from the server: what Forge does, the one question,
  * and a chip for each game type the library can build (reviewed only; drafts too with ?dev=1).
  */
-export function greeting({ lib = null, dataset = null, devMode = false } = {}) {
-  const chips = [];
-  if (lib && dataset) {
-    const ids = offeredIds(lib, { devMode, dataset }).gameTypes;
-    for (const entry of Object.values(lib.gameType || {})) if (ids.has(entry.id)) chips.push(entry.label);
-  }
+export const EXAMPLE_PROMPTS = [
+  'Like Zelda, but in a style for kids',
+  'A spooky hide-and-seek game in a haunted house',
+  'Mario Kart with animals, for me and my friends',
+  'A cosy farm I build up on my own'
+];
+
+export function greeting() {
   return {
     kind: 'assistant',
     text:
-      "Hi! I'm Forge's design assistant. I can help you design a game for a Fortnite island, built in UEFN, " +
-      'and I fill in your design as we talk.\n\nWhat kind of game do you want to make? Pick one below, or describe it in your own words.',
-    chips: chips.slice(0, 12)
+      "Hi! I'm Forge's design assistant. I'll help you plan a game for a Fortnite island, built in UEFN, " +
+      'and fill in your game on the right as we talk.\n\nTo start, describe the game in your own words. ' +
+      'You can name other games to point at what you mean, like "Zelda, but in a style for kids".',
+    chips: EXAMPLE_PROMPTS.slice()
   };
 }
 
@@ -279,7 +287,10 @@ export function readResponse(status, body) {
     record: isPlainObject(body.record) ? normaliseRecord(body.record) : null,
     quickReplies,
     ready: body.ready === true,
-    offTopic: body.offTopic === true
+    offTopic: body.offTopic === true,
+    changed: Array.isArray(body.changed) ? body.changed.filter((x) => typeof x === 'string').slice(0, 40) : [],
+    next: typeof body.next === 'string' ? body.next : null,
+    progress: isPlainObject(body.progress) ? body.progress : null
   };
 }
 
@@ -323,6 +334,8 @@ async function boot() {
   const say = $('say');
   const sendKey = $('send');
   const build = $('build');
+  const buildBiz = $('buildBiz');
+  const guideOn = $('guideOn');
   const restart = $('restart');
   const status = $('status');
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -374,10 +387,13 @@ async function boot() {
   }
 
   /* ---------- state ---------- */
-  const fresh = () => ({ log: [greeting({ lib, dataset, devMode })], record: emptyRecord(), ready: false });
+  const fresh = () => ({ log: [greeting()], record: emptyRecord(), ready: false });
   const chat = readSaved(store.get()) || fresh();
   let pending = false;
   let controller = null;
+  /* The fields the last answer changed (highlighted in the panel), and the one open for correction. */
+  let changed = new Set();
+  let editing = null;
   /* Bumped by Start again, so an answer to the conversation that was cleared is dropped when it lands. */
   let generation = 0;
   const save = () => store.set(writeSaved(chat));
@@ -485,76 +501,185 @@ async function boot() {
     if (pinned || pending) scroll();
   }
 
-  function renderRail() {
-    const model = railModel(chat.record, { lib, dataset, serverReady: chat.ready });
-
-    $('slots').replaceChildren(
-      ...model.slots.map((slot) => {
-        const row = document.createElement('div');
-        row.className = 'slot';
-        row.dataset.field = slot.field;
-        const dt = document.createElement('dt');
-        dt.textContent = slot.label;
-        const dd = document.createElement('dd');
-        dd.textContent = slot.value;
-        dd.classList.toggle('empty', slot.empty);
-        row.append(dt, dd);
-        return row;
-      })
-    );
-
-    const q = model.questions;
-    $('qprog').hidden = !q;
-    if (q) {
-      const count = $('qcount');
-      if (q.total) {
-        const b = document.createElement('b');
-        b.textContent = String(q.answered);
-        count.replaceChildren(b, ` of ${q.total} answered`);
-      } else {
-        count.textContent = 'None for this type';
+  /* ---------- the "Your game so far" panel ---------- */
+  function editor(field) {
+    const box = document.createElement('div');
+    box.className = 'ed';
+    const opts = optionsFor(chat.record, field.id, { lib, dataset, devMode });
+    const current = editValue(chat.record, field.id);
+    const done = (value) => {
+      chat.record = applyEdit(chat.record, field.id, value, { lib, dataset, devMode });
+      chat.ready = panelModel(chat.record, { lib, dataset }).enough;
+      changed = new Set();
+      editing = null;
+      save();
+      render();
+    };
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'ed-x';
+    close.textContent = 'Cancel';
+    close.addEventListener('click', () => { editing = null; render(); });
+    let get;
+    if (field.kind === 'answers') {
+      const picks = {};
+      for (const q of typeQuestions(dataset, chat.record)) {
+        const label = document.createElement('label');
+        label.className = 'ed-q';
+        label.append(document.createTextNode(q.prompt));
+        const sel = document.createElement('select');
+        const cur = (chat.record.answers || []).find((a) => a.qId === q.id);
+        const blank = document.createElement('option');
+        blank.value = '';
+        blank.textContent = 'Choose…';
+        sel.append(blank);
+        for (const o of q.options) {
+          const op = document.createElement('option');
+          op.value = o.value;
+          op.textContent = o.label;
+          sel.append(op);
+        }
+        sel.value = cur ? cur.optionValue : '';
+        sel.addEventListener('change', () => { picks[q.id] = sel.value; });
+        label.append(sel);
+        box.append(label);
       }
-      $('qbar').style.width = `${q.total ? Math.round((q.answered / q.total) * 100) : 100}%`;
+      get = () => (Object.keys(picks).length ? picks : '');
+    } else if (field.kind === 'multi' || field.id === 'audience' || field.id === 'money') {
+      const list = document.createElement('div');
+      list.className = 'ed-checks';
+      for (const o of opts || []) {
+        const label = document.createElement('label');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.value = o.id;
+        cb.checked = [].concat(current).includes(o.id);
+        label.append(cb, document.createTextNode(` ${o.label}`));
+        list.append(label);
+      }
+      box.append(list);
+      get = () => [...list.querySelectorAll('input:checked')].map((x) => x.value);
+    } else if (opts) {
+      const sel = document.createElement('select');
+      sel.setAttribute('aria-label', field.label);
+      const blank = document.createElement('option');
+      blank.value = '';
+      blank.textContent = 'Choose…';
+      sel.append(blank);
+      for (const o of opts) {
+        const op = document.createElement('option');
+        op.value = o.id;
+        op.textContent = o.label;
+        sel.append(op);
+      }
+      sel.value = String(current || '');
+      box.append(sel);
+      get = () => sel.value;
+    } else {
+      const multi = field.id === 'desc' || field.id === 'pitch' || field.id === 'usp' || field.id === 'similar' || field.id === 'risks';
+      const input = document.createElement(multi ? 'textarea' : 'input');
+      if (multi) input.rows = field.id === 'desc' ? 4 : 3;
+      input.value = String(current || '');
+      input.setAttribute('aria-label', field.label);
+      box.append(input);
+      get = () => input.value;
+      if (field.id === 'similar' || field.id === 'risks') {
+        const hint = document.createElement('small');
+        hint.textContent = 'One per line.';
+        box.append(hint);
+      }
     }
-
-    $('oq').hidden = model.open.length === 0 || !dataset;
-    $('oqCount').textContent = String(model.open.length);
-    /* The first few only, so the build key stays on screen beside the conversation; the count says the rest. */
-    const shown = model.open.slice(0, OPEN_SHOWN);
-    const rows = shown.map((item) => {
-      const li = document.createElement('li');
-      li.textContent = item.text;
-      return li;
+    const save1 = document.createElement('button');
+    save1.type = 'button';
+    save1.className = 'ed-ok';
+    save1.textContent = 'Save';
+    save1.addEventListener('click', () => {
+      const v = get();
+      if (v === '' || (Array.isArray(v) && !v.length && field.id !== 'progress' && field.id !== 'hudContents')) { editing = null; render(); return; }
+      done(v);
     });
-    if (model.open.length > shown.length) {
-      const more = document.createElement('li');
-      more.className = 'more';
-      more.textContent = `and ${model.open.length - shown.length} more`;
-      rows.push(more);
-    }
-    $('oqList').replaceChildren(...rows);
+    const row = document.createElement('div');
+    row.className = 'ed-row';
+    row.append(save1, close);
+    box.append(row);
+    return box;
+  }
 
-    const n = model.open.length;
+  function renderRail() {
+    const model = panelModel(chat.record, { lib, dataset });
+    const game = $('game');
+    const groups = model.groups.map((g) => {
+      const sec = document.createElement('section');
+      sec.className = 'grp';
+      sec.dataset.group = g.id;
+      const h = document.createElement('h3');
+      h.textContent = g.title;
+      const dl = document.createElement('dl');
+      dl.className = 'slots';
+      for (const f of g.fields) {
+        if (f.hidden) continue;
+        const row = document.createElement('div');
+        row.className = `slot is-${f.state}${changed.has(f.id) ? ' is-new' : ''}${f.core ? ' is-core' : ''}`;
+        row.dataset.field = f.id;
+        const dt = document.createElement('dt');
+        dt.textContent = f.label;
+        const dd = document.createElement('dd');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'slot-btn';
+        btn.dataset.edit = f.id;
+        btn.setAttribute('aria-expanded', editing === f.id ? 'true' : 'false');
+        btn.setAttribute('aria-label', `${f.label}: ${f.text || 'not set'}. Click to ${f.text ? 'correct' : 'set'} it.`);
+        const val = document.createElement('span');
+        val.className = 'val';
+        val.textContent = f.text || 'Not yet';
+        btn.append(val);
+        if (f.state !== 'empty') {
+          const tag = document.createElement('span');
+          tag.className = `tag tag-${f.state}`;
+          tag.textContent = f.state === 'sure' ? 'confirmed' : 'guess';
+          btn.append(tag);
+        }
+        dd.append(btn);
+        row.append(dt, dd);
+        if (editing === f.id) row.append(editor(f));
+        dl.append(row);
+      }
+      sec.append(h, dl);
+      return sec;
+    });
+    const keepScroll = game.scrollTop;
+    game.replaceChildren(...groups);
+    game.scrollTop = keepScroll;
+
+    const pct = Math.round((model.coreFilled / model.coreTotal) * 100);
+    $('progBar').style.width = `${pct}%`;
+    $('progText').textContent = model.enough
+      ? `Enough to generate. ${model.filled} of ${model.total} filled in.`
+      : `${model.coreFilled} of ${model.coreTotal} key things known. Still needed: ${model.missingCore.slice(0, 4).join(', ')}${model.missingCore.length > 4 ? '…' : ''}.`;
+
+    const n = model.missingCore.length;
     $('owed').textContent = String(n);
     const owedWrap = $('owedWrap');
     owedWrap.classList.toggle('is-done', n === 0);
     if (n) {
       owedWrap.setAttribute('tabindex', '0');
-      $('owedBody').textContent = `${n === 1 ? '1 thing is' : `${n} things are`} still open in Your design. Keep chatting and the AI will ask about ${n === 1 ? 'it' : 'them'}.`;
+      $('owedBody').textContent = `Still needed before you can generate: ${model.missingCore.join(', ')}.`;
     } else {
       owedWrap.removeAttribute('tabindex');
       $('owedBody').textContent = '';
     }
 
     const state = $('state');
-    state.textContent = model.state;
-    state.classList.toggle('is-ready', model.ready);
-    build.disabled = !model.ready || pending;
+    state.textContent = model.enough ? 'Ready' : 'Draft';
+    state.classList.toggle('is-ready', model.enough);
+    build.disabled = !model.enough || pending || !dataset;
+    buildBiz.disabled = build.disabled;
+    guideOn.disabled = !model.coreFilled || pending || !dataset;
 
-    if (!dataset) status.textContent = loadProblem ? 'Your design is waiting for the game data.' : 'Loading your design…';
-    else if (model.ready) status.textContent = 'Ready. The guide will check the details with you, then make your document.';
-    else if (n === 1) status.textContent = 'Make my design document unlocks when the last open question is settled.';
-    else status.textContent = `Make my design document unlocks when the ${n} open questions are settled.`;
+    if (!dataset) status.textContent = loadProblem ? 'Your game is waiting for the game data.' : 'Loading your game…';
+    else if (model.enough) status.textContent = 'Both buttons carry your game to the guide, which makes the document. Anything marked guess can still be corrected here.';
+    else status.textContent = 'The buttons unlock once the key things are known. Keep chatting, or click any line to fill it in yourself.';
   }
 
   function render() {
@@ -612,6 +737,8 @@ async function boot() {
     if (result.ok) {
       if (result.record) chat.record = result.record;
       chat.ready = result.ready;
+      changed = new Set(result.changed || []);
+      editing = null;
       chat.log.push({ kind: 'assistant', text: result.reply, chips: result.quickReplies, ...(result.offTopic ? { offTopic: true } : {}) });
     } else {
       chat.log.push({ kind: 'notice', text: result.notice, chips: [], retry: true });
@@ -664,7 +791,21 @@ async function boot() {
 
   build.addEventListener('click', () => {
     if (build.disabled) return;
+    window.location.href = handoverHref(chat.record, 'detailed');
+  });
+  buildBiz.addEventListener('click', () => {
+    if (buildBiz.disabled) return;
+    window.location.href = handoverHref(chat.record, 'business');
+  });
+  guideOn.addEventListener('click', () => {
+    if (guideOn.disabled) return;
     window.location.href = handoverHref(chat.record);
+  });
+  $('game').addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-edit]');
+    if (!btn || pending) return;
+    editing = editing === btn.dataset.edit ? null : btn.dataset.edit;
+    renderRail();
   });
 
   /* Start again asks twice rather than through a dialog: the first press arms it for a few seconds. */
@@ -689,6 +830,8 @@ async function boot() {
     pending = false;
     store.clear();
     Object.assign(chat, fresh());
+    changed = new Set();
+    editing = null;
     say.value = '';
     grow();
     render();

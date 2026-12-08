@@ -24,11 +24,15 @@ import { fileURLToPath } from 'node:url';
 
 import { CHAT_PATH, createDesignChatHandler } from './server/design-chat.mjs';
 import { FEEDBACK_PATH, createFeedbackHandler } from './server/feedback.mjs';
+import { BUSINESS_PATH, createBusinessHandler } from './server/business-fill.mjs';
+import { GDD_WRITE_PATH, createGddWriteHandler } from './server/gdd-write.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /** The design chat's handler, made on the first chat request (see createServer). */
 let chatHandler = null;
+let businessHandler = null;
+let gddWriteHandler = null;
 /** The feedback list's handler (server/feedback.mjs), made on first use. */
 let feedbackHandler = null;
 
@@ -304,6 +308,18 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     if (pathname === FEEDBACK_PATH || pathname.startsWith(`${FEEDBACK_PATH}/`)) {
       feedbackHandler = feedbackHandler || createFeedbackHandler();
       feedbackHandler(req, res);
+      return;
+    }
+    /* The AI business case and the AI-drafted design document (server/business-fill.mjs, server/gdd-write.mjs): text through
+     * GenMedia, the key held by this process only, results cached under .local/cache. */
+    if (pathname === BUSINESS_PATH) {
+      businessHandler = businessHandler || createBusinessHandler({ cacheFile: path.join(__dirname, '.local', 'cache', 'business-fill.json') });
+      businessHandler(req, res);
+      return;
+    }
+    if (pathname === GDD_WRITE_PATH) {
+      gddWriteHandler = gddWriteHandler || createGddWriteHandler({ cacheFile: path.join(__dirname, '.local', 'cache', 'gdd-write.json') });
+      gddWriteHandler(req, res);
       return;
     }
     if (pathname === CHAT_PATH) {

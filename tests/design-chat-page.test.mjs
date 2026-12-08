@@ -32,6 +32,7 @@ import {
   MAX_MESSAGES
 } from '../public/js/design-chat.js';
 import { emptyRecord, recordFromQuery, offeredIds } from '../public/js/design-record.js';
+import { panelModel, applyEdit, fieldState, changedFields } from '../public/js/design-fields.js';
 import { loadLibrary } from '../public/js/gdd-library.js';
 import { parseData } from '../public/js/guide/data.js';
 
@@ -166,17 +167,71 @@ test('the hand-over link goes to the guide and reads back as the same record', (
   assert.equal(record.answers.length, dataset.gameTypes.party_prop_hunt.questions.length);
 });
 
-test('the greeting offers only the game types the library can build', () => {
-  const g = greeting({ lib, dataset });
+test('the greeting asks for the game in their own words and shows example descriptions', () => {
+  const g = greeting();
   assert.equal(g.kind, 'assistant');
   assert.match(g.text, /Fortnite/);
-  assert.match(g.text, /What kind of game/);
-  const ids = offeredIds(lib, { dataset }).gameTypes;
-  const expected = Object.values(lib.gameType).filter((e) => ids.has(e.id)).map((e) => e.label);
-  assert.deepEqual(g.chips, expected);
-  assert.ok(g.chips.includes('Prop Hunt'));
-  /* without data there is still a greeting, just no chips */
-  assert.deepEqual(greeting({}).chips, []);
+  assert.match(g.text, /in your own words/);
+  assert.match(g.text, /Zelda/, 'it says they can name other games');
+  assert.ok(g.chips.length >= 3 && g.chips.every((c) => c.length < 80));
+  assert.ok(g.chips.some((c) => /Zelda/.test(c)));
+});
+
+test('the hand-over link can ask the guide for the business case or the detailed document', () => {
+  assert.match(handoverHref(fullRecord(), 'business'), /&go=business#\/next$/);
+  assert.match(handoverHref(fullRecord(), 'detailed'), /&go=detailed#\/next$/);
+  assert.doesNotMatch(handoverHref(fullRecord(), 'rm -rf'), /go=/);
+});
+
+test('the panel groups every field, marks guesses and confirmed values, and says when there is enough', () => {
+  const r = { ...emptyRecord(), gameTypeKey: 'party_prop_hunt', brandKey: 'original', setting: 'haunted-house', tone: 'dry-and-deadpan', players: 'everyone-against-everyone', session: '5-15-minutes', ageBand: 'teen', desc: 'Hide as a prop.', sure: { ageBand: true, desc: true }, answers: [{ qId: 'hide_time', optionValue: 'yes' }, { qId: 'seeker_weapon', optionValue: 'touch' }, { qId: 'instructions', optionValue: 'no' }] };
+  const m = panelModel(r, { lib, dataset });
+  assert.deepEqual(m.groups.map((g) => g.title), ['How it plays', 'How it looks', 'Business case']);
+  const get = (id) => m.groups.flatMap((g) => g.fields).find((f) => f.id === id);
+  assert.equal(get('ageBand').state, 'sure');
+  assert.equal(get('tone').state, 'guess');
+  assert.equal(get('camera').state, 'empty');
+  assert.equal(get('gameTypeKey').text, 'Prop Hunt');
+  assert.equal(m.enough, true);
+  assert.equal(get('answers').text, '3 of 3 answered');
+  const unanswered = panelModel({ ...r, answers: [] }, { lib, dataset });
+  assert.equal(unanswered.enough, false);
+  assert.ok(unanswered.missingCore.includes('Game type choices'));
+  assert.equal(panelModel(emptyRecord(), { lib, dataset }).enough, false);
+  assert.ok(panelModel(emptyRecord(), { lib, dataset }).missingCore.includes('Game type'));
+});
+
+test('a correction in the panel is accepted only from the allowed options, and counts as confirmed', () => {
+  const ctx = { lib, dataset };
+  let r = applyEdit({ ...emptyRecord(), gameTypeKey: 'party_prop_hunt' }, 'ageBand', 'u10', ctx);
+  assert.equal(r.ageBand, 'u10');
+  assert.equal(r.sure.ageBand, true);
+  assert.equal(fieldState(r, 'ageBand'), 'sure');
+  assert.equal(applyEdit(r, 'ageBand', 'nonsense', ctx).ageBand, 'u10', 'an invented value changes nothing');
+  r = applyEdit(r, 'setting', 'setting:haunted-house', ctx);
+  assert.equal(r.setting, 'haunted-house');
+  assert.equal(r.brandKey, 'original');
+  r = applyEdit(r, 'audience', ['teens', 'made-up'], ctx);
+  assert.deepEqual(r.business.audience, ['teens']);
+  assert.equal(r.business.src.audience, 'you');
+  r = applyEdit(r, 'desc', '  Hide   as a prop. ', ctx);
+  assert.equal(r.desc, 'Hide as a prop.');
+  assert.ok(changedFields(emptyRecord(), r).includes('audience'));
+});
+
+test('a saved game round trip keeps the new fields, the confirmed marks and the business cards', () => {
+  const r = applyEdit(applyEdit({ ...fullRecord(), desc: 'Hide as a prop.' }, 'ageBand', 'u10', { lib, dataset }), 'audience', ['teens'], { lib, dataset });
+  const back = readSaved(writeSaved({ log: [greeting()], record: r, ready: true }));
+  assert.equal(back.record.desc, 'Hide as a prop.');
+  assert.equal(back.record.ageBand, 'u10');
+  assert.equal(back.record.sure.ageBand, true);
+  assert.deepEqual(back.record.business.audience, ['teens']);
+  /* and it travels to the guide in the link, with the business cards */
+  const query = handoverHref(r, 'business');
+  const { record } = recordFromQuery(query.slice('index.html'.length, query.indexOf('#')), { dataset, lib });
+  assert.equal(record.ageBand, 'u10');
+  assert.equal(record.sure.ageBand, true);
+  assert.deepEqual(record.business.audience, ['teens']);
 });
 
 test('messages for the server: user and assistant turns only, the last 40', () => {

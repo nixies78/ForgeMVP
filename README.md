@@ -148,19 +148,45 @@ create and writes nothing.
 - Save and every action report into a **Result** panel pinned at the top of the admin page,
   so feedback is never off-screen.
 
-### The AI design chat uses the server's key, not the browser's
+### The AI features: a provider switch, work service by default, key kept on the server
 
-The admin page and chat test above use each visitor's own key. The **AI design chat**
-(`design-chat.html`) is different: the server calls OpenRouter with **one key it holds**, through
-`POST /api/design-chat` (`server/design-chat.mjs`), so visitors need no key of their own.
+The business case, the detailed design document and the **AI design chat** (`design-chat.html`) all call a text
+model from the server (`server/genmedia.mjs`), never from the browser. There is one switch, `FORGE_AI_PROVIDER`:
 
-- **Locally:** put the key, on its own, in `.local\openrouter.key` (the `.local` folder is git-ignored),
-  or set `OPENROUTER_API_KEY` before starting the server. Without either, the chat says plainly that it
-  is not switched on.
-- **On Cloud Run:** store it as a secret and expose it as `OPENROUTER_API_KEY`:
-  `gcloud run services update forgemvp --region=us-central1 --update-secrets=OPENROUTER_API_KEY=openrouter-key:latest`
-  (after `gcloud secrets create openrouter-key --data-file=-`).
-- **Model:** `deepseek/deepseek-v4.1-flash` unless `OPENROUTER_MODEL` says otherwise.
+- **Default (anything pushed or deployed): the work service, GenMedia text.** The key is read only from the
+  `GENMEDIA_API_KEY` environment variable (restart the server after setting it) and goes only in the `X-API-Key`
+  header. The service's address is **not kept in this repository**: set `GENMEDIA_BASE_URL` (the API base, ending
+  `/api/v1`) in the same environment, alongside the key. With either one missing, the AI features are off and fall back
+  to rules. It needs the company network or VPN.
+- **Local development only: `FORGE_AI_PROVIDER=openrouter-deepseek`** uses OpenRouter with DeepSeek (Edward's own
+  budget while the MCP is built; model `deepseek/deepseek-v4.1-flash`, or `FORGE_AI_OPENROUTER_MODEL`). The key is read
+  only from the `OPENROUTER_API_KEY` environment variable and goes only in the `Authorization` header. A key on its own
+  never switches the provider. Token use is appended (tokens only, no key or prompt) to `.local/ai-cost-log.jsonl`, which
+  is git-ignored. **Never make this the default of anything that is pushed: the repository is public and the live site
+  redeploys on push.**
+
+With no key for the chosen provider every AI feature says so and the rules-only version is used (the business case rules
+fill-in, the rules-only document, a chat that is switched off).
+
+| Route | File | What | Model (default) |
+| --- | --- | --- | --- |
+| `POST /api/design-chat` | `server/design-chat.mjs` | one chat turn: reply, values for every field, confidence, next question | `gemini-2.5-flash-lite` (`FORGE_AI_CHAT_MODEL` or `FORGE_AI_MODEL` to change); the DeepSeek model with the switch |
+| `POST /api/business-fill` | `server/business-fill.mjs` | the 7 business case cards (GET says whether a key is set) | `gemini-2.5-flash-lite` |
+| `POST /api/gdd-write` | `server/gdd-write.mjs` | the prose of the detailed design document, marked "AI draft" | `gemini-2.5-flash` (`FORGE_AI_WRITE_MODEL`) |
+
+Results are cached per set of answers in `.local/cache/` (git-ignored). Rough cost per game: well under 2 cents
+(estimates; GenMedia returns no price). See `support/ai-fill/stages-1-3-report.md`.
+
+**The chat** opens by asking the creator to describe the game in their own words, naming other games if they like
+("like Zelda, but in a style for kids"). Every turn the model returns values for every field it can infer, how sure it is
+(sure / likely / guess), and the one field to ask about next. The server checks each value against the guide's allowed
+lists (no invented ids), keeps `record.sure` for what the creator actually said, and never lets a guess overwrite it.
+The right-hand panel **Your game so far** (`public/js/design-fields.js` is its field list) shows the record grouped as
+How it plays / How it looks / Business case, with a guess or confirmed tag per field; the last answer's changes are
+highlighted; a click opens a small editor, and a correction counts as confirmed. **Generate business case** and
+**Generate detailed design document** hand the same record to the guide (`index.html?...&go=business|detailed`), which runs
+the two AI routes. The guide and the chat share one record, so they can be mixed freely.
+
 - **What the model is told:** the two skills in `server/skills/` (how to run the conversation, and how
   to decline politely when asked for something Forge cannot do), plus the allowed values for every field.
   The server checks every value the model returns against Forge's own data, so it can only ever choose
@@ -279,3 +305,7 @@ cloudbuild.yaml     Continuous deployment pipeline
 
 See [GIT_SYNC.md](GIT_SYNC.md) for the GitHub setup notes, or just run `sync.bat`
 to stage, commit and push everything in one go.
+
+## Style: colours, UI style and the preview panel
+
+The Colours, UI style and Minimap pages show the game building up beside the questions (backdrop, character, UI kit and palette, all layered in the browser). 49 palettes plus "Make my own" (ColorHarmony rules). See [support/style-merge.md](support/style-merge.md); the picture generators live in the git-ignored `.local/style-pics`.

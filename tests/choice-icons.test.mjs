@@ -65,7 +65,7 @@ test('a question two game types share has the same options, so both find the sam
     byId.set(q.id, values);
   }
   const unique = new Set(answers.map((a) => `${a.qId}-${a.value}`));
-  assert.equal(unique.size, 63);
+  assert.equal(unique.size, 73, "63 original answers plus the 10 the route added");
 });
 
 test('the manifest is one icon per choice, at the path the page builds', () => {
@@ -131,4 +131,14 @@ test('"How it plays" is one row of seven cards (four, then camera, controls and 
   assert.match(css, /\.g-shape-row \{[^}]*grid-template-columns: repeat\(4,/, 'four across');
   assert.match(css, /max-width: 760px\) \{ \.g-shape-row \{ grid-template-columns: repeat\(2,/, 'two by two on a narrow screen');
   assert.match(css, /\.g-shape-row\.g-shape-row-7 \{ grid-template-columns: repeat\(7,/, 'seven across on a wide screen');
+});
+
+test('every picture the route pages ask for exists on disk with its three masks', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const root = path.resolve(PUBLIC, '..');
+  const out = spawnSync(process.execPath, ['tools/route-icons-manifest.mjs'], { cwd: root, encoding: 'utf8' });
+  assert.equal(out.status, 0, out.stderr);
+  const items = JSON.parse(await readFile(path.join(root, '.local/route-icons/manifest.json'), 'utf8'));
+  assert.equal(items.length, 116, 'the route needs 106 pictures of its own and 10 answers');
+  for (const it of items) await onDisk(`concepts/_media/choice-icons/${it.file}.webp`, it.file);
 });

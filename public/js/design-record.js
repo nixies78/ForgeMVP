@@ -9,11 +9,17 @@
  * share them.
  */
 
+import { looksLikeRoute } from './route/apply.js';
+import { parseOwn, parseMade } from './style/palette-logic.js';
 import { applyLookDefaults, badLookValues, familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS, hudList } from './design-looks.js';
 
 /** The fields, in the record's own order. `answers` is `[{ qId, optionValue }]`. */
 export function emptyRecord() {
   return {
+    /** The gameplay question route's answers (route/engine.js newState): what players do, how many, what age, the setup,
+     *  what else is in it, structure, progress, playing together, session length and the rules (2026-12-07). Null for a
+     *  design that did not come through the route (the randomiser, the chat, an older link or save). */
+    route: null,
     gameTypeKey: null,
     brandKey: null,
     brandRulesAccepted: false,
@@ -28,6 +34,21 @@ export function emptyRecord() {
     controls: null,
     /** How the game is won (VALUE_LABELS.win), asked after Controls (2026-12-06). */
     win: null,
+    /** The creator's own description of the game (the first thing the AI chat asks for) and the content limits the creator
+     *  named: age band, scariness, violence, flashing (VALUE_LABELS ageBand, scare, violence, flashing), and how players
+     *  progress (a comma-separated list of VALUE_LABELS.progress ids). Added 2026-12-07 so the chat and the guide fill the
+     *  same fields; each is null until said. The route's own answers (route.age, route.q) count when these are empty. */
+    desc: '',
+    ageBand: null,
+    scare: null,
+    violence: null,
+    flashing: null,
+    progress: null,
+    /** The business case (public/js/business/engine.js): audience, what is different, description and pitch, similar games,
+     *  how the game earns, risks. Null until one is made. */
+    business: null,
+    /** Which fields the creator said or corrected themselves ({ [field]: true }), as against the ones that are a guess. */
+    sure: {},
     setting: null,
     /** The creator's own words for the setting, when they chose "Describe your own" (setting 'your-own'). */
     settingText: '',
@@ -45,6 +66,9 @@ export function emptyRecord() {
     menus: null,
     hudAmount: null,
     hudContents: null,
+    minimap: null,
+    paletteOwn: null,
+    paletteMade: null,
     finish: null,
     name: '',
     experienceLevel: null,
@@ -61,7 +85,7 @@ export function emptyRecord() {
       /* The look pages the creator has been through or picked on: artFamily, artStyle, palette (the colours page) and look
        * (the How it looks page), then each field picked on its own page. */
       artFamily: false, artStyle: false, palette: false, look: false, light: false, fog: false, outfit: false, characters: false,
-      worldBuild: false, menus: false, hudAmount: false, hudContents: false, finish: false
+      worldBuild: false, menus: false, hudAmount: false, hudContents: false, minimap: false, finish: false
     },
     /** Which tool started the record: guided, randomiser or chat. */
     source: 'guided',
@@ -224,6 +248,19 @@ export const VALUE_LABELS = {
   session: {
     'under-5-minutes': 'Under 5 minutes', '5-15-minutes': '5–15 minutes', '15-45-minutes': '15–45 minutes',
     'longer-than-that': '1 hour plus', 'as-long-as-you-like': 'As long as you like'
+  },
+  /* The age band, content limits and progression the route and the chat share (route-data.js AGES, SCARE, VIOLENCE, PROGRESS). */
+  ageBand: { u10: 'Kids under 10', '10-12': 'Ages 10 to 12', teen: 'Teens, 13 to 17', adult: 'Adults (18 and over)', all: 'Everyone, mixed ages' },
+  scare: {
+    cosy: 'Cosy-spooky: mystery and odd noises', spooky: 'Spooky: shadows and tension, nothing violent', tense: 'Tense chases, no gore',
+    scary: 'Scary: jump scares, little blood', intense: 'Intense horror: gore allowed'
+  },
+  violence: { cartoon: 'Cartoon: nobody gets hurt', action: 'Action: weapons, no blood', realistic: 'Serious: some blood', graphic: 'Graphic: blood and gore' },
+  flashing: { yes: 'Has flashing or strobing effects', no: 'No flashing or strobing' },
+  progress: {
+    loot: 'Find weapons, gear and pickups', unlock: 'Unlock new areas', stronger: 'Get stronger or richer', build: 'Build and grow something',
+    collect: 'Collect or unlock things', chapters: 'The story moves in chapters', keep: 'Progress is saved between visits',
+    random: 'Different each run', none: 'Nothing carries over'
   },
   experienceLevel: { beginner: 'Complete beginner', some: 'Some experience', experienced: 'Experienced', expert: 'Expert' },
   team: { solo: 'Just me', '2-3': 'Two or three of us', '4-or-more': 'Four or more' },
@@ -462,7 +499,8 @@ export const isRealBrand = (brandKey) => Boolean(brandKey && brandKey !== 'origi
 export function missingSteps(record, dataset, lib = null) {
   const out = [];
   if (!record.gameTypeKey || !dataset.gameTypes[record.gameTypeKey]) {
-    out.push({ field: 'gameTypeKey', screen: record.categoryKey ? 'gametype' : 'category' });
+    /* A design with a category but no type (an older link) goes to the type list; everything else starts at the route. */
+    out.push({ field: 'gameTypeKey', screen: record.categoryKey ? 'gametype' : 'route' });
     return out;
   }
   for (const q of typeQuestions(dataset, record)) {
@@ -510,7 +548,7 @@ export function readyToSign(record, dataset, lib = null) {
 /* Handing a record from one tool to another                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
-const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'setting', 'settingText', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'experienceLevel', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'name', 'reelType', 'source'];
+const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'experienceLevel', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'name', 'reelType', 'source'];
 
 /**
  * The record as URL query parameters, so the randomiser and chat pages can hand over to the guide with a
@@ -522,8 +560,12 @@ export function recordToQuery(record) {
   for (const field of SIMPLE) if (field !== 'source' && record[field]) params.set(field, String(record[field]));
   if (record.answers && record.answers.length) params.set('answers', record.answers.map((a) => `${a.qId}:${a.optionValue}`).join(','));
   if (record.brandRulesAccepted) params.set('brandRulesAccepted', '1');
+  if (looksLikeRoute(record.route)) params.set('route', JSON.stringify(record.route));
   const confirmed = Object.entries(record.confirmed || {}).filter(([, v]) => v).map(([k]) => k);
   if (confirmed.length) params.set('confirmed', confirmed.join(','));
+  const sure = Object.entries(record.sure || {}).filter(([, v]) => v).map(([k]) => k);
+  if (sure.length) params.set('sure', sure.join(','));
+  if (record.business && typeof record.business === 'object') params.set('business', JSON.stringify(record.business));
   return params.toString();
 }
 
@@ -557,6 +599,14 @@ export function recordFromQuery(search, { dataset, lib }) {
     timeAvailable: (v) => ['a-weekend', 'a-few-weeks', 'longer'].includes(v),
     logicBy: (v) => Object.hasOwn(VALUE_LABELS.logicBy, v),
     assetsBy: (v) => Object.hasOwn(VALUE_LABELS.assetsBy, v),
+    paletteOwn: (v) => Boolean(parseOwn(v)),
+    paletteMade: (v) => Boolean(parseMade(v)),
+    desc: (v) => v.length <= 1500,
+    ageBand: (v) => Object.hasOwn(VALUE_LABELS.ageBand, v),
+    scare: (v) => Object.hasOwn(VALUE_LABELS.scare, v),
+    violence: (v) => Object.hasOwn(VALUE_LABELS.violence, v),
+    flashing: (v) => Object.hasOwn(VALUE_LABELS.flashing, v),
+    progress: (v) => v.split(',').every((id) => Object.hasOwn(VALUE_LABELS.progress, id)),
     name: (v) => v.length <= 60,
     reelType: (v) => v.length <= 40
   };
@@ -594,8 +644,32 @@ export function recordFromQuery(search, { dataset, lib }) {
     record.controls = null;
   }
   record.brandRulesAccepted = params.get('brandRulesAccepted') === '1';
+  /* The route's answers: kept only as a plain object that names a real activity; the route itself drops any answer that no longer fits. */
+  const routeText = params.get('route');
+  if (routeText) {
+    let parsed = null;
+    try {
+      parsed = JSON.parse(routeText);
+    } catch {
+      parsed = null;
+    }
+    if (looksLikeRoute(parsed)) record.route = parsed;
+    else ignored.push('route');
+  }
   const confirmedKeys = (params.get('confirmed') || '').split(',');
   for (const key of confirmedKeys) if (key in record.confirmed) record.confirmed[key] = true;
+  for (const key of (params.get('sure') || '').split(',')) if (key && /^[A-Za-z]+$/.test(key)) record.sure[key] = true;
+  const bizText = params.get('business');
+  if (bizText) {
+    let parsed = null;
+    try {
+      parsed = JSON.parse(bizText);
+    } catch {
+      parsed = null;
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) record.business = parsed;
+    else ignored.push('business');
+  }
   /* A link from before the AI question was split (aiUse=...): carried over as the two answers that replaced it. */
   const oldAi = params.get('aiUse');
   if (oldAi) {

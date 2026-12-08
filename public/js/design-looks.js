@@ -13,16 +13,20 @@
 /** Record field -> the collection in looks.json that holds its choices. */
 export const LOOK_COLLECTIONS = {
   artFamily: 'families', artStyle: 'styles', palette: 'palettes', light: 'lights', fog: 'fogs', outfit: 'outfits',
-  characters: 'characters', worldBuild: 'worlds', menus: 'menus', hudAmount: 'hudAmounts', finish: 'finishes', hudContents: 'hudElements'
+  characters: 'characters', worldBuild: 'worlds', menus: 'menus', hudAmount: 'hudAmounts', finish: 'finishes', hudContents: 'hudElements',
+  minimap: 'minimaps'
 };
 export const LOOK_FIELDS = Object.keys(LOOK_COLLECTIONS);
 /** What the look fields are called, for the chat and the review sheets. */
 export const LOOK_LABELS = {
   artFamily: 'Art style family', artStyle: 'Art style', palette: 'Colours', light: 'Light', fog: 'Fog', outfit: 'Players',
-  characters: 'Characters', worldBuild: 'World', menus: 'Menus', hudAmount: 'HUD', hudContents: 'HUD contents', finish: 'Finish'
+  characters: 'Characters', worldBuild: 'World', menus: 'UI style', hudAmount: 'HUD', hudContents: 'HUD contents', finish: 'Finish', minimap: 'Minimap'
 };
 
 export const RATING_LABELS = { ready: 'Ready in UEFN', custom: 'Needs custom work', hard: 'Hard in UEFN' };
+
+import { paletteGuess, rolesFor, sixFromRoles, parseOwn, ownToRoles, ROLES8, ROLE_INFO, DEFAULT_LIFE } from './style/palette-logic.js';
+import { uiKitGuess, minimapGuess, kitIdOf } from './style/style.js';
 
 const isRealBrand = (brandKey) => Boolean(brandKey && brandKey !== 'original');
 
@@ -105,10 +109,13 @@ export function lookGuess(lib, record) {
   if (style.palette) { g.finish = style.finish; g.light = style.light; }
   /* A space setting starts at night. */
   if (/space|moon/.test(record.setting || '') && !style.palette) g.light = 'moonlit-night';
-  g.palette = style.palette || 'setting';
   g.artFamily = style.family || null;
   g.artStyle = g.style;
   delete g.style;
+  /* The Style merge: the colours, the UI kit and the minimap follow the setting, the tone and the art style. */
+  g.palette = paletteGuess(lib, { ...record, artStyle: g.artStyle });
+  g.menus = uiKitGuess(lib, { ...record, artStyle: g.artStyle });
+  g.minimap = minimapGuess(lib, record);
   /* No player character: nobody else to dress, and nothing to follow. */
   if (record.camera === 'no-character') g.outfit = 'own-outfit';
   g.hudContents = hudString(hudGuess(lib, { ...record, hudAmount: record.hudAmount || g.hudAmount, camera: record.camera }));
@@ -172,9 +179,14 @@ export function applyLookDefaults(record, lib) {
     guessFor.finish = (looksOf(lib).toneNudges[record.tone] || {}).finish || style.finish || g2.finish;
     guessFor.fog = (looksOf(lib).toneNudges[record.tone] || {}).fog || style.fog || g2.fog;
     if (style.palette) { guessFor.light = style.light; guessFor.finish = style.finish; }
-    guessFor.palette = style.palette || 'setting';
+    guessFor.palette = paletteGuess(lib, record);
+    guessFor.menus = uiKitGuess(lib, record);
   }
-  for (const field of ['palette', 'light', 'fog', 'finish', 'outfit', 'characters', 'worldBuild', 'menus', 'hudAmount']) {
+  /* An older menus pick (six plain choices) is now the nearest of the ten UI kits. */
+  if (record.menus && lookEntry(lib, 'menus', record.menus) && lookEntry(lib, 'menus', record.menus).legacy) {
+    record.menus = lookEntry(lib, 'menus', record.menus).id === 'themed' ? uiKitGuess(lib, record) : kitIdOf(lib, record.menus);
+  }
+  for (const field of ['palette', 'light', 'fog', 'finish', 'outfit', 'characters', 'worldBuild', 'menus', 'hudAmount', 'minimap']) {
     if (brand && ['palette', 'characters'].includes(field)) { record[field] = null; continue; }
     if (c[field] && lookValid(lib, field, record[field])) continue;
     record[field] = guessFor[field] || null;
@@ -214,8 +226,21 @@ export function paletteColours(lib, record, settingColours) {
   const entry = lookEntry(lib, 'palette', record.palette);
   if (entry && entry.colours) return entry.colours;
   const base = settingColours || [];
-  const own = entry && entry.own ? ownPalette(record.paletteOwn) : null;
+  const own = entry && entry.own ? parseOwn(record.paletteOwn) : null;
+  if (own && own.length === 8) return sixFromRoles(ownToRoles(own));
   return own && base.length === 6 ? base.map((c, i) => ({ ...c, hex: own[i] })) : base;
+}
+
+/**
+ * What the document, the PDF and the kit pack list as the game's colours: the eight roles and the red health token for a palette
+ * that has them (all the new ones, and your own), else the older six.
+ */
+export function paletteSwatches(lib, record, settingColours) {
+  const entry = lookEntry(lib, 'palette', record.palette);
+  const eight = (entry && entry.colors) || (entry && entry.own && (parseOwn(record.paletteOwn) || []).length === 8);
+  if (!eight) return paletteColours(lib, record, settingColours);
+  const roles = rolesFor(lib, record, settingColours);
+  return [...ROLES8.map((r) => ({ role: r, name: ROLE_INFO[r].label, hex: roles[r], use: ROLE_INFO[r].use })), { role: 'life', name: 'Health', hex: roles.life || DEFAULT_LIFE, use: 'The red health bar and hearts' }];
 }
 
 const lum = (hex) => {
@@ -274,6 +299,7 @@ export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) 
   const world = entry('worldBuild');
   const menus = entry('menus');
   const hudAmount = entry('hudAmount');
+  const minimapKind = hudList(record.hudContents).includes('minimap') ? entry('minimap') : null;
   const outfit = entry('outfit');
   const characters = brand ? null : entry('characters');
   const colours = paletteColours(lib, record, place.colours || []);
@@ -283,17 +309,17 @@ export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) 
   const rows = [];
   if (style) rows.push({ title: 'Art style', line: `${style.label}${family ? ` (${family.label})` : ''}. ${endDot(style.line)}${tag(style)}` });
   else rows.push({ title: 'Art style', line: `Set by ${brandLabel}: the game follows its look.` });
-  rows.push({ title: 'Colours', line: brand ? `Set by ${brandLabel}.` : record.palette === 'own' ? 'Your own colours, shown below.' : `${(entry('palette') || {}).label || 'The setting’s colours'}. Shown below.` });
+  rows.push({ title: 'Colours', line: brand ? `Set by ${brandLabel}.` : record.palette === 'own' ? `Your own colours${record.paletteMade ? ' (made with a colour harmony rule)' : ''}, shown below.` : `${(entry('palette') || {}).label || 'The setting’s colours'}. Shown below.` });
   if (light) rows.push({ title: 'Light', line: `${light.label}${fog && fog.id !== 'none' ? `, ${lower(fog.label)}` : ''}. UEFN: ${endDot(light.uefn)}${fog && fog.id !== 'none' ? ` ${endDot(fog.uefn)}` : ''}` });
   if (world) rows.push({ title: 'World', line: `${world.label}. ${endDot(world.doc)}${tag(world)}` });
   const people = [outfit ? endDot(outfit.doc) : '', characters && record.camera !== 'no-character' ? `Characters you add: ${characters.label}. ${endDot(characters.doc)}${tag(characters)}` : ''].filter(Boolean).join(' ');
   if (people) rows.push({ title: 'Characters', line: people });
-  if (menus) rows.push({ title: 'Menus', line: `${menus.label}. ${endDot(menus.doc)}${tag(menus)}` });
-  if (hudAmount) rows.push({ title: 'HUD', line: `${hudAmount.label}${hud.length ? `: ${hud.map((h) => lower(h.label)).join(', ')}` : ''}. ${endDot(hudAmount.doc)} The crosshair and the game-mode panel cannot be hidden in UEFN.${hud.length ? ` Drawn by: ${[...new Set(hud.map((h) => h.device))].join('; ')}.` : ''}` });
+  if (menus) rows.push({ title: 'UI style', line: `${menus.label}. ${endDot(menus.doc)}${tag(menus)}` });
+  if (hudAmount) rows.push({ title: 'HUD', line: `${hudAmount.label}${hud.length ? `: ${hud.map((h) => lower(h.label)).join(', ')}` : ''}. ${endDot(hudAmount.doc)} The crosshair and the game-mode panel cannot be hidden in UEFN.${minimapKind ? ` Minimap: ${lower(minimapKind.label)}. ${endDot(minimapKind.doc)}` : ''}${hud.length ? ` Drawn by: ${[...new Set(hud.map((h) => h.device))].join('; ')}.` : ''}` });
   if (finish) rows.push({ title: 'Finish', line: `${finish.label}. ${endDot(finish.line)} UEFN: ${endDot(finish.recipe)}${finish.test ? ' Not yet tried in a test island.' : ''}` });
 
   /* "Is it doable?": every choice that is not Ready, with what to expect. */
-  const picks = [['Art style', style], ['World', world], ['Characters', characters], ['Menus', menus], ['Players', outfit], ['Finish', finish], ['HUD', hudAmount]];
+  const picks = [['Art style', style], ['World', world], ['Characters', characters], ['UI style', menus], ['Players', outfit], ['Finish', finish], ['HUD', hudAmount]];
   const notReady = picks.filter(([, e]) => e && e.uefn && e.uefn !== 'ready');
   const items = notReady.map(([title, e]) => ({ title: `${title}: ${e.label}. ${RATING_LABELS[e.uefn]}`, line: endDot(e.takes || e.doc || e.recipe || e.line) }));
   if (outfit && outfit.business) items.push({ title: 'Players: what you give up', line: `${endDot(outfit.business)} See the Fortnite Developer Rules.` });
@@ -319,5 +345,5 @@ export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) 
     'no text, no logos'
   ].filter(Boolean);
   const prompt = `${pieces.join(', ')}.`;
-  return { rows, colours, doable, prompt };
+  return { rows, colours: paletteSwatches(lib, record, place.colours || []), doable, prompt };
 }

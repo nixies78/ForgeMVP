@@ -15,6 +15,7 @@
  */
 
 import { article, endSentence } from '../concepts/randomiser-1-slots/randomiser.js';
+import { mergeStyle } from './style/style.js';
 
 /** Library kinds, the key a record uses to choose an entry, and the file each lives in. */
 export const KINDS = {
@@ -89,6 +90,19 @@ export async function loadLibrary(fetchJson) {
     lib.looks = await fetchJson('looks.json');
   } catch {
     lib.looks = null;
+  }
+  /* The business case's data (2026-12-07): audiences, the five ways to earn, reference games and risk flags. */
+  try {
+    lib.business = await fetchJson('business.json');
+  } catch {
+    lib.business = null;
+  }
+  /* The Style merge (2026-12-07): palettes with eight roles, the ten UI kits, the minimap kinds and the lookup tables. */
+  try {
+    const [style, palettes] = await Promise.all([fetchJson('style.json'), fetchJson('style-palettes.json')]);
+    mergeStyle(lib, style, palettes);
+  } catch {
+    lib.style = null;
   }
   return lib;
 }

@@ -526,6 +526,7 @@ function renderBlock(flow, b) {
     case 'para': {
       const ls = lines([{ text: b.text, size: 9.6, colour: C.body, lead: 1.45 }], CW);
       if (b.edited) ls.push(...lines([{ text: 'Rewritten by the creator on the sign-off page.', face: 'italic', size: 7.8, colour: C.muted, lead: 1.6 }], CW));
+      else if (b.aiDraft) ls.push(...lines([{ text: 'AI draft. Check it before relying on it.', face: 'italic', size: 7.8, colour: C.muted, lead: 1.6 }], CW));
       if (title) {
         flow.ensure(hOf(labelLines(title)) + hOf(ls.slice(0, 2)));
         flow.label(title);

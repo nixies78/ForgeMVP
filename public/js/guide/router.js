@@ -28,6 +28,9 @@ export function toHash(route) {
     /* The setting step has two pages: the groups (#/setting), then one group's settings (#/setting/<group>). */
     case 'setting':
       return `${ROUTE_PREFIX}setting${route.group ? `/${encodeURIComponent(route.group)}` : ''}`;
+    /* The gameplay question route is one screen with a step: #/route/players. */
+    case 'route':
+      return `${ROUTE_PREFIX}route${route.step ? `/${encodeURIComponent(route.step)}` : ''}`;
     default:
       return `${ROUTE_PREFIX}${route.screen}`;
   }
@@ -47,6 +50,7 @@ export function parseHash(hash) {
   /* Not a screen: "wherever this design goes next". The randomiser and chat pages hand over with it. */
   if (segment === 'next') return { screen: 'next' };
   if (segment === 'setting') return { screen: 'setting', group: value || null };
+  if (segment === 'route') return { screen: 'route', step: value || null };
   if (SCREENS.includes(segment)) return { screen: segment };
   return { screen: 'home', unknown: segment };
 }
@@ -58,7 +62,7 @@ export function parseHash(hash) {
  * cleared session) cannot be honoured, so it is reported rather than half-rendered.
  */
 export function applyRoute(dataset, state, route) {
-  const needsGameType = ['question', 'camera', 'controls', 'win', 'shape', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'hud', 'hudcontents', 'finish', 'brand', 'restriction', 'setting', 'tone', 'name', 'team', 'logic', 'assets', 'signoff', 'summary', 'experience', 'walkthrough'];
+  const needsGameType = ['question', 'camera', 'controls', 'win', 'shape', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'minimap', 'hud', 'hudcontents', 'finish', 'brand', 'restriction', 'setting', 'tone', 'name', 'team', 'logic', 'assets', 'business', 'signoff', 'summary', 'experience', 'walkthrough'];
   if (needsGameType.includes(route.screen) && !state.gameTypeKey) {
     return { ok: false, reason: 'no-game-type', screen: route.screen };
   }
@@ -79,6 +83,7 @@ export function applyRoute(dataset, state, route) {
   if (route.screen === 'walkthrough') state.stepIndex = Math.max(0, route.stepIndex || 0);
   if (route.screen === 'placeholder') state.mode = route.mode || 'guided';
   if (route.screen === 'setting') state.settingGroup = route.group || null;
+  if (route.screen === 'route') state.routeStep = route.step || null;
   return { ok: true };
 }
 

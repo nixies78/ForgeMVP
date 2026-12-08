@@ -13,8 +13,13 @@
  * cannot do). This file adds the live part: the allowed values, the record so far, and the chosen game
  * type's own questions.
  *
- * The key comes from the OPENROUTER_API_KEY environment variable (a secret on Cloud Run), or locally from
- * .local/openrouter.key (git-ignored). It is never logged and never sent to the browser.
+ * The model is reached through the work service (GenMedia text, server/genmedia.mjs), with the key in the GENMEDIA_API_KEY
+ * environment variable. It is never logged and never sent to the browser. (Until 2026-12-07 this used OpenRouter; the chat
+ * now runs on the same service as the business case and the detailed document.)
+ *
+ * Each turn the model returns the reply, the values it can settle, how sure it is of each (sure / likely / guess), and the
+ * field it wants to ask about next. The server checks every value, remembers which ones the creator stated (record.sure), and
+ * never lets a guess overwrite something the creator said.
  */
 
 import fs from 'node:fs';
@@ -25,28 +30,21 @@ import { parseData } from '../public/js/guide/data.js';
 import { loadLibrary } from '../public/js/gdd-library.js';
 import { emptyRecord, offeredIds, missingSteps, typeQuestions, VALUE_LABELS, isRealBrand, controlsFor, camerasFor, winsFor } from '../public/js/design-record.js';
 import { LOOK_FIELDS, LOOK_LABELS, lookEntry, lookList, hudList, hudString, familiesFor, stylesIn, familyOfStyle } from '../public/js/design-looks.js';
+import { RouteData, looksLikeRoute } from '../public/js/route/apply.js';
+import { cleanBusiness, emptyBusiness, fixMoney } from '../public/js/business/engine.js';
+import { LIKE } from '../public/js/route/route-examples.js';
+import { callGenMedia, genmediaConfig } from './genmedia.mjs';
+import { chatGameTypeIds, fieldState, panelModel, changedFields, askOrder, FIELDS, valueText, rawValue } from '../public/js/design-fields.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
 
 export const CHAT_PATH = '/api/design-chat';
-export const DEFAULT_CHAT_MODEL = 'deepseek/deepseek-v4.1-flash';
-const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const LIMITS = { bodyBytes: 64 * 1024, messages: 40, messageChars: 2000, replyChars: 1200, quickReplies: 6, quickReplyChars: 60 };
 
 /* ------------------------------------------------------------------------------------------------ */
 /* Setup                                                                                            */
 /* ------------------------------------------------------------------------------------------------ */
-
-/** The key, from the environment or the local git-ignored file. Empty when neither is set. */
-export function resolveApiKey(env = process.env, root = ROOT) {
-  if (env.OPENROUTER_API_KEY && env.OPENROUTER_API_KEY.trim()) return env.OPENROUTER_API_KEY.trim();
-  try {
-    return fs.readFileSync(path.join(root, '.local', 'openrouter.key'), 'utf8').trim();
-  } catch {
-    return '';
-  }
-}
 
 /** Load the catalogue, the library and the skills once. */
 export async function loadChatContext(publicDir = PUBLIC) {
@@ -62,6 +60,15 @@ export async function loadChatContext(publicDir = PUBLIC) {
 /* ------------------------------------------------------------------------------------------------ */
 
 /** The live part of the system prompt: what may be chosen, what is set, and what is still missing. */
+/**
+ * The game types the chat may set: the reviewed ones plus every type the guide's own route can reach (route-data.js maps each
+ * setup onto catalogue types), so the chat and the screens offer the same games. (Until 2026-12-07 the chat knew only the six
+ * reviewed types.) Every one must exist in the catalogue.
+ */
+export function chatGameTypes(context, offered) {
+  return chatGameTypeIds(context.dataset, offered);
+}
+
 /** The settings the chat may set: the guide's own list, less "Describe your own" (it needs the creator's words). */
 export const chatSettings = (offered) => [...(offered.settingChoices || offered.settings)].filter((id) => id !== 'your-own');
 
@@ -76,7 +83,7 @@ export function buildSystemPrompt(context, record, { devMode = false } = {}) {
   };
 
   lines.push('## Allowed values', 'Use only these ids in "set". The text after each id is what to call it in conversation.', '');
-  list('Game types (gameTypeKey)', [...offered.gameTypes].map((id) => `${id}: ${lib.gameType[id].label} - ${dataset.gameTypes[id].description}`));
+  list('Game types (gameTypeKey)', [...chatGameTypes(context, offered)].map((id) => `${id}: ${(lib.gameType[id] || dataset.gameTypes[id]).label} - ${dataset.gameTypes[id].description}`));
   /* Every setting the guide offers (the groups in setting-groups.json), not only the randomiser's reviewed ones. "Describe
    * your own" needs the creator's words, which the chat does not collect, so it is left out. */
   list('Settings (setting) - for an original game', chatSettings(offered).map((id) => `${id}: ${lib.setting[id].label}`));
@@ -88,6 +95,20 @@ export function buildSystemPrompt(context, record, { devMode = false } = {}) {
   for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'experienceLevel']) {
     list(`${field}`, Object.entries(VALUE_LABELS[field]).map(([id, label]) => `${id}: ${label}`));
   }
+
+  for (const field of ['ageBand', 'scare', 'violence', 'flashing', 'progress']) {
+    list(`${field}${field === 'progress' ? ' (a comma-separated list)' : ''}`, Object.entries(VALUE_LABELS[field]).map(([id, label]) => `${id}: ${label}`));
+  }
+  if (lib.business) {
+    list('Business case (inside "business")', [
+      `audience (1 or 2 ids): ${lib.business.audiences.map((a) => `${a.id} = ${a.label}`).join('; ')}`,
+      `money (ids): ${lib.business.money.filter((m) => m.id !== 'custom_outfits').map((m) => `${m.id} = ${m.label}`).join('; ')}`,
+      'audienceWhy, usp, description (2 to 3 sentences), pitch (one line) and names (up to 4 original names) are plain text; similar is up to 3 real game titles; risks is up to 3 short things to check'
+    ]);
+  }
+  lines.push('### Reference games: when the creator says "like X", map X onto these (a game type id: games like it)');
+  lines.push(referenceHints(context, offered).join('\n'), '',
+    'Mood and style hints: "for kids" = ageBand u10, tone playful or cosy, scare cosy, violence cartoon; "spooky" = tone creeping, scare spooky; "gritty" or "realistic" = realistic art style, violence action or realistic; "cartoony" = a cartoon or toy-like art style; "retro" = pixel or low-poly style. Use your own knowledge of the named game for its type, mood, camera, how it is won and how it progresses, then choose the closest allowed ids. Only the allowed ids are accepted.', '');
 
   if (record.gameTypeKey) {
     /* How it is won, and how it looks (2026-12-06): only values that suit this game are accepted; the guide asks or guesses the rest. */
@@ -121,23 +142,49 @@ export function buildSystemPrompt(context, record, { devMode = false } = {}) {
   }
 
   lines.push('## The record so far', '```json', JSON.stringify(publicRecord(record), null, 1), '```', '');
-  const missing = chatMissing(record, dataset);
-  lines.push('## Still to settle, in order', missing.length ? missing.map((m) => `- ${m}`).join('\n') : '- Nothing. Tell them to press Make my design document.', '');
+  const status = { sure: [], guess: [], empty: [] };
+  for (const f of FIELDS) status[fieldState(record, f.id)].push(f.id);
+  lines.push('## What is settled',
+    `Stated by the creator (do not change unless they change their mind): ${status.sure.join(', ') || 'nothing yet'}`,
+    `Filled by guess (confirm these when it is natural): ${status.guess.join(', ') || 'nothing'}`,
+    `Not filled yet, most useful to ask first: ${askOrder(record).filter((id) => fieldState(record, id) === 'empty').slice(0, 8).join(', ') || 'nothing'}`, '');
 
   lines.push(
     '## How to answer',
     'Reply with one JSON object and nothing else:',
-    '{ "reply": "what you say to them", "set": { only the fields this message settles, e.g. "tone": "tense-then-sudden", "answers": [{ "qId": "hide_time", "optionValue": "yes" }] }, "quickReplies": ["short", "answers"], "offTopic": false }',
-    'Leave "set" empty ({}) when nothing new is settled. To clear a value, set it to null.'
+    '{ "reply": "what you say", "set": { every field this message lets you fill or change, e.g. "gameTypeKey": "...", "tone": "...", "ageBand": "u10", "desc": "their idea in a sentence or two", "name": "...", "business": { "usp": "...", "audience": ["..."] }, "answers": [{ "qId": "...", "optionValue": "..." }] }, "confidence": { "tone": "likely", "gameTypeKey": "sure" }, "next": "the field id you are asking about next, or null", "quickReplies": ["short", "answers"], "offTopic": false }',
+    'Fill EVERY field you can reasonably infer from what they said, including from a game they name, not only the one you asked about. "confidence" has one entry per field in set: "sure" = they said it in so many words; "likely" = it follows from a reference game or a strong hint; "guess" = you chose it to fill a gap. Anything not "sure" is shown to them as a guess.',
+    'If a game type is set, ANSWER its own questions too ("answers"), from the description and the game it resembles, marked likely or guess; ask about them only if you cannot tell.',
+    'Then ask about only ONE thing: the most useful field that is empty or only a guess, put it in "next", and skip anything settled. Leave "set" empty ({}) when nothing new is settled. To clear a value, set it to null.',
+    'In "reply", say what you filled in and what you assumed in plain words about THEIR game (never "record", "field" or ids), then ask the one question.',
+    'quickReplies are short answers in plain words (the labels, for example "Medieval fantasy"), never ids with dashes or underscores.',
+    'Never state Epic rules, payouts or policy as fact unless it is written above; say you are not sure and that the creator should check Epic\'s current rules.'
   );
 
   return `${skills.join('\n\n')}\n\n${lines.join('\n')}`;
 }
 
+/**
+ * "Like Zelda": the games the route's own cards name, mapped to the catalogue type each card builds (route-data.js and
+ * route-examples.js, ported from the labs). The model adds its own knowledge of the game on top.
+ */
+export function referenceHints(context, offered) {
+  const rows = [];
+  for (const list of Object.values(RouteData.TYPES)) {
+    for (const t of list) {
+      const id = (t.maps || []).find((m) => context.dataset.gameTypes[m]);
+      const like = LIKE[`type.${t.id}`];
+      if (id && like) rows.push(`- ${id} (${t.label}): ${like}`);
+    }
+  }
+  return rows;
+}
+
 /** The record fields the model needs to see (no source, no confirmation flags). */
 function publicRecord(record) {
   const out = {};
-  for (const key of ['gameTypeKey', 'brandKey', 'setting', 'tone', 'answers', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel']) out[key] = record[key] ?? null;
+  for (const key of ['gameTypeKey', 'brandKey', 'setting', 'tone', 'answers', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name']) out[key] = record[key] ?? null;
+  if (record.business) out.business = Object.fromEntries(['audience', 'usp', 'description', 'pitch', 'similar', 'money', 'risks', 'names'].filter((k) => record.business[k] && record.business[k].length).map((k) => [k, record.business[k]]));
   return out;
 }
 
@@ -177,7 +224,7 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
   if (!set || typeof set !== 'object') return { record: next, refused };
 
   const checks = {
-    gameTypeKey: (v) => offered.gameTypes.has(v),
+    gameTypeKey: (v) => chatGameTypes(context, offered).has(v),
     brandKey: (v) => v === 'original' || offered.brands.has(v),
     setting: (v) => chatSettings(offered).includes(v),
     tone: (v) => offered.toneChoices.has(v),
@@ -189,8 +236,17 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
     controls: (v) => Object.hasOwn(VALUE_LABELS.controls, v),
     win: (v) => Object.hasOwn(VALUE_LABELS.win, v),
     ...Object.fromEntries(LOOK_FIELDS.map((f) => [f, f === 'hudContents' ? (v) => hudList(v).length > 0 && hudList(v).every((id) => lookEntry(lib, 'hudContents', id)) : (v) => Boolean(lookEntry(lib, f, v))])),
-    experienceLevel: (v) => vocab.experienceLevel.includes(v)
+    experienceLevel: (v) => vocab.experienceLevel.includes(v),
+    /* The fields the business case and the content limits add (2026-12-07). Free text is only trimmed and capped. */
+    ageBand: (v) => Object.hasOwn(VALUE_LABELS.ageBand, v),
+    scare: (v) => Object.hasOwn(VALUE_LABELS.scare, v),
+    violence: (v) => Object.hasOwn(VALUE_LABELS.violence, v),
+    flashing: (v) => Object.hasOwn(VALUE_LABELS.flashing, v),
+    progress: (v) => v.split(',').map((x) => x.trim()).filter(Boolean).every((id) => Object.hasOwn(VALUE_LABELS.progress, id)),
+    desc: (v) => v.trim().length > 0,
+    name: (v) => v.trim().length > 0
   };
+  const TEXT_LIMITS = { desc: 1200, name: 60 };
 
   /* The game type first: its questions decide which answers are valid. */
   const order = ['gameTypeKey', ...Object.keys(checks).filter((k) => k !== 'gameTypeKey')];
@@ -203,7 +259,8 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
     }
     if (typeof value === 'string' && checks[field](value)) {
       if (field === 'gameTypeKey' && value !== next.gameTypeKey) next.answers = [];
-      next[field] = value;
+      if (field === 'progress') next[field] = [...new Set(value.split(',').map((x) => x.trim()).filter(Boolean))].join(',');
+      else next[field] = TEXT_LIMITS[field] ? value.replace(/\s+/g, ' ').trim().slice(0, TEXT_LIMITS[field]) : value;
     } else {
       refused.push(`${field}=${JSON.stringify(value)}`);
     }
@@ -245,6 +302,27 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
     if (next.hudContents) next.hudContents = hudString(hudList(next.hudContents));
   }
 
+  /* The business case cards: a partial object, each card checked, and a card the creator wrote or edited is never replaced. */
+  if (set.business && typeof set.business === 'object' && !Array.isArray(set.business) && lib.business) {
+    const incoming = cleanBusiness({ ...set.business, src: {}, accepted: {} }, lib);
+    const base = cleanBusiness(next.business, lib) || emptyBusiness();
+    const touched = (fields) => fields.some((f) => f in set.business);
+    const take = (card, fields) => {
+      if (!touched(fields) || base.src[card] === 'you') return;
+      for (const f of fields) if (f in set.business) base[f] = incoming[f];
+      base.src[card] = 'ai';
+    };
+    take('audience', ['audience', 'audienceWhy']);
+    take('usp', ['usp']);
+    take('pitch', ['description', 'pitch']);
+    take('similar', ['similar']);
+    take('money', ['money', 'moneyNote']);
+    take('risks', ['risks']);
+    if ('names' in set.business) base.names = incoming.names;
+    base.money = fixMoney(base.money, lib, next.outfit === 'custom-everyone');
+    next.business = base;
+  }
+
   if (Array.isArray(set.answers)) {
     const questions = typeQuestions(dataset, next);
     for (const answer of set.answers) {
@@ -257,6 +335,31 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
     }
   }
   return { record: next, refused };
+}
+
+/**
+ * A record from the page, checked field by field against Forge's own data, so nothing the page sends can put an unknown value
+ * in front of a model or into a document. Used by every AI route.
+ */
+export function sanitizeRecord(context, record, { devMode = false } = {}) {
+  const keys = ['gameTypeKey', 'brandKey', 'setting', 'tone', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name'];
+  const source = record && typeof record === 'object' ? record : {};
+  const checked = applyModelSet(context, emptyRecord(), {
+    ...Object.fromEntries(keys.filter((k) => source[k]).map((k) => [k, source[k]])),
+    answers: source.answers,
+    ...(source.business ? { business: source.business } : {})
+  }, { devMode }).record;
+  const extra = new Set(Object.keys(emptyRecord().confirmed));
+  checked.confirmed = { ...checked.confirmed, ...Object.fromEntries(Object.entries(source.confirmed || {}).filter(([k, v]) => extra.has(k) && v === true)) };
+  checked.sure = Object.fromEntries(Object.entries(source.sure || {}).filter(([k, v]) => v === true && /^[A-Za-z]{2,24}$/.test(k)));
+  checked.brandRulesAccepted = Boolean(source.brandRulesAccepted);
+  if (looksLikeRoute(source.route)) checked.route = source.route;
+  /* Business cards that were already accepted or edited keep their source and flags. */
+  if (checked.business && source.business) {
+    const b = cleanBusiness(source.business, context.lib);
+    if (b) { checked.business.src = { ...checked.business.src, ...b.src }; checked.business.accepted = b.accepted; checked.business.done = b.done; }
+  }
+  return checked;
 }
 
 /** Clean the rest of the model's reply: text only, within limits. */
@@ -307,73 +410,86 @@ export function readChatRequest(body) {
   return { messages: clean, record };
 }
 
+const SURE_KEYS = (field) => (field === 'setting' || field === 'brandKey' ? ['setting', 'brandKey'] : [field]);
+
+/** The transcript as one prompt: the system text, then who said what, then the cue. */
+function transcript(system, messages) {
+  const talk = messages.map((m) => `${m.role === 'user' ? 'Creator' : 'Forge'}: ${m.content}`).join('\n');
+  return `${system}\n\n## The conversation so far\n${talk}\n\nForge, reply now with the JSON object only.`;
+}
+
 /**
- * Run one turn of the conversation. `fetchImpl` is injectable for tests. Returns the response body and
- * its status.
+ * Run one turn of the conversation. `fetchImpl` is injectable for tests. Returns the response body and its status.
+ * The model reaches the work service through GenMedia (GENMEDIA_API_KEY).
  */
-export async function chatTurn(context, { messages, record }, { apiKey, model = DEFAULT_CHAT_MODEL, fetchImpl = fetch, devMode = false } = {}) {
-  /* Start from a record the server has checked itself: a page cannot smuggle in a value the model
-   * would then treat as settled. */
-  const checked = applyModelSet(context, emptyRecord(), {
-    ...Object.fromEntries(['gameTypeKey', 'brandKey', 'setting', 'tone', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel'].filter((k) => record[k]).map((k) => [k, record[k]])),
-    answers: record.answers
-  }, { devMode }).record;
-  checked.confirmed = { ...checked.confirmed, ...(record.confirmed || {}) };
-  checked.brandRulesAccepted = Boolean(record.brandRulesAccepted);
+export async function chatTurn(context, { messages, record }, { env = process.env, fetchImpl = fetch, devMode = false, pollMs = 700 } = {}) {
+  /* Start from a record the server has checked itself: a page cannot smuggle in a value the model would then treat as settled. */
+  const checked = sanitizeRecord(context, record, { devMode });
   checked.source = 'chat';
-
+  const lib = context.lib;
+  const view = { lib, dataset: context.dataset };
   const system = buildSystemPrompt(context, checked, { devMode });
+  /* The fast model by default: the chat has to answer in a few seconds (the bigger model took 25 s or more), and the server checks every value anyway. FORGE_AI_CHAT_MODEL picks another. */
+  const cfg = genmediaConfig({ ...env, FORGE_AI_MODEL: env.FORGE_AI_CHAT_MODEL || env.FORGE_AI_MODEL }, 'fast');
+  const prompt = transcript(system, messages);
 
-  /* One call to the model. The model thinks before it answers, and that thinking counts against
-   * max_tokens: a tight limit let a long think use the whole allowance and cut the JSON off half-way,
-   * which read as "I lost my train of thought". So the limit has room, the reasoning is asked to stay
-   * short (cheaper and quicker too), and a reply that still cannot be read is asked for once more. */
-  const ask = () => fetchImpl(OPENROUTER_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'X-Title': 'Forge design chat' },
-    body: JSON.stringify({
-      model,
-      temperature: 0.3,
-      max_tokens: 1500,
-      reasoning: { effort: 'low' },
-      response_format: { type: 'json_object' },
-      messages: [{ role: 'system', content: system }, ...messages]
-    })
-  });
-
+  /* One call; a reply that cannot be read is asked for once more. */
   let parsed = null;
   for (let attempt = 0; attempt < 2 && !parsed; attempt += 1) {
-    let res;
+    let text;
     try {
-      res = await ask();
-    } catch {
+      text = await callGenMedia({ model: cfg.model, prompt, env, fetchImpl, pollMs, maxTokens: 6000, temperature: 0.4, timeoutMs: 60000, application: 'ForgeMVP design chat' });
+    } catch (error) {
+      const m = String((error && error.message) || '');
+      if (/401|403/.test(m)) return { status: 502, body: { error: 'Forge could not sign in to the AI service. The key may have expired, or you may need the company network or VPN.' } };
       return { status: 502, body: { error: 'Forge could not reach the AI service. Try again in a moment.' } };
     }
-    if (!res.ok) {
-      const status = res.status === 429 ? 429 : 502;
-      return { status, body: { error: status === 429 ? 'The AI service is busy. Give it a few seconds and try again.' : 'The AI service had a problem answering. Try again in a moment.' } };
-    }
-    let data;
-    try {
-      data = await res.json();
-    } catch {
-      return { status: 502, body: { error: 'The AI service sent back something Forge could not read.' } };
-    }
-    parsed = parseModelJson(data?.choices?.[0]?.message?.content);
+    parsed = parseModelJson(text);
   }
+  const progressOf = (rec) => { const m = panelModel(rec, view); return { enough: m.enough, coreFilled: m.coreFilled, coreTotal: m.coreTotal, filled: m.filled, total: m.total, missingCore: m.missingCore }; };
   if (!parsed) {
-    return { status: 200, body: { reply: 'Sorry, I lost my train of thought there. Could you say that again?', record: checked, quickReplies: [], ready: chatMissing(checked, context.dataset).length === 0, offTopic: false } };
+    return { status: 200, body: { reply: 'Sorry, I lost my train of thought there. Could you say that again?', record: checked, quickReplies: [], ready: panelModel(checked, view).enough, offTopic: false, changed: [], next: null, progress: progressOf(checked) } };
   }
-  const { record: next } = applyModelSet(context, checked, parsed.set, { devMode });
+
+  /* What the creator has already stated stays put unless the model says they changed their mind ("sure"). */
+  const confidence = parsed.confidence && typeof parsed.confidence === 'object' ? parsed.confidence : {};
+  const rawSet = parsed.set && typeof parsed.set === 'object' && !Array.isArray(parsed.set) ? { ...parsed.set } : {};
+  const level = (f) => (['sure', 'likely', 'guess'].includes(confidence[f]) ? confidence[f] : 'guess');
+  const isSure = (f) => SURE_KEYS(f).some((k) => (checked.sure || {})[k] === true || (checked.confirmed || {})[k] === true);
+  for (const f of Object.keys(rawSet)) {
+    if (f === 'answers' || f === 'business') continue;
+    if (isSure(f) && level(f) !== 'sure' && rawSet[f] !== null) delete rawSet[f];
+  }
+  const { record: next } = applyModelSet(context, checked, rawSet, { devMode });
+  next.sure = { ...(checked.sure || {}) };
+  if (Array.isArray(rawSet.answers) && next.answers.length && level('answers') === 'sure') next.sure.answers = true;
+  for (const f of Object.keys(rawSet)) {
+    if (f === 'answers' || f === 'business') continue;
+    const changed = JSON.stringify(next[f] ?? null) !== JSON.stringify(checked[f] ?? null);
+    if (!changed && !isSure(f)) continue;
+    for (const k of SURE_KEYS(f)) {
+      if (level(f) === 'sure' && next[f]) next.sure[k] = true;
+      else if (changed) delete next.sure[k];
+    }
+    if (f === 'setting' && next.setting && level(f) === 'sure') next.sure.brandKey = true;
+    if (f === 'brandKey' && isRealBrand(next.brandKey)) delete next.sure.setting;
+  }
+  /* A changed game type clears the answers to its questions. */
+  if (next.gameTypeKey !== checked.gameTypeKey) delete next.sure.answers;
   const { reply, quickReplies, offTopic } = cleanReply(parsed);
+  const nextField = typeof parsed.next === 'string' && FIELDS.some((f) => f.id === parsed.next) ? parsed.next : null;
   return {
     status: 200,
     body: {
       reply: reply || 'Sorry, could you say that again?',
       record: next,
       quickReplies,
-      ready: chatMissing(next, context.dataset).length === 0,
-      offTopic
+      ready: panelModel(next, view).enough,
+      offTopic,
+      changed: changedFields(checked, next),
+      next: nextField,
+      progress: progressOf(next),
+      model: cfg.model
     }
   };
 }
@@ -400,7 +516,7 @@ export function createRateLimiter({ perMinute = 20, perDay = 400, now = () => Da
 }
 
 /** Build the request handler server.js mounts at CHAT_PATH. */
-export function createDesignChatHandler({ env = process.env, fetchImpl = fetch, contextPromise = loadChatContext(), limiter = createRateLimiter(), keyFor = resolveApiKey } = {}) {
+export function createDesignChatHandler({ env = process.env, fetchImpl = fetch, contextPromise = loadChatContext(), limiter = createRateLimiter(), pollMs = 700 } = {}) {
   const send = (res, status, body) => {
     const text = JSON.stringify(body);
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(text), 'Cache-Control': 'no-store' });
@@ -408,8 +524,8 @@ export function createDesignChatHandler({ env = process.env, fetchImpl = fetch, 
   };
   return async (req, res) => {
     if (req.method !== 'POST') return send(res, 405, { error: 'Use POST.' });
-    const apiKey = keyFor(env);
-    if (!apiKey) return send(res, 503, { error: 'The AI chat is not switched on for this copy of Forge yet: the server has no OpenRouter key.' });
+    const aiCfg = genmediaConfig(env, 'fast');
+    if (!aiCfg.ready) return send(res, 503, { error: `The AI chat is not switched on for this copy of Forge yet: the server has no ${aiCfg.provider === 'genmedia' ? 'GenMedia' : 'OpenRouter'} key.` });
     const address = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
     if (!limiter(address)) return send(res, 429, { error: 'That is a lot of messages in a short time. Wait a minute and carry on.' });
 
@@ -431,7 +547,7 @@ export function createDesignChatHandler({ env = process.env, fetchImpl = fetch, 
     try {
       const context = await contextPromise;
       const devMode = new URL(req.url, 'http://x').searchParams.get('dev') === '1';
-      const out = await chatTurn(context, request, { apiKey, model: env.OPENROUTER_MODEL || DEFAULT_CHAT_MODEL, fetchImpl, devMode });
+      const out = await chatTurn(context, request, { env, fetchImpl, devMode, pollMs });
       return send(res, out.status, out.body);
     } catch (error) {
       console.error('[design-chat]', error && error.message ? error.message : error);

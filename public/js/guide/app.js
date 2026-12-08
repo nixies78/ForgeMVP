@@ -13,7 +13,8 @@
 
 import { loadData } from './data.js';
 import { browserStorage, createStore } from './store.js';
-import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, syncWinAnswer, trailFor, walkthroughSteps } from './state.js';
+import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, syncWinAnswer, trailFor, walkthroughSteps, routeAnswers, routeSteps, routeStepOf } from './state.js';
+import { RouteEngine, applyRouteToState } from '../route/apply.js';
 import { LOOK_FIELDS, familyOfStyle, hudList, hudString, lookEntry, stylesIn } from '../design-looks.js';
 import { loadLibrary } from '../gdd-library.js';
 import { applyDefaults, applyProfileDefaults, isRealBrand, offeredIds, readyToSign, recordFromQuery, settingGroupOf, SHAPE_FIELDS, PLAY_FIELDS, fitControls, typeDefaults } from '../design-record.js';
@@ -29,6 +30,7 @@ import { crumbs } from './render/ui.js';
 
 import { renderHome } from './screens/home.js';
 import { renderCategory } from './screens/category.js';
+import { renderRoute } from './screens/route.js';
 import { renderGameType } from './screens/gametype.js';
 import { renderQuestion } from './screens/question.js';
 import { renderBrand } from './screens/brand.js';
@@ -41,13 +43,17 @@ import { renderShape } from './screens/shape.js';
 import { renderSetting } from './screens/setting.js';
 import { renderTone } from './screens/tone.js';
 import { renderSignoff } from './screens/signoff.js';
+import { renderBusiness } from './screens/business.js';
+import { rulesFill, cleanBusiness, fixMoney, stampOf, clean as cleanText } from '../business/engine.js';
 import { renderName } from './screens/name.js';
 import { renderTeam, renderLogic, renderAssets } from './screens/profile.js';
 import { renderCamera, renderControls } from './screens/play.js';
-import { renderWin, renderArtFamily, renderArtStyle, renderColours, renderLook, renderLightPage, renderCharacters, renderBuildWorld, renderMenus, renderHud, renderHudContents, renderFinish } from './screens/looks.js';
+import { renderColours, renderUiStyle, renderMinimap } from './screens/style.js';
+import { renderWin, renderArtFamily, renderArtStyle, renderLook, renderLightPage, renderCharacters, renderBuildWorld, renderHud, renderHudContents, renderFinish } from './screens/looks.js';
 
 const SCREENS = {
   home: renderHome,
+  route: renderRoute,
   category: renderCategory,
   gametype: renderGameType,
   question: renderQuestion,
@@ -66,7 +72,8 @@ const SCREENS = {
   light: renderLightPage,
   characters: renderCharacters,
   buildworld: renderBuildWorld,
-  menus: renderMenus,
+  menus: renderUiStyle,
+  minimap: renderMinimap,
   hud: renderHud,
   hudcontents: renderHudContents,
   finish: renderFinish,
@@ -74,6 +81,7 @@ const SCREENS = {
   team: renderTeam,
   logic: renderLogic,
   assets: renderAssets,
+  business: renderBusiness,
   signoff: renderSignoff,
   summary: renderSummary,
   experience: renderExperience,
@@ -83,6 +91,7 @@ const SCREENS = {
 
 const SCREEN_TITLES = {
   home: 'Design a game',
+  route: 'What players do',
   category: 'Game category',
   gametype: 'Game type',
   question: 'Questions',
@@ -101,7 +110,8 @@ const SCREEN_TITLES = {
   light: 'Light',
   characters: 'Characters',
   buildworld: 'World',
-  menus: 'Menus',
+  menus: 'UI style',
+  minimap: 'Minimap',
   hud: 'HUD',
   hudcontents: 'HUD contents',
   finish: 'Finish',
@@ -109,6 +119,7 @@ const SCREEN_TITLES = {
   team: 'Who is building it',
   logic: 'Game logic',
   assets: 'Assets',
+  business: 'Business case',
   signoff: 'Design document',
   summary: 'Summary',
   experience: 'Experience level',
@@ -210,8 +221,11 @@ async function boot() {
    * (design-record.js recordToQuery). It seeds the session, and the query is then taken out of the address
    * bar so a reload does not seed it a second time over the creator's later choices. */
   const handover = recordFromQuery(window.location.search, { dataset: data, lib });
+  /* The chat's two buttons (2026-12-07): go=business opens the business case, go=detailed makes it and the detailed document. */
+  const goTo = new URLSearchParams(window.location.search).get('go');
   if (handover.record) {
     applyRecordToState(state, handover.record, data);
+    state.design.business = cleanBusiness(state.design.business, lib);
     if (handover.ignored.length) {
       state.notice = { tone: 'warn', text: `Part of what was handed over could not be used: ${handover.ignored.join('; ')}.` };
     }
@@ -269,7 +283,25 @@ async function boot() {
     }
   });
 
-  if (handover.record || parseHash(window.location.hash).screen === 'next') {
+  if (handover.record && state.gameTypeKey && lib.business && (goTo === 'business' || goTo === 'detailed')) {
+    if (goTo === 'business') {
+      navigate(ctx, { screen: 'business' }, { replace: true });
+    } else {
+      /* Show the business page working, then land on the document with the AI draft in it. */
+      state.design.business = rulesFill(recordFromState(state), data, lib, state.design.business);
+      state.bizAi = { status: 'working' };
+      navigate(ctx, { screen: 'business' }, { replace: true });
+      await runBusinessFill(ctx, null, false);
+      /* The document needs every screen's choice. Whatever the chat did not settle takes the guide's best guess, and the
+       * document says which are guesses; the creator can still change any of it from the sign-off page. */
+      const guess = applyDefaults(recordFromState(state), lib);
+      if (!guess.experienceLevel) guess.experienceLevel = 'beginner';
+      guess.confirmed = { ...guess.confirmed, shape: true, camera: true, controls: true, win: true, tone: true, artFamily: true, artStyle: true, palette: true, look: true };
+      applyRecordToState(state, guess, data);
+      state.design.business = cleanBusiness(state.design.business, lib);
+      await actions.finishBusiness({ detailed: true });
+    }
+  } else if (handover.record || parseHash(window.location.hash).screen === 'next') {
     goNext(ctx, { replace: true });
   } else if (!window.location.hash) {
     navigate(ctx, { screen: shared.gameTypeKey ? 'summary' : 'home' }, { replace: true });
@@ -444,6 +476,7 @@ function renderFootNotice(ctx) {
 
 function createActions(ctx) {
   const { data, state, store } = ctx;
+  const lib = ctx.lib;
 
   /**
    * A receipt for something the user just did: "Project name saved", "Copied to clipboard".
@@ -503,6 +536,65 @@ function createActions(ctx) {
       store.setDevMode(state.devMode);
       syncDevMode(ctx);
       renderScreen(ctx);
+    },
+
+    /* ---------- the gameplay question route (screens/route.js, route/) ---------- */
+
+    /**
+     * Change the route's answers. `advance` moves to the next step (a single choice does), `go` to a named step; with neither
+     * the page is drawn again in place, keeping focus on the control that was used.
+     */
+    routeChange(mutate, { advance = false, go = null } = {}) {
+      const a = routeAnswers(data, state) || (state.design.route = Object.assign(RouteEngine.newState(), state.design.route || {}));
+      const hadFocus = document.activeElement && document.activeElement.id;
+      mutate(a);
+      RouteEngine.normalize(a);
+      invalidateSignoff(ctx);
+      if (go) {
+        navigate(ctx, { screen: 'route', step: go });
+        return;
+      }
+      if (advance) {
+        actions.routeNext();
+        return;
+      }
+      renderScreen(ctx);
+      if (hadFocus) {
+        const again = document.getElementById(hadFocus);
+        if (again) again.focus({ preventScroll: true });
+      }
+    },
+
+    /** A change that must not redraw the page (typing into a text box). */
+    routeQuiet(mutate) {
+      const a = state.design.route;
+      if (!a) return;
+      mutate(a);
+      saveSession(sessionStore(), state);
+    },
+
+    routeGo: (step) => navigate(ctx, { screen: 'route', step }),
+
+    routeNext() {
+      const steps = routeSteps(data, state);
+      const at = steps.indexOf(routeStepOf(data, state));
+      if (at >= 0 && at < steps.length - 1) navigate(ctx, { screen: 'route', step: steps[at + 1] });
+      else actions.routeFinish();
+    },
+
+    /** The route is answered: its setup becomes the game type, its answers fill the type's questions and the shape, and the guide goes on. */
+    routeFinish() {
+      const a = routeAnswers(data, state);
+      const key = a && RouteEngine.effMaps(a).find((id) => data.gameTypes[id]);
+      if (!key) {
+        state.notice = { tone: 'warn', text: 'Pick a setup first: the route needs one to go on.' };
+        navigate(ctx, { screen: 'route', step: 'type' });
+        return;
+      }
+      if (state.gameTypeKey !== key) switchGameType(ctx, key);
+      applyRouteToState(state, data, ctx.lib);
+      invalidateSignoff(ctx);
+      goNext(ctx);
     },
 
     chooseCategory(categoryId) {
@@ -579,6 +671,10 @@ function createActions(ctx) {
     toBrand: () => goNext(ctx),
 
     editAnswer(qId) {
+      if (state.design.route && routeAnswers(data, state)) {
+        navigate(ctx, { screen: 'route', step: 'rules' });
+        return;
+      }
       state.editing = true;
       navigate(ctx, { screen: 'question', qId });
     },
@@ -669,10 +765,13 @@ function createActions(ctx) {
       afterLookPage(ctx);
     },
 
-    chooseColours(id, own) {
+    chooseColours(id, own, made) {
       const d = state.design;
       d.palette = id;
-      if (id === 'own') d.paletteOwn = own || d.paletteOwn;
+      if (id === 'own') {
+        d.paletteOwn = own || d.paletteOwn;
+        d.paletteMade = made || null;
+      }
       d.confirmed = { ...d.confirmed, palette: true };
       invalidateSignoff(ctx);
       afterLookPage(ctx);
@@ -712,6 +811,12 @@ function createActions(ctx) {
         d.confirmed = { ...d.confirmed, outfit: true, ...(d.camera === 'no-character' ? {} : { characters: true }) };
       } else if (state.screen === 'hudcontents') {
         d.confirmed = { ...d.confirmed, hudContents: true };
+        /* Minimap ticked: the one follow-up question about it (the kind of map), asked once. */
+        if (hudList(d.hudContents).includes('minimap') && !d.confirmed.minimap) {
+          invalidateSignoff(ctx);
+          navigate(ctx, { screen: 'minimap' });
+          return;
+        }
       }
       invalidateSignoff(ctx);
       afterLookPage(ctx);
@@ -770,6 +875,11 @@ function createActions(ctx) {
 
     /** From the sign-off page's "Change" links: open the screen that made a choice. */
     changeChoice(screen) {
+      /* A game that came through the route changes its type and its rules on the route's own pages. */
+      if (screen === 'gametype' && state.design.route) {
+        navigate(ctx, { screen: 'route', step: 'type' });
+        return;
+      }
       if (screen === 'gametype' && !state.categoryKey) {
         navigate(ctx, { screen: 'category' });
         return;
@@ -854,7 +964,7 @@ function createActions(ctx) {
       try {
         const { renderGddPdf, pdfFileName } = await import('../gdd-pdf.js');
         const d = state.design;
-        const doc = buildGddDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff });
+        const doc = buildGddDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null });
         const bytes = renderGddPdf(doc, { structure });
         const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
         const a = document.createElement('a');
@@ -930,6 +1040,151 @@ function createActions(ctx) {
     },
 
     /** Go on to the design document, named or not ("Skip, name it later" leaves the name empty). */
+    /* ---------- the business case page (screens/business.js, business/engine.js, server/business-fill.mjs) ---------- */
+
+    /** Make sure the page has its cards: the rules fill-in at once, then (once per game) one AI call, if the server has a key. */
+    ensureBusiness() {
+      if (!lib.business || !state.gameTypeKey) return;
+      state.design.business = rulesFill(recordFromState(state), data, lib, state.design.business);
+      if (!state.bizAi) {
+        state.bizAi = { status: 'idle' };
+        const aiDone = Object.values(state.design.business.src).includes('ai');
+        if (!aiDone) setTimeout(() => runBusinessFill(ctx, null, false), 0);
+        else state.bizAi = { status: 'done', model: 'saved earlier', cached: true };
+      }
+    },
+
+    /** A card's own Regenerate: a new try for that card only (it skips the saved answer). */
+    regenerateBusiness(card) {
+      const parts = { name: ['names'], audience: ['audience'], usp: ['usp'], pitch: ['pitch'], similar: ['similar'], money: ['money'], risks: ['risks'] }[card];
+      if (parts) runBusinessFill(ctx, parts, true);
+    },
+
+    /** Typing in a card: kept as typed with no redraw, so the caret stays put; the card becomes the creator's own. */
+    setBusiness(card, patch) {
+      const b = state.design.business;
+      if (!b) return;
+      for (const [key, value] of Object.entries(patch)) b[key] = cleanText(value, key === 'description' ? 700 : 240);
+      b.src[card] = 'you';
+      delete b.accepted[card];
+      invalidateSignoff(ctx);
+    },
+
+    toggleAudience(id) {
+      const b = state.design.business;
+      const on = b.audience.includes(id);
+      b.audience = on ? b.audience.filter((x) => x !== id) : [...b.audience, id].slice(-2);
+      b.audienceWhy = '';
+      b.src.audience = 'you';
+      delete b.accepted.audience;
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    addSimilar(name) {
+      const b = state.design.business;
+      const n = cleanText(name, 40);
+      if (!n || b.similar.some((x) => x.toLowerCase() === n.toLowerCase())) return;
+      b.similar = [...b.similar, n].slice(0, 5);
+      b.src.similar = 'you';
+      delete b.accepted.similar;
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    removeSimilar(name) {
+      const b = state.design.business;
+      b.similar = b.similar.filter((x) => x !== name);
+      b.src.similar = 'you';
+      delete b.accepted.similar;
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    /** Tick or untick a way to earn. Custom outfits and engagement payouts never go together; ticking it also sets the outfit pick. */
+    toggleMoney(id) {
+      const d = state.design;
+      const b = d.business;
+      let ids = [...b.money];
+      if (id === 'engagement' && ids.includes('custom_outfits')) return;
+      if (id === 'custom_outfits') {
+        const on = !ids.includes(id);
+        d.outfit = on ? 'custom-everyone' : 'own-outfit';
+        d.confirmed = { ...d.confirmed, outfit: true };
+        ids = on ? ids.filter((x) => x !== 'engagement').concat(id) : ids.filter((x) => x !== id).concat('engagement');
+      } else ids = ids.includes(id) ? ids.filter((x) => x !== id) : ids.concat(id);
+      b.money = fixMoney(ids, lib, d.outfit === 'custom-everyone');
+      b.src.money = 'you';
+      delete b.accepted.money;
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    pickBusinessName(name) {
+      state.gameName = String(name).slice(0, 60);
+      state.design.nameAuto = false;
+      state.design.nameAsked = true;
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    acceptBusiness(card) {
+      state.design.business.accepted[card] = true;
+      renderScreen(ctx);
+    },
+
+    acceptAllBusiness() {
+      const b = state.design.business;
+      for (const card of ['name', 'audience', 'usp', 'pitch', 'similar', 'money', 'risks']) b.accepted[card] = true;
+      renderScreen(ctx);
+    },
+
+    /**
+     * The end of the business case: on to the document, with or without the AI-written detailed version. Either way the page
+     * has been passed, so the guide does not ask for it again.
+     */
+    async finishBusiness({ detailed = false } = {}) {
+      const b = state.design.business;
+      if (b) b.done = true;
+      if (!detailed) {
+        navigate(ctx, { screen: 'signoff' });
+        return;
+      }
+      await ctx.actions.generateDetailed({ nonce: false, stay: true });
+      navigate(ctx, { screen: 'signoff' });
+    },
+
+    /** Ask for the AI-drafted detailed sections (server/gdd-write.mjs). With no key or on a failure the document stays rules-only. */
+    async generateDetailed({ nonce = false, stay = false } = {}) {
+      const record = recordFromState(state);
+      state.gddAi = { status: 'working' };
+      renderScreen(ctx);
+      let result = null;
+      try {
+        result = await postJson('/api/gdd-write', { record, nonce });
+      } catch {
+        result = null;
+      }
+      if (result && result.source === 'ai' && result.data) {
+        state.design.ai = { data: result.data, key: result.key || '', stamp: stampOf(record), source: 'ai', model: result.model || '', cached: Boolean(result.cached), at: new Date().toISOString().slice(0, 10) };
+        state.notice = { tone: 'info', text: 'The detailed design is an AI draft. Check it, and rewrite anything that is not right.' };
+      } else {
+        state.design.ai = null;
+        state.notice = { tone: 'warn', text: `The detailed document could not be written by the AI${result && result.note ? ` (${result.note})` : ''}. This is the rules-only document; you can try again from here.` };
+      }
+      state.gddAi = { status: 'idle' };
+      invalidateSignoff(ctx);
+      if (!stay) renderScreen(ctx);
+    },
+
+    /** Take the AI draft off the document (the rules-only document comes back). */
+    removeAiDraft() {
+      state.design.ai = null;
+      state.design.edits = Object.fromEntries(Object.entries(state.design.edits || {}).filter(([k]) => !k.startsWith('ai_')));
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
     finishNaming({ skip = false } = {}) {
       if (skip) state.gameName = '';
       state.gameName = String(state.gameName || '').trim();
@@ -1116,6 +1371,7 @@ function switchGameType(ctx, gameTypeKey) {
     d.confirmed[field] = false;
   }
   d.paletteOwn = null;
+  d.paletteMade = null;
   /* A spin's exact reel game type belongs to the spin; a type chosen here is the catalogue's own. */
   d.reelType = null;
   if (!d.confirmed.tone) d.tone = null;
@@ -1232,6 +1488,49 @@ function invalidateSignoff(ctx) {
    * Dismiss until they do. The verb is "sign off" to match the button it is pointing at. */
   ctx.state.notice = { tone: 'warn', text: 'You changed the design after sign off. Please sign it off again.' };
   return true;
+}
+
+/** POST a small JSON body to one of Forge's own routes. Throws when the server cannot be reached or answers with no JSON. */
+async function postJson(url, body) {
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const json = await res.json().catch(() => null);
+  if (!json) throw new Error(`The server answered ${res.status}`);
+  return json;
+}
+
+/**
+ * One AI call for the business case's cards (all of them, or the parts asked for). The rules fill-in is already showing; the
+ * answer replaces any card the creator has not typed or ticked themselves (a card's own Regenerate replaces it either way).
+ */
+async function runBusinessFill(ctx, parts, nonce) {
+  const { state, lib } = ctx;
+  state.bizAi = { status: 'working' };
+  renderScreen(ctx);
+  let result = null;
+  try {
+    result = await postJson('/api/business-fill', { record: recordFromState(state), parts, nonce });
+  } catch {
+    result = null;
+  }
+  const b = state.design.business;
+  if (!result || result.source !== 'ai' || !result.data || !b) {
+    state.bizAi = { status: 'rules', note: (result && result.note) || 'The AI service could not be reached, so this is the rules-only version.' };
+    renderScreen(ctx);
+    return;
+  }
+  const r = result.data;
+  const take = (card, apply) => { if (nonce || b.src[card] !== 'you') { apply(); b.src[card] = 'ai'; delete b.accepted[card]; } };
+  if (r.similar) take('similar', () => { b.similar = r.similar; });
+  if (r.audience) take('audience', () => { b.audience = r.audience; b.audienceWhy = r.audienceWhy || ''; });
+  if (r.usp) take('usp', () => { b.usp = r.usp; });
+  if (r.description || r.pitch) take('pitch', () => { if (r.description) b.description = r.description; if (r.pitch) b.pitch = r.pitch; });
+  if (r.risks) take('risks', () => { b.risks = r.risks; });
+  if (r.moneyNote) b.moneyNote = r.moneyNote;
+  if (r.names) b.names = r.names;
+  b.money = fixMoney(b.money, lib, state.design.outfit === 'custom-everyone');
+  state.bizAi = { status: 'done', model: result.model, cached: Boolean(result.cached) };
+  invalidateSignoff(ctx);
+  renderScreen(ctx);
 }
 
 /** What the store keeps for a game: the guide's own fields plus the rest of the design record. */

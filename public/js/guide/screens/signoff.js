@@ -24,6 +24,7 @@ import { settingName } from '../../gdd-library.js';
 import { lookLabel, looksOf } from '../../design-looks.js';
 import { ideaFor } from '../../name-banks.js';
 import { recordFromState } from '../state.js';
+import { stampOf } from '../../business/engine.js';
 
 export function renderSignoff(ctx) {
   const { data, state, actions, lib } = ctx;
@@ -40,7 +41,7 @@ export function renderSignoff(ctx) {
   }
 
   const d = state.design;
-  const doc = buildGddDocument({ dataset: data, lib, record, edits: d.edits, authored: d.authored, signoff: d.signoff });
+  const doc = buildGddDocument({ dataset: data, lib, record, edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null });
   const signed = Boolean(d.signoff);
 
   return frag(
@@ -72,6 +73,8 @@ export function renderSignoff(ctx) {
         h('dl', { class: 'g-choicelist' }, ...choiceRows(ctx, record))
       ]
     }),
+
+    detailedPanel(ctx, record),
 
     /* ---------- the document ---------- */
     h(
@@ -146,6 +149,44 @@ export function renderSignoff(ctx) {
 /* ---------------------------------------------------------------------------------------------- */
 
 /**
+ * The detailed design (2026-12-07): the AI-drafted version of the document, asked for at the end of the business case or from
+ * here. It says plainly what it is (an AI draft), when it was written, and when the answers have changed since.
+ */
+function detailedPanel(ctx, record) {
+  const { state, actions } = ctx;
+  const ai = state.design.ai;
+  const working = (state.gddAi || {}).status === 'working';
+  if (!ai) {
+    return panel({
+      eyebrowText: 'Detailed design',
+      className: 'g-signoff-panel g-detail-panel',
+      children: [
+        h('p', { class: 'g-meta-line' }, working
+          ? 'Writing the detailed document… this takes about 20 seconds.'
+          : 'This is the rules-only document. An AI can draft a more detailed one from everything you have answered and your business case. It is marked as a draft and you can rewrite any part.'),
+        buttonRow([
+          button({ label: 'Open the business case', variant: 'quiet', onClick: () => actions.changeChoice('business') }),
+          button({ label: working ? 'Writing…' : 'Generate the detailed game design document', variant: 'secondary', iconName: 'document', disabled: working, onClick: () => actions.generateDetailed() })
+        ])
+      ]
+    });
+  }
+  const stale = ai.stamp !== stampOf(record);
+  return panel({
+    eyebrowText: 'Detailed design',
+    className: 'g-signoff-panel g-detail-panel',
+    children: [
+      h('p', { class: 'g-meta-line' }, `The "Detailed design" section is an AI draft${ai.model ? ` (${ai.model})` : ''}, written ${ai.at || 'today'}${ai.cached ? ' from the saved answers' : ''}. Check every line: you can rewrite any paragraph.`),
+      stale ? h('p', { class: 'g-biz-line is-amber' }, 'Your answers have changed since this draft was written. Regenerate it to match, or keep it as it is.') : null,
+      buttonRow([
+        button({ label: working ? 'Writing…' : 'Regenerate the AI draft', variant: 'secondary', disabled: working, onClick: () => actions.generateDetailed({ nonce: true }) }),
+        button({ label: 'Remove the AI draft', variant: 'quiet', onClick: () => actions.removeAiDraft() })
+      ])
+    ]
+  });
+}
+
+/**
  * "Try X instead": one idea at a time from the name banks (name-banks.js), the same ideas in the same order as the
  * "Name your game" screen, the tones taking turns. Each click takes the idea and offers the next one.
  */
@@ -210,7 +251,8 @@ function choiceRows(ctx, record) {
     ...(brand ? [] : [['Setting', settingName(lib, record), 'setting']]),
     ['Tone', (lib.tone[record.tone] || {}).label || record.tone, 'tone'],
     ...(looksOf(lib) ? [['How it looks', ['artStyle', 'palette', 'light', 'characters'].map((f) => (record[f] ? lookLabel(lib, f, record[f]) : null)).filter(Boolean).join(' · ') || 'Not chosen yet', 'look']] : []),
-    ['Your UEFN experience', valueLabel('experienceLevel', record.experienceLevel), 'experience']
+    ['Your UEFN experience', valueLabel('experienceLevel', record.experienceLevel), 'experience'],
+    ['Business case', record.business ? 'Made (cards on the Business case page)' : 'Not made yet', 'business']
   ];
   return rows.map(([label, value, target]) =>
     h(
@@ -269,7 +311,7 @@ function renderBlock(ctx, block) {
         h(
           'p',
           { class: 'g-doc-editbar' },
-          block.edited ? h('span', { class: 'g-doc-tag' }, 'Your text') : null,
+          block.edited ? h('span', { class: 'g-doc-tag' }, 'Your text') : block.aiDraft ? h('span', { class: 'g-doc-tag is-ai' }, 'AI draft') : null,
           button({ label: `Rewrite ${EDITABLE[block.editId].toLowerCase()}`, variant: 'quiet', onClick: () => actions.setEditing(block.editId) })
         )
       );

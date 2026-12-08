@@ -115,6 +115,31 @@ test('the document carries the Win row and an Art direction section with a promp
   assert.doesNotMatch(text, /doable in UEFN\?[^]*\.\.\"/, 'no double full stop');
 });
 
+test('the Business case section appears only with custom player outfits, and is never empty', () => {
+  const build = (outfit, key = KEYS[0]) => {
+    const record = applyDefaults({ ...emptyRecord(), gameTypeKey: key, answers: [], setting: Object.keys(lib.setting)[0] }, lib);
+    record.win = winGuess(lib, key, record);
+    Object.assign(record, { artStyle: lookGuess(lib, record).artStyle, light: lookGuess(lib, record).light, outfit });
+    return buildGddDocument({ dataset, lib, record, edits: {}, authored: {}, signoff: null });
+  };
+  for (const outfit of ['own-outfit', 'per-role', undefined, '']) {
+    assert.equal(build(outfit).sections.find((x) => x.id === 'business'), undefined, `no Business case for ${outfit}`);
+  }
+  const doc = build('custom-everyone');
+  const sec = doc.sections.find((x) => x.id === 'business');
+  assert.ok(sec, 'custom outfits get a Business case section');
+  assert.ok(sec.blocks.length >= 3 && sec.lead, 'it has a lead and its blocks');
+  for (const b of sec.blocks) assert.ok((b.items && b.items.length) || b.text, 'no empty block');
+  const text = JSON.stringify(sec);
+  for (const must of ['engagement payouts', 'In-island transactions', 'role', 'Game Details', 'original', 'When it is worth it', 'Developer Rules', 'check the current']) {
+    assert.ok(text.toLowerCase().includes(must.toLowerCase()), `the section says "${must}"`);
+  }
+  assert.doesNotMatch(text, /cutoff|deadline/i, 'no cutoff date is stated');
+  assert.ok(doc.sections.every((x, i) => x.number === i + 1), 'sections stay numbered in order');
+  assert.ok(doc.sections.map((x) => x.id).indexOf('business') < doc.sections.map((x) => x.id).indexOf('scope'), 'it sits before Scope and risks');
+  assert.ok(lib.looks.outfits['custom-everyone'].business.includes('engagement payouts'), 'the Characters page tile says what you give up');
+});
+
 test('the icons for every win, outfit and look choice are on disk with their masks', async () => {
   const dirs = [['choice-icons/shape', Object.keys(VALUE_LABELS.win).map((w) => `s-win-${w}`)], ['choice-icons/shape', ['custom', 'own', 'fortnite', 'default'].map((o) => `s-outfit-${o}`).filter(() => false)]];
   for (const [dir, names] of dirs) {

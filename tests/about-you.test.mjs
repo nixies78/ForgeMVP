@@ -78,7 +78,7 @@ test('best guesses: devices for beginners, Verse for the experienced, Fortnite a
 test('the order: Tone, Name, then About you (experience, team, logic, assets), then the document', () => {
   const state = finishedState();
   const seen = [];
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 10; i++) {
     const step = nextDesignStep(dataset, state);
     seen.push(step.screen);
     if (step.screen === 'signoff') break;
@@ -95,9 +95,11 @@ test('the order: Tone, Name, then About you (experience, team, logic, assets), t
     } else if (step.screen === 'assets') {
       state.design.assetsBy = 'mix-ai';
       state.design.confirmed.assetsBy = true;
+    } else if (step.screen === 'business') {
+      state.design.business = { done: true };
     } else assert.fail(`unexpected step ${step.screen}`);
   }
-  assert.deepEqual(seen, ['name', 'experience', 'team', 'logic', 'assets', 'signoff']);
+  assert.deepEqual(seen, ['name', 'experience', 'team', 'logic', 'assets', 'business', 'signoff']);
   assert.equal(recordFromState(state).logicBy, 'mcp');
   assert.equal(recordFromState(state).assetsBy, 'mix-ai');
 });
@@ -106,12 +108,13 @@ test('Back walks the whole chain from the document to the tone', () => {
   const state = finishedState();
   const chain = [];
   let screen = 'signoff';
-  for (let i = 0; i < 7 && screen !== 'tone'; i++) {
+  state.design.business = { done: true };
+  for (let i = 0; i < 8 && screen !== 'tone'; i++) {
     state.screen = screen;
     screen = predecessor(dataset, state).screen;
     chain.push(screen);
   }
-  assert.deepEqual(chain, ['assets', 'logic', 'team', 'experience', 'name', 'tone']);
+  assert.deepEqual(chain, ['business', 'assets', 'logic', 'team', 'experience', 'name', 'tone']);
 });
 
 test('the progress bar and the screen list follow the new order', () => {

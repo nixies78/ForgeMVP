@@ -63,7 +63,7 @@ function designModes(ctx) {
               ? actions.go({ screen: 'placeholder', mode: mode.id })
               : mode.href
                 ? window.location.assign(mode.href)
-                : actions.go({ screen: 'category' })
+                : actions.go({ screen: 'route', step: 'verb' })
         })
       )
     )
