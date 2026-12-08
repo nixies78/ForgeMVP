@@ -26,6 +26,7 @@ import { CHAT_PATH, createDesignChatHandler } from './server/design-chat.mjs';
 import { FEEDBACK_PATH, createFeedbackHandler } from './server/feedback.mjs';
 import { BUSINESS_PATH, createBusinessHandler } from './server/business-fill.mjs';
 import { GDD_WRITE_PATH, createGddWriteHandler } from './server/gdd-write.mjs';
+import { createPinGate } from './server/pin-gate.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -279,7 +280,9 @@ function createLiveReload(publicDir) {
   };
 }
 
-export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = false } = {}) {
+export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = false, sitePin = process.env.SITE_PIN } = {}) {
+  /* The PIN gate (server/pin-gate.mjs): off unless SITE_PIN is set in the environment. */
+  const pinGate = createPinGate({ pin: sitePin });
   const liveReload = live ? createLiveReload(publicDir) : null;
   const server = http.createServer((req, res) => {
     // Probes must not touch the filesystem or the static cache logic.
@@ -289,6 +292,7 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     } catch {
       pathname = '';
     }
+    if (pinGate && pinGate.handle(req, res, pathname)) return;
     if (pathname === '/healthz') {
       const body = JSON.stringify(healthPayload());
       res.writeHead(200, {

@@ -201,6 +201,23 @@ the two AI routes. The guide and the chat share one record, so they can be mixed
 
 ---
 
+## PIN gate
+
+A light access gate for the prototype, so only people who are given the PIN can open the published site. It is **not strong
+security**: a four-digit PIN and a signed cookie keep casual visitors out, nothing more.
+
+- It is on only when the server has the environment variable **`SITE_PIN`**. With none (local development, the tests) the
+  site is open. **The PIN is never written in the repository**, which is public.
+- Without a valid cookie the server answers every request except `/healthz` (and the logo and fonts the PIN card wears)
+  with the small "Enter PIN number" page, or `401` for scripts, pictures and `/api` calls. So the pages, data and AI
+  routes are refused, not just hidden behind a pop-up. The code is `server/pin-gate.mjs`.
+- A right PIN sets a signed, `HttpOnly`, `SameSite=Lax` cookie (`Secure` on https) for 30 days. Five wrong tries in a row
+  from one address lock it for a minute. The cookie is signed with `SITE_PIN_SECRET` if set, else a key derived from the PIN.
+- To set it on Cloud Run, keep the PIN in Secret Manager like the OpenRouter key (value typed by the owner, never in the repo):
+  create the secret `site-pin`, grant the service account `roles/secretmanager.secretAccessor`, then
+  `gcloud run services update forgemvp --region us-central1 --update-secrets=SITE_PIN=site-pin:latest`.
+  That makes a new revision; the automatic deploy on push only swaps the image, so the setting carries over.
+
 ## Deploying to Google Cloud (continuous deployment)
 
 ### What the stack actually is
