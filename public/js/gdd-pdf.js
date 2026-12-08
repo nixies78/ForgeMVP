@@ -122,6 +122,7 @@ function T(page, x, y, s, st) {
 }
 const R = (page, x, y, w, h, colour) => page && page.ops.push((ctx) => ctx.rect(x, y, w, h, colour));
 const SR = (page, x, y, w, h, colour, lw = 0.6) => page && page.ops.push((ctx) => ctx.stroke(x, y, w, h, colour, lw));
+const IM = (page, key, x, y, w, h) => page && page.ops.push((ctx) => ctx.image(key, x, y, w, h));
 const L = (page, x1, y1, x2, y2, colour, lw = 0.6) => page && page.ops.push((ctx) => ctx.line(x1, y1, x2, y2, colour, lw));
 const RR = (page, x, y, w, h, r, o) => page && page.ops.push((ctx) => ctx.roundRect(x, y, w, h, r, o));
 
@@ -484,8 +485,12 @@ class Flow {
 }
 
 /** Column positions for a table, from what is in each column. */
-function tableCols(head, rows, width, size) {
+function tableCols(head, rows, width, size, weights = null) {
   const n = head.length || (rows[0] || []).length || 1;
+  if (weights && weights.length === n) {
+    let wx = 0;
+    return weights.map((w) => { const col = { x: wx, w: w * width }; wx += w * width; return col; });
+  }
   const natural = [];
   for (let i = 0; i < n; i += 1) {
     let w = measure(caps(head[i] || ''), 'bold', 6.8, 0.8);
@@ -593,13 +598,13 @@ function renderBlock(flow, b) {
       const head = b.head || [];
       const rows = b.rows || [];
       if (!rows.length) return;
-      const cols = tableCols(head, rows, CW, 9.2);
+      const cols = tableCols(head, rows, CW, 9.2, b.weights);
       flow.rows({
         label: title || 'Table',
         head: head.length ? headCells(head, cols) : null,
         cols,
         rows: rows.map((r) => ({
-          cells: cols.map((c, i) => lines([{ text: r[i] === undefined ? '' : r[i], face: i === 0 ? 'bold' : 'regular', size: 9.2, colour: i === 0 ? C.ink : C.body, lead: 1.4 }], c.w - 12))
+          cells: cols.map((c, i) => lines([{ text: r[i] === undefined ? '' : r[i], face: i === 0 ? (b.monoFirst ? 'monoBold' : 'bold') : 'regular', size: i === 0 && b.monoFirst ? 7.8 : 9.2, colour: i === 0 ? C.ink : C.body, lead: 1.4 }], c.w - 12))
         }))
       });
       return;
@@ -642,6 +647,133 @@ function renderBlock(flow, b) {
             ], cols[1].w - 12)
           ]
         }))
+      });
+      return;
+    }
+    case 'meter': {
+      const data = b.data || {};
+      if (b.summary) {
+        const sum = data.sum || {};
+        flow.ensure(hOf(labelLines('x')) + 40);
+        flow.label(title || 'How complete is it');
+        flow.unit((p, y) => {
+          meterBar(p, ML, y, CW, 9, sum);
+          const note = lines([{ text: data.line || '', size: 8.6, colour: C.body, lead: 1.4 }], CW);
+          drawLines(p, ML, y + 14, note);
+          return 14 + hOf(note);
+        });
+        return;
+      }
+      flow.ensure(hOf(labelLines('x')) + 30);
+      flow.label(title || 'How complete is each section');
+      (data.items || []).forEach((it) => {
+        flow.unit((p, y) => {
+          T(p, ML, y, cl(it.title), { size: 8.6, colour: C.ink });
+          meterBar(p, ML + 230, y + 1, CW - 230 - 34, 7, it);
+          T(p, RIGHT, y, cl(`${it.pct}%`), { face: 'bold', size: 8.6, colour: C.ink, align: 'right' });
+          return 17;
+        });
+      });
+      flow.unit((p, y) => {
+        legendRow(p, ML, y + 4);
+        return 20;
+      });
+      return;
+    }
+    case 'timeline': {
+      flow.ensure(hOf(labelLines('x')) + 60);
+      flow.label(title || 'Timeline');
+      const trackX = ML + 170;
+      const trackW = CW - 170;
+      (b.items || []).forEach((it) => {
+        const detail = lines([{ text: it.detail, face: 'italic', size: 8, colour: C.muted, lead: 1.35 }], CW - 170);
+        const head = lines([{ text: it.label, face: 'bold', size: 9, colour: C.ink, lead: 1.3 }, { text: it.when, size: 7.6, colour: C.muted, lead: 1.3 }], 160);
+        const h = Math.max(hOf(head), 18 + hOf(detail)) + 8;
+        flow.unit((p, y) => {
+          drawLines(p, ML, y, head);
+          R(p, trackX, y + 2, trackW, 9, C.panel);
+          R(p, trackX + it.from * trackW, y + 2, Math.max(4, (it.to - it.from) * trackW), 9, C.accent);
+          drawLines(p, trackX, y + 16, detail);
+          return h;
+        });
+      });
+      return;
+    }
+    case 'classes': {
+      const TIERS = [['core', 'Core: one of each'], ['systems', 'Systems'], ['factory', 'Factories (make the "many of")'], ['pool', 'Pools (reuse spawned things)'], ['data', 'Data and interfaces']];
+      flow.ensure(hOf(labelLines('x')) + 90);
+      flow.label(title || 'System diagram');
+      TIERS.forEach(([id, label], ti) => {
+        const items = (b.classes || []).filter((c) => c.tier === id);
+        if (!items.length) return;
+        const cols = Math.min(3, items.length);
+        const gap = 8;
+        const w = (CW - gap * (cols - 1)) / cols;
+        const rows = [];
+        for (let i = 0; i < items.length; i += cols) rows.push(items.slice(i, i + cols));
+        flow.unit((p, y) => {
+          T(p, ML, y, caps(label), { face: 'bold', size: 6.6, cs: 1, colour: C.muted });
+          let yy = y + 11;
+          rows.forEach((row) => {
+            const boxes = row.map((c) => ({ c, ls: lines([{ text: c.name, face: 'monoBold', size: 7.6, colour: C.ink, lead: 1.3 }, { text: c.pattern, size: 7.2, colour: C.muted, lead: 1.3 }], w - 12) }));
+            const bh = Math.max(...boxes.map((x) => hOf(x.ls))) + 10;
+            boxes.forEach((x, i) => {
+              const bx = ML + i * (w + gap);
+              R(p, bx, yy, w, bh, id === 'core' ? C.dark : C.panel);
+              SR(p, bx, yy, w, bh, id === 'core' ? C.dark : C.panelEdge, 0.6);
+              if (id === 'core') x.ls.forEach((l) => { l.colour = l.face === 'monoBold' ? C.onDark : C.onDarkMuted; });
+              drawLines(p, bx + 6, yy + 5, x.ls);
+            });
+            yy += bh + 6;
+          });
+          if (TIERS.slice(ti + 1).some(([nid]) => (b.classes || []).some((c) => c.tier === nid))) {
+            L(p, ML + CW / 2, yy - 4, ML + CW / 2, yy + 5, C.muted, 0.9);
+            L(p, ML + CW / 2 - 3, yy + 2, ML + CW / 2, yy + 5.5, C.muted, 0.9);
+            L(p, ML + CW / 2 + 3, yy + 2, ML + CW / 2, yy + 5.5, C.muted, 0.9);
+            yy += 8;
+          }
+          return yy - y;
+        });
+      });
+      return;
+    }
+    case 'mockups': {
+      const imgH = Math.round((CW * 9) / 16);
+      (b.screens || []).forEach((sc, si) => {
+        const cap = lines([{ text: sc.caption || '', face: 'italic', size: 8.4, colour: C.body, lead: 1.4 }], CW);
+        flow.ensure(imgH + hOf(cap) + 60);
+        flow.label(`${si + 1}. ${sc.title}`);
+        flow.unit((p, y) => {
+          const key = `Mock${sc.id}`;
+          if (IMAGES[key]) {
+            IM(p, key, ML, y, CW, imgH);
+            SR(p, ML, y, CW, imgH, C.panelEdge, 0.6);
+          } else {
+            R(p, ML, y, CW, imgH, C.panel);
+            SR(p, ML, y, CW, imgH, C.panelEdge, 0.6);
+            const t1 = cl(sc.title);
+            const t2 = cl('Picture not drawn here. The numbered elements are listed below.');
+            T(p, ML + (CW - measure(t1, 'bold', 12)) / 2, y + imgH / 2 - 8, t1, { face: 'bold', size: 12, colour: C.muted });
+            T(p, ML + (CW - measure(t2, 'italic', 8)) / 2, y + imgH / 2 + 8, t2, { face: 'italic', size: 8, colour: C.muted });
+          }
+          return imgH + 6;
+        });
+        flow.para(cap);
+        (sc.callouts || []).forEach((c) => {
+          const ls = lines([{ text: `${c.n}.  ${c.label}`, face: 'bold', size: 8.8, colour: C.ink, lead: 1.35 }, { text: `${c.widget}. ${c.note}`, size: 8.2, colour: C.body, lead: 1.35 }], CW - 14);
+          flow.unit((p, y) => { drawLines(p, ML + 14, y, ls); return hOf(ls) + 3; });
+        });
+        flow.gap(GAP);
+      });
+      return;
+    }
+    case 'callout': {
+      const ls = lines([{ text: b.text, face: 'italic', size: 8.6, colour: C.body, lead: 1.45 }], CW - 20);
+      flow.unit((p, y) => {
+        R(p, ML, y, CW, hOf(ls) + 14, C.panel);
+        R(p, ML, y, 3, hOf(ls) + 14, C.accent);
+        drawLines(p, ML + 12, y + 7, ls);
+        return hOf(ls) + 14;
       });
       return;
     }
@@ -831,6 +963,8 @@ function coverPage(doc) {
   return p;
 }
 
+let IMAGES = {};
+
 function signoffPage(doc, contents) {
   const { meta } = doc;
   const signed = meta.status === 'signed';
@@ -1015,6 +1149,93 @@ function briefPage(doc, level) {
 
 /* ------------------------------------ furniture ------------------------------------ */
 
+/* ------------------------------------ the finished document (structure 'pro') ------------------------------------ */
+
+const METER = { answers: '0.1 0.1 0.12', ai: '0.93 0.62 0.1', rules: '0.62 0.65 0.7', missing: '0.93 0.94 0.95' };
+
+/** A segmented bar: your answers, AI draft, Forge's rules, missing. `parts` counts or shares, any scale. */
+function meterBar(page, x, y, width, height, parts) {
+  const total = (parts.answers || 0) + (parts.ai || 0) + (parts.rules || 0) + (parts.missing || 0) || 1;
+  let cx = x;
+  ['answers', 'ai', 'rules', 'missing'].forEach((k) => {
+    const w = ((parts[k] || 0) / total) * width;
+    if (w > 0) R(page, cx, y, w, height, METER[k]);
+    cx += w;
+  });
+  SR(page, x, y, width, height, C.panelEdge, 0.5);
+}
+
+function legendRow(page, x, y) {
+  let cx = x;
+  [['answers', 'Your answers'], ['ai', 'AI-drafted'], ['rules', "Forge's rules"], ['missing', 'Missing']].forEach(([k, label]) => {
+    R(page, cx, y + 1, 7, 7, METER[k]);
+    SR(page, cx, y + 1, 7, 7, C.panelEdge, 0.4);
+    T(page, cx + 10, y, cl(label), { size: 7.4, colour: C.muted });
+    cx += 14 + measure(cl(label), 'regular', 7.4) + 10;
+  });
+}
+
+const darkenForInk = (hex) => {
+  const rgb = rgbOfHex(hex);
+  if (!rgb) return null;
+  const [r, g, b] = rgb.split(' ').map(Number);
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const k = lum > 0.5 ? 0.55 : 1;
+  return [r, g, b].map((v) => Math.round(v * k * 1000) / 1000).join(' ');
+};
+
+/** The cover: the game's own picture, its name in the middle, "Game Design Document" under it, in the category's type face. */
+function proCover(doc) {
+  const p = newPage('cover', 'Cover');
+  const { cover, meta } = doc;
+  const th = cover.theme;
+  const col = th.colours;
+  const bg = rgbOfHex(col.bg) || C.dark;
+  const lum = (hex) => { const [r, g, b] = (rgbOfHex(hex) || '0 0 0').split(' ').map(Number); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const ink = lum(col.bg) > 0.55 ? '0.08 0.09 0.1' : '1 1 1';
+  const soft = lum(col.bg) > 0.55 ? '0.3 0.32 0.36' : '0.78 0.8 0.84';
+  R(p, 0, 0, PAGE_W, PAGE_H, bg);
+  /* the picture: the generated artwork painted in the game's colours (a JPEG handed in), else a square slice of drawn shapes, cut at 470pt */
+  const size = PAGE_W;
+  const oy = 40;
+  p.ops.push((ctx) => ctx.clipStart(0, 0, PAGE_W, PAGE_H));
+  if (IMAGES.Cover) IM(p, 'Cover', 0, 0, PAGE_W, Math.round((PAGE_W * IMAGES.Cover.height) / IMAGES.Cover.width));
+  else (cover.art || []).forEach((sh) => {
+    const c = rgbOfHex(sh.c);
+    if (!c) return;
+    if (sh.k === 'rect') R(p, sh.x * size, oy + sh.y * size, sh.w * size, sh.h * size, c);
+    else if (sh.k === 'disc') p.ops.push((ctx) => ctx.disc(sh.x * size, oy + sh.y * size, sh.r * size, c));
+    else if (sh.k === 'poly') p.ops.push((ctx) => ctx.poly(sh.pts.map(([x, y]) => [x * size, oy + y * size]), c));
+  });
+  p.ops.push((ctx) => ctx.clipEnd());
+  /* the lower part is a solid field so the title always reads */
+  R(p, 0, 470, PAGE_W, PAGE_H - 470, bg);
+  const face = th.pdf || 'bold';
+  const sub = face.startsWith('serif') ? 'serifItalic' : face.startsWith('mono') ? 'mono' : 'italic';
+  const centre = (text, y, st) => { const w = measure(text, st.face, st.size, st.cs || 0); T(p, (PAGE_W - w) / 2, y, text, st); };
+  const name = th.upper ? caps(cover.name || meta.name) : cl(cover.name || meta.name);
+  let size1 = 46;
+  let ls = [];
+  for (const sz of [50, 44, 38, 32, 26, 22]) {
+    size1 = sz;
+    ls = wrap(name, face, sz, CW, 0);
+    if (ls.length <= 2 && ls.every((l) => measure(l, face, sz) <= CW)) break;
+  }
+  let y = 512;
+  R(p, PAGE_W / 2 - 24, y - 20, 48, 3, darkenForInk(col.a) ? rgbOfHex(col.a) : C.accent);
+  ls.slice(0, 2).forEach((l) => { centre(l, y, { face, size: size1, colour: ink }); y += size1 * 1.12; });
+  y += 14;
+  centre(caps(cover.title), y, { face: 'bold', size: 11, cs: 3, colour: rgbOfHex(col.c) || ink });
+  y += 28;
+  centre(cl(cover.tagline), y, { face: sub, size: 13, colour: soft });
+  y += 44;
+  const strap = wrap(cl(cover.strapline || ''), 'regular', 10, CW * 0.8, 0);
+  strap.slice(0, 2).forEach((l) => { centre(l, y, { size: 10, colour: soft }); y += 14; });
+  centre(caps(cover.eyebrow || ''), 770, { face: 'bold', size: 7.4, cs: 1.4, colour: soft });
+  centre(cl(fmtDate(meta.date)), 786, { size: 7.4, colour: soft });
+  return p;
+}
+
 function footer(page, doc, label, n, total) {
   const { meta } = doc;
   L(page, ML, FOOTER_RULE, RIGHT, FOOTER_RULE, C.rule, 0.6);
@@ -1043,9 +1264,10 @@ function draftLabel(page) {
  * notes }. `overflow` is empty unless something could not be placed, which the tests assert never
  * happens for the sample designs.
  */
-export function buildGddPdf(doc, { structure = 'full', deflate } = {}) {
+export function buildGddPdf(doc, { structure = 'full', deflate, images = {} } = {}) {
+  IMAGES = images || {};
   if (!doc || !doc.meta || !doc.cover) throw new Error('renderGddPdf: expected a document from buildGddDocument');
-  const draft = doc.meta.status !== 'signed';
+  const draft = doc.meta.status !== 'signed' && structure !== 'pro';
   let pages;
   let label;
   if (structure === 'brief') {
@@ -1065,12 +1287,28 @@ export function buildGddPdf(doc, { structure = 'full', deflate } = {}) {
       pages.push(...layoutSectionBalanced(section));
     }
     pages.push(...signoffPage(doc, contents));
+  } else if (structure === 'pro') {
+    label = 'Game Design Document';
+    pages = [proCover(doc)];
+    const contents = [];
+    const savedAccent = C.accent;
+    const accent = darkenForInk(doc.cover.theme && doc.cover.theme.colours && doc.cover.theme.colours.a);
+    if (accent) C.accent = accent;
+    try {
+      for (const section of doc.sections || []) {
+        contents.push({ number: section.number, title: section.title, page: pages.length + 1 });
+        pages.push(...layoutSectionBalanced(section));
+      }
+    } finally {
+      C.accent = savedAccent;
+    }
   } else {
-    throw new Error(`renderGddPdf: unknown structure "${structure}" (expected "full" or "brief")`);
+    throw new Error(`renderGddPdf: unknown structure "${structure}" (expected "full", "pro" or "brief")`);
   }
 
   const total = pages.length;
   pages.forEach((p, i) => {
+    if (p.kind === 'cover' && structure === 'pro') return;
     footer(p, doc, label, i + 1, total);
     if (draft) draftLabel(p);
   });
@@ -1084,6 +1322,7 @@ export function buildGddPdf(doc, { structure = 'full', deflate } = {}) {
     creator: 'Forge',
     creationDate: date,
     ...(deflate ? { deflate } : {}),
+    images: IMAGES,
     pages: pages.map((p) => ({
       name: p.name,
       width: PAGE_W,
@@ -1094,9 +1333,21 @@ export function buildGddPdf(doc, { structure = 'full', deflate } = {}) {
   });
 }
 
+/** How many pages each chapter of a 'pro' document takes: { exec: 1, ... } (the executive summary must stay one page). */
+export function proPageMap(doc) {
+  const out = {};
+  const savedAccent = C.accent;
+  try {
+    for (const section of doc.sections || []) out[section.id] = layoutSectionBalanced(section).length;
+  } finally {
+    C.accent = savedAccent;
+  }
+  return out;
+}
+
 /** The PDF bytes for a document: `structure` is 'full' (the whole GDD) or 'brief' (one page). */
-export function renderGddPdf(doc, { structure = 'full', deflate } = {}) {
-  return buildGddPdf(doc, { structure, deflate }).bytes;
+export function renderGddPdf(doc, { structure = 'full', deflate, images = {} } = {}) {
+  return buildGddPdf(doc, { structure, deflate, images }).bytes;
 }
 
 /** "Dust-Sheets-GDD-v1.pdf", "Dust-Sheets-brief-v1.pdf", or "-Draft" before sign-off. */

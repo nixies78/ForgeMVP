@@ -352,7 +352,9 @@ export function buildPdf(spec) {
     creationDate = new Date(),
     pages = [],
     /* (Uint8Array) => Uint8Array producing a zlib stream. Defaults to stored (uncompressed) blocks. */
-    deflate = storedDeflate
+    deflate = storedDeflate,
+    /* { key: { width, height, data: Uint8Array } } - JPEG files drawn with ctx.image(key, ...), key letters and digits only. Written as they are (DCTDecode). */
+    images = {}
   } = spec || {};
 
   if (!pages.length) throw new Error('buildPdf: a document needs at least one page');
@@ -376,7 +378,7 @@ export function buildPdf(spec) {
         allowed: round(ctx.limit)
       });
     }
-    return ctx.finish();
+    return { stream: ctx.finish(), used: ctx.usedImages };
   });
 
   const objects = [];
@@ -400,8 +402,19 @@ export function buildPdf(spec) {
   const fontResource = FACE_ORDER.map((key) => `/${FACES[key].name} ${fontNums[key]} 0 R`).join(' ');
 
   const pageNums = [];
-  for (const stream of pageStreams) {
+  const imageNums = {};
+  const wanted = [...new Set(pageStreams.flatMap((p) => p.used))].filter((k) => images[k] && images[k].data);
+  wanted.forEach((key) => {
+    const im = images[key];
+    imageNums[key] = add({
+      dict: `<< /Type /XObject /Subtype /Image /Width ${im.width} /Height ${im.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.data.length} >>`,
+      stream: im.data
+    });
+  });
+  for (const { stream, used } of pageStreams) {
     const compressed = deflate(latin1Bytes(stream));
+    const xobj = [...new Set(used.filter((k) => imageNums[k]))];
+    const xobjects = xobj.length ? ` /XObject << ${xobj.map((k) => `/Im${k} ${imageNums[k]} 0 R`).join(' ')} >>` : '';
     const contentNum = add({
       dict: `<< /Length ${compressed.length} /Filter /FlateDecode >>`,
       stream: compressed
@@ -409,8 +422,8 @@ export function buildPdf(spec) {
     pageNums.push(
       add(
         `<< /Type /Page /Parent ${pagesNum} 0 R /MediaBox [0 0 ${round(pages[0].width || 595.28)} ` +
-          `${round(pages[0].height || 841.89)}] /Resources << /Font << ${fontResource} >> ` +
-          `/ProcSet [/PDF /Text] >> /Contents ${contentNum} 0 R >>`
+          `${round(pages[0].height || 841.89)}] /Resources << /Font << ${fontResource} >>${xobjects} ` +
+          `/ProcSet [/PDF /Text /ImageC] >> /Contents ${contentNum} 0 R >>`
       )
     );
   }
@@ -530,6 +543,7 @@ function makePageContext(page, index, overflow, notes) {
   const width = page.width || 595.28;
   const height = page.height || 841.89;
   const parts = [];
+  const usedImages = [];
 
   const X = (x) => round(x);
   const Y = (y) => round(height - y);
@@ -624,6 +638,55 @@ function makePageContext(page, index, overflow, notes) {
       parts.push(
         `[${dash} ${dash}] 0 d\n${colour} RG\n${round(lineWidth)} w\n` +
           `${X(x1)} ${Y(y1)} m\n${X(x2)} ${Y(y2)} l\nS\n[] 0 d`
+      );
+      return ctx;
+    },
+
+    /** A picture from buildPdf's `images`, drawn in the box (x, y, w, h). Nothing is drawn when the key has no picture. */
+    image(key, x, y, w, h) {
+      usedImages.push(key);
+      parts.push(`q
+${round(w)} 0 0 ${round(h)} ${X(x)} ${Y(y + h)} cm
+/Im${key} Do
+Q`);
+      return ctx;
+    },
+
+    /** Everything drawn until clipEnd() is cut off outside this rectangle (a picture that fills a box and bleeds past it). */
+    clipStart(x, y, w, h) {
+      parts.push(`q
+${X(x)} ${Y(y + h)} ${round(w)} ${round(h)} re
+W n`);
+      return ctx;
+    },
+    clipEnd() {
+      parts.push('Q');
+      return ctx;
+    },
+
+    /** A filled polygon from [[x, y], ...] (top-left origin, like every other primitive). */
+    poly(points, colour) {
+      if (!points || points.length < 3) return ctx;
+      const path = points.map(([px, py], i) => `${X(px)} ${Y(py)} ${i ? 'l' : 'm'}`).join('\n');
+      parts.push(`${colour} rg\n${path}\nh\nf`);
+      return ctx;
+    },
+
+    /** A filled disc. */
+    disc(cx, cy, r, colour) {
+      const k = 0.5523 * r;
+      parts.push(
+        `${colour} rg
+${X(cx + r)} ${Y(cy)} m
+` +
+          `${X(cx + r)} ${Y(cy - k)} ${X(cx + k)} ${Y(cy - r)} ${X(cx)} ${Y(cy - r)} c
+` +
+          `${X(cx - k)} ${Y(cy - r)} ${X(cx - r)} ${Y(cy - k)} ${X(cx - r)} ${Y(cy)} c
+` +
+          `${X(cx - r)} ${Y(cy + k)} ${X(cx - k)} ${Y(cy + r)} ${X(cx)} ${Y(cy + r)} c
+` +
+          `${X(cx + k)} ${Y(cy + r)} ${X(cx + r)} ${Y(cy + k)} ${X(cx + r)} ${Y(cy)} c
+f`
       );
       return ctx;
     },
@@ -813,6 +876,7 @@ function makePageContext(page, index, overflow, notes) {
       return measure(s, face, size, charSpace);
     },
 
+    usedImages,
     finish() {
       return parts.join('\n');
     }

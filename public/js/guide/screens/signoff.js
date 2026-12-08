@@ -152,7 +152,7 @@ export function renderSignoff(ctx) {
  * The detailed design (2026-12-07): the AI-drafted version of the document, asked for at the end of the business case or from
  * here. It says plainly what it is (an AI draft), when it was written, and when the answers have changed since.
  */
-function detailedPanel(ctx, record) {
+export function detailedPanel(ctx, record) {
   const { state, actions } = ctx;
   const ai = state.design.ai;
   const working = (state.gddAi || {}).status === 'working';
@@ -378,7 +378,7 @@ function renderBlock(ctx, block) {
   }
 }
 
-function describeMissing(step, data, record) {
+export function describeMissing(step, data, record) {
   switch (step.field) {
     case 'answers': {
       const q = (data.gameTypes[record.gameTypeKey].questions || []).find((x) => x.id === step.qId);

@@ -26,6 +26,7 @@ import { CHAT_PATH, createDesignChatHandler } from './server/design-chat.mjs';
 import { FEEDBACK_PATH, createFeedbackHandler } from './server/feedback.mjs';
 import { BUSINESS_PATH, createBusinessHandler } from './server/business-fill.mjs';
 import { GDD_WRITE_PATH, createGddWriteHandler } from './server/gdd-write.mjs';
+import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
 import { createPinGate } from './server/pin-gate.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -34,6 +35,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let chatHandler = null;
 let businessHandler = null;
 let gddWriteHandler = null;
+let gddEditHandler = null;
 /** The feedback list's handler (server/feedback.mjs), made on first use. */
 let feedbackHandler = null;
 
@@ -320,6 +322,11 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     if (pathname === BUSINESS_PATH) {
       businessHandler = businessHandler || createBusinessHandler({ cacheFile: path.join(__dirname, '.local', 'cache', 'business-fill.json') });
       businessHandler(req, res);
+      return;
+    }
+    if (pathname === GDD_EDIT_PATH) {
+      gddEditHandler = gddEditHandler || createGddEditHandler();
+      gddEditHandler(req, res);
       return;
     }
     if (pathname === GDD_WRITE_PATH) {

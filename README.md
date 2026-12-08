@@ -201,6 +201,15 @@ the two AI routes. The guide and the chat share one record, so they can be mixed
 
 ---
 
+## The design document
+
+The guide ends on **the finished design document** (`#/signoff`, built by `public/js/gdd-pro.js`): a cover that changes with the game type,
+a one-page executive summary, mechanics and the core loop, art and design, levels, the business model, team and timeline and assets, a
+technical breakdown (classes, interfaces, devices with counts, the patterns) and an appendix, each chapter with a "how close is it" meter
+(your answers / AI-drafted / Forge's rules / missing). It is complete with no AI at all; an AI draft only replaces rule-written prose and is marked.
+At the foot: **Download PDF** (A4, `gdd-pdf.js` structure `pro`), a chat that edits the text (`POST /api/gdd-edit`, `server/gdd-edit.mjs`, undoable),
+and "I'm happy, sign off", which goes to **Downloads** (`#/downloads`: PDF, one-page brief, Markdown, the design record, a link). Notes: `support/gdd-pro-handoff.md`.
+
 ## PIN gate
 
 A light deterrent for the prototype, so a casual visitor to the published site meets an "Enter PIN number" pop-up first.

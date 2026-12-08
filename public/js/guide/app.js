@@ -43,6 +43,8 @@ import { renderShape } from './screens/shape.js';
 import { renderSetting } from './screens/setting.js';
 import { renderTone } from './screens/tone.js';
 import { renderSignoff } from './screens/signoff.js';
+import { renderDocument } from './screens/document.js';
+import { renderDownloads } from './screens/downloads.js';
 import { renderBusiness } from './screens/business.js';
 import { rulesFill, cleanBusiness, fixMoney, stampOf, clean as cleanText } from '../business/engine.js';
 import { renderName } from './screens/name.js';
@@ -82,7 +84,9 @@ const SCREENS = {
   logic: renderLogic,
   assets: renderAssets,
   business: renderBusiness,
-  signoff: renderSignoff,
+  signoff: renderDocument,
+  signoffclassic: renderSignoff,
+  downloads: renderDownloads,
   summary: renderSummary,
   experience: renderExperience,
   walkthrough: renderWalkthrough,
@@ -121,6 +125,7 @@ const SCREEN_TITLES = {
   assets: 'Assets',
   business: 'Business case',
   signoff: 'Design document',
+  downloads: 'Downloads',
   summary: 'Summary',
   experience: 'Experience level',
   walkthrough: 'Build walkthrough',
@@ -936,6 +941,12 @@ function createActions(ctx) {
       if (invalidateSignoff(ctx) || redraw) renderScreen(ctx);
     },
 
+    /** The document's Cover picker: a picture id, 'shapes', or null for the automatic choice. */
+    setCover(id) {
+      state.design.cover = id || null;
+      renderScreen(ctx);
+    },
+
     signOff() {
       const record = recordFromState(state);
       if (!readyToSign(record, data, ctx.lib)) {
@@ -964,20 +975,102 @@ function createActions(ctx) {
       try {
         const { renderGddPdf, pdfFileName } = await import('../gdd-pdf.js');
         const d = state.design;
-        const doc = buildGddDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null });
-        const bytes = renderGddPdf(doc, { structure });
-        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = pdfFileName(doc, structure);
-        document.body.append(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 30_000);
+        const input = { dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null };
+        let doc;
+        let images = {};
+        if (structure === 'pro') {
+          const [{ buildProDocument }, { loadKits }, { rasteriseMockups }] = await Promise.all([import('../gdd-pro.js'), import('../style/kit-loader.js'), import('../gdd-mockups-raster.js')]);
+          const kits = await loadKits().catch(() => null);
+          doc = buildProDocument({ ...input, kitLib: kits ? kits.KitLib : null });
+          images = await rasteriseMockups(doc.mock);
+          if (doc.cover.pic) {
+            const { coverJpeg } = await import('../gdd-cover-art.js');
+            const jpeg = await coverJpeg(doc.cover.pic.src, doc.cover.tones).catch(() => null);
+            if (jpeg) images.Cover = jpeg;
+          }
+        } else doc = buildGddDocument(input);
+        const bytes = renderGddPdf(doc, { structure, images });
+        saveBlob(new Blob([bytes], { type: 'application/pdf' }), pdfFileName(doc, structure));
       } catch (error) {
         state.notice = { tone: 'warn', text: `The PDF could not be made: ${error && error.message ? error.message : error}` };
         renderScreen(ctx);
       }
+    },
+
+    /** The design document as Markdown text. */
+    async downloadMarkdown() {
+      const [{ buildProDocument }, { proMarkdown }, { pdfFileName }] = await Promise.all([import('../gdd-pro.js'), import('../gdd-markdown.js'), import('../gdd-pdf.js')]);
+      const d = state.design;
+      const doc = buildProDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null });
+      saveBlob(new Blob([proMarkdown(doc)], { type: 'text/markdown' }), pdfFileName(doc, 'pro').replace(/\.pdf$/, '.md'));
+    },
+
+    /** The design record (every answer) as a JSON file. */
+    downloadRecord() {
+      const record = recordFromState(state);
+      const name = String(state.gameName || 'game').normalize('NFKD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'game';
+      saveBlob(new Blob([JSON.stringify(record, null, 2)], { type: 'application/json' }), `${name}-design-record.json`);
+    },
+
+    goToScreen(screen) {
+      navigate(ctx, { screen });
+    },
+
+    /** "I'm happy, continue": on to the downloads. */
+    approveDocument() {
+      navigate(ctx, { screen: 'downloads' });
+    },
+
+    /**
+     * The chat that edits the document (server/gdd-edit.mjs). It sends the editable paragraphs and one instruction, and gets
+     * back replacement text for some of them. Each change is logged with what it replaced, so it can be shown and undone.
+     */
+    async askDocEdit(text) {
+      const chat = (state.docChat = state.docChat || { messages: [], busy: false, log: [] });
+      const { docOf } = await import('./screens/document.js');
+      const doc = docOf(ctx);
+      chat.messages.push({ role: 'you', text });
+      chat.busy = true;
+      renderScreen(ctx);
+      let result = null;
+      try {
+        result = await postJson('/api/gdd-edit', { instruction: text, name: doc.meta.name, fields: doc.editable.map((f) => ({ id: f.id, label: f.label, text: f.text })), history: chat.messages.slice(-6, -1).map((m) => ({ role: m.role, text: m.text })) });
+      } catch {
+        result = null;
+      }
+      chat.busy = false;
+      if (!result || !result.ok) {
+        chat.messages.push({ role: 'ai', text: (result && (result.error || result.note)) || 'The AI could not be reached. You can still change any paragraph with its Edit button.' });
+        renderScreen(ctx);
+        return;
+      }
+      const entry = { changes: [] };
+      for (const c of result.changes || []) {
+        const f = doc.editable.find((x) => x.id === c.id);
+        if (!f || typeof c.text !== 'string' || !c.text.trim()) continue;
+        entry.changes.push({ id: c.id, label: f.label, before: f.text, after: c.text.trim(), had: Object.prototype.hasOwnProperty.call(state.design.edits, c.id), prior: state.design.edits[c.id] });
+        state.design.edits[c.id] = c.text.trim();
+      }
+      if (entry.changes.length) {
+        chat.log.push(entry);
+        invalidateSignoff(ctx);
+      }
+      chat.messages.push({ role: 'ai', text: result.reply || (entry.changes.length ? 'Done.' : 'I did not change anything.'), changes: entry.changes.map((c) => ({ label: c.label, before: c.before, after: c.after })) });
+      renderScreen(ctx);
+    },
+
+    /** Put back what the last chat edit replaced. */
+    undoDocEdit() {
+      const chat = state.docChat;
+      const last = chat && chat.log.pop();
+      if (!last) return;
+      for (const c of last.changes) {
+        if (c.had) state.design.edits[c.id] = c.prior;
+        else delete state.design.edits[c.id];
+      }
+      chat.messages.push({ role: 'ai', text: `Undone: ${last.changes.map((c) => c.label).join(', ')}.` });
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
     },
 
     /** Copy a link to this exact plan. Falls back to showing the URL when the clipboard is blocked. */
@@ -1491,6 +1584,18 @@ function invalidateSignoff(ctx) {
 }
 
 /** POST a small JSON body to one of Forge's own routes. Throws when the server cannot be reached or answers with no JSON. */
+/** Hand a generated file to the browser as a download. */
+function saveBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
 async function postJson(url, body) {
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const json = await res.json().catch(() => null);

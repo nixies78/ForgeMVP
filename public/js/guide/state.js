@@ -51,6 +51,7 @@ export const SCREENS = [
   'assets',
   'business',
   'signoff',
+  'downloads',
   'summary',
   'experience',
   'walkthrough',
@@ -90,6 +91,7 @@ export const PROGRESS = {
   assets: 59,
   business: 59,
   signoff: 60,
+  downloads: 61,
   walkthroughBase: 61,
   walkthroughBand: 39
 };
@@ -191,6 +193,8 @@ export function createDesign() {
     signoff: null,
     /** How many times this design has been signed, so the next signature is the next version. */
     versions: 0,
+    /** The cover picture the creator picked (a COVER_PIECES id or 'shapes'); null lets Forge choose from the art style and game type. */
+    cover: null,
     /** The randomiser game type a spin landed on (design-record.js reelType), for the island name. */
     reelType: null,
     /**
@@ -472,6 +476,8 @@ export function progressFor(dataset, state, options = {}) {
       return PROGRESS.business;
     case 'signoff':
       return PROGRESS.signoff;
+    case 'downloads':
+      return PROGRESS.downloads;
     case 'walkthrough': {
       const span = Math.max(steps.length - 1, 1);
       return Math.round(PROGRESS.walkthroughBase + (state.stepIndex / span) * PROGRESS.walkthroughBand);
@@ -549,7 +555,7 @@ export const PART_OF = {
   setting: 'Part 2 · How it looks', tone: 'Part 2 · How it looks', artfamily: 'Part 2 · How it looks', artstyle: 'Part 2 · How it looks', colours: 'Part 2 · How it looks',
   look: 'Part 2 · How it looks', light: 'Part 2 · How it looks', characters: 'Part 2 · How it looks', buildworld: 'Part 2 · How it looks', menus: 'Part 2 · How it looks', minimap: 'Part 2 · How it looks',
   hud: 'Part 2 · How it looks', hudcontents: 'Part 2 · How it looks', finish: 'Part 2 · How it looks',
-  name: 'Part 3 · Finish', experience: 'Part 3 · Finish', team: 'Part 3 · Finish', logic: 'Part 3 · Finish', assets: 'Part 3 · Finish', business: 'Part 3 · Finish', signoff: 'Part 3 · Finish'
+  name: 'Part 3 · Finish', experience: 'Part 3 · Finish', team: 'Part 3 · Finish', logic: 'Part 3 · Finish', assets: 'Part 3 · Finish', business: 'Part 3 · Finish', signoff: 'Part 3 · Finish', downloads: 'Part 3 · Finish'
 };
 
 /** The trail with the part named on its last item: "Part 2 · How it looks · Colours". */
@@ -664,6 +670,9 @@ function baseTrail(dataset, state) {
 
     case 'signoff':
       return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'Design document' }];
+
+    case 'downloads':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Design document', '#/signoff'), { label: 'Downloads' }];
 
     case 'restriction':
       return [
@@ -791,6 +800,8 @@ export function predecessor(dataset, state, lib = null) {
       return { screen: 'assets' };
     case 'signoff':
       return { screen: state.design && state.design.business ? 'business' : 'assets' };
+    case 'downloads':
+      return { screen: 'signoff' };
     case 'walkthrough':
       if (state.stepIndex > 0) return { screen: 'walkthrough', stepIndex: state.stepIndex - 1 };
       return { screen: 'signoff' };

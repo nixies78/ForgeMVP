@@ -158,6 +158,8 @@ function interpret(content, canvas, box, scale) {
       path = [];
       continue;
     }
+    /* Graphics-state and path-closing operators the cover picture uses: the clip is not painted (the page edge clips), and h closes a path. */
+    if (line === 'q' || line === 'Q' || line === 'W' || line === 'W n' || line === 'h' || line.endsWith(' cm') || line.endsWith(' Do')) continue;
     throw new Error(`png: unrecognised content-stream operator: ${line.slice(0, 60)}`);
   }
 }
