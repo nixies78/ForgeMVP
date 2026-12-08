@@ -95,7 +95,7 @@ test('the same record makes the same document, whichever tool filled it', () => 
 
 test('the document has every section, the device plan and the answers in its rules', () => {
   const doc = buildGddDocument({ dataset, lib, record: propHunt(), date: '2026-12-01' });
-  assert.deepEqual(doc.sections.map((s) => s.id), ['summary', 'art', 'level', 'rules', 'systems', 'scope'] /* Art direction (2026-12-06) holds the colours and type the old Type and colour section did */);
+  assert.deepEqual(doc.sections.map((s) => s.id), ['summary', 'art', 'level', 'rules', 'architecture', 'systems', 'scope'] /* Art direction (2026-12-06) holds the colours and type the old Type and colour section did; Architecture (2026-12-08) comes before the device plan */);
   assert.equal(doc.cover.strapline, 'A Prop Hunt, set in a haunted house. Tense, then sudden.');
   const devices = doc.sections.find((s) => s.id === 'systems').blocks.find((b) => b.type === 'devices');
   assert.ok(devices.phases.flatMap((p) => p.devices).length > 3);

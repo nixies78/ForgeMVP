@@ -36,6 +36,7 @@ import { guideAnswers, isRealBrand, profileDefaults, valueLabel, winFromAnswers 
 import { artDirection, lookEntry } from './design-looks.js';
 import { routeSummary } from './route/apply.js';
 import { businessSummary } from './business/engine.js';
+import { resolveArchitecture } from './architecture.js';
 
 /** Device roles in the order a build happens (the same grouping as tools/gdds/model.mjs). */
 const BUILD_PHASES = [
@@ -248,6 +249,20 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
       ]
     },
     s.firstMinute ? { type: 'list', title: 'The first 60 seconds', ordered: true, items: s.firstMinute } : null
+  ]);
+
+  /* Architecture (2026-12-08): how the game is put together, in terms that hold in any engine (architecture.js). It comes
+   * before the device plan on purpose: the plan is one engine's way of building what this section describes. */
+  const arch = resolveArchitecture({ typeKey: record.gameTypeKey, type, record, plan, win: winId });
+  add('architecture', 'Architecture', 'How the game is put together, in terms that work in any engine. The build plan turns it into steps for yours. Anything marked "Best guess" is Forge\'s default: check it.', [
+    { type: 'titled', title: 'Ground rules', items: arch.principles.map((p) => ({ title: p.title, line: p.line })) },
+    { type: 'table', title: 'Build decisions', head: ['Question', 'Answer', 'Based on'], rows: arch.decisions.map((d) => [d.question, d.answer, d.sourceLabel]) },
+    { type: 'table', title: `Game flow: ${arch.flow.label.toLowerCase()}`, head: ['State', 'What happens'], rows: arch.flow.states.map(([state, text]) => [state, text]) },
+    { type: 'table', title: 'Moving between states', head: ['From', 'To', 'When'], rows: arch.flow.moves.map(([from, to, when]) => [from, to, when]) },
+    { type: 'table', title: 'Systems', head: ['System', 'Its job', 'Owns', 'Why it is here'], rows: arch.systems.map((s) => [s.label, s.job, s.owns, `${s.why} (${s.sourceLabel.toLowerCase()})`]) },
+    { type: 'table', title: 'Events', head: ['Event', 'What happened', 'Sent by', 'Heard by'], rows: arch.events.map((e) => [e.id, e.meaning, e.senders.join(', '), e.hearers.join(', ') || 'Nobody yet']) },
+    { type: 'table', title: 'What is spawned', head: ['What', 'Reused?', 'Why'], rows: arch.spawned.map((s) => [s.what, s.pooled ? 'Yes, pooled' : 'No', s.why]) },
+    { type: 'titled', title: 'Content kept as data', items: arch.tables }
   ]);
 
   add('systems', 'Systems and audio', `${plan.counts.devices} devices, grouped in the order you build them.`, [
