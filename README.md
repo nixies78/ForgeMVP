@@ -153,17 +153,23 @@ create and writes nothing.
 The business case, the detailed design document and the **AI design chat** (`design-chat.html`) all call a text
 model from the server (`server/genmedia.mjs`), never from the browser. There is one switch, `FORGE_AI_PROVIDER`:
 
-- **Default (anything pushed or deployed): the work service, GenMedia text.** The key is read only from the
+- **Default in the code: the work service, GenMedia text.** The key is read only from the
   `GENMEDIA_API_KEY` environment variable (restart the server after setting it) and goes only in the `X-API-Key`
   header. The service's address is **not kept in this repository**: set `GENMEDIA_BASE_URL` (the API base, ending
   `/api/v1`) in the same environment, alongside the key. With either one missing, the AI features are off and fall back
-  to rules. It needs the company network or VPN.
-- **Local development only: `FORGE_AI_PROVIDER=openrouter-deepseek`** uses OpenRouter with DeepSeek (Edward's own
-  budget while the MCP is built; model `deepseek/deepseek-v4.1-flash`, or `FORGE_AI_OPENROUTER_MODEL`). The key is read
-  only from the `OPENROUTER_API_KEY` environment variable and goes only in the `Authorization` header. A key on its own
-  never switches the provider. Token use is appended (tokens only, no key or prompt) to `.local/ai-cost-log.jsonl`, which
-  is git-ignored. **Never make this the default of anything that is pushed: the repository is public and the live site
-  redeploys on push.**
+  to rules. It needs the company network or VPN, so the live site cannot use it.
+- **`FORGE_AI_PROVIDER=openrouter-deepseek`** uses OpenRouter with DeepSeek (Edward's own budget; model
+  `deepseek/deepseek-v4.1-flash`, or `FORGE_AI_OPENROUTER_MODEL`). The key is read only from the `OPENROUTER_API_KEY`
+  environment variable and goes only in the `Authorization` header. A key on its own never switches the provider.
+  Token use is appended (tokens only, no key or prompt) to `.local/ai-cost-log.jsonl`, which is git-ignored.
+  **Never put the key or this switch in the repository: it is public.**
+
+**The live site (Cloud Run, since 2026-12-08) runs on OpenRouter.** Both settings live on the Cloud Run service, not
+in the repo: `FORGE_AI_PROVIDER=openrouter-deepseek` as a plain environment variable, and `OPENROUTER_API_KEY` as a
+reference to the Secret Manager secret `openrouter-key` (version `latest`). The automatic deploy on push only swaps the
+image, so these settings carry over. The key has a spend limit at OpenRouter (\$50), and every AI route limits each
+visitor per minute (the chat also per day). To change the key, add a new version to the secret, then deploy a new
+revision so the running server picks it up.
 
 With no key for the chosen provider every AI feature says so and the rules-only version is used (the business case rules
 fill-in, the rules-only document, a chat that is switched off).
