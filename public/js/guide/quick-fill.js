@@ -15,7 +15,8 @@
  * guesses, and every one can still be changed there.
  */
 
-import { typeQuestions } from '../design-record.js';
+import { applyDefaults, applyProfileDefaults, typeQuestions } from '../design-record.js';
+import { suggestionsFor } from '../name-banks.js';
 import { LOOK_FIELDS } from '../design-looks.js';
 
 /** What the Randomiser itself decided; the AI never overrides these. */
@@ -78,5 +79,23 @@ export function settleAsGuesses(record) {
   /* The two the creator is about to answer stay open. */
   record.confirmed.logicBy = false;
   record.confirmed.assetsBy = false;
+  return record;
+}
+
+/**
+ * Fill whatever a document still needs, as guesses (nothing is marked as the creator's own): the type's usual shape,
+ * the look defaults, an answer to every question of the game type, the experience level, who is building it and how
+ * (the profile guesses), and a suggested name. Used by the Randomiser's go, by the chat's hand-over and by the guide's
+ * "make the document" route, so all three end with the same complete record.
+ */
+export function completeRecord(record, { lib, dataset, nameBanks = null }) {
+  applyDefaults(record, lib);
+  record.answers = [...(record.answers || []), ...bestGuessAnswers(dataset, record)];
+  if (!record.experienceLevel) record.experienceLevel = 'beginner';
+  applyProfileDefaults(record, lib);
+  if (!record.name && nameBanks) {
+    const ideas = suggestionsFor(nameBanks, record, 0);
+    if (ideas.length) record.name = (ideas.find((i) => i.tone === 'epic') || ideas[0]).name;
+  }
   return record;
 }

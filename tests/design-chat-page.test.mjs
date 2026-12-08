@@ -186,7 +186,7 @@ test('the hand-over link can ask the guide for the business case or the detailed
 test('the panel groups every field, marks guesses and confirmed values, and says when there is enough', () => {
   const r = { ...emptyRecord(), gameTypeKey: 'party_prop_hunt', brandKey: 'original', setting: 'haunted-house', tone: 'dry-and-deadpan', players: 'everyone-against-everyone', session: '5-15-minutes', ageBand: 'teen', desc: 'Hide as a prop.', sure: { ageBand: true, desc: true }, answers: [{ qId: 'hide_time', optionValue: 'yes' }, { qId: 'seeker_weapon', optionValue: 'touch' }, { qId: 'instructions', optionValue: 'no' }] };
   const m = panelModel(r, { lib, dataset });
-  assert.deepEqual(m.groups.map((g) => g.title), ['How it plays', 'How it looks', 'Business case']);
+  assert.deepEqual(m.groups.map((g) => g.title), ['How it plays', 'How it looks', 'Who is building it', 'Business case']);
   const get = (id) => m.groups.flatMap((g) => g.fields).find((f) => f.id === id);
   assert.equal(get('ageBand').state, 'sure');
   assert.equal(get('tone').state, 'guess');

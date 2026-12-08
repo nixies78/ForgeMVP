@@ -23,7 +23,7 @@ import { applyRoute, parseHash, startRouter, toHash } from './router.js';
 import { measureHeader, measureHeight } from './chrome.js';
 import { parseShare, shareUrl } from './share.js';
 import { saveSession, restoreSession, sessionStore } from './session-keep.js';
-import { bestGuessAnswers, mergeAiRecord, settleAsGuesses } from './quick-fill.js';
+import { bestGuessAnswers, completeRecord, mergeAiRecord, settleAsGuesses } from './quick-fill.js';
 import { suggestionsFor } from '../name-banks.js';
 import { UI, WALKTHROUGH_STEPS } from './content.js';
 import { noticeBox } from './render/ui.js';
@@ -301,10 +301,10 @@ async function boot() {
       await runBusinessFill(ctx, null, false);
       /* The document needs every screen's choice. Whatever the chat did not settle takes the guide's best guess, and the
        * document says which are guesses; the creator can still change any of it from the sign-off page. */
-      const guess = applyDefaults(recordFromState(state), lib);
-      if (!guess.experienceLevel) guess.experienceLevel = 'beginner';
+      const guess = completeRecord(recordFromState(state), { lib, dataset: data, nameBanks });
       guess.confirmed = { ...guess.confirmed, shape: true, camera: true, controls: true, win: true, tone: true, artFamily: true, artStyle: true, palette: true, look: true };
       applyRecordToState(state, guess, data);
+      state.design.nameAsked = true;
       state.design.business = cleanBusiness(state.design.business, lib);
       await actions.finishBusiness({ detailed: true });
     }

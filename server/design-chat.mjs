@@ -96,6 +96,9 @@ export function buildSystemPrompt(context, record, { devMode = false } = {}) {
     list(`${field}`, Object.entries(VALUE_LABELS[field]).map(([id, label]) => `${id}: ${label}`));
   }
 
+  for (const field of ['team', 'timeAvailable', 'logicBy', 'assetsBy']) {
+    list(`${field}`, Object.entries(VALUE_LABELS[field]).map(([id, label]) => `${id}: ${label}`));
+  }
   for (const field of ['ageBand', 'scare', 'violence', 'flashing', 'progress']) {
     list(`${field}${field === 'progress' ? ' (a comma-separated list)' : ''}`, Object.entries(VALUE_LABELS[field]).map(([id, label]) => `${id}: ${label}`));
   }
@@ -154,6 +157,7 @@ export function buildSystemPrompt(context, record, { devMode = false } = {}) {
     'Reply with one JSON object and nothing else:',
     '{ "reply": "what you say", "set": { every field this message lets you fill or change, e.g. "gameTypeKey": "...", "tone": "...", "ageBand": "u10", "desc": "their idea in a sentence or two", "name": "...", "business": { "usp": "...", "audience": ["..."] }, "answers": [{ "qId": "...", "optionValue": "..." }] }, "confidence": { "tone": "likely", "gameTypeKey": "sure" }, "next": "the field id you are asking about next, or null", "quickReplies": ["short", "answers"], "offTopic": false }',
     'Fill EVERY field you can reasonably infer from what they said, including from a game they name, not only the one you asked about. "confidence" has one entry per field in set: "sure" = they said it in so many words; "likely" = it follows from a reference game or a strong hint; "guess" = you chose it to fill a gap. Anything not "sure" is shown to them as a guess.',
+    'THE PAGE SHOWS THE PICTURES. Once the game type, the setting (or brand) and the tone are known, the page itself puts picture choices for the art style and then the colours into the chat. So never ask about art style or colours in words: set a best guess for artStyle and palette (marked guess) and carry on with the rest. Also presume, marked guess, everything else a design document needs: players, playerCount, world, session, camera, controls, win, progress, ageBand, scare, violence, flashing, hudContents, minimap, menus, team, timeAvailable, logicBy, assetsBy, experienceLevel, name and the business case. Ask only about what really shapes the game (what it is, where it is set, how it should feel, how many play), one short question at a time, and say in one sentence what you assumed.',
     'If a game type is set, ANSWER its own questions too ("answers"), from the description and the game it resembles, marked likely or guess; ask about them only if you cannot tell.',
     'Then ask about only ONE thing: the most useful field that is empty or only a guess, put it in "next", and skip anything settled. Leave "set" empty ({}) when nothing new is settled. To clear a value, set it to null.',
     'In "reply", say what you filled in and what you assumed in plain words about THEIR game (never "record", "field" or ids), then ask the one question.',
@@ -183,7 +187,7 @@ export function referenceHints(context, offered) {
 /** The record fields the model needs to see (no source, no confirmation flags). */
 function publicRecord(record) {
   const out = {};
-  for (const key of ['gameTypeKey', 'brandKey', 'setting', 'tone', 'answers', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name']) out[key] = record[key] ?? null;
+  for (const key of ['gameTypeKey', 'brandKey', 'setting', 'tone', 'answers', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name']) out[key] = record[key] ?? null;
   if (record.business) out.business = Object.fromEntries(['audience', 'usp', 'description', 'pitch', 'similar', 'money', 'risks', 'names'].filter((k) => record.business[k] && record.business[k].length).map((k) => [k, record.business[k]]));
   return out;
 }
@@ -243,6 +247,10 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
     violence: (v) => Object.hasOwn(VALUE_LABELS.violence, v),
     flashing: (v) => Object.hasOwn(VALUE_LABELS.flashing, v),
     progress: (v) => v.split(',').map((x) => x.trim()).filter(Boolean).every((id) => Object.hasOwn(VALUE_LABELS.progress, id)),
+    team: (v) => Object.hasOwn(VALUE_LABELS.team, v),
+    timeAvailable: (v) => Object.hasOwn(VALUE_LABELS.timeAvailable, v),
+    logicBy: (v) => Object.hasOwn(VALUE_LABELS.logicBy, v),
+    assetsBy: (v) => Object.hasOwn(VALUE_LABELS.assetsBy, v),
     desc: (v) => v.trim().length > 0,
     name: (v) => v.trim().length > 0
   };
@@ -342,7 +350,7 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
  * in front of a model or into a document. Used by every AI route.
  */
 export function sanitizeRecord(context, record, { devMode = false } = {}) {
-  const keys = ['gameTypeKey', 'brandKey', 'setting', 'tone', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name'];
+  const keys = ['gameTypeKey', 'brandKey', 'setting', 'tone', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name'];
   const source = record && typeof record === 'object' ? record : {};
   const checked = applyModelSet(context, emptyRecord(), {
     ...Object.fromEntries(keys.filter((k) => source[k]).map((k) => [k, source[k]])),

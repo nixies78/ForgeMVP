@@ -33,6 +33,11 @@ import {
 import { settingName } from './gdd-library.js';
 import { LOOK_FIELDS } from './design-looks.js';
 import { panelModel, optionsFor, editValue, applyEdit } from './design-fields.js';
+import { next as directorNext, choose as directorChoose, presume, summary as directorSummary, typeFromText, typeChoices, settingChoices, toneChoices, playerChoices, LOOK_PICTURE_DIR } from './design-chat-director.js';
+import { completeRecord } from './guide/quick-fill.js';
+import { rulesFill } from './business/engine.js';
+import { lookEntry } from './design-looks.js';
+import { rolesOfEntry } from './style/palette-logic.js';
 
 /* ================================================================================================ */
 /* The pure part                                                                                     */
@@ -309,13 +314,19 @@ export function readSaved(text) {
       kind: item.kind,
       text: item.text,
       chips: Array.isArray(item.chips) ? item.chips.filter((c) => typeof c === 'string').slice(0, 12) : [],
-      ...(item.kind === 'notice' && item.retry ? { retry: true } : {})
+      ...(item.kind === 'notice' && item.retry ? { retry: true } : {}),
+      ...(item.kind === 'assistant' && isPlainObject(item.picker) && ['art', 'palette'].includes(item.picker.type) && Array.isArray(item.picker.ids)
+        ? { picker: { type: item.picker.type, ids: item.picker.ids.filter((x) => typeof x === 'string').slice(0, 6), chosen: typeof item.picker.chosen === 'string' ? item.picker.chosen : null } }
+        : {}),
+      ...(item.kind === 'assistant' && item.finish === true ? { finish: true } : {}),
+      ...(item.kind === 'assistant' && typeof item.ask === 'string' ? { ask: item.ask.slice(0, 24) } : {})
     }));
   if (!log.length) return null;
-  return { log, record: normaliseRecord(data.record), ready: data.ready === true };
+  const looks = isPlainObject(data.looks) ? { art: data.looks.art === true, palette: data.looks.palette === true } : { art: false, palette: false };
+  return { log, record: normaliseRecord(data.record), ready: data.ready === true, looks, script: data.script === true };
 }
 
-export const writeSaved = ({ log, record, ready }) => JSON.stringify({ v: 1, log, record, ready: Boolean(ready) });
+export const writeSaved = ({ log, record, ready, looks, script }) => JSON.stringify({ v: 1, log, record, ready: Boolean(ready), looks: looks || { art: false, palette: false }, script: Boolean(script) });
 
 /* ================================================================================================ */
 /* The page                                                                                          */
@@ -386,9 +397,17 @@ async function boot() {
     loadProblem = "Forge couldn't load its game data, so Your design can't be checked yet. Reload the page to try again.";
   }
 
+  let nameBanks = null;
+  try {
+    const res = await fetch('data/library/name-banks.json');
+    if (res.ok) nameBanks = await res.json();
+  } catch {
+    nameBanks = null;
+  }
+
   /* ---------- state ---------- */
-  const fresh = () => ({ log: [greeting()], record: emptyRecord(), ready: false });
-  const chat = readSaved(store.get()) || fresh();
+  const fresh = () => ({ log: [greeting()], record: emptyRecord(), ready: false, looks: { art: false, palette: false }, script: false });
+  const chat = { ...fresh(), ...(readSaved(store.get()) || {}) };
   let pending = false;
   let controller = null;
   /* The fields the last answer changed (highlighted in the panel), and the one open for correction. */
@@ -427,6 +446,101 @@ async function boot() {
     bub.className = 'bub';
     turn.append(mark, bub);
     return { turn, bub };
+  }
+
+  /* ---------- the picture steps and the finish ---------- */
+  const sceneCache = new Map();
+  /** A small scene mock-up in one palette (the Style stage's scene and UI kit), drawn once and kept. */
+  async function paintScene(img, paletteId) {
+    const key = `${paletteId}|${chat.record.artStyle}|${chat.record.camera}|${chat.record.menus}`;
+    try {
+      if (!sceneCache.has(key)) {
+        sceneCache.set(key, (async () => {
+          const { renderMock } = await import('./gdd-scene-render.js');
+          const rec = { ...presume({ ...chat.record, palette: paletteId }, lib), palette: paletteId };
+          const out = await renderMock({ lib, record: rec, name: 'Your game', id: 'hud', scale: 0.3, callouts: [] });
+          return out && out.canvas ? out.canvas.toDataURL('image/jpeg', 0.8) : '';
+        })());
+      }
+      const url = await sceneCache.get(key);
+      if (url) { img.src = url; img.hidden = false; }
+    } catch {
+      /* the strip alone is a fine choice */
+    }
+  }
+
+  function pickerBlock(item, isLast) {
+    const wrap = document.createElement('div');
+    wrap.className = `picks picks-${item.picker.type}`;
+    const live = isLast && !pending && !item.picker.chosen;
+    for (const id of item.picker.ids) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `pick${item.picker.chosen === id ? ' is-chosen' : ''}`;
+      card.dataset.pick = `${item.picker.type}:${id}`;
+      card.disabled = !live;
+      if (item.picker.type === 'art') {
+        const e = lookEntry(lib, 'artStyle', id) || {};
+        const img = document.createElement('img');
+        img.src = `${LOOK_PICTURE_DIR}/styles/${id}.webp`;
+        img.alt = '';
+        img.loading = 'lazy';
+        const name = document.createElement('b');
+        name.textContent = e.label || id;
+        const line = document.createElement('small');
+        line.textContent = e.line || '';
+        card.append(img, name, line);
+      } else {
+        const entry = (lib.looks.palettes || {})[id] || {};
+        const roles = rolesOfEntry(entry) || {};
+        const scene = document.createElement('img');
+        scene.className = 'pick-scene';
+        scene.alt = '';
+        scene.hidden = true;
+        const strip = document.createElement('span');
+        strip.className = 'pick-strip';
+        for (const r of ['main', 'secondary', 'accent', 'background', 'panel', 'text']) {
+          const i = document.createElement('i');
+          i.style.background = roles[r] || '#888';
+          strip.append(i);
+        }
+        const name = document.createElement('b');
+        name.textContent = entry.label || id;
+        const line = document.createElement('small');
+        line.textContent = entry.line || '';
+        card.append(scene, strip, name, line);
+        paintScene(scene, id);
+      }
+      wrap.append(card);
+    }
+    if (live) {
+      const other = document.createElement('button');
+      other.type = 'button';
+      other.className = 'chip';
+      other.dataset.pick = `else:${item.picker.type}`;
+      other.textContent = 'Something else';
+      wrap.append(other);
+    }
+    return wrap;
+  }
+
+  function finishBlock(isLast) {
+    const box = document.createElement('div');
+    box.className = 'finish';
+    const ul = document.createElement('ul');
+    for (const line of directorSummary(chat.record, { lib, dataset })) {
+      const li = document.createElement('li');
+      li.textContent = line;
+      ul.append(li);
+    }
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'key key-primary';
+    go.dataset.finish = '1';
+    go.textContent = 'Open my game design document';
+    go.disabled = !isLast || pending;
+    box.append(ul, go);
+    return box;
   }
 
   function renderItem(item, isLast) {
@@ -474,6 +588,8 @@ async function boot() {
       }
       bub.append(row);
     }
+    if (item.picker && lib) bub.append(pickerBlock(item, isLast));
+    if (item.finish && dataset) bub.append(finishBlock(isLast));
     return turn;
   }
 
@@ -726,8 +842,9 @@ async function boot() {
         body = null;
       }
       result = readResponse(res.status, body);
+      if (!result.ok && (res.status === 503 || res.status === 404 || res.status >= 500)) result.unavailable = true;
     } catch (err) {
-      result = { ok: false, notice: errorNotice(0, null, { timedOut: err && err.name === 'AbortError' }) };
+      result = { ok: false, unavailable: true, notice: errorNotice(0, null, { timedOut: err && err.name === 'AbortError' }) };
     } finally {
       window.clearTimeout(timer);
       if (mine === generation) controller = null;
@@ -736,10 +853,18 @@ async function boot() {
     pending = false;
     if (result.ok) {
       if (result.record) chat.record = result.record;
-      chat.ready = result.ready;
+      /* Anything the AI left empty gets the best guess, once the game itself is known, so the panel and the document are never bare. */
+      if (lib && chat.record.gameTypeKey && coreKnownNow()) chat.record = presume(chat.record, lib);
+      chat.ready = lib && dataset ? panelModel(chat.record, { lib, dataset }).enough : result.ready;
       changed = new Set(result.changed || []);
       editing = null;
-      chat.log.push({ kind: 'assistant', text: result.reply, chips: result.quickReplies, ...(result.offTopic ? { offTopic: true } : {}) });
+      const aiItem = { kind: 'assistant', text: result.reply, chips: result.quickReplies, ...(result.offTopic ? { offTopic: true } : {}) };
+      chat.log.push(aiItem);
+      decorate(aiItem);
+    } else if (lib && dataset && result.unavailable) {
+      const firstUser = chat.log.filter((x) => x.kind === 'user').map((x) => x.text).join(' ');
+      goScripted(firstUser);
+      return;
     } else {
       chat.log.push({ kind: 'notice', text: result.notice, chips: [], retry: true });
     }
@@ -747,13 +872,152 @@ async function boot() {
     render();
     if (!reduce) say.focus({ preventScroll: true });
   }
+  const coreKnownNow = () => Boolean(chat.record.gameTypeKey && (isRealBrand(chat.record.brandKey) || chat.record.setting) && chat.record.tone);
+
+  /* ---------- the flow: pictures, the script, the finish ---------- */
+  const ctxOf = () => ({ lib, dataset, devMode });
+  const looksDone = () => ({ art: chat.looks.art || (chat.record.sure || {}).artStyle === true, palette: chat.looks.palette || (chat.record.sure || {}).palette === true });
+
+  /** Everything the document reads that nobody was asked about: best guesses, never marked as the creator's. */
+  function fillRest() {
+    const tone = chat.record.tone;
+    const r = completeRecord({ ...chat.record, sure: { ...(chat.record.sure || {}) } }, { lib, dataset, nameBanks });
+    if (!r.desc) r.desc = directorSummary(r, { lib, dataset })[0];
+    if (!r.ageBand) r.ageBand = ['playful', 'cosy', 'curious'].some((w) => String(tone || '').includes(w)) ? 'all' : 'teen';
+    const kids = ['u10', '10-12', 'all'].includes(r.ageBand);
+    const key = String(r.gameTypeKey || '');
+    if (!r.violence) r.violence = kids ? 'cartoon' : 'action';
+    if (!r.scare) r.scare = kids ? 'cosy' : /horror|survival/.test(key) || /haunted|creep|dark/.test(`${r.setting} ${r.tone}`) ? 'spooky' : 'cosy';
+    if (!r.flashing) r.flashing = 'no';
+    if (!r.progress) r.progress = /sim|tycoon|build/.test(key) ? 'build,stronger' : /combat|shooter|survival/.test(key) ? 'loot' : 'unlock';
+    const sure = r.sure || {};
+    r.business = rulesFill(r, dataset, lib, r.business);
+    chat.record = normaliseRecord(r);
+    chat.record.sure = sure;
+  }
+
+  /** The assistant item for the next step (a question with buttons, a picture choice, or the finish). Returns null when there is nothing to add yet. */
+  function stepItem() {
+    const step = directorNext(chat.record, { lib, dataset, looksDone: looksDone(), scripted: chat.script, devMode });
+    if (step.kind === 'chips') return { kind: 'assistant', text: step.text, chips: step.chips.map((c) => c.label), ask: step.field };
+    if (step.kind === 'art' || step.kind === 'palette') return { kind: 'assistant', text: step.text, chips: [], picker: { type: step.kind, ids: step.options.map((o) => o.id), chosen: null } };
+    if (step.kind === 'done') {
+      fillRest();
+      chat.ready = panelModel(chat.record, { lib, dataset }).enough;
+      return { kind: 'assistant', text: 'That is everything I need. Here is your game:', chips: [], finish: true };
+    }
+    return null;
+  }
+
+  /** After an AI reply: put the picture step (or the finish) into the same bubble, so its buttons stay live. */
+  function decorate(item) {
+    if (!lib || !dataset || chat.script) return;
+    const step = directorNext(chat.record, { lib, dataset, looksDone: looksDone(), scripted: false, devMode });
+    if (step.kind === 'art' || step.kind === 'palette') {
+      item.picker = { type: step.kind, ids: step.options.map((o) => o.id), chosen: null };
+      item.chips = [];
+    } else if (step.kind === 'done' && !chat.log.some((x) => x.finish)) {
+      fillRest();
+      chat.ready = panelModel(chat.record, { lib, dataset }).enough;
+      item.finish = true;
+    }
+  }
+
+  function advance() {
+    const item = stepItem();
+    if (item) chat.log.push(item);
+    save();
+    render();
+    if (!reduce) say.focus({ preventScroll: true });
+  }
+
+  /** The AI could not answer: carry on with the same questions, asked by the page. */
+  function goScripted(firstText) {
+    chat.script = true;
+    const guessed = firstText && !chat.record.gameTypeKey ? typeFromText(firstText, lib, dataset, { devMode }) : null;
+    if (firstText && !chat.record.desc) chat.record.desc = firstText.slice(0, 600);
+    if (guessed) chat.record = directorChoose(chat.record, 'gameTypeKey', guessed, ctxOf());
+    chat.log.push({ kind: 'assistant', text: 'The AI is not answering right now, so I will ask the questions myself. Everything I can work out, I will fill in for you as a best guess.', chips: [] });
+    advance();
+  }
+
+  /** A typed answer or a button in script mode. */
+  function scriptReply(text) {
+    const last = [...chat.log].reverse().find((x) => x.kind === 'assistant');
+    const field = last && last.ask;
+    const t = text.toLowerCase();
+    const options = {
+      setting: () => settingChoices(lib, { devMode, dataset }),
+      tone: () => toneChoices(lib, chat.record, { devMode, dataset }),
+      playerCount: () => playerChoices(),
+      gameTypeKey: () => typeChoices(lib, dataset, { devMode })
+    };
+    let value = null;
+    if (field && options[field]) {
+      const hit = options[field]().find((c) => c.label.toLowerCase() === t);
+      value = hit ? hit.value : null;
+      if (!value && field === 'gameTypeKey') value = typeFromText(text, lib, dataset, { devMode });
+      if (!value && field !== 'gameTypeKey') value = (options[field]().find((c) => t.includes(c.label.toLowerCase())) || {}).value || null;
+    }
+    if (field && value) {
+      if (field === 'gameTypeKey' && !chat.record.desc) chat.record.desc = text.slice(0, 600);
+      chat.record = directorChoose(chat.record, field, value, ctxOf());
+    } else if (field) {
+      chat.log.push({ kind: 'assistant', text: 'I did not catch which of those you mean. Please pick one of the buttons.', chips: last.chips, ask: field });
+      save();
+      render();
+      return;
+    } else if (chat.awaitLook) {
+      /* Free text about the look: no AI to read it, so the best guess stands and the step is done. */
+      chat.looks[chat.awaitLook] = true;
+      chat.awaitLook = null;
+    }
+    changed = new Set();
+    advance();
+  }
+
+  /** The creator clicked a picture (or "Something else"). */
+  function pickLook(kind, id) {
+    const item = [...chat.log].reverse().find((x) => x.picker && x.picker.type === kind);
+    if (!item || item.picker.chosen || pending) return;
+    if (id === 'else') {
+      chat.log.push({ kind: 'user', text: 'Something else', chips: [] });
+      chat.log.push({ kind: 'assistant', text: kind === 'art' ? 'Tell me the look you have in mind in your own words.' : 'Tell me the colours you have in mind in your own words.', chips: [] });
+      chat.awaitLook = kind;
+      item.picker.chosen = '-';
+      save();
+      render();
+      say.focus({ preventScroll: true });
+      return;
+    }
+    item.picker.chosen = id;
+    const name = kind === 'art' ? (lookEntry(lib, 'artStyle', id) || {}).label : ((lib.looks.palettes || {})[id] || {}).label;
+    chat.log.push({ kind: 'user', text: name || id, chips: [] });
+    chat.record = directorChoose(chat.record, kind === 'art' ? 'artStyle' : 'palette', id, ctxOf());
+    chat.looks[kind] = true;
+    changed = new Set([kind === 'art' ? 'artStyle' : 'palette']);
+    if (chat.script) advance();
+    else {
+      /* With the AI, the picture steps follow one another here; the AI carries on with the rest after the last one. */
+      const step = directorNext(chat.record, { lib, dataset, looksDone: looksDone(), scripted: false, devMode });
+      if (step.kind === 'done') advance();
+      else if (step.kind === 'art' || step.kind === 'palette') advance();
+      else ask();
+    }
+  }
 
   function sendText(text) {
     const clean = String(text || '').trim().slice(0, 2000);
     if (!clean || pending) return;
     chat.log.push({ kind: 'user', text: clean, chips: [] });
+    if (chat.awaitLook && !chat.script) {
+      /* Their own words about the look go to the AI, which sets it; the step is then done. */
+      chat.looks[chat.awaitLook] = true;
+      chat.awaitLook = null;
+    }
     save();
-    ask();
+    if (chat.script && dataset) scriptReply(clean);
+    else ask();
   }
 
   /* ---------- controls ---------- */
@@ -783,6 +1047,18 @@ async function boot() {
       const last = chat.log[chat.log.length - 1];
       if (last && last.kind === 'notice') chat.log.pop();
       ask();
+      return;
+    }
+    const pick = event.target.closest('[data-pick]');
+    if (pick && !pick.disabled) {
+      const [kind, id] = pick.dataset.pick.split(':');
+      if (kind === 'else') pickLook(id, 'else');
+      else pickLook(kind, id);
+      return;
+    }
+    const fin = event.target.closest('[data-finish]');
+    if (fin && !fin.disabled) {
+      window.location.href = handoverHref(chat.record, 'detailed');
       return;
     }
     const chip = event.target.closest('[data-say]');

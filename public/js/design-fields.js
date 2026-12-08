@@ -17,6 +17,7 @@ import { emptyBusiness, fixMoney } from './business/engine.js';
 export const GROUPS = [
   { id: 'plays', title: 'How it plays' },
   { id: 'looks', title: 'How it looks' },
+  { id: 'build', title: 'Who is building it' },
   { id: 'business', title: 'Business case' }
 ];
 
@@ -37,11 +38,19 @@ export const FIELDS = [
   { id: 'setting', group: 'looks', label: 'Setting or brand', kind: 'choice', core: true },
   { id: 'tone', group: 'looks', label: 'Tone', kind: 'choice', core: true },
   { id: 'artStyle', group: 'looks', label: 'Art style', kind: 'choice' },
+  { id: 'palette', group: 'looks', label: 'Colours', kind: 'choice' },
+  { id: 'menus', group: 'looks', label: 'Interface style', kind: 'choice' },
+  { id: 'minimap', group: 'looks', label: 'Minimap', kind: 'choice' },
   { id: 'characters', group: 'looks', label: 'Characters and outfits', kind: 'choice' },
   { id: 'hudContents', group: 'looks', label: 'On-screen pieces', kind: 'multi' },
   { id: 'scare', group: 'looks', label: 'Scariness', kind: 'choice' },
   { id: 'violence', group: 'looks', label: 'Violence', kind: 'choice' },
   { id: 'flashing', group: 'looks', label: 'Flashing lights', kind: 'choice' },
+  { id: 'experienceLevel', group: 'build', label: 'Your UEFN experience', kind: 'choice' },
+  { id: 'team', group: 'build', label: 'Who is building it', kind: 'choice' },
+  { id: 'timeAvailable', group: 'build', label: 'Time available', kind: 'choice' },
+  { id: 'logicBy', group: 'build', label: 'Game logic', kind: 'choice' },
+  { id: 'assetsBy', group: 'build', label: 'Assets', kind: 'choice' },
   { id: 'name', group: 'business', label: 'Name', kind: 'text' },
   { id: 'audience', group: 'business', label: 'Audience', kind: 'business' },
   { id: 'pitch', group: 'business', label: 'Pitch', kind: 'business' },
@@ -89,7 +98,7 @@ export function valueText(record, id, { lib, dataset } = {}) {
       return (lib && lib.setting && lib.setting[v] && lib.setting[v].label) || v;
     }
     case 'tone': return (lib && lib.tone && lib.tone[v] && lib.tone[v].label) || v;
-    case 'artStyle': case 'characters': return lib ? lookLabel(lib, id, v) : v;
+    case 'artStyle': case 'characters': case 'palette': case 'menus': case 'minimap': return lib ? lookLabel(lib, id, v) : v;
     case 'hudContents': return lib ? hudList(v).map((x) => lookLabel(lib, 'hudContents', x)).join(', ') : v;
     case 'progress': return String(v).split(',').map((x) => VALUE_LABELS.progress[x.trim()] || x).join(', ');
     case 'audience': return v.map((x) => ((lib && lib.business && lib.business.audiences.find((a) => a.id === x)) || {}).label || x).join(', ');
@@ -186,7 +195,8 @@ export function optionsFor(record, id, { lib, dataset, devMode = false } = {}) {
     ];
     case 'tone': return [...offered.toneChoices].map((x) => ({ id: x, label: lib.tone[x].label }));
     case 'players': case 'playerCount': case 'session': return vocabOptions(id, lib);
-    case 'ageBand': case 'scare': case 'violence': case 'flashing': case 'progress': return vocabOptions(id, lib);
+    case 'ageBand': case 'scare': case 'violence': case 'flashing': case 'progress': case 'experienceLevel': case 'team': case 'timeAvailable': case 'logicBy': case 'assetsBy': return vocabOptions(id, lib);
+    case 'palette': case 'menus': case 'minimap': return lookList(lib, id).filter((e) => e.id !== 'own').map((e) => ({ id: e.id, label: e.label }));
     case 'win': return key ? winsFor(lib, key, record).map((x) => ({ id: x, label: VALUE_LABELS.win[x] })) : vocabOptions('win', lib);
     case 'camera': return camerasFor(lib, key).map((x) => ({ id: x, label: VALUE_LABELS.camera[x] }));
     case 'controls': return controlsFor(record.camera, lib, key).map((x) => ({ id: x, label: VALUE_LABELS.controls[x] }));
