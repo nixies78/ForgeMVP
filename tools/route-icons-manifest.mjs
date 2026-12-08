@@ -47,5 +47,7 @@ const EXTRA = [['loadout', 'class', 'Pick a class or hero with its own gear'], [
 for (const [q, v, label] of EXTRA) add(`answers/a-${q}-${v}`, `extra answer to question "${q}"`, `${q}-${v}`, label);
 const present = (it) => exists(path.join(media, it.file));
 const out = items.map((it) => ({ ...it, exists: present(it) }));
-fs.writeFileSync(path.join(root, '.local/route-icons/manifest.json'), JSON.stringify(out, null, 1));
+const outDir = path.join(root, '.local/route-icons'); // .local/ is git-ignored, so a fresh clone has no such folder
+fs.mkdirSync(outDir, { recursive: true });
+fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(out, null, 1));
 console.log('route pictures:', out.length, 'to generate:', out.filter((x) => !x.exists).length);
