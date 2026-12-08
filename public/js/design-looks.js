@@ -284,6 +284,10 @@ const endDot = (s) => String(s || '').trim().replace(/[.!?\s]*$/, '.');
  *   rows     [{ title, line }]         one per heading: Art style, Colours, Light, World, Characters, Menus, HUD, Finish
  *   colours  [{ role, name, hex, use }]
  *   doable   { text, items: [{ title, line }] }   what is not Ready in UEFN, and what to expect
+ *   build    [{ title, line }]   how the light, finish and HUD are made in UEFN
+ *
+ * The rows say what the game looks like and nothing about UEFN (2026-12-08): the UEFN detail is in doable and build,
+ * which the document puts with the build notes, not in the art direction.
  *   prompt   the image prompt, assembled from data
  */
 export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) {
@@ -304,19 +308,24 @@ export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) 
   const characters = brand ? null : entry('characters');
   const colours = paletteColours(lib, record, place.colours || []);
   const hud = hudList(record.hudContents).map((id) => lookEntry(lib, 'hudContents', id)).filter(Boolean);
-  const tag = (e) => (e && e.uefn ? ` ${RATING_LABELS[e.uefn]}${e.test ? ' (not yet tried in a test island)' : ''}.` : '');
 
   const rows = [];
-  if (style) rows.push({ title: 'Art style', line: `${style.label}${family ? ` (${family.label})` : ''}. ${endDot(style.line)}${tag(style)}` });
+  if (style) rows.push({ title: 'Art style', line: `${style.label}${family ? ` (${family.label})` : ''}. ${endDot(style.line)}` });
   else rows.push({ title: 'Art style', line: `Set by ${brandLabel}: the game follows its look.` });
   rows.push({ title: 'Colours', line: brand ? `Set by ${brandLabel}.` : record.palette === 'own' ? `Your own colours${record.paletteMade ? ' (made with a colour harmony rule)' : ''}, shown below.` : `${(entry('palette') || {}).label || 'The setting’s colours'}. Shown below.` });
-  if (light) rows.push({ title: 'Light', line: `${light.label}${fog && fog.id !== 'none' ? `, ${lower(fog.label)}` : ''}. UEFN: ${endDot(light.uefn)}${fog && fog.id !== 'none' ? ` ${endDot(fog.uefn)}` : ''}` });
-  if (world) rows.push({ title: 'World', line: `${world.label}. ${endDot(world.doc)}${tag(world)}` });
-  const people = [outfit ? endDot(outfit.doc) : '', characters && record.camera !== 'no-character' ? `Characters you add: ${characters.label}. ${endDot(characters.doc)}${tag(characters)}` : ''].filter(Boolean).join(' ');
+  if (light) rows.push({ title: 'Light', line: `${light.label}${fog && fog.id !== 'none' ? `, ${lower(fog.label)}` : ''}. ${endDot(light.line)}` });
+  if (world) rows.push({ title: 'World', line: `${world.label}. ${endDot(world.doc)}` });
+  const people = [outfit ? endDot(outfit.doc) : '', characters && record.camera !== 'no-character' ? `Characters you add: ${characters.label}. ${endDot(characters.doc)}` : ''].filter(Boolean).join(' ');
   if (people) rows.push({ title: 'Characters', line: people });
-  if (menus) rows.push({ title: 'UI style', line: `${menus.label}. ${endDot(menus.doc)}${tag(menus)}` });
-  if (hudAmount) rows.push({ title: 'HUD', line: `${hudAmount.label}${hud.length ? `: ${hud.map((h) => lower(h.label)).join(', ')}` : ''}. ${endDot(hudAmount.doc)} The crosshair and the game-mode panel cannot be hidden in UEFN.${minimapKind ? ` Minimap: ${lower(minimapKind.label)}. ${endDot(minimapKind.doc)}` : ''}${hud.length ? ` Drawn by: ${[...new Set(hud.map((h) => h.device))].join('; ')}.` : ''}` });
-  if (finish) rows.push({ title: 'Finish', line: `${finish.label}. ${endDot(finish.line)} UEFN: ${endDot(finish.recipe)}${finish.test ? ' Not yet tried in a test island.' : ''}` });
+  if (menus) rows.push({ title: 'UI style', line: `${menus.label}. ${endDot(menus.doc)}` });
+  if (hudAmount) rows.push({ title: 'HUD', line: `${hudAmount.label}${hud.length ? `: ${hud.map((h) => lower(h.label)).join(', ')}` : ''}. ${endDot(hudAmount.doc)}${minimapKind ? ` Minimap: ${lower(minimapKind.label)}. ${endDot(minimapKind.doc)}` : ''}` });
+  if (finish) rows.push({ title: 'Finish', line: `${finish.label}. ${endDot(finish.line)}` });
+
+  /* How the look is made in UEFN, for the build notes. */
+  const build = [];
+  if (light) build.push({ title: `Light: ${light.label}`, line: `${endDot(light.uefn)}${fog && fog.id !== 'none' ? ` ${endDot(fog.uefn)}` : ''}` });
+  if (finish && finish.recipe) build.push({ title: `Finish: ${finish.label}`, line: `${endDot(finish.recipe)}${finish.test ? ' Not yet tried in a test island.' : ''}` });
+  if (hudAmount) build.push({ title: 'HUD', line: `The crosshair and the game-mode panel cannot be hidden in UEFN.${hud.length ? ` Drawn by: ${[...new Set(hud.map((h) => h.device))].join('; ')}.` : ''}` });
 
   /* "Is it doable?": every choice that is not Ready, with what to expect. */
   const picks = [['Art style', style], ['World', world], ['Characters', characters], ['UI style', menus], ['Players', outfit], ['Finish', finish], ['HUD', hudAmount]];
@@ -345,5 +354,5 @@ export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) 
     'no text, no logos'
   ].filter(Boolean);
   const prompt = `${pieces.join(', ')}.`;
-  return { rows, colours: paletteSwatches(lib, record, place.colours || []), doable, prompt };
+  return { rows, colours: paletteSwatches(lib, record, place.colours || []), doable, build, prompt };
 }

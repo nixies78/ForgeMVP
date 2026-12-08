@@ -113,6 +113,11 @@ test('the document carries the Win row and an Art direction section with a promp
   const text = JSON.stringify(doc);
   assert.ok(text.includes('Art direction'), 'the Art direction section is built');
   assert.doesNotMatch(text, /doable in UEFN\?[^]*\.\.\"/, 'no double full stop');
+  /* The art direction says what the game looks like; what it takes in UEFN is with the build notes (2026-12-08). */
+  const art = doc.sections.find((sec) => sec.id === 'art');
+  const systems = doc.sections.find((sec) => sec.id === 'systems');
+  assert.doesNotMatch(JSON.stringify(art), /UEFN|Needs custom work|Drawn by|cannot be hidden/, 'no UEFN detail in the art direction');
+  assert.ok(JSON.stringify(systems).includes('Is the look doable in UEFN?'), 'the doable list is with the build notes');
 });
 
 test('the Business case section appears only with custom player outfits, and is never empty', () => {

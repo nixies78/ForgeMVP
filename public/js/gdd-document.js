@@ -202,7 +202,6 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
       s.typeAndColour ? { type: 'fonts', items: s.typeAndColour.fonts } : null,
       { type: 'titled', title: 'Inspirations', items: s.art.inspirations },
       { type: 'table', title: 'Moving away from the default look', head: ['Default Fortnite', 'This game'], rows: s.art.awayFromDefault.map((r) => [r.fortnite, r.ours]) },
-      { type: 'titled', title: 'Is it doable in UEFN?', items: [{ title: direction.doable.text.replace(/[.]$/, ''), line: '' }, ...direction.doable.items] },
       { type: 'para', title: 'Image prompt', text: direction.prompt },
       brand ? { type: 'list', title: `${brand.label} usage rules`, items: brandRules(brand) } : null
     ]);
@@ -252,7 +251,11 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
 
   add('systems', 'Systems and audio', `${plan.counts.devices} devices, grouped in the order you build them.`, [
     { type: 'devices', phases },
-    s.audio ? para(s.audio, 'audio') : null
+    s.audio ? para(s.audio, 'audio') : null,
+    /* Moved here from Art direction (2026-12-08): the art direction says what the game looks like, and this part says
+     * what that takes in UEFN. */
+    direction ? { type: 'titled', title: 'Is the look doable in UEFN?', items: [{ title: direction.doable.text.replace(/[.]$/, ''), line: '' }, ...direction.doable.items] } : null,
+    direction && direction.build.length ? { type: 'titled', title: 'Making the look in UEFN', items: direction.build } : null
   ]);
 
   /* Business case (2026-12-07): only when the creator's picks replace the players' outfits with custom ones, because that

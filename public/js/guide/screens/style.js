@@ -8,9 +8,9 @@
 
 import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle } from '../render/ui.js';
-import { asRecord, uefnTag } from './looks.js';
+import { asRecord } from './looks.js';
 import { scenePanel } from './scene-panel.js';
-import { lookEntry, lookList, hudList, RATING_LABELS, artDirection } from '../../design-looks.js';
+import { lookEntry, lookList, hudList, artDirection } from '../../design-looks.js';
 import { settingEntry } from '../../gdd-library.js';
 import { CM } from '../../style/harmony.js';
 import {
@@ -249,9 +249,9 @@ export function renderUiStyle(ctx) {
   const note = h('p', { class: 'g-pal-now', 'aria-live': 'polite' });
   const toast = h('span', { class: 'g-notice-text', role: 'status' });
   const packBtn = button({ label: 'Download UI kit pack', onClick: () => download() });
-  const panel = scenePanel(ctx, { tabs: true, rich: true, extra: h('div', { class: 'g-scene-extra' }, note, h('div', { class: 'g-pack' }, packBtn, toast), h('p', { class: 'g-meta-line' }, 'The kit pack is a zip of the parts (SVG and PNG with colour masks), 9-slice margins and setup notes, in your colours. It is not tested in UEFN yet.')) });
+  const panel = scenePanel(ctx, { tabs: true, rich: true, extra: h('div', { class: 'g-scene-extra' }, note, h('div', { class: 'g-pack' }, packBtn, toast), h('p', { class: 'g-meta-line' }, 'The kit pack is a zip of the parts (SVG and PNG with colour masks), 9-slice margins and setup notes, in your colours.')) });
   const tiles = new Map();
-  const explain = (k) => `${k.label}: ${k.line} ${RATING_LABELS[k.uefn] ? `${RATING_LABELS[k.uefn]}.` : ''}`;
+  const explain = (k) => `${k.label}: ${k.line}`;
   const restore = () => { panel.refresh({ kit: selected }); note.textContent = explain(kits.find((k) => k.id === selected)); };
   async function download() {
     packBtn.disabled = true;
@@ -278,8 +278,7 @@ export function renderUiStyle(ctx) {
         on: { mouseenter: () => { panel.refresh({ kit: k.id }); note.textContent = explain(k); }, focus: () => { panel.refresh({ kit: k.id }); note.textContent = explain(k); }, mouseleave: restore, blur: restore, click: () => pick(k.id) }
       },
       thumb,
-      h('span', { class: 'g-kit-text' }, h('span', { class: 'g-kit-name' }, k.label, k.id === guess && k.id !== chosen() ? h('span', { class: 'g-tone-usual' }, 'Best guess') : null), h('span', { class: 'g-kit-line' }, k.line.split('. ')[0].replace(/\.$/, ''))),
-      uefnTag(k)
+      h('span', { class: 'g-kit-text' }, h('span', { class: 'g-kit-name' }, k.label, k.id === guess && k.id !== chosen() ? h('span', { class: 'g-tone-usual' }, 'Best guess') : null), h('span', { class: 'g-kit-line' }, k.line.split('. ')[0].replace(/\.$/, '')))
     );
     tiles.set(k.id, { node, thumb });
     return node;
@@ -346,15 +345,14 @@ export function renderMinimap(ctx) {
     {
       type: 'button', class: `g-tone-tile is-pic${k.id === d.minimap && d.confirmed.minimap ? ' is-selected' : ''}`, 'data-id': k.id,
       on: {
-        mouseenter: () => { panel.refresh({ minimap: k.id }); note.textContent = `${k.label}: ${k.line} ${RATING_LABELS[k.uefn] || ''}.`; },
-        focus: () => { panel.refresh({ minimap: k.id }); note.textContent = `${k.label}: ${k.line} ${RATING_LABELS[k.uefn] || ''}.`; },
+        mouseenter: () => { panel.refresh({ minimap: k.id }); note.textContent = `${k.label}: ${k.line}`; },
+        focus: () => { panel.refresh({ minimap: k.id }); note.textContent = `${k.label}: ${k.line}`; },
         click: () => actions.chooseLook('minimap', k.id)
       }
     },
     mapIcon(k.id),
     h('span', { class: 'g-tone-name' }, k.label),
-    k.id === guess && !d.confirmed.minimap ? h('span', { class: 'g-tone-usual' }, 'Best guess') : null,
-    uefnTag(k)
+    k.id === guess && !d.confirmed.minimap ? h('span', { class: 'g-tone-usual' }, 'Best guess') : null
   ));
   const content = frag(
     eyebrow('How it looks · HUD contents · Minimap'),

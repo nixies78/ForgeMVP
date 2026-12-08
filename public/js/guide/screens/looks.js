@@ -7,8 +7,10 @@
  * Finish, and the style and colour pages again), so anyone who wants detail has it and nobody else is asked.
  *
  * Every choice has a best guess, marked "Best guess" until the creator picks (design-looks.js lookGuess). A brand sets
- * the art style, the colours and the characters itself: those cards are shown locked, "Set by <brand>". Every art style
- * and a few other choices carry a tag for how they work in UEFN: Ready in UEFN, Needs custom work, Hard in UEFN.
+ * the art style, the colours and the characters itself: those cards are shown locked, "Set by <brand>".
+ *
+ * No UEFN tags on the choices (2026-12-08): the guide is for writing a solid design document for any game, so
+ * nothing is marked as harder to build. What a choice takes in UEFN is still in the data, for the build notes.
  */
 
 import { h, frag } from '../dom.js';
@@ -20,14 +22,6 @@ import {
 } from '../../design-looks.js';
 import { settingEntry } from '../../gdd-library.js';
 import { recordFromState } from '../state.js';
-
-const DAGGER = 'Depends on a post-process effect we have not yet tried in a test island.';
-
-/** The small UEFN tag: green Ready, amber Needs custom work, red Hard. A dagger marks an untested post-process effect. */
-export function uefnTag(item) {
-  if (!item || !RATING_LABELS[item.uefn]) return null;
-  return h('span', { class: `g-uefn-tag is-${item.uefn}`, title: item.test ? DAGGER : null }, RATING_LABELS[item.uefn], item.test ? ' †' : '');
-}
 
 const typeName = (ctx) => ((ctx.lib.gameType || {})[ctx.state.gameTypeKey] || {}).label || (ctx.data.gameTypes[ctx.state.gameTypeKey] || {}).label || 'this game type';
 const brandLabel = (ctx) => ((ctx.data.brands || []).find((b) => b.id === ctx.state.brandKey) || {}).label || 'the brand';
@@ -44,7 +38,7 @@ export const asRecord = (ctx) => ({ ...recordFromState(ctx.state), confirmed: { 
  */
 function tilePage(ctx, o) {
   const { actions } = ctx;
-  const explainOf = (it) => [`${it.label}: ${it.line}`, RATING_LABELS[it.uefn] ? `${RATING_LABELS[it.uefn]}${it.test ? ' †' : ''}.` : '', it.extra || ''].filter(Boolean).join(' ');
+  const explainOf = (it) => `${it.label}: ${it.line}`;
   const items = o.groups.flatMap((g) => g.items);
   const guess = items.find((it) => it.id === o.guessId) || null;
   const current = o.chosenId ? items.find((it) => it.id === o.chosenId) : null;
@@ -73,7 +67,6 @@ function tilePage(ctx, o) {
       o.art(it),
       h('span', { class: 'g-tone-name' }, it.label),
       it.id === o.guessId && !isChosen ? h('span', { class: 'g-tone-usual' }, 'Best guess') : null,
-      uefnTag(it),
       h('span', { class: 'g-sr-only' }, `. ${it.line}`)
     );
     return node;
@@ -103,7 +96,7 @@ function tilePage(ctx, o) {
           'section',
           { class: 'g-tone-family', 'aria-labelledby': `g-look-group-${g.id}` },
           g.label ? h('h2', { class: 'g-tone-family-label', id: `g-look-group-${g.id}` }, h('span', {}, g.label)) : h('span'),
-          h('div', { class: `g-tone-row${o.pictures ? ' is-pics' : ''}${o.stack ? ' is-pics is-wide' : ''}` }, ...g.items.map(tile))
+          h('div', { class: `g-tone-row${o.pictures ? ' is-pics' : ''}${o.pictures && g.items.length <= 5 ? ' is-few' : ''}${o.stack ? ' is-pics is-wide' : ''}` }, ...g.items.map(tile))
         )
       )
     );
@@ -112,7 +105,8 @@ function tilePage(ctx, o) {
     eyebrow(o.eyebrow),
     pageTitle(o.title, { className: 'is-oneline' }),
     o.lead ? lead(o.lead) : null,
-    o.pictures ? h('div', { class: 'g-pics-layout' }, guessPanel, familiesBox) : frag(guessPanel, familiesBox),
+    /* With no best guess on the page the grid takes the full width, not the narrow guess column. */
+    o.pictures && guessPanel ? h('div', { class: 'g-pics-layout' }, guessPanel, familiesBox) : frag(guessPanel, familiesBox),
     line,
     o.footer || null,
     buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })])
@@ -178,7 +172,7 @@ export function renderArtStyle(ctx) {
   const ids = stylesIn(lib, d.artFamily, d.camera);
   const items = ids.map((id) => {
     const s = lookEntry(lib, 'artStyle', id);
-    return { id, label: s.label, line: s.line, uefn: s.uefn, test: s.test, extra: s.takes };
+    return { id, label: s.label, line: s.line };
   });
   const guess = lookGuess(lib, asRecord(ctx)).artStyle;
   return tilePage(ctx, {
@@ -189,8 +183,7 @@ export function renderArtStyle(ctx) {
     chosenId: d.confirmed.artStyle ? d.artStyle : null,
     pictures: true,
     art: (it, cls) => lookPicture('styles', it.id, cls ? `${cls} g-pic` : 'g-pic'),
-    onPick: (id) => actions.chooseArtStyle(id),
-    footer: h('p', { class: 'g-meta-line' }, 'The tag says how it works in UEFN. Hard ones can still be picked: the design document says what you would get. † means it depends on an effect we have not tried in a test island yet.')
+    onPick: (id) => actions.chooseArtStyle(id)
   });
 }
 
@@ -231,7 +224,6 @@ export function renderLook(ctx) {
       h('span', { class: 'g-look-card-art' }, picture),
       h('span', { class: 'g-look-card-name' }, k.locked ? `Set by ${brandLabel(ctx)}` : name || 'Choose one'),
       k.sub && !k.locked ? h('span', { class: 'g-look-card-sub' }, k.sub) : null,
-      !k.locked ? uefnTag(e) : null,
       !k.locked && !k.mine ? h('span', { class: 'g-tone-usual' }, 'Best guess') : null
     ];
     if (k.locked) return h('div', { class: 'g-look-card is-locked', 'data-card': k.id }, ...body);
@@ -264,14 +256,14 @@ function simplePage(ctx, { field, prefix, eyebrowText, title, collection = field
   const d = state.design;
   const guess = lookGuess(lib, asRecord(ctx))[field];
   const entries = lookList(lib, field);
-  const items = entries.map((e) => ({ id: e.id, label: e.label, line: e.line, uefn: RATING_LABELS[e.uefn] ? e.uefn : null, test: e.test, extra: e.recipe || (e.uefn && !RATING_LABELS[e.uefn] ? `UEFN: ${e.uefn}` : '') }));
+  const items = entries.map((e) => ({ id: e.id, label: e.label, line: e.line }));
   return tilePage(ctx, {
     eyebrow: `How it looks · ${eyebrowText}`,
     title,
     groups: groups ? groups(items) : [{ id: field, label: '', items }],
     guessId: guess,
     chosenId: d.confirmed[field] ? d[field] : null,
-    stack: items.some((i) => i.uefn),
+    stack: entries.some((e) => RATING_LABELS[e.uefn]),
     art: (it, cls) => lookIcon(prefix, it.id, cls || 'g-tone-icon'),
     onPick: (id) => actions.chooseLook(field, id),
     prompt
@@ -303,7 +295,6 @@ export const renderFinish = (ctx) =>
   simplePage(ctx, { field: 'finish', prefix: 'f', eyebrowText: 'Finish', title: 'What finish should the picture have?' });
 export const renderHud = (ctx) => {
   const page = simplePage(ctx, { field: 'hudAmount', prefix: 'h', eyebrowText: 'HUD', title: 'How much should be on screen?' });
-  page.querySelector('#g-look-explain').after(h('p', { class: 'g-meta-line' }, 'The crosshair and the game-mode panel cannot be hidden in UEFN, whatever you pick.'));
   return page;
 };
 
@@ -331,7 +322,7 @@ export function renderHudContents(ctx) {
         class: `g-tone-tile${isOn ? ' is-selected' : ''}`,
         'aria-pressed': isOn ? 'true' : 'false',
         'data-id': id,
-        on: { mouseenter: () => (line.textContent = `${e.label}: ${e.line} Drawn by: ${e.device}.`), focus: () => (line.textContent = `${e.label}: ${e.line} Drawn by: ${e.device}.`), click: () => actions.toggleHud(id) }
+        on: { mouseenter: () => (line.textContent = `${e.label}: ${e.line}`), focus: () => (line.textContent = `${e.label}: ${e.line}`), click: () => actions.toggleHud(id) }
       },
       lookIcon('e', id, 'g-tone-icon'),
       h('span', { class: 'g-tone-name' }, e.label),
@@ -365,7 +356,7 @@ export function renderCharacters(ctx) {
   const tileFor = (field, prefix, it) => {
     const e = lookEntry(lib, field, it);
     const isOn = d[field] === it;
-    const text = [`${e.label}: ${e.line}`, RATING_LABELS[e.uefn] ? `${RATING_LABELS[e.uefn]}.` : '', e.business || '', field === 'outfit' && e.id !== 'own-outfit' ? 'Epic’s Developer Rules apply.' : ''].filter(Boolean).join(' ');
+    const text = [`${e.label}: ${e.line}`, e.business || '', field === 'outfit' && e.id !== 'own-outfit' ? 'Epic’s Developer Rules apply.' : ''].filter(Boolean).join(' ');
     return h(
       'button',
       {
@@ -378,8 +369,7 @@ export function renderCharacters(ctx) {
       field === 'outfit' ? shapeIcon('outfit', it, 'g-tone-icon') : lookIcon(prefix, it, 'g-tone-icon'),
       h('span', { class: 'g-tone-name' }, e.label),
       guess[field] === it && !d.confirmed[field] ? h('span', { class: 'g-tone-usual' }, 'Best guess') : null,
-      it === 'custom-everyone' ? h('span', { class: 'g-uefn-tag is-business' }, 'Business') : null,
-      uefnTag(e)
+      it === 'custom-everyone' ? h('span', { class: 'g-uefn-tag is-business' }, 'Business') : null
     );
   };
   const outfit = lookEntry(lib, 'outfit', d.outfit) || {};
