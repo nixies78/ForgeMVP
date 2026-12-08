@@ -203,3 +203,13 @@ test('the pop-out is added to every page the running app serves, and only once',
   assert.equal(res.status, 200, 'the page with the pop-out has its own validator');
   assert.notEqual(res.headers.get('etag'), oldTag);
 });
+
+test('the name is remembered as it is typed, on the pop-out and the review page alike', async () => {
+  const widget = await readFile(path.join(root, 'public/js/feedback-widget.js'), 'utf8');
+  const review = await readFile(path.join(root, 'public/js/feedback-review.js'), 'utf8');
+  /* saving only on a successful send lost a name typed before a failed send or a move to another page */
+  assert.match(widget, /name\.addEventListener\('input', \(\) => storage\.set\(NAME_KEY/, 'the pop-out saves the name on every keystroke');
+  assert.match(review, /\$\('who'\)\.addEventListener\('input', \(\) => store\.set\(NAME_KEY/, 'the review page saves the name on every keystroke');
+  const key = (src) => (src.match(/const NAME_KEY = '([^']+)'/) || [])[1];
+  assert.equal(key(widget), key(review), 'both use the same key, so a name given on one is there on the other');
+});
