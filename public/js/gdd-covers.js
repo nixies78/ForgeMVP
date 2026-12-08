@@ -126,12 +126,48 @@ export const COVER_PIECES = [
 
 export const coverPiece = (id) => COVER_PIECES.find((p) => p.id === id) || null;
 
-/** The picture a game gets without anyone choosing: its art style family, else its game category, else the shapes ('shapes'). */
-export function autoCoverPiece({ artFamily = '', category = '' } = {}) {
-  const f = COVER_PIECES.find((p) => p.kind === 'family' && p.key === artFamily);
-  const t = COVER_PIECES.find((p) => p.kind === 'type' && p.key === category);
-  return (f || t || { id: 'shapes' }).id;
+/* ---------------------------------------------------------------------------------------------------------------------------------
+ * Which picture a game gets. Nobody picks: the cover is chosen from the game's own answers, always the same picture for the same
+ * answers. The rules, in order (edit the lists below to extend it):
+ *   1. the art style family, when its picture is specific to that look;
+ *   2. otherwise the game category (its type group), from the category or the game type's key;
+ *   3. otherwise a generic family's picture (the abstract style pictures);
+ *   4. otherwise the tone (dark, light, fast, or the middle);
+ *   5. otherwise 'shapes': the clean code-drawn cover in the game's colours.
+ * ------------------------------------------------------------------------------------------------------------------------------- */
+
+/** Families whose picture is an abstract style sample rather than a place or a look: a game type picture says more about the game. */
+export const GENERIC_FAMILIES = ['simple-shapes', 'bold-colour'];
+
+/** Tones grouped by the mood of a cover, each with the type picture that suits it best. */
+export const TONE_COVERS = [
+  { id: 'type-survival_horror', tones: ['tense-then-sudden', 'slow-and-creeping', 'punishing-and-proud-of-it', 'brutal-but-fair', 'weird-played-straight', 'dry-and-deadpan'] },
+  { id: 'type-party_minigames', tones: ['loud-and-stupid', 'chaotic-nobody-s-in-control', 'cute-on-the-surface', 'gentle-you-can-t-really-lose', 'cosy-and-unhurried'] },
+  { id: 'type-sports_racing', tones: ['so-fast-you-barely-think'] },
+  { id: 'type-adventure_rpg', tones: ['grand-and-serious', 'full-of-wonder', 'quiet-and-curious'] }
+];
+
+const typeKeyOf = (category, gameTypeKey) => {
+  const keys = COVER_PIECES.filter((p) => p.kind === 'type').map((p) => p.key);
+  if (keys.includes(category)) return category;
+  return keys.find((k) => String(gameTypeKey || '').startsWith(`${k}_`) || gameTypeKey === k) || null;
+};
+
+/** The picture for a game and the reason: { id, why }. `id` is a COVER_PIECES id or 'shapes'. Pure and deterministic. */
+export function chooseCover({ artFamily = '', category = '', gameTypeKey = '', tone = '' } = {}) {
+  const family = COVER_PIECES.find((p) => p.kind === 'family' && p.key === artFamily);
+  const typeKey = typeKeyOf(category, gameTypeKey);
+  const type = typeKey ? COVER_PIECES.find((p) => p.kind === 'type' && p.key === typeKey) : null;
+  if (family && !GENERIC_FAMILIES.includes(artFamily)) return { id: family.id, why: 'the art style family' };
+  if (type) return { id: type.id, why: 'the game category' };
+  if (family) return { id: family.id, why: 'the art style family (generic)' };
+  const mood = TONE_COVERS.find((t) => t.tones.includes(tone));
+  if (mood) return { id: mood.id, why: 'the tone' };
+  return { id: 'shapes', why: 'drawn shapes' };
 }
+
+/** Just the id of chooseCover(). */
+export const autoCoverPiece = (answers) => chooseCover(answers).id;
 
 const lum = (hex) => {
   const n = parseInt(String(hex).slice(1), 16);

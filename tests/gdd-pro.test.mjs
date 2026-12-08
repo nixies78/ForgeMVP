@@ -244,9 +244,9 @@ test('the document has a Screens and mock-ups chapter: three pictures, numbered 
   assert.equal(m.hasKit, true);
   assert.deepEqual(m.screens.map((s) => s.id), ['hud', 'title', 'popup']);
   for (const s of m.screens) {
-    assert.match(s.svg, /^<svg [^>]*viewBox="0 0 1280 720"/);
+    assert.equal(s.svg, null, 'the pictures are drawn in the browser, on the Style stage scene pictures');
     assert.ok(s.callouts.length >= 3);
-    s.callouts.forEach((c, i) => { assert.equal(c.n, i + 1); assert.ok(c.label && c.widget && c.note); assert.ok(s.svg.includes(`>${c.n}</text>`), `${s.id}: marker ${c.n} is drawn`); });
+    s.callouts.forEach((c, i) => { assert.equal(c.n, i + 1); assert.ok(c.label && c.widget && c.note); });
   }
   const hud = m.screens[0].callouts.map((c) => c.id);
   for (const id of ['health', 'ammo', 'objective', 'timer', 'minimap', 'prompts', 'stat']) assert.ok(hud.includes(id), `the HUD names ${id}`);
@@ -261,16 +261,16 @@ test('the HUD follows the creator: no minimap ticked means no minimap, and every
   const kits = Object.keys(KitLib.kits);
   assert.ok(kits.length >= 10);
   for (const kit of kits) {
-    const m = buildMockups({ lib: styled, record: mockRecord(oneOf('combat'), { menus: kit }), kitLib: KitLib, name: 'Hide Out' });
+    const m = buildMockups({ lib: styled, record: mockRecord(oneOf('combat'), { menus: kit }), name: 'Hide Out' });
     assert.equal(m.hasKit, true, kit);
-    assert.ok(m.screens.every((s) => s.svg && s.svg.length > 2000), `${kit}: all three drawn`);
+    assert.equal(m.kit, kit, `${kit}: the screens use the picked kit`);
+    assert.equal(m.screens.length, 3);
   }
 });
 
-test('with no kit loaded the chapter still lists its elements, and the PDF shows a framed placeholder', () => {
-  const doc = mockDoc(oneOf('party_minigames'), {}, null);
+test('with no pictures the chapter still lists its elements, and the PDF shows a framed placeholder', () => {
+  const doc = mockDoc(oneOf('party_minigames'));
   const m = screensOf(doc);
-  assert.equal(m.hasKit, false);
   assert.ok(m.screens.every((s) => s.svg === null && s.callouts.length));
   const out = buildGddPdf(doc, { structure: 'pro' });
   assert.deepEqual(out.overflow, []);
@@ -298,22 +298,41 @@ test('the PDF carries the mock-up pictures when it is given them, and none other
 
 /* ---------------------------------- cover pictures ---------------------------------- */
 
-import { COVER_PIECES, autoCoverPiece, toneColours, coverPiece } from '../public/js/gdd-covers.js';
+import { COVER_PIECES, autoCoverPiece, chooseCover, toneColours, coverPiece } from '../public/js/gdd-covers.js';
 import { access } from 'node:fs/promises';
 
-test('every cover picture ships as a file, and a game gets one from its art style family, then its game category', async () => {
+test('every cover picture ships as a file, and a game is given one by rule: art style, then game category, then tone, then drawn shapes', async () => {
   assert.equal(COVER_PIECES.length, 18);
   for (const p of COVER_PIECES) await access(path.join(root, 'public', p.src.slice(1)));
   assert.equal(autoCoverPiece({ artFamily: 'retro-3d', category: 'combat' }), 'family-retro-3d');
   assert.equal(autoCoverPiece({ artFamily: '', category: 'combat' }), 'type-combat');
+  assert.equal(autoCoverPiece({ artFamily: 'simple-shapes', category: 'puzzle_mystery' }), 'type-puzzle_mystery', 'a generic family gives way to the game category');
+  assert.equal(autoCoverPiece({ artFamily: 'bold-colour', category: '' }), 'family-bold-colour', 'but still has its own picture when the category is unknown');
+  assert.equal(autoCoverPiece({ artFamily: '', category: '', gameTypeKey: 'sports_racing_kart_race' }), 'type-sports_racing', 'the game type key names its category');
+  assert.equal(autoCoverPiece({ tone: 'slow-and-creeping' }), 'type-survival_horror');
+  assert.equal(autoCoverPiece({ tone: 'cute-on-the-surface' }), 'type-party_minigames');
   assert.equal(autoCoverPiece({ artFamily: 'nope', category: 'nope' }), 'shapes');
   const doc = build(oneOf('combat'), {}, { artFamily: 'cartoon-comic', confirmed: { artFamily: true } });
   assert.equal(doc.cover.chosen, 'family-cartoon-comic');
   assert.equal(doc.cover.pic.id, 'family-cartoon-comic');
-  assert.equal(doc.cover.pieces.length, 18);
-  assert.equal(build(oneOf('combat'), { coverId: 'type-survival_horror' }).cover.chosen, 'type-survival_horror');
-  assert.equal(build(oneOf('combat'), { coverId: 'shapes' }).cover.pic, null);
-  assert.equal(build(oneOf('combat'), { coverId: 'not-a-piece' }).cover.chosen, build(oneOf('combat')).cover.auto, 'an unknown pick falls back to the automatic one');
+  assert.equal(doc.cover.why, 'the art style family');
+});
+
+test('a spread of game types and art styles each get a sensible cover, always the same one, and never nothing', () => {
+  const families = ['fortnite-look', 'real-world', 'cartoon-comic', 'simple-shapes', 'retro-3d', 'flat-drawn', 'made-by-hand', 'bold-colour', ''];
+  const categories = COVER_PIECES.filter((p) => p.kind === 'type').map((p) => p.key);
+  for (const fam of families) {
+    for (const cat of categories) {
+      const a = chooseCover({ artFamily: fam, category: cat, tone: 'tense-then-sudden' });
+      assert.deepEqual(a, chooseCover({ artFamily: fam, category: cat, tone: 'tense-then-sudden' }), 'deterministic');
+      assert.notEqual(a.id, 'shapes', `${fam || 'no family'} / ${cat} gets a picture`);
+      assert.ok(coverPiece(a.id), a.id);
+      if (!fam || ['simple-shapes', 'bold-colour'].includes(fam)) assert.equal(a.id, `type-${cat}`, `${fam || 'no family'} / ${cat}: the category's own picture`);
+      else assert.equal(a.id, `family-${fam}`);
+    }
+  }
+  /* every real game type in the library resolves through its own key */
+  for (const key of Object.keys(styled.gameType || {})) assert.notEqual(chooseCover({ gameTypeKey: key, tone: 'dry-and-deadpan' }).id, 'shapes', key);
 });
 
 test('the four tones of a picture are painted in clearly different colours, whatever the palette', () => {

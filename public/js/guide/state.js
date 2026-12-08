@@ -193,8 +193,6 @@ export function createDesign() {
     signoff: null,
     /** How many times this design has been signed, so the next signature is the next version. */
     versions: 0,
-    /** The cover picture the creator picked (a COVER_PIECES id or 'shapes'); null lets Forge choose from the art style and game type. */
-    cover: null,
     /** The randomiser game type a spin landed on (design-record.js reelType), for the island name. */
     reelType: null,
     /**

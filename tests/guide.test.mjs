@@ -1441,8 +1441,8 @@ test('the page follows the architecture spec it was rebuilt from', async () => {
    * pages where it does carry one are checked by their own test. */
   assert.deepEqual(
     (html.match(/class="sh-nav-link[^"]*" href="[^"]*">[^<]*/g) || []).map((link) => link.slice(link.indexOf('>') + 1)),
-    ['Home', 'Wizard', 'Randomiser', 'AI Chat'],
-    'the navigation names Home, Wizard, Randomiser and AI Chat, in that order'
+    ['Home', 'Wizard', 'Randomiser', 'AI Chat', 'Course'],
+    'the navigation names Home, Wizard, Randomiser, AI Chat and Course, in that order'
   );
   assert.match(html, /class="sh-nav-link" href="#\/home">Home</, 'and Home is the app route');
   /* The two tool links carry a second class for the same reason the whole bar collapses on a phone: the

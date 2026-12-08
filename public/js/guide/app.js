@@ -941,12 +941,6 @@ function createActions(ctx) {
       if (invalidateSignoff(ctx) || redraw) renderScreen(ctx);
     },
 
-    /** The document's Cover picker: a picture id, 'shapes', or null for the automatic choice. */
-    setCover(id) {
-      state.design.cover = id || null;
-      renderScreen(ctx);
-    },
-
     signOff() {
       const record = recordFromState(state);
       if (!readyToSign(record, data, ctx.lib)) {
@@ -979,10 +973,10 @@ function createActions(ctx) {
         let doc;
         let images = {};
         if (structure === 'pro') {
-          const [{ buildProDocument }, { loadKits }, { rasteriseMockups }] = await Promise.all([import('../gdd-pro.js'), import('../style/kit-loader.js'), import('../gdd-mockups-raster.js')]);
-          const kits = await loadKits().catch(() => null);
-          doc = buildProDocument({ ...input, kitLib: kits ? kits.KitLib : null });
-          images = await rasteriseMockups(doc.mock);
+          const [{ buildProDocument }, { mockJpegs }] = await Promise.all([import('../gdd-pro.js'), import('../gdd-scene-render.js')]);
+          doc = buildProDocument(input);
+          /* the three screens, drawn on the Style stage's own scene pictures and UI kit, at 2560 x 1440 */
+          images = await mockJpegs({ lib: ctx.lib, record: input.record || recordFromState(state), name: doc.meta.name }).catch(() => ({}));
           if (doc.cover.pic) {
             const { coverJpeg } = await import('../gdd-cover-art.js');
             const jpeg = await coverJpeg(doc.cover.pic.src, doc.cover.tones).catch(() => null);
@@ -1260,7 +1254,6 @@ function createActions(ctx) {
       }
       if (result && result.source === 'ai' && result.data) {
         state.design.ai = { data: result.data, key: result.key || '', stamp: stampOf(record), source: 'ai', model: result.model || '', cached: Boolean(result.cached), at: new Date().toISOString().slice(0, 10) };
-        state.notice = { tone: 'info', text: 'The detailed design is an AI draft. Check it, and rewrite anything that is not right.' };
       } else {
         state.design.ai = null;
         state.notice = { tone: 'warn', text: `The detailed document could not be written by the AI. ${result && result.note ? result.note : 'The AI did not answer.'} This is the rules-only document; you can try again from here.` };

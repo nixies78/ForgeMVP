@@ -28,7 +28,7 @@ import { effectiveLayoutTip } from './guide/data.js';
 import { coverArt } from './gdd-pro-art.js';
 import { technicalBreakdown, scaleOf, SCALE, levelCount } from './gdd-pro-tech.js';
 import { buildMockups, widgetRows } from './gdd-mockups.js';
-import { COVER_PIECES, coverPiece, autoCoverPiece, toneColours } from './gdd-covers.js';
+import { coverPiece, chooseCover, toneColours } from './gdd-covers.js';
 
 const clip = (s, n) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -48,7 +48,7 @@ export const THEMES = {
 
 const WORTH = { answers: 1, ai: 0.7, rules: 0.5, missing: 0 };
 
-export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null, kitLib = null, coverId = null }) {
+export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null }) {
   const base = buildGddDocument({ dataset, lib, record, edits, authored, signoff, date, ai: null });
   const type = dataset.gameTypes[record.gameTypeKey];
   const category = type.category;
@@ -139,7 +139,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
 
   /* ================= 3b. Screens and mock-ups ================= */
   /* Drawn from the creator's own picks (UI kit, palette, HUD, minimap, camera). With no kit loaded the pictures are left out and the element lists stay. */
-  const mock = buildMockups({ lib, record, kitLib, name: base.meta.name });
+  const mock = buildMockups({ lib, record, name: base.meta.name });
   section('screens', 'Screens and mock-ups', 'What the player will see: the HUD, the title screen and the pop-ups, drawn from the choices made in the guide.', [
     mock.ok ? { type: 'mockups', screens: mock.screens, hasKit: mock.hasKit, kit: mock.kitLabel } : { type: 'callout', text: 'The screen mock-ups need the look choices (UI kit, palette, HUD) made first.' },
     mock.ok ? { type: 'table', title: 'Widget list for the build', head: ['Screen', 'No.', 'Element', 'Widget', 'What it does'], rows: widgetRows(mock), weights: [1.3, 0.4, 1.4, 1.5, 3.4] } : null
@@ -267,13 +267,11 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     name, title: 'Game Design Document', tagline: theme.tag, eyebrow: base.cover.eyebrow, strapline,
     facts: base.cover.facts, theme: { pdf: theme.pdf, screen: theme.screen, upper: theme.upper, colours }, art: coverArt(category, name, colours)
   };
-  /* The picture: the creator's own pick, else the art style family's, else the game category's. 'shapes' is the drawn fallback. */
-  const autoId = autoCoverPiece({ artFamily: record.artFamily, category });
-  const chosenId = coverId && (coverId === 'shapes' || coverPiece(coverId)) ? coverId : autoId;
-  cover.pieces = COVER_PIECES;
-  cover.auto = autoId;
-  cover.chosen = chosenId;
-  cover.pic = chosenId === 'shapes' ? null : coverPiece(chosenId);
+  /* The picture: chosen from the game's own answers (gdd-covers.js chooseCover), never picked by hand. 'shapes' is the drawn fallback. */
+  const chosen = chooseCover({ artFamily: record.artFamily, category, gameTypeKey: record.gameTypeKey, tone: record.tone });
+  cover.chosen = chosen.id;
+  cover.why = chosen.why;
+  cover.pic = chosen.id === 'shapes' ? null : coverPiece(chosen.id);
   cover.tones = toneColours(colours);
   const meta = { ...base.meta, pro: true, category, completeness: completeness.overall };
 

@@ -16,25 +16,19 @@ import { button, buttonRow, eyebrow, lead, pageTitle, panel } from '../render/ui
 import { buildProDocument } from '../../gdd-pro.js';
 import { artSvg, onColour, mix } from '../../gdd-pro-art.js';
 import { missingSteps } from '../../design-record.js';
-import { loadKits } from '../../style/kit-loader.js';
 import { paintCover } from '../../gdd-cover-art.js';
 import { ensureContrast } from '../../style/palette-logic.js';
 import { recordFromState } from '../state.js';
-import { describeMissing, detailedPanel } from './signoff.js';
+import { describeMissing } from './signoff.js';
 
 export const docOf = (ctx) => {
   const { data, state, lib } = ctx;
   const d = state.design;
-  /* The screen mock-ups need the UI kit code, loaded once; until it is, the section lists its elements and the page redraws when the kit arrives. */
-  const kitLib = typeof window !== 'undefined' && window.KitLib ? window.KitLib : null;
-  if (!kitLib && !ctx.kitAsked) {
-    ctx.kitAsked = true;
-    loadKits().then(() => ctx.actions.touchDesign(true)).catch(() => {});
-  }
-  return buildProDocument({ dataset: data, lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, kitLib, coverId: d.cover });
+  return buildProDocument({ dataset: data, lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null });
 };
 
 export function renderDocument(ctx) {
+  mockCtx = ctx;
   const { data, state, actions } = ctx;
   const record = recordFromState(state);
   const missing = missingSteps(record, data);
@@ -54,11 +48,11 @@ export function renderDocument(ctx) {
   return frag(
     eyebrow('Design document'),
     pageTitle(doc.meta.name === 'Untitled game' ? 'Your game design document' : doc.meta.name),
-    lead('Read it through like a paper document. Ask for changes at the bottom, download it, then carry on.'),
-    detailedPanel(ctx, record),
-    coverPicker(ctx, doc),
-    h('div', { class: 'gdd-paper', 'aria-label': 'Game design document', style: `--gdd-accent:${accentOf(doc)}` }, ...sheets),
-    bottomBar(ctx, doc)
+    lead('Read it through like a paper document. The panel beside it downloads it and asks for changes as you go.'),
+    h('div', { class: 'gdd-layout' },
+      h('div', { class: 'gdd-paper', 'aria-label': 'Game design document', style: `--gdd-accent:${accentOf(doc)}` }, ...sheets),
+      sidePanel(ctx, doc, record)
+    )
   );
 }
 
@@ -83,24 +77,6 @@ function paintedArt(doc, pic, width, label) {
     else holder.append(document.importNode(new DOMParser().parseFromString(artSvg(doc.cover.art, { title: label }), 'image/svg+xml').documentElement, true));
   });
   return holder;
-}
-
-/** The Cover picker: every picture, painted with this game's colours; the automatic choice is marked. */
-function coverPicker(ctx, doc) {
-  const { state, actions } = ctx;
-  const chosen = doc.cover.chosen;
-  const item = (id, label, node) => h('button', { type: 'button', class: `gdd-cp${chosen === id ? ' is-on' : ''}`, 'aria-pressed': String(chosen === id), title: label, on: { click: () => actions.setCover(id === doc.cover.auto && !state.design.cover ? null : id) } }, node, h('span', {}, label));
-  const thumbs = doc.cover.pieces.map((p) => item(p.id, `${p.label}${p.id === doc.cover.auto ? ' (automatic)' : ''}`, paintedArt(doc, p, 120, p.label)));
-  const shapesThumb = h('div', { class: 'gdd-art', role: 'img', 'aria-label': 'Drawn shapes' });
-  shapesThumb.append(document.importNode(new DOMParser().parseFromString(artSvg(doc.cover.art, { title: 'Drawn shapes' }), 'image/svg+xml').documentElement, true));
-  return panel({
-    eyebrowText: 'Cover',
-    className: 'g-signoff-panel gdd-coverpick',
-    children: [
-      h('p', { class: 'g-meta-line' }, `Picked for you from your art style and game type, painted in your colours. ${doc.cover.pic ? `Now showing: ${doc.cover.pic.label}.` : 'Now showing: drawn shapes.'} Choose another and the PDF follows.`),
-      h('div', { class: 'gdd-cp-row' }, ...thumbs, item('shapes', 'Drawn shapes', shapesThumb))
-    ]
-  });
 }
 
 function coverSheet(doc) {
@@ -174,10 +150,32 @@ function block(ctx, doc, b) {
   }
 }
 
+let mockCtx = null;
+const mockCache = new Map();
+/** The three screens as picture addresses, drawn once per set of choices on the Style stage's own scene pictures (gdd-scene-render.js). */
+function mockPictures(ctx) {
+  if (!ctx) return Promise.resolve({});
+  const record = recordFromState(ctx.state);
+  const key = JSON.stringify(record);
+  if (!mockCache.has(key)) {
+    if (mockCache.size > 3) mockCache.delete(mockCache.keys().next().value);
+    mockCache.set(key, import('../../gdd-scene-render.js')
+      .then(({ renderMockups }) => renderMockups({ lib: ctx.lib, record, name: record.name || 'Your Game', scale: 1 }))
+      .then((shots) => Object.fromEntries(Object.entries(shots).map(([id, r]) => [id, r.canvas.toDataURL('image/jpeg', 0.88)])))
+      .catch(() => ({})));
+  }
+  return mockCache.get(key);
+}
+
 function mockupsBlock(b) {
   return h('div', { class: 'gdd-blk gdd-mocks' }, ...(b.screens || []).map((s, i) => {
     const pic = h('div', { class: 'gdd-mock-pic', role: 'img', 'aria-label': `${s.title}: a mock-up with ${(s.callouts || []).length} numbered elements` });
-    if (s.svg) pic.append(h('img', { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(s.svg)}`, alt: `${s.title} mock-up`, width: 1280, height: 720 })); else pic.append(h('p', { class: 'g-meta-line' }, 'The picture appears once the look has loaded.'));
+    const wait = h('p', { class: 'g-meta-line' }, 'The picture is being drawn from your choices...');
+    pic.append(wait);
+    mockPictures(mockCtx).then((map) => {
+      if (map[s.id]) wait.replaceWith(h('img', { src: map[s.id], alt: `${s.title} mock-up`, width: 1280, height: 720 }));
+      else wait.textContent = 'The picture could not be drawn here; the numbered list below still says what the screen holds.';
+    });
     return h('figure', { class: 'gdd-mock' }, h('h4', { class: 'gdd-bt' }, `${i + 1}. ${s.title}`), pic, h('figcaption', {}, s.caption),
       h('ol', { class: 'gdd-mock-list' }, ...(s.callouts || []).map((c) => h('li', { value: c.n }, h('strong', {}, c.label), ` (${c.widget}): ${c.note}`))));
   }));
@@ -284,47 +282,45 @@ function classesBlock(b) {
 
 /* ------------------------------------------ the foot of the page ------------------------------------------ */
 
-function bottomBar(ctx, doc) {
+/**
+ * The panel beside the document: it stays in view while the pages scroll. Only what is needed while reading: download, ask for changes
+ * (with what it changed and an undo), the two AI-draft controls tucked in a fold, and "I'm happy, continue".
+ */
+function sidePanel(ctx, doc, record) {
   const { state, actions } = ctx;
-  return h(
-    'div',
-    { class: 'gdd-bottom' },
-    panel({
-      eyebrowText: 'Download',
-      className: 'g-signoff-panel',
-      children: [
-        h('p', { class: 'g-meta-line' }, 'The PDF is A4, with the cover, running header and page numbers. Print gives the same pages from your browser.'),
-        buttonRow([
-          button({ iconName: 'document', label: 'Download PDF', variant: 'secondary', onClick: () => actions.downloadPdf('pro') }),
-          button({ iconName: 'document', label: 'Print or save from the browser', variant: 'quiet', onClick: () => window.print() })
-        ])
-      ]
-    }),
-    chatPanel(ctx, doc),
-    panel({
-      eyebrowText: 'All done?',
-      className: 'g-signoff-panel g-signoff-final',
-      children: [
-        h('p', { class: 'g-meta-line' }, 'Happy with it? Carry on to the downloads.'),
-        buttonRow([
-          button({ label: "I'm happy, continue", variant: 'primary', iconName: 'check', isFinal: true, onClick: () => actions.approveDocument() })
-        ])
-      ]
-    })
+  const ai = state.design.ai;
+  const working = (state.gddAi || {}).status === 'working';
+  const more = h('details', { class: 'gdd-more' },
+    h('summary', {}, 'More'),
+    h('div', { class: 'gdd-more-links' },
+      ai
+        ? [
+          h('button', { class: 'g-linkbtn', type: 'button', disabled: working, on: { click: () => actions.generateDetailed({ nonce: true }) } }, working ? 'Writing the AI draft...' : 'Regenerate the AI draft'),
+          h('button', { class: 'g-linkbtn', type: 'button', on: { click: () => actions.removeAiDraft() } }, 'Remove the AI draft')
+        ]
+        : [h('button', { class: 'g-linkbtn', type: 'button', disabled: working, on: { click: () => actions.generateDetailed() } }, working ? 'Writing the detailed document...' : 'Write the detailed document with AI')],
+      h('button', { class: 'g-linkbtn', type: 'button', on: { click: () => actions.changeChoice('business') } }, 'Open the business case'),
+      h('button', { class: 'g-linkbtn', type: 'button', on: { click: () => window.print() } }, 'Print from the browser')
+    )
+  );
+  return h('aside', { class: 'gdd-side', 'aria-label': 'Download and changes' },
+    h('div', { class: 'gdd-side-card' },
+      button({ iconName: 'document', label: 'Download PDF', variant: 'secondary', onClick: () => actions.downloadPdf('pro') }),
+      chatPanel(ctx, doc),
+      more,
+      button({ label: "I'm happy, continue", variant: 'primary', iconName: 'check', isFinal: true, onClick: () => actions.approveDocument() })
+    )
   );
 }
 
 function chatPanel(ctx, doc) {
   const { state, actions } = ctx;
   const chat = state.docChat || { messages: [], busy: false, log: [] };
-  const input = h('textarea', { class: 'g-input gdd-chat-input', rows: '2', placeholder: 'Ask for a change, e.g. "make the pitch shorter" or "add a risk about scope"', 'aria-label': 'Ask for a change to the document' });
+  const input = h('textarea', { class: 'g-input gdd-chat-input', rows: '2', placeholder: 'e.g. "make the pitch shorter"', 'aria-label': 'Ask for a change to the document' });
   const send = () => { const v = input.value.trim(); if (v && !chat.busy) actions.askDocEdit(v); };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
-  return panel({
-    eyebrowText: 'Ask for changes',
-    className: 'g-signoff-panel gdd-chat',
-    children: [
-      h('p', { class: 'g-meta-line' }, 'Tell the AI what to change in the text. It shows what it changed, and you can undo it.'),
+  return h('div', { class: 'gdd-chat' },
+      h('h4', { class: 'gdd-side-h' }, 'Ask for changes'),
       h('div', { class: 'gdd-chat-log', role: 'log', 'aria-live': 'polite' }, ...chat.messages.map((m) => h('div', { class: `gdd-msg is-${m.role}` }, h('p', {}, m.text), ...(m.changes || []).map((c) => h('div', { class: 'gdd-diff' }, h('strong', {}, c.label), h('del', {}, c.before), h('ins', {}, c.after)))))),
       chat.busy ? h('p', { class: 'g-meta-line' }, 'Working on it…') : null,
       input,
@@ -332,6 +328,5 @@ function chatPanel(ctx, doc) {
         button({ label: chat.busy ? 'Working…' : 'Send', variant: 'secondary', disabled: chat.busy, onClick: send }),
         button({ label: 'Undo the last change', variant: 'quiet', disabled: !(chat.log || []).length, onClick: () => actions.undoDocEdit() })
       ])
-    ]
-  });
+  );
 }

@@ -28,6 +28,7 @@ import { BUSINESS_PATH, createBusinessHandler } from './server/business-fill.mjs
 import { GDD_WRITE_PATH, createGddWriteHandler } from './server/gdd-write.mjs';
 import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
 import { createPinGate } from './server/pin-gate.mjs';
+import { createVersioner } from './server/versioning.mjs';
 import { shouldCompress, pickEncoding, compressed, cacheControlFor } from './server/compress.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -283,7 +284,9 @@ function createLiveReload(publicDir) {
   };
 }
 
-export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = false, sitePin = process.env.SITE_PIN } = {}) {
+export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = false, sitePin = process.env.SITE_PIN, versioned = false } = {}) {
+  /* Versioned URLs, year-long caching and module preloading (server/versioning.mjs): production only. */
+  const ver = versioned && !live ? createVersioner(publicDir) : null;
   /* The PIN gate (server/pin-gate.mjs): on by default; SITE_PIN overrides the PIN or, as off, switches it off. A --live
    * (local development) server leaves it off unless SITE_PIN is set. */
   const pinGate = createPinGate({ pin: live && !sitePin ? 'off' : sitePin });
@@ -367,7 +370,8 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
       /* A page the server adds scripts to is not the file on disk, so its validator has to say which
        * scripts went in: otherwise a browser holding the page from before they were added is told "not
        * modified" and keeps the old copy, without the feedback pop-out. */
-      const injected = ext === '.html' ? `${feedback ? 'f' : ''}${liveReload ? 'l' : ''}` : '';
+      const rewrites = ver && (ext === '.html' || ext === '.js' || ext === '.mjs');
+      const injected = (ext === '.html' ? `${feedback ? 'f' : ''}${liveReload ? 'l' : ''}` : '') + (rewrites ? `v${ver.v}` : '');
       /* Text files go out Brotli or gzip compressed when the browser accepts it; the ETag says which, so a 304 matches the copy the browser holds. */
       const enc = shouldCompress(ext, stat.size, req) ? pickEncoding(req.headers['accept-encoding']) : null;
       const baseEtag = injected ? makeEtag(stat).replace(/"$/, `-${injected}"`) : makeEtag(stat);
@@ -378,7 +382,7 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
         // strong ETag an unchanged file answers 304 instead of resending the body.
         // Sending no-cache without a validator is what lets a browser heuristically
         // reuse a stale page script, which looks exactly like broken code.
-        'Cache-Control': cacheControlFor(ext),
+        'Cache-Control': (ver && ext !== '.html' && ver.cacheControl(req.url)) || cacheControlFor(ext),
         ETag: etag,
         ...(shouldCompress(ext, stat.size, { headers: { 'accept-encoding': 'gzip' } }) ? { Vary: 'Accept-Encoding' } : {}),
         'X-Content-Type-Options': 'nosniff',
@@ -390,15 +394,16 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
         return;
       }
 
-      if ((liveReload || feedback) && ext === '.html') {
+      if (((liveReload || feedback) && ext === '.html') || rewrites) {
         fs.readFile(target, 'utf8', (readErr, html) => {
           if (readErr) {
             res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
             res.end('500 Could not read file');
             return;
           }
-          let body = feedback ? injectFeedback(html) : html;
-          if (liveReload) body = injectLiveReload(body);
+          let body = feedback && ext === '.html' ? injectFeedback(html) : html;
+          if (liveReload && ext === '.html') body = injectLiveReload(body);
+          if (rewrites) body = ext === '.html' ? ver.html(target, body) : ver.script(body);
           let out = Buffer.from(body, 'utf8');
           if (enc) { out = compressed(`${target}|${etag}`, out, enc); headers['Content-Encoding'] = enc; }
           headers['Content-Length'] = out.length;
@@ -521,7 +526,7 @@ export function installGracefulShutdown(server, { exit = (code) => process.exit(
 export function startServer({ port = resolvePort(), host = process.env.HOST || DEFAULT_HOST, open = false, live = false } = {}) {
   /* The feedback pop-out is part of the running app, locally and on Cloud Run. createServer() leaves it
    * off by default, so a server built for a test serves files exactly as they are on disk. */
-  const server = createServer(PUBLIC_DIR, { live, feedback: process.env.FEEDBACK_WIDGET !== 'off' });
+  const server = createServer(PUBLIC_DIR, { live, feedback: process.env.FEEDBACK_WIDGET !== 'off', versioned: process.env.FORGE_VERSIONED !== 'off' });
 
   server.on('error', (err) => {
     const info = describeListenError(err, port);

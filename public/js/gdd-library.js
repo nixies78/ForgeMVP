@@ -17,6 +17,9 @@
 import { article, endSentence } from '../concepts/randomiser-1-slots/randomiser.js';
 import { mergeStyle } from './style/style.js';
 
+/** The other library files loadLibrary reads, each in its own try block. */
+const OTHER_FILES = ['inferred-defaults.json', 'settings-drafted.json', 'setting-groups.json', 'tones-drafted.json', 'tone-families.json', 'play-defaults.json', 'win-conditions.json', 'looks.json', 'business.json', 'style.json', 'style-palettes.json'];
+
 /** Library kinds, the key a record uses to choose an entry, and the file each lives in. */
 export const KINDS = {
   gameType: { file: 'game-types.json', recordKey: 'gameTypeKey' },
@@ -31,7 +34,16 @@ export const KINDS = {
  * Load the library. `fetchJson(relativePath)` reads one file under public/data/library/. A kind whose file
  * does not exist yet (brands, before any are written) loads as empty rather than failing.
  */
-export async function loadLibrary(fetchJson) {
+export async function loadLibrary(fetchOne) {
+  /* Every file is asked for at once, up front, so the page waits one round trip for the whole library instead of one
+   * per file (the reading below still goes in order and finds each answer already on its way). A file that does not
+   * exist still fails in the place that reads it, as before. */
+  const asked = new Map();
+  const fetchJson = (file) => {
+    if (!asked.has(file)) asked.set(file, Promise.resolve().then(() => fetchOne(file)));
+    return asked.get(file);
+  };
+  for (const file of ['recipes.json', 'fonts.json', ...Object.values(KINDS).map((k) => k.file), ...OTHER_FILES]) fetchJson(file).catch(() => {});
   const lib = { recipes: await fetchJson('recipes.json'), fonts: await fetchJson('fonts.json') };
   for (const [kind, { file }] of Object.entries(KINDS)) {
     try {

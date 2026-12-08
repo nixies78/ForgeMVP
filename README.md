@@ -210,6 +210,10 @@ technical breakdown (classes, interfaces, devices with counts, the patterns) and
 At the foot: **Download PDF** (A4, `gdd-pdf.js` structure `pro`), a chat that edits the text (`POST /api/gdd-edit`, `server/gdd-edit.mjs`, undoable),
 and "I'm happy, sign off", which goes to **Downloads** (`#/downloads`: PDF, one-page brief, Markdown, the design record, a link). Notes: `support/gdd-pro-handoff.md`.
 
+## The Course page
+
+`public/course.html` shows one card per lesson, with a thumbnail that turns into a YouTube player (youtube-nocookie) only when clicked. The lessons live in one small file, `public/data/course.json`: each has an `id`, `title`, `description` and `youtube`. **To add a video, paste its YouTube id (the part after `youtu.be/` or `v=`) into that lesson's `youtube` field** and reload; an empty field shows "Video coming soon". The video files themselves are not in this repository (they are too big for GitHub); the videos are hosted on YouTube as unlisted.
+
 ## PIN gate
 
 A light deterrent for the prototype, so a casual visitor to the published site meets an "Enter PIN number" pop-up first.

@@ -23,3 +23,4 @@ Both families are under the SIL Open Font License 1.1, which permits bundling an
 - `OFL-Inter.txt` — https://github.com/google/fonts/tree/main/ofl/inter
 
 Keep the licence files alongside the fonts; the OFL requires them to travel with the font software.
+Inter Tight: SIL Open Font License 1.1, from Google Fonts (latin subset, variable).
