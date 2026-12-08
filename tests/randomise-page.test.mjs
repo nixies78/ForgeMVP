@@ -97,8 +97,8 @@ test('the hand-over link round-trips through recordFromQuery', () => {
     const spin = { flavour: find('f', names[0]), type: find('t', names[1]), hook: find('h', names[2]) };
     const record = recordFromSpin(spin, lib);
     const url = handOverUrl(record);
-    assert.match(url, /^index\.html\?from=randomiser&.*#\/next$/);
-    const query = url.slice('index.html'.length, url.indexOf('#'));
+    assert.match(url, /^index\.html\?from=randomiser&.*&go=quick#\/next$/, 'go=quick: the guide fills every answer and asks how much the creator does themselves');
+    const query = url.slice('index.html'.length, url.indexOf('#')).replace('&go=quick', '');
     const back = recordFromQuery(query, { dataset, lib });
     assert.deepEqual(back.ignored, []);
     assert.deepEqual(back.record, record);

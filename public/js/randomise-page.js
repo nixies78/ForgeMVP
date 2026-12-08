@@ -52,5 +52,5 @@ export function recordFromSpin({ flavour, type, hook }, lib) {
   return record;
 }
 
-/** The link that opens the guide on a record: index.html?<record>#/next. */
-export const handOverUrl = (record) => `index.html?${recordToQuery(record)}#/next`;
+/** The link that opens the guide on a record: index.html?<record>&go=quick#/next (the guide fills every answer, then asks how much the creator does themselves). */
+export const handOverUrl = (record) => `index.html?${recordToQuery(record)}&go=quick#/next`;

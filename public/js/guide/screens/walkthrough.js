@@ -9,6 +9,7 @@
 
 import { h, frag, plural, richText } from '../dom.js';
 import { effectiveLayoutTip } from '../data.js';
+import { embedUrl, readLessons, thumbUrl } from '../../course.js';
 import { rebuildDevices, universalPolishDevices } from '../resolve.js';
 import { UI, WALKTHROUGH_STEPS, WALKTHROUGH_BRAND_LINE, aiTipsFor } from '../content.js';
 import { walkthroughSteps } from '../state.js';
@@ -108,35 +109,48 @@ function tracker(ctx, steps, index) {
   );
 }
 
-/** A video slot that explains itself when the file is not there yet. */
-function videoSlot(step) {
-  const wrap = h('div', { class: 'g-video' });
-  const video = h('video', {
-    class: 'g-video-el',
-    controls: true,
-    preload: 'metadata',
-    playsinline: true,
-    src: step.video,
-    'aria-label': `${step.title} walkthrough video`
-  });
-  video.addEventListener(
-    'error',
-    () => {
-      video.remove();
-      if (!wrap.querySelector('.g-videoph')) wrap.append(placeholder());
-    },
-    { once: true }
-  );
-  function placeholder() {
-    return h(
-      'div',
-      { class: 'g-videoph' },
-      h('span', { class: 'g-videoph-label' }, 'Video slot'),
-      h('code', {}, step.video),
-      h('span', { class: 'g-videoph-spec' }, 'Drop the file in videos/ with exactly this name and it appears here — no code change.')
-    );
+/** The Course lessons (public/data/course.json), read once. An unreadable list is no lessons: every slot says "coming soon". */
+let lessonsPromise = null;
+function loadLessons() {
+  if (!lessonsPromise) {
+    lessonsPromise = fetch('data/course.json')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => readLessons(data))
+      .catch(() => []);
   }
-  wrap.append(video);
+  return lessonsPromise;
+}
+
+/**
+ * A step's video: the same click-to-play YouTube player the Course page uses (a thumbnail first, the player only built
+ * on a click, youtube-nocookie), taken from the lesson the step names in content.js. A step with no lesson, or a
+ * lesson with no video yet, shows "Video coming soon".
+ */
+function videoSlot(step) {
+  const wrap = h('div', { class: 'g-video g-video-yt' });
+  const soon = () => h('div', { class: 'g-video-soon' }, h('span', {}, 'Video coming soon'));
+  wrap.append(soon());
+  loadLessons().then((lessons) => {
+    const lesson = lessons.find((l) => l.id === step.lesson);
+    if (!lesson || !lesson.youtube) return;
+    const play = h('button', { class: 'g-video-play', type: 'button', 'aria-label': `Play video: ${lesson.title}` });
+    play.append(
+      h('img', { src: thumbUrl(lesson.youtube), alt: '', loading: 'lazy', decoding: 'async' }),
+      h('span', { class: 'g-video-icon' })
+    );
+    play.addEventListener('click', () => {
+      wrap.replaceChildren(
+        h('iframe', {
+          src: embedUrl(lesson.youtube),
+          title: lesson.title,
+          allow: 'accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen',
+          allowfullscreen: 'true',
+          referrerpolicy: 'strict-origin-when-cross-origin'
+        })
+      );
+    });
+    wrap.replaceChildren(play);
+  });
   return wrap;
 }
 

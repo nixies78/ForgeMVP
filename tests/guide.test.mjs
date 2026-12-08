@@ -604,37 +604,28 @@ test('the experience level only changes the beginner step', () => {
   }
 });
 
-test('every walkthrough step is complete and points at a named video', async () => {
+test('every walkthrough step is complete and names a Course lesson (or none) for its video', async () => {
+  const course = JSON.parse(await readFile(path.join(PUBLIC_DIR, 'data', 'course.json'), 'utf8'));
+  const lessonIds = new Set(course.lessons.map((l) => l.id));
   const ids = new Set();
+  const used = new Set();
   for (const step of WALKTHROUGH_STEPS) {
     assert.ok(step.id && step.title, 'a step needs an id and a title');
     assert.ok(!ids.has(step.id), `duplicate step id ${step.id}`);
     ids.add(step.id);
     assert.ok(step.body.length, `${step.id} has body copy`);
-    assert.match(step.video, /^videos\/\d{2}_[A-Za-z]+\.mp4$/, `${step.id} names its video by convention`);
+    assert.ok(step.lesson === null || lessonIds.has(step.lesson), `${step.id}: lesson ${step.lesson} is in public/data/course.json`);
+    if (step.lesson) {
+      assert.ok(!used.has(step.lesson), `${step.lesson} is used by one step only`);
+      used.add(step.lesson);
+    }
+    assert.equal(step.video, undefined, 'the file-name slots are gone: videos come from the Course list');
   }
-
-  /* And the names are the names the folder's own README hands out, row by row. That file is what whoever
-   * supplies the footage reads: it says to drop a video into `public/videos/` under these exact names and
-   * that nothing else has to change. The two lists drifting apart is the one way that promise goes wrong
-   * quietly — a video lands with the name the README gives it while the step it belongs to asks for
-   * something else, which is exactly what had happened to the third step's file. */
-  const readme = await readFile(path.join(PUBLIC_DIR, 'videos', 'README.md'), 'utf8');
-  const rows = [...readme.matchAll(/^\|\s*\d\.\s*([^|]+?)\s*\|\s*`([^`]+)`\s*\|$/gm)].map((m) => ({
-    step: m[1],
-    file: m[2]
-  }));
-  assert.equal(rows.length, WALKTHROUGH_STEPS.length, `the README lists one video per step (found ${rows.length})`);
-  assert.deepEqual(
-    rows.map((row) => row.step),
-    WALKTHROUGH_STEPS.map((step) => step.title),
-    'the README names the same five steps, in the same order, as the walkthrough'
-  );
-  assert.deepEqual(
-    rows.map((row) => row.file),
-    WALKTHROUGH_STEPS.map((step) => step.video.replace(/^videos\//, '')),
-    `the README hands out the names the walkthrough asks for:\n${rows.map((r) => `  ${r.step} -> ${r.file}`).join('\n')}`
-  );
+  /* The step markup has no "drop the file" wording left, and reads the one Course list. */
+  const src = await readFile(path.join(PUBLIC_DIR, 'js/guide/screens/walkthrough.js'), 'utf8');
+  assert.doesNotMatch(src, /Drop the file|Video slot/);
+  assert.match(src, /data\/course\.json/);
+  assert.match(src, /Video coming soon/);
 });
 
 /* ============================ saved games ============================ */

@@ -104,14 +104,15 @@ export const EXPERIENCE_SUBTITLE = 'Sets how much hand-holding the walkthrough s
 /* ---------------------------------- walkthrough ---------------------------------- */
 
 /**
- * The five build steps. `basic_nav` is filtered out unless the level is `beginner`, and
+ * The five build steps. `lesson` names the Course lesson (public/data/course.json, the one list of videos) whose video
+ * shows on the step, or null for "Video coming soon". `basic_nav` is filtered out unless the level is `beginner`, and
  * `brand` / `layoutTip` are filled in from the user's own answers when the step body is rendered.
  */
 export const WALKTHROUGH_STEPS = [
   {
     id: 'create_project',
     title: 'Create Your Project',
-    video: 'videos/01_ProjectSetup.mp4',
+    lesson: 'project-setup',
     body: [
       'Open UEFN from the Epic Games Launcher, or choose "Launch UEFN" from the Creative options in Fortnite.',
       'Pick New Project in the Project Browser.',
@@ -121,7 +122,7 @@ export const WALKTHROUGH_STEPS = [
   {
     id: 'basic_nav',
     title: 'Basic Navigation',
-    video: 'videos/02_BasicNavigation.mp4',
+    lesson: 'basic-navigation',
     body: [
       'Fly the camera with WASD, hold the right mouse button to look around, and scroll or use Q and E to change fly speed.',
       'The Outliner, top right, lists every object and device in your island.',
@@ -134,7 +135,7 @@ export const WALKTHROUGH_STEPS = [
   {
     id: 'block_out',
     title: 'Block Out Your Island',
-    video: 'videos/03_BlockOut.mp4',
+    lesson: 'basic-actor-manipulation',
     body: [
       'Rough out the physical layout with basic shapes before placing any devices.',
       "Don't worry about how it looks yet — this pass is about where things go and how players move between them."
@@ -143,7 +144,7 @@ export const WALKTHROUGH_STEPS = [
   {
     id: 'core_devices',
     title: 'Add Your Core Game Loop Devices',
-    video: 'videos/04_CoreDevices.mp4',
+    lesson: 'player-spawner',
     body: [
       'Add the devices from your plan below, then open each one and set the options listed under it.',
       'Configure them in the order shown: the game-loop devices first, because the devices under them depend on those choices.'
@@ -152,7 +153,7 @@ export const WALKTHROUGH_STEPS = [
   {
     id: 'look_good',
     title: 'Make It Look Good',
-    video: 'videos/05_LookGood.mp4',
+    lesson: null,
     body: [
       'Add the atmosphere and polish devices listed below — they change how the island feels without changing how it plays.',
       'Wherever a device has an asset picker, reach for your brand template first.'

@@ -23,6 +23,8 @@ import { applyRoute, parseHash, startRouter, toHash } from './router.js';
 import { measureHeader, measureHeight } from './chrome.js';
 import { parseShare, shareUrl } from './share.js';
 import { saveSession, restoreSession, sessionStore } from './session-keep.js';
+import { bestGuessAnswers, mergeAiRecord, settleAsGuesses } from './quick-fill.js';
+import { suggestionsFor } from '../name-banks.js';
 import { UI, WALKTHROUGH_STEPS } from './content.js';
 import { noticeBox } from './render/ui.js';
 import { fill } from './dom.js';
@@ -306,6 +308,10 @@ async function boot() {
       state.design.business = cleanBusiness(state.design.business, lib);
       await actions.finishBusiness({ detailed: true });
     }
+  } else if (handover.record && state.gameTypeKey && goTo === 'quick') {
+    /* The Randomiser's go: fill every answer, then ask only how much the creator does themselves. */
+    await quickFill(ctx);
+    navigate(ctx, { screen: 'logic' }, { replace: true });
   } else if (handover.record || parseHash(window.location.hash).screen === 'next') {
     goNext(ctx, { replace: true });
   } else if (!window.location.hash) {
@@ -315,6 +321,52 @@ async function boot() {
     renderScreen(ctx);
     if (!applied.ok) goHome(ctx);
   }
+}
+
+/**
+ * The Randomiser's go (quick-fill.js): the AI fills what it can for the rolled game (a short wait, then the rules
+ * fill whatever it left or could not do), every skipped page counts as a guess, and the game gets a suggested name.
+ */
+async function quickFill(ctx) {
+  const { data, lib, state, nameBanks } = ctx;
+  const sk = document.querySelector('.sh-skeleton');
+  if (sk) {
+    const note = document.createElement('p');
+    note.className = 'sh-skeleton-note';
+    note.setAttribute('role', 'status');
+    note.textContent = 'Filling in the rest of your game...';
+    sk.after(note);
+  }
+  let record = applyDefaults(recordFromState(state), lib);
+  let ai = null;
+  try {
+    const result = await Promise.race([
+      postJson('/api/design-chat', {
+        messages: [{ role: 'user', content: 'I rolled this game on the randomiser. Fill in every field you can for it, and answer every question this game type asks with your best guess. Mark anything you are unsure of as a guess.' }],
+        record
+      }),
+      new Promise((resolve) => setTimeout(() => resolve(null), 40000))
+    ]);
+    ai = result && result.record;
+  } catch {
+    ai = null;
+  }
+  mergeAiRecord(record, ai, data);
+  record.answers = [...(record.answers || []), ...bestGuessAnswers(data, record)];
+  record = applyDefaults(record, lib);
+  if (!record.experienceLevel) record.experienceLevel = 'beginner';
+  if (!record.name && nameBanks) {
+    const ideas = suggestionsFor(nameBanks, record, 0);
+    if (ideas.length) record.name = (ideas.find((i) => i.tone === 'epic') || ideas[0]).name;
+  }
+  settleAsGuesses(record);
+  applyRecordToState(state, record, data);
+  state.design.nameAsked = true;
+  state.design.business = cleanBusiness(state.design.business, lib);
+  guessProfile(ctx);
+  const sure = state.design.sure || {};
+  delete sure.answers;
+  state.design.sure = sure;
 }
 
 /**
