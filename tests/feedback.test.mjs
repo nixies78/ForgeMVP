@@ -13,6 +13,9 @@ import { fileURLToPath } from 'node:url';
 import { memoryStore, addNote, changeNote, listNotes, todoMarkdown, readNewNote, createFeedbackHandler, bucketStore } from '../server/feedback.mjs';
 import { injectFeedback, createServer } from '../server.js';
 
+/* The PIN gate (server/pin-gate.mjs) is on by default; these tests are about something else. */
+process.env.SITE_PIN = 'off';
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const note = (extra = {}) => ({
   author: 'Ed',

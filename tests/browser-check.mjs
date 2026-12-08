@@ -22,6 +22,9 @@ import { writeFile, mkdir, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
+/* The PIN gate (server/pin-gate.mjs) is on by default; these tests are about something else. */
+process.env.SITE_PIN = 'off';
+
 const BASE = process.argv[2] || process.env.GUIDE_URL || 'http://localhost:8080/';
 const OUT = path.join(process.cwd(), '.scratch', 'shots');
 const PORT = 9333;

@@ -19,6 +19,9 @@ import {
   PUBLIC_DIR,
 } from '../server.js';
 
+/* The PIN gate (server/pin-gate.mjs) is on by default; these tests are about something else. */
+process.env.SITE_PIN = 'off';
+
 const ROOT = path.dirname(PUBLIC_DIR);
 
 /* ----------------------------- path resolution ----------------------------- */

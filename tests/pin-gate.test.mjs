@@ -1,11 +1,11 @@
 /**
  * The PIN gate (server/pin-gate.mjs): off without SITE_PIN; with it, nothing but the PIN page and /healthz without a cookie.
- * The PIN used here is a test value, not the real one.
+ * The gate is on by default with a hard-coded PIN (a deterrent, not a secret); SITE_PIN overrides it, SITE_PIN=off switches it off.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, PUBLIC_DIR } from '../server.js';
-import { createPinGate } from '../server/pin-gate.mjs';
+import { createPinGate, DEFAULT_PIN } from '../server/pin-gate.mjs';
 
 const PIN = '4321';
 
@@ -17,13 +17,34 @@ async function start(opts) {
 }
 const post = (base, pin, headers = {}) => fetch(`${base}/__pin`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ pin }) });
 
-test('gate off when SITE_PIN is unset: pages and /api are open', async () => {
-  assert.equal(createPinGate({ pin: '' }), null);
-  const s = await start({ sitePin: '' });
+test('on by default with the hard-coded PIN, overridden by SITE_PIN, off with SITE_PIN=off', async () => {
+  assert.equal(DEFAULT_PIN, '5231');
+  assert.ok(createPinGate({ pin: '' }), 'unset: on');
+  assert.equal(createPinGate({ pin: 'off' }), null);
+  assert.equal(createPinGate({ pin: 'OFF' }), null);
+  const d = await start({ sitePin: '' });
   try {
-    assert.equal((await fetch(`${s.base}/`, { headers: { Accept: 'text/html' } })).status, 200);
-    assert.notEqual((await fetch(`${s.base}/api/design-chat`)).status, 401);
-  } finally { await s.stop(); }
+    assert.equal((await fetch(`${d.base}/`, { headers: { Accept: 'text/html' } })).status, 401, 'default: gated');
+    assert.equal((await post(d.base, '0000')).status, 401);
+    assert.equal((await post(d.base, DEFAULT_PIN)).status, 200, 'the default PIN opens it');
+  } finally { await d.stop(); }
+  const o = await start({ sitePin: PIN });
+  try {
+    assert.equal((await post(o.base, DEFAULT_PIN)).status, 401, 'an override replaces the default');
+    assert.equal((await post(o.base, PIN)).status, 200);
+  } finally { await o.stop(); }
+  const off = await start({ sitePin: 'off' });
+  try {
+    assert.equal((await fetch(`${off.base}/`, { headers: { Accept: 'text/html' } })).status, 200);
+    assert.notEqual((await fetch(`${off.base}/api/design-chat`)).status, 401);
+  } finally { await off.stop(); }
+});
+
+test('a --live (local development) server leaves the gate off unless SITE_PIN is given', async () => {
+  const l = await start({ live: true, sitePin: '' });
+  try {
+    assert.equal((await fetch(`${l.base}/`, { headers: { Accept: 'text/html' } })).status, 200);
+  } finally { await l.stop(); }
 });
 
 test('no cookie: pages show only the PIN card, assets and API are refused, healthz stays open', async () => {

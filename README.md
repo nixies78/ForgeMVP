@@ -203,20 +203,18 @@ the two AI routes. The guide and the chat share one record, so they can be mixed
 
 ## PIN gate
 
-A light access gate for the prototype, so only people who are given the PIN can open the published site. It is **not strong
-security**: a four-digit PIN and a signed cookie keep casual visitors out, nothing more.
+A light deterrent for the prototype, so a casual visitor to the published site meets an "Enter PIN number" pop-up first.
+It is **not security**: nothing behind it is secret, and the PIN is **hard-coded on purpose** (`DEFAULT_PIN` in
+`server/pin-gate.mjs`), so the live site needs no setup.
 
-- It is on only when the server has the environment variable **`SITE_PIN`**. With none (local development, the tests) the
-  site is open. **The PIN is never written in the repository**, which is public.
+- **On by default.** Change the PIN in `server/pin-gate.mjs`, or set the environment variable `SITE_PIN` on the server to
+  override it. `SITE_PIN=off` switches the gate off. A local server started with `--live` (the usual local run) leaves it
+  off unless `SITE_PIN` is set; the test files that start the server set `SITE_PIN=off`.
 - Without a valid cookie the server answers every request except `/healthz` (and the logo and fonts the PIN card wears)
-  with the small "Enter PIN number" page, or `401` for scripts, pictures and `/api` calls. So the pages, data and AI
-  routes are refused, not just hidden behind a pop-up. The code is `server/pin-gate.mjs`.
+  with the small PIN page, or `401` for scripts, pictures and `/api` calls. So the pages, data and AI routes are refused,
+  not just hidden behind a pop-up.
 - A right PIN sets a signed, `HttpOnly`, `SameSite=Lax` cookie (`Secure` on https) for 30 days. Five wrong tries in a row
   from one address lock it for a minute. The cookie is signed with `SITE_PIN_SECRET` if set, else a key derived from the PIN.
-- To set it on Cloud Run, keep the PIN in Secret Manager like the OpenRouter key (value typed by the owner, never in the repo):
-  create the secret `site-pin`, grant the service account `roles/secretmanager.secretAccessor`, then
-  `gcloud run services update forgemvp --region us-central1 --update-secrets=SITE_PIN=site-pin:latest`.
-  That makes a new revision; the automatic deploy on push only swaps the image, so the setting carries over.
 
 ## Deploying to Google Cloud (continuous deployment)
 

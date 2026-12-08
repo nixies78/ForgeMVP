@@ -22,6 +22,9 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { readdir, readFile, stat } from 'node:fs/promises';
 
+/* The PIN gate (server/pin-gate.mjs) is on by default; these tests are about something else. */
+process.env.SITE_PIN = 'off';
+
 const PUBLIC = path.join(process.cwd(), 'public');
 
 /** Every page, script and stylesheet that ships. */

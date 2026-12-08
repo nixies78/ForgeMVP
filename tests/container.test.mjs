@@ -25,6 +25,9 @@ import {
   resolvePort,
 } from '../server.js';
 
+/* The PIN gate (server/pin-gate.mjs) is on by default; these tests are about something else. */
+process.env.SITE_PIN = 'off';
+
 const ROOT = path.resolve(import.meta.dirname, '..');
 
 const readDockerfile = () => readFile(path.join(ROOT, 'Dockerfile'), 'utf8');

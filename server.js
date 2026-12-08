@@ -281,8 +281,9 @@ function createLiveReload(publicDir) {
 }
 
 export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = false, sitePin = process.env.SITE_PIN } = {}) {
-  /* The PIN gate (server/pin-gate.mjs): off unless SITE_PIN is set in the environment. */
-  const pinGate = createPinGate({ pin: sitePin });
+  /* The PIN gate (server/pin-gate.mjs): on by default; SITE_PIN overrides the PIN or, as off, switches it off. A --live
+   * (local development) server leaves it off unless SITE_PIN is set. */
+  const pinGate = createPinGate({ pin: live && !sitePin ? 'off' : sitePin });
   const liveReload = live ? createLiveReload(publicDir) : null;
   const server = http.createServer((req, res) => {
     // Probes must not touch the filesystem or the static cache logic.

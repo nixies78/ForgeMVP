@@ -1,14 +1,17 @@
 /**
  * The PIN gate: a light access gate for the prototype. NOT strong security (a four-digit PIN, a signed cookie).
  *
- * Switched on only when SITE_PIN is set in the server environment; with none, createPinGate returns null and the site is open
- * (local development and the tests). The PIN is never written in the repository. Until a visitor holds a valid signed cookie the
+ * ON BY DEFAULT with a PIN that is hard-coded on purpose (DEFAULT_PIN below): it is an immediate deterrent, not a secret, and
+ * nothing behind it is secret, so it needs no setup on the live service. SITE_PIN overrides the PIN; SITE_PIN=off switches the
+ * gate off (the tests, and createServer when it runs with --live for local development). Until a visitor holds a valid signed cookie the
  * server answers every request except /healthz with only the small PIN page (401), so pages, scripts, pictures and /api calls are
  * all refused, not merely hidden behind a pop-up. A right PIN sets an HttpOnly, SameSite=Lax cookie (Secure on https) for 30 days.
  * Wrong guesses are limited: 5 in a row from one address, then a one-minute wait.
  */
 import crypto from 'node:crypto';
 
+/** The PIN, on purpose in the repository. Change it here, or set SITE_PIN on the server. */
+export const DEFAULT_PIN = '5231';
 export const PIN_PATH = '/__pin';
 const COOKIE = 'forge_pin';
 const DAYS = 30;
@@ -66,10 +69,11 @@ button:disabled{opacity:.6;cursor:default}
 </script></body></html>`;
 }
 
-/** Returns null when no PIN is set (the gate is off). Otherwise { handle(req, res, pathname) -> true when it answered }. */
+/** Returns null when the gate is off (SITE_PIN=off). Otherwise { handle(req, res, pathname) -> true when it answered }. */
 export function createPinGate({ pin = process.env.SITE_PIN, secret = process.env.SITE_PIN_SECRET, now = () => Date.now() } = {}) {
-  const PIN = String(pin || '').trim();
-  if (!PIN) return null;
+  const given = String(pin == null ? '' : pin).trim();
+  if (/^(off|none|false|0)$/i.test(given)) return null;
+  const PIN = given || DEFAULT_PIN;
   const key = secret ? String(secret) : `forge-pin-gate:${PIN}`;
   const sign = (v) => crypto.createHmac('sha256', key).update(v).digest('hex');
   const tries = new Map(); // ip -> { n, until }
