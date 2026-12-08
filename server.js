@@ -28,6 +28,7 @@ import { BUSINESS_PATH, createBusinessHandler } from './server/business-fill.mjs
 import { GDD_WRITE_PATH, createGddWriteHandler } from './server/gdd-write.mjs';
 import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
 import { createPinGate } from './server/pin-gate.mjs';
+import { shouldCompress, pickEncoding, compressed, cacheControlFor } from './server/compress.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -367,15 +368,19 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
        * scripts went in: otherwise a browser holding the page from before they were added is told "not
        * modified" and keeps the old copy, without the feedback pop-out. */
       const injected = ext === '.html' ? `${feedback ? 'f' : ''}${liveReload ? 'l' : ''}` : '';
-      const etag = injected ? makeEtag(stat).replace(/"$/, `-${injected}"`) : makeEtag(stat);
+      /* Text files go out Brotli or gzip compressed when the browser accepts it; the ETag says which, so a 304 matches the copy the browser holds. */
+      const enc = shouldCompress(ext, stat.size, req) ? pickEncoding(req.headers['accept-encoding']) : null;
+      const baseEtag = injected ? makeEtag(stat).replace(/"$/, `-${injected}"`) : makeEtag(stat);
+      const etag = enc ? baseEtag.replace(/"$/, `-${enc}"`) : baseEtag;
       const headers = {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
         // no-cache (NOT no-store): the browser must revalidate every time, but with a
         // strong ETag an unchanged file answers 304 instead of resending the body.
         // Sending no-cache without a validator is what lets a browser heuristically
         // reuse a stale page script, which looks exactly like broken code.
-        'Cache-Control': 'no-cache',
+        'Cache-Control': cacheControlFor(ext),
         ETag: etag,
+        ...(shouldCompress(ext, stat.size, { headers: { 'accept-encoding': 'gzip' } }) ? { Vary: 'Accept-Encoding' } : {}),
         'X-Content-Type-Options': 'nosniff',
       };
 
@@ -394,9 +399,11 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
           }
           let body = feedback ? injectFeedback(html) : html;
           if (liveReload) body = injectLiveReload(body);
-          headers['Content-Length'] = Buffer.byteLength(body);
+          let out = Buffer.from(body, 'utf8');
+          if (enc) { out = compressed(`${target}|${etag}`, out, enc); headers['Content-Encoding'] = enc; }
+          headers['Content-Length'] = out.length;
           res.writeHead(200, headers);
-          res.end(req.method === 'HEAD' ? undefined : body);
+          res.end(req.method === 'HEAD' ? undefined : out);
         });
         return;
       }
@@ -405,6 +412,21 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
        * request a player can make is for the whole file, so a 260 MB walkthrough either buffers from
        * byte zero or - because an MP4 keeps its index at the end - cannot be read at all. The range
        * is answered with 206 and only the bytes asked for, which is what makes seeking work. */
+      if (enc) {
+        fs.readFile(target, (readErr, raw) => {
+          if (readErr) {
+            res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('500 Could not read file');
+            return;
+          }
+          const out = compressed(`${target}|${etag}`, raw, enc);
+          headers['Content-Encoding'] = enc;
+          headers['Content-Length'] = out.length;
+          res.writeHead(200, headers);
+          res.end(req.method === 'HEAD' ? undefined : out);
+        });
+        return;
+      }
       headers['Accept-Ranges'] = 'bytes';
       const range = parseRange(req.headers.range, stat.size);
       if (range) {

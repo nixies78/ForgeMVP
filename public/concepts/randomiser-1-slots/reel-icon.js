@@ -36,16 +36,36 @@ export const maskPaths = imagePath => ROLES.map(role => imagePath.replace(/\.web
 
 /**
  * Checks every entry's icon once, when the reels are built, and caches the answers so a spin never
- * asks again. The masks of the icons that exist are warmed into the cache too, so the first spin
- * doesn't show empty frames while they arrive.
+ * asks again. The check fetches only the "main" mask (the reel draws masks, never the full-colour file, so
+ * that file is no longer downloaded at all); the other two masks of each icon that exists are then loaded
+ * and decoded quietly while the browser is idle, so the first spin finds them ready and shows no empty frames.
  */
 export async function checkIcons(entries) {
   const paths = [...new Set(entries.map(e => e?.image).filter(Boolean))].filter(p => !known.has(p));
   await Promise.all(paths.map(async path => {
-    const ok = await iconExists(path);
+    const ok = await iconExists(maskPaths(path)[1]);
     known.set(path, ok);
-    if (ok) for (const mask of maskPaths(path)) new Image().src = mask;
   }));
+  warmIcons(paths.filter(p => known.get(p)));
+}
+
+const warmed = new Set();
+const idle = typeof requestIdleCallback === 'function' ? requestIdleCallback : fn => setTimeout(fn, 60);
+
+/** Loads and decodes every mask of the given icons a few at a time while the page is idle. */
+export function warmIcons(paths) {
+  const queue = paths.flatMap(p => maskPaths(p)).filter(url => !warmed.has(url));
+  queue.forEach(url => warmed.add(url));
+  const step = () => {
+    const batch = queue.splice(0, 6);
+    if (!batch.length) return;
+    Promise.all(batch.map(url => {
+      const img = new Image();
+      img.src = url;
+      return (img.decode ? img.decode() : Promise.resolve()).catch(() => {});
+    })).then(() => idle(step));
+  };
+  idle(step);
 }
 
 /** True only for an icon checkIcons() found. Anything unchecked or missing keeps its placeholder. */

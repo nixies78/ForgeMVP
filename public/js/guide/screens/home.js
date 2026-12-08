@@ -23,9 +23,9 @@ import { mountHomeHeroes } from '../render/home-heroes.js';
  * error, an older browser) therefore still shows its picture exactly as it did before, which is why the entry
  * stays even though nothing renders the file directly any more. */
 const MODE_ART = {
-  guided: 'assets/guided_process.jpg',
-  randomise: 'assets/wheel_of_fortune.jpg',
-  ai_chat: 'assets/ai_chat.jpg'
+  guided: 'assets/guided_process.webp',
+  randomise: 'assets/wheel_of_fortune.webp',
+  ai_chat: 'assets/ai_chat.webp'
 };
 
 /**
