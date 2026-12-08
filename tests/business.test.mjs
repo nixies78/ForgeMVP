@@ -328,3 +328,54 @@ test('prompts name the facts and the exact JSON asked for', () => {
   assert.ok(!/"risks"/.test(p), 'only the parts asked for');
   assert.deepEqual(checkBusiness({ usp: 'x'.repeat(500) }, ['usp'], lib).usp.length, 200);
 });
+
+/* ---------- reading the model's reply (2026-12-08): fence, preamble, cut off, empty ---------- */
+
+import { parseJsonReply } from '../server/genmedia.mjs';
+
+test('parseJsonReply reads a fenced, prefixed, suffixed or cut-off reply, and says plainly when it cannot', () => {
+  const obj = { overview: 'A game.', pillars: [{ title: 'A', line: 'b' }], coreLoop: 'Loop {braces} in text.' };
+  const json = JSON.stringify(obj);
+  assert.deepEqual(parseJsonReply(json), obj);
+  assert.deepEqual(parseJsonReply('```json\n' + json + '\n```'), obj, 'fenced');
+  assert.deepEqual(parseJsonReply('Sure! Here is the document:\n\n' + json + '\n\nHope that helps {really}.'), obj, 'prefix and suffix');
+  assert.deepEqual(parseJsonReply('Thinking about it...\n```\n' + json + '\n```'), obj);
+  const cut = parseJsonReply('{"overview":"A game.","coreLoop":"Hide and seek.","pillars":[{"title":"A","line":"b"},{"title":"C","li');
+  assert.equal(cut.overview, 'A game.');
+  assert.equal(cut.coreLoop, 'Hide and seek.', 'a cut-off reply keeps the sections it finished');
+  assert.throws(() => parseJsonReply(''), /empty reply/);
+  assert.throws(() => parseJsonReply('I cannot do that.'), /no data/);
+  assert.throws(() => parseJsonReply('{"overview":"never finished'), /cut off/);
+});
+
+test('gdd-write: a bad first reply is retried once with a stricter reminder; two bad replies give a plain note naming the provider', async () => {
+  const good = JSON.stringify({ overview: 'A hide and seek game.', coreLoop: 'Hide, seek.', pillars: [{ title: 'Hide', line: 'Be a prop.' }] });
+  const f = genmedia((calls) => (calls.filter((c) => c.url.endsWith('/generate')).length < 2 ? '' : '```json\n' + good + '\n```'));
+  const out = await createGddWrite({ env, fetchImpl: f, contextPromise: Promise.resolve(context), pollMs: 0 })({ record: game(), nonce: 'a' });
+  assert.equal(out.source, 'ai');
+  assert.equal(f.generates().length, 2);
+  assert.match(JSON.parse(f.generates()[1].opts.body).prompt, /could not be read/);
+  const g = genmedia('Sorry, I will not do that.');
+  const bad = await createGddWrite({ env, fetchImpl: g, contextPromise: Promise.resolve(context), pollMs: 0 })({ record: game(), nonce: 'b' });
+  assert.equal(bad.source, 'rules');
+  assert.equal(g.generates().length, 2);
+  assert.match(bad.note, /GenMedia work service/);
+  assert.match(bad.note, /asked twice/);
+  assert.ok(!bad.note.includes(KEY));
+});
+
+test('gdd-write on OpenRouter DeepSeek: an empty reply (thinking used the room) is retried, and the note names OpenRouter', async () => {
+  let n = 0;
+  const f = async (url, opts) => {
+    n += 1;
+    const body = JSON.parse(opts.body);
+    assert.ok(body.max_tokens >= 6000, 'room is left for thinking');
+    return { ok: true, status: 200, json: async () => ({ choices: [{ finish_reason: 'length', message: { content: '' } }], usage: {} }) };
+  };
+  const out = await createGddWrite({ env: { FORGE_AI_PROVIDER: 'openrouter-deepseek', OPENROUTER_API_KEY: 'or-key-1' }, fetchImpl: f, contextPromise: Promise.resolve(context), pollMs: 0 })({ record: game(), nonce: 'c' });
+  assert.equal(n, 2);
+  assert.equal(out.source, 'rules');
+  assert.match(out.note, /OpenRouter/);
+  assert.match(out.note, /thinking used it up/);
+  assert.ok(!out.note.includes('or-key-1'));
+});

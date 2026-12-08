@@ -1170,7 +1170,7 @@ function createActions(ctx) {
         state.notice = { tone: 'info', text: 'The detailed design is an AI draft. Check it, and rewrite anything that is not right.' };
       } else {
         state.design.ai = null;
-        state.notice = { tone: 'warn', text: `The detailed document could not be written by the AI${result && result.note ? ` (${result.note})` : ''}. This is the rules-only document; you can try again from here.` };
+        state.notice = { tone: 'warn', text: `The detailed document could not be written by the AI. ${result && result.note ? result.note : 'The AI did not answer.'} This is the rules-only document; you can try again from here.` };
       }
       state.gddAi = { status: 'idle' };
       invalidateSignoff(ctx);

@@ -62,15 +62,16 @@ async function callOpenRouter({ model, prompt, env, fetchImpl, maxTokens, temper
     const r = await fetchImpl(OPENROUTER_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${String(env.OPENROUTER_API_KEY || '').trim()}`, 'X-Title': application },
-      body: JSON.stringify({ model, temperature, max_tokens: maxTokens, reasoning: { effort: 'low' }, messages: [{ role: 'user', content: prompt }] }),
+      body: JSON.stringify({ model, temperature, max_tokens: maxTokens + 3000, reasoning: { effort: 'low' }, messages: [{ role: 'user', content: prompt }] }),
       signal: ctl.signal
     });
     if (!r.ok) throw new Error(`OpenRouter answered ${r.status}${r.status === 401 || r.status === 403 ? ' (key missing or not allowed)' : ''}`);
     const data = await r.json();
-    const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-    if (typeof text !== 'string') throw new Error('OpenRouter sent no text');
+    const choice = data && data.choices && data.choices[0];
+    const text = choice && choice.message && choice.message.content;
+    if (typeof text !== 'string' || !text.trim()) throw new Error(choice && choice.finish_reason === 'length' ? 'the AI ran out of room before it wrote the answer (its thinking used it up)' : 'the AI sent an empty reply');
     const u = data.usage || {};
-    logUse({ provider: 'openrouter-deepseek', model, application, promptTokens: u.prompt_tokens ?? null, outputTokens: u.completion_tokens ?? null, cost: typeof u.cost === 'number' ? u.cost : null });
+    if (fetchImpl === globalThis.fetch) logUse({ provider: 'openrouter-deepseek', model, application, promptTokens: u.prompt_tokens ?? null, outputTokens: u.completion_tokens ?? null, cost: typeof u.cost === 'number' ? u.cost : null });
     return text;
   } finally {
     clearTimeout(timer);
@@ -99,12 +100,32 @@ export async function callGenMedia({ model, prompt, env = process.env, fetchImpl
   throw new Error('GenMedia took too long');
 }
 
-/** The first JSON object in a model's text (tolerates a fence or prose around it). Throws when there is none. */
+/**
+ * The first JSON object in a model's text. Tolerates a code fence, a sentence before or after it, and a reply that was cut off
+ * part-way (the last complete values are kept). Throws an Error whose message says what was wrong in plain words.
+ */
 export function parseJsonReply(text) {
-  const t = String(text || '').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-  const a = t.indexOf('{'), b = t.lastIndexOf('}');
-  if (a < 0 || b < a) throw new Error('reply was not JSON');
-  return JSON.parse(t.slice(a, b + 1));
+  const t = String(text || '').replace(/```(?:json)?/gi, ' ').trim();
+  if (!t) throw new Error('the AI sent an empty reply');
+  const a = t.indexOf('{');
+  if (a < 0) throw new Error('the AI sent text with no data in it');
+  let depth = 0, inStr = false, esc = false, lastComma = -1, end = -1;
+  for (let k = a; k < t.length; k += 1) {
+    const c = t[k];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{' || c === '[') depth += 1;
+    else if (c === '}' || c === ']') { depth -= 1; if (depth === 0) { end = k; break; } }
+    else if (c === ',' && depth === 1) lastComma = k;
+  }
+  if (end >= 0) {
+    try { return JSON.parse(t.slice(a, end + 1)); } catch { throw new Error('the AI sent data that could not be read'); }
+  }
+  // Cut off: keep everything up to the last complete top-level value.
+  if (lastComma > a) {
+    try { return JSON.parse(`${t.slice(a, lastComma)}}`); } catch { /* fall through */ }
+  }
+  throw new Error('the AI reply was cut off before it finished');
 }
 
 /** A small JSON file cache under .local/cache (git-ignored): same answers, same result, no second call. */

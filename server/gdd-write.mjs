@@ -77,15 +77,21 @@ export function createGddWrite({ env = process.env, fetchImpl = fetch, contextPr
       const hit = cache.get(key);
       if (hit) return { ok: true, source: 'ai', cached: true, provider: cfg.provider, model: cfg.model, key, data: hit };
     }
-    try {
-      const raw = await callGenMedia({ model: cfg.model, prompt, env, fetchImpl, pollMs, maxTokens: 3000, temperature: 0.7, timeoutMs: 90000, application: 'ForgeMVP design document' });
-      const data = checkReply(parseJsonReply(raw));
-      if (!data.overview && !data.coreLoop) throw new Error('reply had nothing usable');
-      cache.set(key, data);
-      return { ok: true, source: 'ai', cached: false, provider: cfg.provider, model: cfg.model, key, data };
-    } catch (e) {
-      return { ok: true, source: 'rules', note: `The AI call did not work (${cleanStr(e.message, 120)}). The document keeps its rules-only text.`, data: null };
+    const who = cfg.provider === 'genmedia' ? `the GenMedia work service (${cfg.model})` : `OpenRouter (${cfg.model})`;
+    const STRICT = '\n\nIMPORTANT: your last reply could not be read. Reply with the JSON object only: start with { and end with }, no code fence, no words before or after, and keep each section short.';
+    let why = '';
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const raw = await callGenMedia({ model: cfg.model, prompt: attempt ? prompt + STRICT : prompt, env, fetchImpl, pollMs, maxTokens: attempt ? 5000 : 3500, temperature: attempt ? 0.3 : 0.7, timeoutMs: 90000, application: 'ForgeMVP design document' });
+        const data = checkReply(parseJsonReply(raw));
+        if (!data.overview && !data.coreLoop) throw new Error('the AI reply had none of the main sections');
+        cache.set(key, data);
+        return { ok: true, source: 'ai', cached: false, provider: cfg.provider, model: cfg.model, key, data };
+      } catch (e) {
+        why = cleanStr(e && e.message, 140);
+      }
     }
+    return { ok: true, source: 'rules', provider: cfg.provider, model: cfg.model, note: `${who} was asked twice and did not give a usable answer: ${why}. The document keeps its rules-only text; trying again often works.`, data: null };
   };
 }
 
