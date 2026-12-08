@@ -1434,7 +1434,8 @@ test('the page follows the architecture spec it was rebuilt from', async () => {
     !/class="logo-link/.test(html),
     'the app no longer carries the legacy class whose pill border and navy hover 1.2.1 removed'
   );
-  assert.ok(!/navMore|navList/.test(html), 'and no overflow menu: all four items fit in the bar');
+  assert.ok(!/navMore|navList/.test(html), 'and the legacy overflow-menu hooks are gone');
+  assert.match(html, /id="menuToggle"[^>]*aria-controls="siteMenu"/, 'the phone menu is a hamburger wired to its panel');
   /* Named and ordered rather than counted. Wizard sits between Home and Randomiser: it is the app's own
    * journey, entered at its first step, so on this page it is a route like Home and carries no file. The two
    * pages where it does carry one are checked by their own test. */
@@ -1444,17 +1445,23 @@ test('the page follows the architecture spec it was rebuilt from', async () => {
     'the navigation names Home, Wizard, Randomiser and AI Chat, in that order'
   );
   assert.match(html, /class="sh-nav-link" href="#\/home">Home</, 'and Home is the app route');
-  /* The two tool links carry a second class so the responsive block can take them out of the bar on a phone,
-   * where the tool links do not fit - the failure the v1 four-item bar was caught by. Wizard is not a tool
-   * link, so a phone keeps it whole: the journey is the one thing on that bar a phone most needs to reach. */
+  /* The two tool links carry a second class for the same reason the whole bar collapses on a phone: the
+   * 64px row cannot hold the mark, the four stops and the action, so the responsive block moves every stop
+   * and the action into the drop-down (.sh-menu) and leaves the mark and the hamburger in the row. The tool
+   * class is the marker that shared collapse is keyed off, no longer a pair of links a phone drops. */
   assert.match(html, /class="sh-nav-link sh-nav-tool" href="randomise\.html">Randomiser</, 'Randomiser is the tool page');
   assert.match(html, /class="sh-nav-link sh-nav-tool" href="design-chat\.html">AI Chat</, 'and AI Chat is the design chat');
   /* Read straight out of the responsive block rather than through ruleBody: that helper stops at the media
    * query's first inner rule, which is the :root step above this one. */
   assert.match(
     shellCss,
-    /@media \(max-width: 760px\) \{[\s\S]*?\.sh-nav-tool\s*\{\s*display:\s*none/,
-    'which a phone drops from the bar'
+    /@media \(max-width: 760px\) \{[\s\S]*?\.sh-burger\s*\{\s*display:\s*flex/,
+    'on a phone the hamburger is shown in the row'
+  );
+  assert.match(
+    shellCss,
+    /@media \(max-width: 760px\) \{[\s\S]*?\.sh-menu\s*\{\s*position:\s*absolute/,
+    'and the menu hangs under the bar rather than wrapping it'
   );
   assert.match(html, /id="appHead"/, 'the app container has its own header');
   assert.match(html, /src="js\/guide\/app\.js"/, 'and the app itself is one module');
@@ -1744,8 +1751,13 @@ test("a brand tile wears the wizard's own marker as a badge, and only when it is
   assert.match(ruleBody(css, '.g-brandtile-marker-words'), /max-width:\s*0/, 'its words are folded away at rest');
   assert.match(
     css,
-    /\.g-brandtile:hover \.g-brandtile-marker-words,\s*\.g-brandtile:focus-visible \.g-brandtile-marker-words \{ max-width:\s*12ch/,
-    'and unfold over the tile when it is hovered - or focused, so a keyboard sees the same thing'
+    /\.g-brandtile:hover \.g-brandtile-marker-words\s*\{ max-width:\s*12ch/,
+    'and unfold over the tile when it is hovered - scoped to real pointers, so a tap cannot leave it stuck open'
+  );
+  assert.match(
+    css,
+    /\.g-brandtile:focus-visible \.g-brandtile-marker-words\s*\{ max-width:\s*12ch/,
+    'or focused, so a keyboard sees the same thing'
   );
   assert.match(
     css,

@@ -171,34 +171,47 @@ function savedRow(ctx, game) {
         ? h('p', { class: 'g-muted g-small' }, `Imported from an older version (${game.migratedFrom.replace('genre:', 'genre ')}) and mapped to this game type.`)
         : null
     ),
-    buttonRow([
-      button({
-        label: 'Open',
-        variant: 'primary',
-        href: '#',
-        onClick: (event) => {
-          event.preventDefault();
-          actions.loadSaved(game.id);
-        }
-      }),
-      button({
-        label: UI.rename,
-        variant: 'quiet',
-        onClick: () => {
-          const next = window.prompt(`${UI.savePrompt}`, game.name);
-          if (next === null) return;
-          actions.renameSaved(game.id, next);
-        }
-      }),
-      button({
-        label: UI.remove,
-        variant: 'alert',
-        onClick: () => {
-          if (!window.confirm(`Delete "${game.name}"? This cannot be undone.`)) return;
-          actions.removeSaved(game.id);
-        }
-      })
-    ])
+    /* Open and Rename sit together in one group; Delete is its sibling. The row is left-aligned by default, and
+       guide.css flicks it to space-between only at the narrow width where Delete turns into a lone bin, so a stray
+       tap never lands on the destructive action. */
+    buttonRow(
+      [
+        h(
+          'div',
+          { class: 'g-btnrow-inner' },
+          button({
+            label: 'Open',
+            variant: 'primary',
+            href: '#',
+            onClick: (event) => {
+              event.preventDefault();
+              actions.loadSaved(game.id);
+            }
+          }),
+          button({
+            label: UI.rename,
+            variant: 'quiet',
+            iconName: 'pencil',
+            title: UI.rename,
+            onClick: () => {
+              const next = window.prompt(`${UI.savePrompt}`, game.name);
+              if (next === null) return;
+              actions.renameSaved(game.id, next);
+            }
+          })
+        ),
+        button({
+          label: UI.remove,
+          variant: 'alert',
+          iconName: 'bin',
+          title: UI.remove,
+          onClick: () => {
+            if (!window.confirm(`Delete "${game.name}"? This cannot be undone.`)) return;
+            actions.removeSaved(game.id);
+          }
+        })
+      ]
+    )
   );
 }
 

@@ -98,10 +98,12 @@ test('every page links the admin page from its header', async (t) => {
   assert.match(home, /href="admin\.html"[^>]*>Go to admin page</, 'home page has a plain admin link');
 
   const admin = await (await fetch(`${base}/admin.html`)).text();
-  assert.match(admin, /class="logo-link" href="index\.html"/, 'admin page logo links home');
+  /* The admin and chat pages take the shared shell header too now: the mark is the app's own component,
+     one logo (no duplicate Home), and the same hamburger as every other page. */
+  assert.match(admin, /<a class="sh-logo" href="index\.html"/, 'admin page logo links home');
 
   const chat = await (await fetch(`${base}/chat.html`)).text();
-  assert.match(chat, /class="logo-link" href="index\.html"/, 'chat page logo links home');
+  assert.match(chat, /<a class="sh-logo" href="index\.html"/, 'chat page logo links home');
 });
 
 test('unknown paths return a helpful 404', async (t) => {

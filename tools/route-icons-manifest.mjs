@@ -47,5 +47,8 @@ const EXTRA = [['loadout', 'class', 'Pick a class or hero with its own gear'], [
 for (const [q, v, label] of EXTRA) add(`answers/a-${q}-${v}`, `extra answer to question "${q}"`, `${q}-${v}`, label);
 const present = (it) => exists(path.join(media, it.file));
 const out = items.map((it) => ({ ...it, exists: present(it) }));
-fs.writeFileSync(path.join(root, '.local/route-icons/manifest.json'), JSON.stringify(out, null, 1));
+// .local/ is git-ignored, so the folder is not there on a fresh checkout: make it before writing into it
+const dir = path.join(root, '.local/route-icons');
+fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(out, null, 1));
 console.log('route pictures:', out.length, 'to generate:', out.filter((x) => !x.exists).length);

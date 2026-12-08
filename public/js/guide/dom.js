@@ -131,6 +131,11 @@ export function icon(name, size = 16) {
     plus: 'M12 5v14M5 12h14',
     /* The floppy disk: the body with its cut corner, the shutter at the top, the label at the foot. */
     save: ['M6 3h8l4 4v14H6z', 'M9 3v5h6V3', 'M9 13h6v6H9'],
+    /* A pencil: the saved games' Rename action. Same stroke discipline as the set - 24 viewBox, no fill. */
+    pencil: ['M12 20h9', 'M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z'],
+    /* A bin: the saved games' Delete action. Outline only, no interior grooves, because at 16px the
+     * grooves close up into a smudge. */
+    bin: ['M3 6h18', 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2'],
     /* A page with its corner turned: the document the two downloads produce, drawn on the same 6-to-18 page
      * the floppy above uses so the two read as one family. The format is deliberately not in the glyph - at
      * 16px the three letters of "PDF" would be four pixels tall - so the control keeps it in its title and the

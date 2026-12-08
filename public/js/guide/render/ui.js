@@ -119,7 +119,10 @@ export function button({
 }) {
   const content = [];
   if (iconName && iconName === 'arrowLeft') content.push(icon(iconName, 16));
-  content.push(h('span', { class: iconOnly ? 'g-sr-only' : '' }, label));
+  /* The label span carries `g-btn-label` when it is visible, so a page can restyle or clip it (the saved
+   * games turn Rename and Delete into icon-only controls on a phone by clipping this span) while `g-sr-only`
+   * keeps the accessible name for a genuinely icon-only button. The two are never set together. */
+  content.push(h('span', { class: iconOnly ? 'g-sr-only' : 'g-btn-label' }, label));
   if (iconName && iconName !== 'arrowLeft') content.push(icon(iconName, 16));
 
   const props = {

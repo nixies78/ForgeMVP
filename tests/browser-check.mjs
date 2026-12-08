@@ -717,27 +717,31 @@ async function main() {
         mobile: true
       });
       await sleep(400);
-      /* The header is one 72px row while it fits and wraps into two when the row genuinely cannot hold
-       * the logo, the Home link, the search field and both actions. Either way the invariant is the
-       * same: nothing overflows, the destination survives, and whatever height the header ends up with
-       * is the height the page offsets itself by. */
+      /* The header keeps only the mark and the hamburger at this width: the navigation and the Admin action
+       * move into the drop-down (.sh-menu) and stay there until the button opens them. The invariants are
+       * the wide bar's own: nothing overflows, the destinations survive (behind the hamburger), and
+       * whatever height the header ends up with is the height the page offsets itself by. */
       const nav = await send('Runtime.evaluate', {
         expression: `(() => {
-          const nav = document.getElementById('siteNav');
           const header = document.getElementById('siteHeader');
+          const toggle = document.getElementById('menuToggle');
+          const menu = document.getElementById('siteMenu');
+          const divider = menu ? menu.querySelector('.sh-menu-divider') : null;
           const item = document.querySelector('.sh-nav-link');
           const admin = document.querySelector('.sh-btn-admin');
+          const visible = (el) => !!el && el.getBoundingClientRect().width > 0;
           const headerH = header ? Math.round(header.getBoundingClientRect().height) : 0;
           const declared = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sh-header-h'));
-          return {
-            width: nav ? Math.round(nav.getBoundingClientRect().width) : 0,
-            items: item ? 1 : 0,
-            itemVisible: item ? item.getBoundingClientRect().width > 0 : false,
-            adminVisible: admin ? admin.getBoundingClientRect().width > 0 : false,
+          const read = () => ({
+            burgerVisible: visible(toggle),
+            expanded: toggle ? toggle.getAttribute('aria-expanded') : '',
+            menuOpen: menu ? menu.classList.contains('is-open') : false,
+            itemVisible: visible(item),
+            adminVisible: visible(admin),
+            dividerVisible: visible(divider),
             headerH,
             declared: Math.round(declared),
             bodyTopPad: Math.round(parseFloat(getComputedStyle(document.body).paddingTop)),
-            barOverflows: nav ? nav.scrollWidth > nav.clientWidth + 1 : false,
             docOverflows: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
             /* Which element is wider than the viewport, so an overflow is a name and not a number. */
             widest: [...document.querySelectorAll('body *')]
@@ -746,29 +750,39 @@ async function main() {
               .map((el) => el.tagName.toLowerCase() + (el.className ? '.' + String(el.className).split(' ')[0] : '') +
                 ' →' + Math.round(el.getBoundingClientRect().right) + 'px')
               .join(', ')
-          };
+          });
+          const before = read();
+          if (toggle) toggle.click();
+          return { before, after: read() };
         })()`,
         returnByValue: true
       });
       const navState = nav.result.value || {};
-      if (!navState.itemVisible) {
-        problems.push(`the Home link is not visible at ${check.mobile}px wide`);
-      } else if (!navState.adminVisible) {
-        problems.push(`the Admin action is not visible at ${check.mobile}px wide`);
-      } else if (navState.barOverflows || navState.docOverflows) {
+      const before = navState.before || {};
+      const after = navState.after || {};
+      if (!before.burgerVisible || !after.burgerVisible) {
+        problems.push(`the hamburger is not visible at ${check.mobile}px wide`);
+      } else if (before.itemVisible || before.adminVisible) {
+        problems.push(`the navigation is not tucked away in the menu at ${check.mobile}px wide`);
+      } else if (!after.itemVisible) {
+        problems.push(`the Home link is not visible once the menu opens at ${check.mobile}px wide`);
+      } else if (!after.adminVisible) {
+        problems.push(`the Admin action is not visible once the menu opens at ${check.mobile}px wide`);
+      } else if (!after.dividerVisible) {
+        problems.push(`the menu has no divider above the Admin action at ${check.mobile}px wide`);
+      } else if (after.docOverflows) {
         problems.push(
           `the page overflows the viewport at ${check.mobile}px wide` +
-            (navState.widest ? ` — widest: ${navState.widest}` : '')
+            (after.widest ? ` — widest: ${after.widest}` : '')
         );
-      } else if (Math.abs(navState.headerH - navState.declared) > 1 || Math.abs(navState.headerH - navState.bodyTopPad) > 1) {
+      } else if (Math.abs(after.headerH - after.declared) > 1 || Math.abs(after.headerH - after.bodyTopPad) > 1) {
         problems.push(
-          `the header is ${navState.headerH}px tall but the page offsets it by ${navState.bodyTopPad}px ` +
-            `(--sh-header-h ${navState.declared}px) at ${check.mobile}px wide`
+          `the header is ${after.headerH}px tall but the page offsets it by ${after.bodyTopPad}px ` +
+            `(--sh-header-h ${after.declared}px) at ${check.mobile}px wide`
         );
       } else {
         console.log(
-          `       · header at ${check.mobile}px: ${navState.headerH}px, nav row ${navState.width}px, ` +
-            `Home and Admin both visible, page offset matches`
+          `       · header at ${check.mobile}px: ${after.headerH}px, hamburger opens to Home and Admin, page offset matches`
         );
       }
       await send('Page.captureScreenshot', { format: 'png' }).then(({ data }) =>
