@@ -14,7 +14,9 @@
  */
 
 import { VALUE_LABELS, applyDefaults, isRealBrand, offeredIds, typeDefaults, settingGroupOf } from './design-record.js';
-import { applyEdit } from './design-fields.js';
+import { applyEdit, valueText } from './design-fields.js';
+import { rulesFill } from './business/engine.js';
+import { suggestionsFor } from './name-banks.js';
 import { familiesFor, lookEntry, lookGuess, stylesIn, familyOfStyle } from './design-looks.js';
 import { rankPalettes, rolesOfEntry, rolesFor } from './style/palette-logic.js';
 import { chatGameTypeIds } from './design-fields.js';
@@ -177,24 +179,148 @@ export function choose(record, field, value, ctx) {
 /* ------------------------------------------------------------------------------------------------ */
 
 /**
- * The next step of the picture/script flow, given the record and which look steps are done.
- *   { kind: 'chips', field, text, chips }   a short question with buttons (script mode only)
- *   { kind: 'art' | 'palette', text, options }
- *   { kind: 'done' }
- * `scripted` is true when there is no AI: the script also asks the type, setting, tone and player count.
+ * The stages, in order (2026-12-09, Edward: ONE question at a time, always wait for the answer). The page walks them the same
+ * way with the AI and without it; the AI only reads the first description and any change asked for at the "is that right" stage.
+ *   core      the game type, the setting (or brand) and the tone are known (script mode asks them with buttons)
+ *   confirm   the decisions made so far, read back: "Is that right?"
+ *   audience  who it is mainly for
+ *   name      a name: suggestions, or their own
+ *   desc      a description to confirm or rewrite
+ *   artKind   what kind of look (a family of art, or words)
+ *   art       the pictures of that look: confirm one
+ *   palette   the colour schemes
+ *   team      who is making it
+ *   exp       their experience
+ *   done      the summary and the button to the document
  */
-export function next(record, { lib, dataset, looksDone = {}, scripted = false, devMode = false }) {
-  if (scripted) {
-    if (!record.gameTypeKey) return { kind: 'chips', field: 'gameTypeKey', text: 'What kind of game is it? Pick the closest, or describe it in a few words.', chips: typeChoices(lib, dataset, { devMode }) };
-    if (!isRealBrand(record.brandKey) && !record.setting) return { kind: 'chips', field: 'setting', text: 'Where is it set?', chips: settingChoices(lib, { devMode, dataset }) };
-    if (!record.tone) return { kind: 'chips', field: 'tone', text: 'How should it feel?', chips: toneChoices(lib, record, { devMode, dataset }) };
-    if (!(record.sure || {}).playerCount) return { kind: 'chips', field: 'playerCount', text: 'How many people play at once?', chips: playerChoices() };
+export const STAGES = ['core', 'confirm', 'audience', 'name', 'desc', 'artKind', 'art', 'palette', 'team', 'exp', 'done'];
+
+/** The stage after `stage`, skipping the look stages when a brand fixes the look. */
+export function stageAfter(stage, record) {
+  let i = STAGES.indexOf(stage) + 1;
+  while (i < STAGES.length - 1 && looksFixed(record) && ['artKind', 'art', 'palette'].includes(STAGES[i])) i += 1;
+  return STAGES[Math.min(i, STAGES.length - 1)];
+}
+
+/** Where a fresh chat stands: 'core' until the three things are known, then 'confirm'. */
+export const startStage = (record) => (coreKnown(record) ? 'confirm' : 'core');
+
+export const YES_WORDS = /^(yes|yep|yeah|yup|right|correct|ok|okay|sure|good|looks good|that's right|that is right|all good|fine)\b/i;
+export const isYes = (text) => YES_WORDS.test(String(text || '').trim());
+
+const sayText = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** The choice a text means: its label exactly, a label inside it, or the choice sharing the most long words. Null when none. */
+export function matchChoice(text, choices) {
+  const t = sayText(text);
+  if (!t) return null;
+  const exact = choices.find((c) => sayText(c.label) === t);
+  if (exact) return exact;
+  const inside = choices.find((c) => sayText(c.label).length >= 3 && t.includes(sayText(c.label)));
+  if (inside) return inside;
+  let best = null;
+  let bestScore = 0;
+  for (const c of choices) {
+    const words = sayText(`${c.label} ${c.line || ''}`).split(' ').filter((w) => w.length >= 5);
+    const score = words.filter((w) => t.includes(w)).length;
+    if (score > bestScore) { best = c; bestScore = score; }
   }
-  if (!coreKnown(record)) return { kind: 'wait' };
-  if (!looksFixed(record)) {
-    if (!looksDone.art) return { kind: 'art', text: 'Here are four looks that suit your game. Click the one you like.', options: artOptions(lib, record) };
-    if (!looksDone.palette) return { kind: 'palette', text: 'And three colour schemes for it. Click the one you like.', options: paletteOptions(lib, record) };
+  return best;
+}
+
+/** "Is that right?": the decisions read back, one short line each. */
+export function confirmLines(record, { lib, dataset }) {
+  const line = (field, name) => { const v = valueText(record, field, { lib, dataset }); return v ? `${name}: ${v}` : ''; };
+  return [
+    line('gameTypeKey', 'Kind of game'),
+    line('playerCount', 'Players'),
+    line('session', 'Session'),
+    line('camera', 'Camera'),
+    line('setting', 'Setting'),
+    line('tone', 'Feel'),
+    line('win', 'How it is won')
+  ].filter(Boolean);
+}
+
+/** Audience buttons: the ones the game suggests first, then the rest. */
+export function audienceChoices(lib, record, dataset) {
+  const all = ((lib.business && lib.business.audiences) || []).map((a) => ({ value: a.id, label: a.label, line: a.help || '' }));
+  const rank = rulesFill(record, dataset, lib, null).audience || [];
+  return [...rank.map((id) => all.find((a) => a.value === id)).filter(Boolean), ...all.filter((a) => !rank.includes(a.value))].slice(0, 6);
+}
+
+/** Up to four name ideas for the game, as button labels (one per tone of the name banks). */
+export function nameChoices(banks, record) {
+  if (!banks) return [];
+  return suggestionsFor(banks, record, 0).map((s) => s.name).filter(Boolean).slice(0, 4);
+}
+
+/** A description to start from: the rules' own, or what the creator already wrote. */
+export function descriptionIdea(record, { lib, dataset }) {
+  const b = rulesFill(record, dataset, lib, record.business);
+  return String(b.description || b.pitch || record.desc || '').trim();
+}
+
+/** The art families that suit the camera, as buttons (their one-liners explain them). */
+export function familyChoices(lib, record) {
+  return familiesFor(lib, record.camera).map((id) => ({ value: id, label: lookEntry(lib, 'artFamily', id).label, line: lookEntry(lib, 'artFamily', id).line || '' }));
+}
+
+/** The pictures of one family (best fit for this game first, then the rest), up to `count`. */
+export function artOptionsIn(lib, record, family, count = 4) {
+  const guess = lookGuess(lib, record).artStyle;
+  const ids = stylesIn(lib, family, record.camera);
+  if (ids.includes(guess)) { ids.splice(ids.indexOf(guess), 1); ids.unshift(guess); }
+  return ids.slice(0, count).map((id, i) => {
+    const e = lookEntry(lib, 'artStyle', id) || {};
+    return { id, label: e.label || id, line: e.line || '', family: e.family || null, best: i === 0, img: `${LOOK_PICTURE_DIR}/styles/${id}.webp` };
+  });
+}
+
+export const teamChoices = () => Object.entries(VALUE_LABELS.team).map(([value, text]) => ({ value, label: text }));
+export const experienceChoices = () => ['beginner', 'some', 'experienced'].map((value) => ({ value, label: VALUE_LABELS.experienceLevel[value] }));
+
+/**
+ * What the chat says next. `stage` is where it stands (STAGES); `family` the art family chosen at artKind.
+ *   { kind: 'chips', field, text, chips: [{value,label}], list?, quote? }   a question with buttons (and the facts it is about)
+ *   { kind: 'art' | 'palette', text, options }                              pictures to click
+ *   { kind: 'wait' }   the AI is asking (core, with an AI)
+ *   { kind: 'done' }
+ * `scripted` is true when there is no AI: the core stage then asks the type, setting, tone and player count itself.
+ */
+export function next(record, { lib, dataset, stage = 'core', family = null, scripted = false, devMode = false, nameBanks = null }) {
+  if (stage === 'core') {
+    if (scripted) {
+      if (!record.gameTypeKey) return { kind: 'chips', field: 'gameTypeKey', text: 'What kind of game is it? Pick the closest, or describe it in a few words.', chips: typeChoices(lib, dataset, { devMode }) };
+      if (!isRealBrand(record.brandKey) && !record.setting) return { kind: 'chips', field: 'setting', text: 'Where is it set?', chips: settingChoices(lib, { devMode, dataset }) };
+      if (!record.tone) return { kind: 'chips', field: 'tone', text: 'How should it feel?', chips: toneChoices(lib, record, { devMode, dataset }) };
+      if (!(record.sure || {}).playerCount) return { kind: 'chips', field: 'playerCount', text: 'How many people play at once?', chips: playerChoices() };
+    }
+    return { kind: 'wait' };
   }
+  if (stage === 'confirm') {
+    return { kind: 'chips', field: 'confirm', text: 'Here is what I have decided so far. Is that right?', list: confirmLines(record, { lib, dataset }), chips: [{ value: 'yes', label: 'Yes, that is right' }, { value: 'change', label: 'Change something' }] };
+  }
+  if (stage === 'audience') {
+    return { kind: 'chips', field: 'audience', text: 'Who is it mainly for? Pick the closest, or type your own.', chips: audienceChoices(lib, record, dataset) };
+  }
+  if (stage === 'name') {
+    const names = nameChoices(nameBanks, record);
+    return { kind: 'chips', field: 'name', text: 'Do you already have a name for it? Type it below, or pick one of these ideas.', chips: [...names.map((n) => ({ value: n, label: n })), { value: '', label: 'Not yet, you choose' }] };
+  }
+  if (stage === 'desc') {
+    return { kind: 'chips', field: 'desc', text: 'Here is a description to start from. Is it right, or would you like to write your own?', quote: descriptionIdea(record, { lib, dataset }), chips: [{ value: 'use', label: 'Use this' }, { value: 'own', label: 'I will write my own' }] };
+  }
+  if (stage === 'artKind') {
+    return { kind: 'chips', field: 'artKind', text: 'What kind of look should the art have? Pick one, or type it in your own words (for example "like a cartoon" or "dark and realistic").', chips: familyChoices(lib, record) };
+  }
+  if (stage === 'art') {
+    const fam = family && stylesIn(lib, family, record.camera).length ? family : familyOfStyle(lib, lookGuess(lib, record).artStyle) || familiesFor(lib, record.camera)[0];
+    return { kind: 'art', family: fam, text: 'Here is that look. Click the picture that fits your game, or choose "Something else" to pick a different kind of look.', options: artOptionsIn(lib, record, fam) };
+  }
+  if (stage === 'palette') return { kind: 'palette', text: 'Now the colours. Which of these three feels right? Click one, or choose "Something else".', options: paletteOptions(lib, record) };
+  if (stage === 'team') return { kind: 'chips', field: 'team', text: 'Who is making the game?', chips: teamChoices() };
+  if (stage === 'exp') return { kind: 'chips', field: 'experienceLevel', text: 'And how much experience do you have with UEFN, the Fortnite editor?', chips: experienceChoices() };
   return { kind: 'done' };
 }
 
@@ -204,7 +330,8 @@ export function summary(record, { lib, dataset }) {
   const where = isRealBrand(record.brandKey) ? `in the world of ${(dataset.brands.find((b) => b.id === record.brandKey) || {}).label || record.brandKey}` : record.setting ? `set in ${label(lib, 'setting', record.setting)}` : '';
   const look = [record.artStyle && label(lib.looks, 'styles', record.artStyle), record.palette && label(lib.looks, 'palettes', record.palette)].filter(Boolean).join(', ');
   const lines = [
-    `${type}${where ? `, ${where}` : ''}, feeling ${String(label(lib, 'tone', record.tone) || '').toLowerCase()}.`,
+    record.name ? `Called ${record.name}.` : '',
+    `${type}${where ? `, ${where}` : ''}. Feel: ${label(lib, 'tone', record.tone)}.`,
     record.playerCount ? `${VALUE_LABELS.playerCount[record.playerCount] || record.playerCount}, ${(VALUE_LABELS.session[record.session] || '').toLowerCase()}.` : '',
     look ? `Look: ${look}.` : ''
   ].filter(Boolean);

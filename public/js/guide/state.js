@@ -315,8 +315,8 @@ export function nextDesignStep(dataset, state, lib = null) {
     if (!confirmed.team) return { screen: 'team', qId: null };
     if (!confirmed.logicBy) return { screen: 'logic', qId: null };
     if (!confirmed.assetsBy) return { screen: 'assets', qId: null };
-    /* Then the business case, once (accepting it, skipping it or generating the detailed document passes it). */
-    if (!(d.business && d.business.done)) return { screen: 'business', qId: null };
+    /* The business case page is no longer a stop on the way (2026-12-09, Edward: "skip this page and go directly to the Game
+     * Design document"). The document carries the business case chapter, and the page stays reachable from its side panel. */
   }
   return step;
 }
@@ -797,7 +797,7 @@ export function predecessor(dataset, state, lib = null) {
     case 'business':
       return { screen: 'assets' };
     case 'signoff':
-      return { screen: state.design && state.design.business ? 'business' : 'assets' };
+      return { screen: 'assets' };
     case 'downloads':
       return { screen: 'signoff' };
     case 'walkthrough':

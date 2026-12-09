@@ -292,21 +292,22 @@ async function boot() {
 
   if (handover.record && state.gameTypeKey && lib.business && (goTo === 'business' || goTo === 'detailed')) {
     if (goTo === 'business') {
-      navigate(ctx, { screen: 'business' }, { replace: true });
+      navigate(ctx, { screen: 'signoff' }, { replace: true });
+      if (!state.design.business) state.design.business = rulesFill(recordFromState(state), data, lib, state.design.business);
     } else {
-      /* Show the business page working, then land on the document with the AI draft in it. */
+      /* Straight to the document (2026-12-09): no business case page on the way. The chat's own business answers are kept, the rules
+       * fill the rest, and the AI draft is asked for once the document is showing. */
       state.design.business = rulesFill(recordFromState(state), data, lib, state.design.business);
-      state.bizAi = { status: 'working' };
-      navigate(ctx, { screen: 'business' }, { replace: true });
-      await runBusinessFill(ctx, null, false);
       /* The document needs every screen's choice. Whatever the chat did not settle takes the guide's best guess, and the
        * document says which are guesses; the creator can still change any of it from the sign-off page. */
       const guess = completeRecord(recordFromState(state), { lib, dataset: data, nameBanks });
-      guess.confirmed = { ...guess.confirmed, shape: true, camera: true, controls: true, win: true, tone: true, artFamily: true, artStyle: true, palette: true, look: true };
+      guess.confirmed = { ...guess.confirmed, shape: true, camera: true, controls: true, win: true, tone: true, team: true, logicBy: true, assetsBy: true, artFamily: true, artStyle: true, palette: true, look: true };
       applyRecordToState(state, guess, data);
       state.design.nameAsked = true;
       state.design.business = cleanBusiness(state.design.business, lib);
-      await actions.finishBusiness({ detailed: true });
+      if (state.design.business) state.design.business.done = true;
+      navigate(ctx, { screen: 'signoff' }, { replace: true });
+      actions.generateDetailed({ nonce: false });
     }
   } else if (handover.record && state.gameTypeKey && goTo === 'quick') {
     /* The Randomiser's go: fill every answer, then ask only how much the creator does themselves. */
@@ -1727,6 +1728,10 @@ let drawnAt = null;
 function renderScreen(ctx) {
   const { data, state } = ctx;
   const renderer = SCREENS[state.screen] || SCREENS.home;
+  /* The business case page is not a stop any more, so the document makes its own rough one from the answers (guesses, marked as such). */
+  if (state.screen === 'signoff' && ctx.lib && ctx.lib.business && state.gameTypeKey && !state.design.business) {
+    state.design.business = rulesFill(recordFromState(state), data, ctx.lib, state.design.business);
+  }
 
   let node;
   try {

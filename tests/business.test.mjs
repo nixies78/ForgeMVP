@@ -281,14 +281,14 @@ test('the business case cards are in the document, marked where a model wrote th
 
 /* ================================ the flow, saved games and links ================================ */
 
-test('the business page comes after About you, once, and a saved game and a link carry the cards', () => {
+test('the business page is no longer a stop after About you (2026-12-09), and a saved game and a link carry the cards', () => {
   const record = game();
   const state = createState(dataset);
   applyRecordToState(state, { ...record, confirmed: { ...record.confirmed, team: true, logicBy: true, assetsBy: true } }, dataset);
   state.design.confirmed = Object.fromEntries(Object.keys(state.design.confirmed).map((k) => [k, true]));
   state.experienceLevel = 'some';
   state.experienceChosen = true;
-  assert.equal(nextDesignStep(dataset, state, lib).screen, 'business');
+  assert.equal(nextDesignStep(dataset, state, lib).screen, 'signoff', 'straight to the document');
   state.design.business = rulesFill(recordFromState(state), dataset, lib, null);
   state.design.business.usp = 'My line.'; state.design.business.src.usp = 'you';
   state.design.business.done = true;

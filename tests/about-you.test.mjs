@@ -99,7 +99,7 @@ test('the order: Tone, Name, then About you (experience, team, logic, assets), t
       state.design.business = { done: true };
     } else assert.fail(`unexpected step ${step.screen}`);
   }
-  assert.deepEqual(seen, ['name', 'experience', 'team', 'logic', 'assets', 'business', 'signoff']);
+  assert.deepEqual(seen, ['name', 'experience', 'team', 'logic', 'assets', 'signoff']);
   assert.equal(recordFromState(state).logicBy, 'mcp');
   assert.equal(recordFromState(state).assetsBy, 'mix-ai');
 });
@@ -114,7 +114,7 @@ test('Back walks the whole chain from the document to the tone', () => {
     screen = predecessor(dataset, state).screen;
     chain.push(screen);
   }
-  assert.deepEqual(chain, ['business', 'assets', 'logic', 'team', 'experience', 'name', 'tone']);
+  assert.deepEqual(chain, ['assets', 'logic', 'team', 'experience', 'name', 'tone']);
 });
 
 test('the progress bar and the screen list follow the new order', () => {

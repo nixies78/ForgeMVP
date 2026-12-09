@@ -79,7 +79,7 @@ test('with and without the AI, the hand-over lands on the Game logic question wi
       state.design.confirmed.logicBy = true;
       assert.equal(nextDesignStep(dataset, state, lib).screen, 'assets');
       state.design.confirmed.assetsBy = true;
-      assert.equal(nextDesignStep(dataset, state, lib).screen, 'business');
+      assert.equal(nextDesignStep(dataset, state, lib).screen, 'signoff');
       assert.ok(!(recordFromState(state).sure || {}).answers, 'answers stay guesses');
     }
   }

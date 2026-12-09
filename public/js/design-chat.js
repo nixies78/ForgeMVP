@@ -31,9 +31,9 @@ import {
   recordToQuery
 } from './design-record.js';
 import { settingName } from './gdd-library.js';
-import { LOOK_FIELDS } from './design-looks.js';
+import { LOOK_FIELDS, familiesFor, stylesIn } from './design-looks.js';
 import { panelModel, optionsFor, editValue, applyEdit } from './design-fields.js';
-import { next as directorNext, choose as directorChoose, presume, summary as directorSummary, typeFromText, typeChoices, settingChoices, toneChoices, playerChoices, LOOK_PICTURE_DIR } from './design-chat-director.js';
+import { next as directorNext, choose as directorChoose, presume, summary as directorSummary, typeFromText, typeChoices, settingChoices, toneChoices, playerChoices, LOOK_PICTURE_DIR, STAGES, stageAfter, startStage, isYes, matchChoice, descriptionIdea } from './design-chat-director.js';
 import { completeRecord } from './guide/quick-fill.js';
 import { rulesFill } from './business/engine.js';
 import { lookEntry } from './design-looks.js';
@@ -214,6 +214,7 @@ export function handoverRecord(record) {
   if (r.camera && r.controls) r.confirmed.controls = true;
   /* Whatever the conversation settled about how it is won or how it looks is the creator's. */
   if (r.win) r.confirmed.win = true;
+  if ((r.sure || {}).team) r.confirmed.team = true;
   for (const f of LOOK_FIELDS) if (r[f]) r.confirmed[f] = true;
   return r;
 }
@@ -319,14 +320,17 @@ export function readSaved(text) {
         ? { picker: { type: item.picker.type, ids: item.picker.ids.filter((x) => typeof x === 'string').slice(0, 6), chosen: typeof item.picker.chosen === 'string' ? item.picker.chosen : null } }
         : {}),
       ...(item.kind === 'assistant' && item.finish === true ? { finish: true } : {}),
+      ...(item.kind === 'assistant' && Array.isArray(item.list) ? { list: item.list.filter((c) => typeof c === 'string').slice(0, 12) } : {}),
+      ...(item.kind === 'assistant' && typeof item.quote === 'string' ? { quote: item.quote.slice(0, 600) } : {}),
       ...(item.kind === 'assistant' && typeof item.ask === 'string' ? { ask: item.ask.slice(0, 24) } : {})
     }));
   if (!log.length) return null;
-  const looks = isPlainObject(data.looks) ? { art: data.looks.art === true, palette: data.looks.palette === true } : { art: false, palette: false };
-  return { log, record: normaliseRecord(data.record), ready: data.ready === true, looks, script: data.script === true };
+  const record = normaliseRecord(data.record);
+  const stage = STAGES.includes(data.stage) ? data.stage : startStage(record);
+  return { log, record, ready: data.ready === true, stage, family: typeof data.family === 'string' ? data.family : null, script: data.script === true };
 }
 
-export const writeSaved = ({ log, record, ready, looks, script }) => JSON.stringify({ v: 1, log, record, ready: Boolean(ready), looks: looks || { art: false, palette: false }, script: Boolean(script) });
+export const writeSaved = ({ log, record, ready, stage, family, script }) => JSON.stringify({ v: 1, log, record, ready: Boolean(ready), stage: stage || 'core', family: family || null, script: Boolean(script) });
 
 /* ================================================================================================ */
 /* The page                                                                                          */
@@ -345,7 +349,6 @@ async function boot() {
   const say = $('say');
   const sendKey = $('send');
   const build = $('build');
-  const buildBiz = $('buildBiz');
   const guideOn = $('guideOn');
   const restart = $('restart');
   const status = $('status');
@@ -406,7 +409,7 @@ async function boot() {
   }
 
   /* ---------- state ---------- */
-  const fresh = () => ({ log: [greeting()], record: emptyRecord(), ready: false, looks: { art: false, palette: false }, script: false });
+  const fresh = () => ({ log: [greeting()], record: emptyRecord(), ready: false, stage: 'core', family: null, script: false });
   const chat = { ...fresh(), ...(readSaved(store.get()) || {}) };
   let pending = false;
   let controller = null;
@@ -573,6 +576,22 @@ async function boot() {
     }
     const { turn, bub } = aiTurn();
     bub.append(...paragraphs(item.text));
+    if (item.quote) {
+      const q = document.createElement('blockquote');
+      q.className = 'quote';
+      q.textContent = item.quote;
+      bub.append(q);
+    }
+    if (item.list && item.list.length) {
+      const ul = document.createElement('ul');
+      ul.className = 'decisions';
+      for (const line of item.list) {
+        const li = document.createElement('li');
+        li.textContent = line;
+        ul.append(li);
+      }
+      bub.append(ul);
+    }
     if (item.chips && item.chips.length) {
       const row = document.createElement('div');
       row.className = 'taprow';
@@ -790,11 +809,10 @@ async function boot() {
     state.textContent = model.enough ? 'Ready' : 'Draft';
     state.classList.toggle('is-ready', model.enough);
     build.disabled = !model.enough || pending || !dataset;
-    buildBiz.disabled = build.disabled;
     guideOn.disabled = !model.coreFilled || pending || !dataset;
 
     if (!dataset) status.textContent = loadProblem ? 'Your game is waiting for the game data.' : 'Loading your game…';
-    else if (model.enough) status.textContent = 'Both buttons carry your game to the guide, which makes the document. Anything marked guess can still be corrected here.';
+    else if (model.enough) status.textContent = 'The button carries your game to the document. Anything marked guess can still be corrected here.';
     else status.textContent = 'The buttons unlock once the key things are known. Keep chatting, or click any line to fill it in yourself.';
   }
 
@@ -860,7 +878,7 @@ async function boot() {
       editing = null;
       const aiItem = { kind: 'assistant', text: result.reply, chips: result.quickReplies, ...(result.offTopic ? { offTopic: true } : {}) };
       chat.log.push(aiItem);
-      decorate(aiItem);
+      afterAi(aiItem);
     } else if (lib && dataset && result.unavailable) {
       const firstUser = chat.log.filter((x) => x.kind === 'user').map((x) => x.text).join(' ');
       goScripted(firstUser);
@@ -874,14 +892,18 @@ async function boot() {
   }
   const coreKnownNow = () => Boolean(chat.record.gameTypeKey && (isRealBrand(chat.record.brandKey) || chat.record.setting) && chat.record.tone);
 
-  /* ---------- the flow: pictures, the script, the finish ---------- */
+  /* ---------- the flow: one question at a time, always waiting for the answer (2026-12-09) ---------- */
   const ctxOf = () => ({ lib, dataset, devMode });
-  const looksDone = () => ({ art: chat.looks.art || (chat.record.sure || {}).artStyle === true, palette: chat.looks.palette || (chat.record.sure || {}).palette === true });
+  const stepCtx = () => ({ lib, dataset, devMode, nameBanks, stage: chat.stage, family: chat.family, scripted: chat.script });
+  /* In memory only: the creator pressed "Change something" / "I will write my own" and the next thing typed is that. */
+  let changing = false;
 
-  /** Everything the document reads that nobody was asked about: best guesses, never marked as the creator's. */
+  /** Everything the document reads that nobody was asked about: best guesses, never marked as the creator's own. */
   function fillRest() {
     const tone = chat.record.tone;
     const r = completeRecord({ ...chat.record, sure: { ...(chat.record.sure || {}) } }, { lib, dataset, nameBanks });
+    /* The profile guesses (who builds it, the time) must not undo what the creator said. */
+    if ((chat.record.sure || {}).team) r.team = chat.record.team;
     if (!r.desc) r.desc = directorSummary(r, { lib, dataset })[0];
     if (!r.ageBand) r.ageBand = ['playful', 'cosy', 'curious'].some((w) => String(tone || '').includes(w)) ? 'all' : 'teen';
     const kids = ['u10', '10-12', 'all'].includes(r.ageBand);
@@ -896,31 +918,22 @@ async function boot() {
     chat.record.sure = sure;
   }
 
-  /** The assistant item for the next step (a question with buttons, a picture choice, or the finish). Returns null when there is nothing to add yet. */
+  /** The assistant item for the stage the chat is at (a question with buttons, pictures, or the finish). Null when the AI is to ask. */
   function stepItem() {
-    const step = directorNext(chat.record, { lib, dataset, looksDone: looksDone(), scripted: chat.script, devMode });
-    if (step.kind === 'chips') return { kind: 'assistant', text: step.text, chips: step.chips.map((c) => c.label), ask: step.field };
-    if (step.kind === 'art' || step.kind === 'palette') return { kind: 'assistant', text: step.text, chips: [], picker: { type: step.kind, ids: step.options.map((o) => o.id), chosen: null } };
-    if (step.kind === 'done') {
-      fillRest();
-      chat.ready = panelModel(chat.record, { lib, dataset }).enough;
-      return { kind: 'assistant', text: 'That is everything I need. Here is your game:', chips: [], finish: true };
+    /* Before the decisions are read back, every field still empty gets its best guess, so the list is complete. */
+    if (chat.stage === 'confirm' || chat.stage === 'desc') chat.record = presume(chat.record, lib);
+    const step = directorNext(chat.record, stepCtx());
+    if (step.kind === 'wait') return null;
+    if (step.kind === 'chips') {
+      return { kind: 'assistant', text: step.text, chips: step.chips.map((c) => c.label), ask: step.field, ...(step.list ? { list: step.list } : {}), ...(step.quote ? { quote: step.quote } : {}) };
     }
-    return null;
-  }
-
-  /** After an AI reply: put the picture step (or the finish) into the same bubble, so its buttons stay live. */
-  function decorate(item) {
-    if (!lib || !dataset || chat.script) return;
-    const step = directorNext(chat.record, { lib, dataset, looksDone: looksDone(), scripted: false, devMode });
     if (step.kind === 'art' || step.kind === 'palette') {
-      item.picker = { type: step.kind, ids: step.options.map((o) => o.id), chosen: null };
-      item.chips = [];
-    } else if (step.kind === 'done' && !chat.log.some((x) => x.finish)) {
-      fillRest();
-      chat.ready = panelModel(chat.record, { lib, dataset }).enough;
-      item.finish = true;
+      if (step.kind === 'art') chat.family = step.family;
+      return { kind: 'assistant', text: step.text, chips: [], picker: { type: step.kind, ids: step.options.map((o) => o.id), chosen: null } };
     }
+    fillRest();
+    chat.ready = panelModel(chat.record, { lib, dataset }).enough;
+    return { kind: 'assistant', text: 'That is everything I need. Here is your game:', chips: [], finish: true };
   }
 
   function advance() {
@@ -931,6 +944,20 @@ async function boot() {
     if (!reduce) say.focus({ preventScroll: true });
   }
 
+  const goStage = (stage) => { chat.stage = stage; changing = false; advance(); };
+  const nextStage = () => goStage(stageAfter(chat.stage, chat.record));
+  const sayAi = (text, chips = []) => chat.log.push({ kind: 'assistant', text, chips });
+  const edit = (field, value) => { chat.record = applyEdit(chat.record, field, value, ctxOf()); changed = new Set([field]); };
+
+  /** After the AI's reply: if the core is now known the decisions are read back; at the read-back a change is read back again. */
+  function afterAi(aiItem) {
+    if (!lib || !dataset) return;
+    if (chat.stage === 'core' && coreKnownNow()) chat.stage = 'confirm';
+    else if (chat.stage !== 'confirm') return;
+    const item = stepItem();
+    if (item) { aiItem.chips = []; chat.log.push(item); }
+  }
+
   /** The AI could not answer: carry on with the same questions, asked by the page. */
   function goScripted(firstText) {
     chat.script = true;
@@ -938,11 +965,12 @@ async function boot() {
     if (firstText && !chat.record.desc) chat.record.desc = firstText.slice(0, 600);
     if (guessed) chat.record = directorChoose(chat.record, 'gameTypeKey', guessed, ctxOf());
     chat.log.push({ kind: 'assistant', text: 'The AI is not answering right now, so I will ask the questions myself. Everything I can work out, I will fill in for you as a best guess.', chips: [] });
+    if (chat.stage === 'core' && directorNext(chat.record, stepCtx()).kind === 'wait') chat.stage = 'confirm';
     advance();
   }
 
-  /** A typed answer or a button in script mode. */
-  function scriptReply(text) {
+  /** Script mode, stage core: a button or typed words answer the question the page just asked. */
+  function scriptCore(text) {
     const last = [...chat.log].reverse().find((x) => x.kind === 'assistant');
     const field = last && last.ask;
     const t = text.toLowerCase();
@@ -963,17 +991,130 @@ async function boot() {
       if (field === 'gameTypeKey' && !chat.record.desc) chat.record.desc = text.slice(0, 600);
       chat.record = directorChoose(chat.record, field, value, ctxOf());
     } else if (field) {
-      chat.log.push({ kind: 'assistant', text: 'I did not catch which of those you mean. Please pick one of the buttons.', chips: last.chips, ask: field });
+      sayAi('I did not catch which of those you mean. Please pick one of the buttons.', last.chips);
+      chat.log[chat.log.length - 1].ask = field;
       save();
       render();
       return;
-    } else if (chat.awaitLook) {
-      /* Free text about the look: no AI to read it, so the best guess stands and the step is done. */
-      chat.looks[chat.awaitLook] = true;
-      chat.awaitLook = null;
     }
     changed = new Set();
+    if (directorNext(chat.record, stepCtx()).kind === 'wait') chat.stage = 'confirm';
     advance();
+  }
+
+  /** Without the AI, "Change something" asks which decision, then asks that question again. */
+  const CHANGE_CHOICES = [
+    { value: 'gameTypeKey', label: 'The kind of game' },
+    { value: 'setting', label: 'The setting' },
+    { value: 'tone', label: 'The feel' },
+    { value: 'playerCount', label: 'How many play' }
+  ];
+  function scriptChange(text) {
+    const hit = matchChoice(text, CHANGE_CHOICES);
+    const typed = !hit ? typeFromText(text, lib, dataset, { devMode }) : null;
+    if (typed) {
+      chat.record = directorChoose(chat.record, 'gameTypeKey', typed, ctxOf());
+      changing = false;
+      advance();
+      return;
+    }
+    if (!hit) {
+      sayAi('Which one should change?', CHANGE_CHOICES.map((c) => c.label));
+      save();
+      render();
+      return;
+    }
+    if (hit.value === 'playerCount') { const sure = { ...(chat.record.sure || {}) }; delete sure.playerCount; chat.record = { ...chat.record, sure }; }
+    else chat.record = { ...chat.record, [hit.value]: null, ...(hit.value === 'setting' ? { brandKey: 'original' } : {}) };
+    changing = false;
+    goStage('core');
+  }
+
+  /** The text of a typed answer or a button, for the stage the chat is at. Everything but the first description is read here, with or without the AI. */
+  function answer(text) {
+    const stage = chat.stage;
+    const choices = (kind) => { const s = directorNext(chat.record, { ...stepCtx(), stage: kind }); return (s.chips || []).slice(); };
+    if (stage === 'core') { if (chat.script && dataset) scriptCore(text); else ask(); return; }
+    if (!lib || !dataset) { ask(); return; }
+    if (stage === 'confirm') {
+      if (changing) { if (chat.script) scriptChange(text); else { changing = false; ask(); } return; }
+      if (isYes(text)) { nextStage(); return; }
+      if (/^change/i.test(text) && text.length < 40) {
+        changing = true;
+        if (chat.script) sayAi('Which one should change?', CHANGE_CHOICES.map((c) => c.label));
+        else sayAi('Tell me what to change, for example "make it solo" or "set it in space".');
+        save();
+        render();
+        return;
+      }
+      if (chat.script) scriptChange(text); else ask();
+      return;
+    }
+    if (stage === 'audience') {
+      const hit = matchChoice(text, choices('audience'));
+      const pick = hit || choices('audience')[0];
+      edit('audience', [pick.value]);
+      if (!hit) sayAi(`I could not match that to my list, so I have used "${pick.label}" as the nearest. You can change it in the document.`);
+      nextStage();
+      return;
+    }
+    if (stage === 'name') {
+      if (/^not yet/i.test(text)) { sayAi('No problem, I will suggest one in the document and you can change it there.'); nextStage(); return; }
+      edit('name', text.slice(0, 40));
+      sayAi(`"${chat.record.name}" it is.`);
+      nextStage();
+      return;
+    }
+    if (stage === 'desc') {
+      if (/^i will write my own/i.test(text)) { changing = true; sayAi('Type your description below, in a sentence or two.'); save(); render(); return; }
+      const idea = descriptionIdea(chat.record, { lib, dataset });
+      const own = isYes(text) || /^use this/i.test(text) ? idea : text.slice(0, 400);
+      edit('pitch', own);
+      chat.record.business = { ...chat.record.business, description: own };
+      chat.record.desc = own;
+      nextStage();
+      return;
+    }
+    if (stage === 'artKind') {
+      const fams = choices('artKind');
+      let fam = (matchChoice(text, fams) || {}).value || null;
+      let style = null;
+      if (!fam) {
+        const styles = [];
+        for (const f of fams) for (const sid of stylesIn(lib, f.value, chat.record.camera)) styles.push({ value: sid, label: (lookEntry(lib, 'artStyle', sid) || {}).label || sid, line: (lookEntry(lib, 'artStyle', sid) || {}).line || '', family: f.value });
+        const hit = matchChoice(text, styles);
+        if (hit) { fam = hit.family; style = hit.value; }
+      }
+      if (!fam) sayAi('I will start from the look that suits your game best. If it is not right, choose "Something else" under the pictures.');
+      chat.family = fam;
+      chat.styleHint = style;
+      goStage('art');
+      return;
+    }
+    if (stage === 'art' || stage === 'palette') {
+      /* Typed instead of clicking: a look or a colour scheme named in words. */
+      const all = stage === 'art'
+        ? [].concat(...familiesFor(lib, chat.record.camera).map((f) => stylesIn(lib, f, chat.record.camera))).map((id) => ({ value: id, label: (lookEntry(lib, 'artStyle', id) || {}).label || id }))
+        : Object.entries(lib.looks.palettes || {}).map(([id, e]) => ({ value: id, label: e.label || id, line: e.line || '' }));
+      const hit = matchChoice(text, all);
+      if (hit) { chat.record = directorChoose(chat.record, stage === 'art' ? 'artStyle' : 'palette', hit.value, ctxOf()); changed = new Set([stage === 'art' ? 'artStyle' : 'palette']); }
+      else sayAi(stage === 'art' ? 'I could not match that to one of my looks, so I will keep the best fit for your game.' : 'I could not match that to one of my colour schemes, so I will keep the best fit for your game.');
+      nextStage();
+      return;
+    }
+    if (stage === 'team') {
+      const hit = matchChoice(text, choices('team')) || (/\b(alone|myself|solo|just me|on my own)\b/i.test(text) ? { value: 'solo' } : /\b(two|three|2|3|small|few|friends)\b/i.test(text) ? { value: '2-3' } : /\b(four|4|big|studio|many|large)\b/i.test(text) ? { value: '4-or-more' } : null);
+      if (hit) edit('team', hit.value); else sayAi('I will note it as just you for now. You can change it in the document.');
+      nextStage();
+      return;
+    }
+    if (stage === 'exp') {
+      const hit = matchChoice(text, choices('exp')) || (/\b(never|new|first|beginner|none|no experience)\b/i.test(text) ? { value: 'beginner' } : /\b(expert|years|pro|professional|experienced|lots)\b/i.test(text) ? { value: 'experienced' } : /\b(some|little|bit|played|tried)\b/i.test(text) ? { value: 'some' } : null);
+      if (hit) edit('experienceLevel', hit.value); else sayAi('I will note it as a beginner for now. You can change it in the document.');
+      nextStage();
+      return;
+    }
+    nextStage();
   }
 
   /** The creator clicked a picture (or "Something else"). */
@@ -981,10 +1122,10 @@ async function boot() {
     const item = [...chat.log].reverse().find((x) => x.picker && x.picker.type === kind);
     if (!item || item.picker.chosen || pending) return;
     if (id === 'else') {
-      chat.log.push({ kind: 'user', text: 'Something else', chips: [] });
-      chat.log.push({ kind: 'assistant', text: kind === 'art' ? 'Tell me the look you have in mind in your own words.' : 'Tell me the colours you have in mind in your own words.', chips: [] });
-      chat.awaitLook = kind;
       item.picker.chosen = '-';
+      chat.log.push({ kind: 'user', text: 'Something else', chips: [] });
+      if (kind === 'art') { chat.family = null; goStage('artKind'); return; }
+      sayAi('Tell me the colours you have in mind in your own words, for example "warm and sunny".');
       save();
       render();
       say.focus({ preventScroll: true });
@@ -994,30 +1135,16 @@ async function boot() {
     const name = kind === 'art' ? (lookEntry(lib, 'artStyle', id) || {}).label : ((lib.looks.palettes || {})[id] || {}).label;
     chat.log.push({ kind: 'user', text: name || id, chips: [] });
     chat.record = directorChoose(chat.record, kind === 'art' ? 'artStyle' : 'palette', id, ctxOf());
-    chat.looks[kind] = true;
     changed = new Set([kind === 'art' ? 'artStyle' : 'palette']);
-    if (chat.script) advance();
-    else {
-      /* With the AI, the picture steps follow one another here; the AI carries on with the rest after the last one. */
-      const step = directorNext(chat.record, { lib, dataset, looksDone: looksDone(), scripted: false, devMode });
-      if (step.kind === 'done') advance();
-      else if (step.kind === 'art' || step.kind === 'palette') advance();
-      else ask();
-    }
+    nextStage();
   }
 
   function sendText(text) {
     const clean = String(text || '').trim().slice(0, 2000);
     if (!clean || pending) return;
     chat.log.push({ kind: 'user', text: clean, chips: [] });
-    if (chat.awaitLook && !chat.script) {
-      /* Their own words about the look go to the AI, which sets it; the step is then done. */
-      chat.looks[chat.awaitLook] = true;
-      chat.awaitLook = null;
-    }
     save();
-    if (chat.script && dataset) scriptReply(clean);
-    else ask();
+    answer(clean);
   }
 
   /* ---------- controls ---------- */
@@ -1068,10 +1195,6 @@ async function boot() {
   build.addEventListener('click', () => {
     if (build.disabled) return;
     window.location.href = handoverHref(chat.record, 'detailed');
-  });
-  buildBiz.addEventListener('click', () => {
-    if (buildBiz.disabled) return;
-    window.location.href = handoverHref(chat.record, 'business');
   });
   guideOn.addEventListener('click', () => {
     if (guideOn.disabled) return;

@@ -149,9 +149,7 @@ test('the guide session and the record convert both ways', () => {
   state.design.confirmed.logicBy = true;
   assert.deepEqual(nextDesignStep(dataset, state), { screen: 'assets', qId: null });
   state.design.confirmed.assetsBy = true;
-  /* Then the business case page, once (2026-12-07); passing it (accepting, skipping or generating the detailed document) goes on. */
-  assert.deepEqual(nextDesignStep(dataset, state), { screen: 'business', qId: null });
-  state.design.business = { done: true };
+  /* The business case page is not a stop any more (2026-12-09): the document comes straight after Assets. */
   assert.deepEqual(nextDesignStep(dataset, state), { screen: 'signoff' });
   assert.deepEqual(guideAnswers(dataset, back).map((a) => a.qId), ['hide_time', 'seeker_weapon', 'instructions']);
 });

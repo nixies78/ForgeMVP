@@ -13,3 +13,8 @@ All in the working tree, nothing committed. npm test passes.
 - js/design-chat.js: pickerBlock/finishBlock render; decorate() puts pictures into an AI reply; goScripted()/scriptReply() when the request is unavailable; fillRest() at the finish; data-finish goes to handoverHref(record,'detailed').
 - js/design-fields.js: new fields (palette, menus, minimap, build group); server/design-chat.mjs checks team/timeAvailable/logicBy/assetsBy.
 - tests/design-chat-flow.test.mjs.
+
+### 2026-12-09: one question at a time, no business page
+- Stages live in design-chat-director.js (STAGES, stageAfter, next). design-chat.js keeps chat.stage and chat.family, saved in sessionStorage; answer(text) reads a typed answer or a button for the stage; the AI is only asked at the core stage and for a change at the confirm stage (afterAi() reads the decisions back).
+- The look pictures follow a chosen family; typed words are matched to a family, a style or a palette (matchChoice), otherwise the best fit stays.
+- Guide: state.js no longer routes to #/business; app.js go=detailed fills and opens #/signoff; renderScreen makes a rules business case when the document has none.
