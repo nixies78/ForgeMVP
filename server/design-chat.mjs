@@ -33,6 +33,7 @@ import { LOOK_FIELDS, LOOK_LABELS, lookEntry, lookList, hudList, hudString, fami
 import { RouteData, looksLikeRoute } from '../public/js/route/apply.js';
 import { cleanBusiness, emptyBusiness, fixMoney } from '../public/js/business/engine.js';
 import { LIKE } from '../public/js/route/route-examples.js';
+import { ratingId } from '../public/js/age-rating.js';
 import { callGenMedia, genmediaConfig } from './genmedia.mjs';
 import { chatGameTypeIds, fieldState, panelModel, changedFields, askOrder, FIELDS, valueText, rawValue } from '../public/js/design-fields.js';
 
@@ -111,7 +112,7 @@ export function buildSystemPrompt(context, record, { devMode = false } = {}) {
   }
   lines.push('### Reference games: when the creator says "like X", map X onto these (a game type id: games like it)');
   lines.push(referenceHints(context, offered).join('\n'), '',
-    'Mood and style hints: "for kids" = ageBand u10, tone playful or cosy, scare cosy, violence cartoon; "spooky" = tone creeping, scare spooky; "gritty" or "realistic" = realistic art style, violence action or realistic; "cartoony" = a cartoon or toy-like art style; "retro" = pixel or low-poly style. Use your own knowledge of the named game for its type, mood, camera, how it is won and how it progresses, then choose the closest allowed ids. Only the allowed ids are accepted.', '');
+    'Mood and style hints: "for kids" = ageBand pegi7 (ageBand is the target age rating: PEGI 3, 7, 12, 16 or 18), tone playful or cosy, scare cosy, violence cartoon; "spooky" = tone creeping, scare spooky; "gritty" or "realistic" = realistic art style, violence action or realistic; "cartoony" = a cartoon or toy-like art style; "retro" = pixel or low-poly style. Use your own knowledge of the named game for its type, mood, camera, how it is won and how it progresses, then choose the closest allowed ids. Only the allowed ids are accepted.', '');
 
   if (record.gameTypeKey) {
     /* How it is won, and how it looks (2026-12-06): only values that suit this game are accepted; the guide asks or guesses the rest. */
@@ -155,7 +156,7 @@ export function buildSystemPrompt(context, record, { devMode = false } = {}) {
   lines.push(
     '## How to answer',
     'Reply with one JSON object and nothing else:',
-    '{ "reply": "what you say", "set": { every field this message lets you fill or change, e.g. "gameTypeKey": "...", "tone": "...", "ageBand": "u10", "desc": "their idea in a sentence or two", "name": "...", "business": { "usp": "...", "audience": ["..."] }, "answers": [{ "qId": "...", "optionValue": "..." }] }, "confidence": { "tone": "likely", "gameTypeKey": "sure" }, "next": "the field id you are asking about next, or null", "quickReplies": ["short", "answers"], "offTopic": false }',
+    '{ "reply": "what you say", "set": { every field this message lets you fill or change, e.g. "gameTypeKey": "...", "tone": "...", "ageBand": "pegi7", "desc": "their idea in a sentence or two", "name": "...", "business": { "usp": "...", "audience": ["..."] }, "answers": [{ "qId": "...", "optionValue": "..." }] }, "confidence": { "tone": "likely", "gameTypeKey": "sure" }, "next": "the field id you are asking about next, or null", "quickReplies": ["short", "answers"], "offTopic": false }',
     'Fill EVERY field you can reasonably infer from what they said, including from a game they name, not only the one you asked about. "confidence" has one entry per field in set: "sure" = they said it in so many words; "likely" = it follows from a reference game or a strong hint; "guess" = you chose it to fill a gap. Anything not "sure" is shown to them as a guess.',
     'THE PAGE ASKS THE REST ITSELF. Once the game type, the setting (or brand) and the tone are known, the page reads your decisions back and asks, one question at a time, who it is for, its name, its description, the look (art style and colours, with pictures), who is making it and their experience. So NEVER ask about those, and never about art style or colours in words. Set a best guess for them where you can (marked guess), but do not set name or business. Also presume, marked guess, what the design needs: players, playerCount, world, session, camera, controls, win, progress, ageBand, scare, violence, flashing, hudContents, minimap, menus, timeAvailable, logicBy, assetsBy.',
     'If a game type is set, ANSWER its own questions too ("answers"), from the description and the game it resembles, marked likely or guess; ask about them only if you cannot tell.',
@@ -242,7 +243,7 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
     ...Object.fromEntries(LOOK_FIELDS.map((f) => [f, f === 'hudContents' ? (v) => hudList(v).length > 0 && hudList(v).every((id) => lookEntry(lib, 'hudContents', id)) : (v) => Boolean(lookEntry(lib, f, v))])),
     experienceLevel: (v) => vocab.experienceLevel.includes(v),
     /* The fields the business case and the content limits add (2026-12-07). Free text is only trimmed and capped. */
-    ageBand: (v) => Object.hasOwn(VALUE_LABELS.ageBand, v),
+    ageBand: (v) => Boolean(ratingId(v)),
     scare: (v) => Object.hasOwn(VALUE_LABELS.scare, v),
     violence: (v) => Object.hasOwn(VALUE_LABELS.violence, v),
     flashing: (v) => Object.hasOwn(VALUE_LABELS.flashing, v),
@@ -267,7 +268,8 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
     }
     if (typeof value === 'string' && checks[field](value)) {
       if (field === 'gameTypeKey' && value !== next.gameTypeKey) next.answers = [];
-      if (field === 'progress') next[field] = [...new Set(value.split(',').map((x) => x.trim()).filter(Boolean))].join(',');
+      if (field === 'ageBand') next[field] = ratingId(value);
+      else if (field === 'progress') next[field] = [...new Set(value.split(',').map((x) => x.trim()).filter(Boolean))].join(',');
       else next[field] = TEXT_LIMITS[field] ? value.replace(/\s+/g, ' ').trim().slice(0, TEXT_LIMITS[field]) : value;
     } else {
       refused.push(`${field}=${JSON.stringify(value)}`);

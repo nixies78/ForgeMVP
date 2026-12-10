@@ -34,7 +34,7 @@ export const FIELDS = [
   { id: 'progress', group: 'plays', label: 'Progression', kind: 'multi' },
   /* The game type's own questions: a core field only when the type has questions (see panelModel). */
   { id: 'answers', group: 'plays', label: 'Game type choices', kind: 'answers' },
-  { id: 'ageBand', group: 'plays', label: 'Age band', kind: 'choice', core: true },
+  { id: 'ageBand', group: 'plays', label: 'Age rating', kind: 'choice', core: true },
   { id: 'setting', group: 'looks', label: 'Setting or brand', kind: 'choice', core: true },
   { id: 'tone', group: 'looks', label: 'Tone', kind: 'choice', core: true },
   { id: 'artStyle', group: 'looks', label: 'Art style', kind: 'choice' },

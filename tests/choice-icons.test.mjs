@@ -139,6 +139,6 @@ test('every picture the route pages ask for exists on disk with its three masks'
   const out = spawnSync(process.execPath, ['tools/route-icons-manifest.mjs'], { cwd: root, encoding: 'utf8' });
   assert.equal(out.status, 0, out.stderr);
   const items = JSON.parse(await readFile(path.join(root, '.local/route-icons/manifest.json'), 'utf8'));
-  assert.equal(items.length, 116, 'the route needs 106 pictures of its own and 10 answers');
+  assert.equal(items.length, 111, 'the route needs 101 pictures of its own and 10 answers (the age rating slider has none)');
   for (const it of items) await onDisk(`concepts/_media/choice-icons/${it.file}.webp`, it.file);
 });

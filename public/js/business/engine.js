@@ -16,6 +16,7 @@
 
 import { VALUE_LABELS, isRealBrand, valueLabel, guideAnswers } from '../design-record.js';
 import { lookEntry } from '../design-looks.js';
+import { ratingId, ageGroupOf } from '../age-rating.js';
 import { effectiveCoreLoop } from '../guide/data.js';
 import { settingName } from '../gdd-library.js';
 
@@ -45,7 +46,9 @@ export const emptyBusiness = () => ({
 /* ------------------------------------------------------------------------------------------------ */
 
 /** The age band the creator named, or the one the gameplay route recorded, or null. */
-export const effectiveAge = (record) => record.ageBand || (record.route && record.route.age) || null;
+export const effectiveAge = (record) => ratingId(record.ageBand) || ratingId(record.route && record.route.age) || null;
+/** The age group the rating stands nearest to, for the rules below that were written for age groups (age-rating.js). */
+const ageGroup = (record) => ageGroupOf(effectiveAge(record));
 export const effectiveScare = (record) => record.scare || (record.route && record.route.q && record.route.q.loop_scare) || null;
 export const effectiveViolence = (record) => record.violence || (record.route && record.route.q && record.route.q.loop_violence) || null;
 
@@ -123,7 +126,7 @@ const plainName = (g) => g.name.replace(/ \(.*\)$/, '');
 export function defaultSimilar(record, dataset, lib) {
   const b = bdata(lib), type = dataset.gameTypes[record.gameTypeKey] || {};
   const ids = (b.refsByType || {})[record.gameTypeKey] || (b.refsByCategory || {})[type.category] || [];
-  const young = KIDS.includes(effectiveAge(record));
+  const young = KIDS.includes(ageGroup(record));
   return ids.map((id) => refById(lib, id)).filter((g) => g && !(g.adult && young)).slice(0, 3).map(plainName);
 }
 
@@ -152,11 +155,11 @@ const AGE_AUDIENCE = { u10: ['kids_families'], '10-12': ['kids_families', 'teens
 
 export function suggestedAudience(record, lib, similar) {
   const score = { ...similarInfo(lib, similar).score };
-  for (const a of AGE_AUDIENCE[effectiveAge(record)] || []) score[a] = (score[a] || 0) + 1.5;
+  for (const a of AGE_AUDIENCE[ageGroup(record)] || []) score[a] = (score[a] || 0) + 1.5;
   if (/competitive/.test(record.tone || '')) score.competitive = (score.competitive || 0) + 1;
   const valid = new Set(bdata(lib).audiences.map((a) => a.id));
   let ids = Object.keys(score).filter((a) => valid.has(a)).sort((a, b) => score[b] - score[a]);
-  if (KIDS.includes(effectiveAge(record))) ids = ids.filter((a) => a !== 'young_adults');
+  if (KIDS.includes(ageGroup(record))) ids = ids.filter((a) => a !== 'young_adults');
   return ids.length ? ids.slice(0, 2) : ['casual_friends'];
 }
 
@@ -204,7 +207,7 @@ export function flagsFor(record, biz, lib) {
   const out = [], add = (id) => { if (F[id]) out.push({ id, level: F[id].level, text: F[id].text }); };
   const money = biz.money || [], has = (x) => money.includes(x);
   const sells = money.filter((x) => ['shop', 'unlock', 'power'].includes(x));
-  const age = effectiveAge(record), aud = biz.audience || [];
+  const age = ageGroup(record), aud = biz.audience || [];
   const kids = KIDS.includes(age) || aud.includes('kids_families');
   const similar = (biz.similar || []).map((n) => refByName(lib, n)).filter(Boolean);
   if (!money.length) add('no_income');

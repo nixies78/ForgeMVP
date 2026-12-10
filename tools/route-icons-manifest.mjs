@@ -14,7 +14,7 @@ const add = (file, group, id, label, line, like) => items.push({ file, group, id
 
 for (const v of D.VERBS) add(`route/v-${v.id}`, 'what players mostly do', v.id, v.label, v.line, v.like);
 for (const b of D.BANDS.filter((x) => !x.hidden)) add(`route/b-${b.id}`, 'how many players at once', b.id, b.label, b.sub);
-for (const [id, label] of D.AGES) add(`route/g-${id}`, 'age group', id, label);
+/* The age question is a rating slider now (2026-12-10): it has no pictures of its own. */
 for (const k of D.TICKS) add(`route/k-${k.id}`, 'what else is in the game', k.id, k.label, k.line);
 for (const s of D.STRUCTURES) add(`route/s-${s.id}`, 'how it is structured', s.id, s.label, s.line);
 for (const p of D.PROGRESS) add(`route/p-${p.id}`, 'how players progress', p.id, p.label, p.line, p.like);

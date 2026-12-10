@@ -17,6 +17,7 @@ import { button, buttonRow, eyebrow, lead, pageTitle, paragraph, sectionHeading 
 import { RouteEngine as E, RouteData as D, connectRoute } from '../../route/apply.js';
 import { routeSteps, routeStepOf } from '../state.js';
 import { answerIcon, gameTypeIcon, routeIcon } from '../choice-icon.js';
+import { RATINGS, CATEGORIES, RATING_GUESS, ratingOf } from '../../age-rating.js';
 
 /** The route's answers, created on first use. */
 function ensure(state) {
@@ -66,7 +67,7 @@ export function renderRoute(ctx) {
 }
 
 /** Steps whose single choice moves on by itself; the others have a list, two questions, or a pick that can be left alone. */
-const AUTO_ADVANCE = new Set(['verb', 'players', 'age', 'type', 'structure', 'phases']);
+const AUTO_ADVANCE = new Set(['verb', 'players', 'type', 'structure', 'phases']);
 
 /** What has been picked so far, each part a link back to its page. */
 function pathLine(a, actions) {
@@ -210,30 +211,56 @@ const STEPS = {
     };
   },
 
+  /* The age rating (2026-12-10, age-rating.js): a slider from PEGI 3 to PEGI 18. Dragging it changes the rating box, what each
+   * kind of content may include, and the share of players too young for it; letting go saves it. Starts on PEGI 12. */
   age({ a, actions }) {
-    const notes = {
-      u10: 'Gentle options only.',
-      '10-12': 'Scary and intense options are left out.',
-      teen: 'Gore is left out; flashes only with a warning.',
-      adult: 'Everything is open.',
-      all: 'Everything is open, with a reminder to plan for young players.'
-    };
+    if (!a.age) a.age = RATING_GUESS;
+    const start = Math.max(0, RATINGS.findIndex((r) => r.id === a.age));
+    const box = h('div', { class: 'g-rating-box' });
+    const tag = h('div', { class: 'g-rating-tag' });
+    const esrb = h('p', { class: 'g-rating-esrb' });
+    const line = h('p', { class: 'g-rating-line' });
+    const lostText = h('p', { class: 'g-rating-lost-text' });
+    const lostBar = h('span', { class: 'g-rating-lost-fill' });
+    const cells = Object.fromEntries(CATEGORIES.map(([k]) => [k, h('td')]));
+    const save = (i) => { const id = RATINGS[i].id; if (id !== a.age) actions.routeChange((r) => (r.age = id)); };
+    const slider = h('input', {
+      type: 'range', id: 'g-rating-slider', class: 'g-rating-slider', min: '0', max: String(RATINGS.length - 1), step: '1', value: String(start),
+      'aria-label': 'Age rating',
+      on: { input: (e) => show(Number(e.target.value)), change: (e) => save(Number(e.target.value)) }
+    });
+    function show(i) {
+      const r = RATINGS[i];
+      box.className = `g-rating-box is-${r.colour}`;
+      box.replaceChildren(h('span', { class: 'g-rating-age' }, String(r.age)), h('span', { class: 'g-rating-board' }, 'Age rating'));
+      tag.className = `g-rating-tag${r.esrbShort.length > 2 ? ' is-long' : ''}`;
+      tag.replaceChildren(h('span', { class: 'g-rating-tag-letter' }, r.esrbShort), h('span', { class: 'g-rating-tag-board' }, 'ESRB'));
+      esrb.textContent = `About ESRB ${r.esrb}`;
+      line.textContent = r.line;
+      lostText.textContent = r.lost ? `About ${r.lost}% of players are too young for it (best guess).` : 'Nobody is too young for it.';
+      lostBar.style.width = `${r.lost}%`;
+      for (const [k] of CATEGORIES) cells[k].textContent = r.rules[k];
+      slider.setAttribute('aria-valuetext', `${r.pegi}, about ESRB ${r.esrb}`);
+      ticks.forEach((t, n) => t.classList.toggle('is-on', n === i));
+    }
+    const ticks = RATINGS.map((r, i) =>
+      h('button', { type: 'button', tabindex: '-1', class: 'g-rating-tick', on: { click: () => { slider.value = String(i); show(i); save(i); } } }, String(r.age)));
+    show(start);
     return {
-      title: 'What age is it for?',
-      help: 'This limits how scary or violent the game can be on later pages, and whether flashing lights are offered.',
+      title: 'What age rating is it aiming for?',
+      help: 'Drag to the rating you want. It sets how far later pages can go with scares, fighting and flashing lights, and how many players are old enough to play.',
       nodes: [
-        cards({
-          name: 'Age group',
-          advance: true,
-          options: D.AGES.map(([id, label]) => ({
-            value: id,
-            label,
-            note: notes[id],
-            icon: routeIcon('g', id),
-            checked: a.age === id,
-            onPick: (_c, go) => actions.routeChange((r) => (r.age = id), { advance: go })
-          }))
-        })
+        h('div', { class: 'g-rating' },
+          h('div', { class: 'g-rating-top' },
+            h('div', { class: 'g-rating-badges', 'aria-hidden': 'true' }, box, tag),
+            h('div', { class: 'g-rating-text' }, esrb, line,
+              h('div', { class: 'g-rating-lost' }, h('span', { class: 'g-rating-lost-track', 'aria-hidden': 'true' }, lostBar), lostText))),
+          h('div', { class: 'g-rating-scale' }, slider, h('div', { class: 'g-rating-ticks', 'aria-hidden': 'true' }, ...ticks)),
+          h('table', { class: 'g-rating-rules' },
+            h('caption', { class: 'g-sr-only' }, 'What the rating allows'),
+            h('tbody', {}, ...CATEGORIES.map(([k, label]) => h('tr', {}, h('th', { scope: 'row' }, label), cells[k])))),
+          h('p', { class: 'g-meta-line' }, 'PEGI and ESRB pairs are close, not exact. This is a target: the real rating comes from the rating questionnaire when the game is published. The share of players is a best guess, not a measurement.')
+        )
       ]
     };
   },
@@ -241,7 +268,7 @@ const STEPS = {
   type({ a, actions }) {
     const v = E.verbObj(a);
     const b = E.bandObj(a);
-    const ageText = D.AGES.find((x) => x[0] === a.age)[1].toLowerCase().replace(/ \(.*\)/, '');
+    const ageText = (ratingOf(a.age) || {}).pegi || 'any age rating';
     const fit = E.fitting(a).length;
     const total = D.TYPES[a.verb].filter((t) => !t.basics).length;
     const filtered = !a.showAll && a.band !== 'any';

@@ -10,6 +10,7 @@
  */
 
 import { looksLikeRoute } from './route/apply.js';
+import { RATINGS, ratingId, ratingLabel } from './age-rating.js';
 import { parseOwn, parseMade } from './style/palette-logic.js';
 import { applyLookDefaults, badLookValues, familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS, hudList } from './design-looks.js';
 
@@ -250,7 +251,8 @@ export const VALUE_LABELS = {
     'longer-than-that': '1 hour plus', 'as-long-as-you-like': 'As long as you like'
   },
   /* The age band, content limits and progression the route and the chat share (route-data.js AGES, SCARE, VIOLENCE, PROGRESS). */
-  ageBand: { u10: 'Kids under 10', '10-12': 'Ages 10 to 12', teen: 'Teens, 13 to 17', adult: 'Adults (18 and over)', all: 'Everyone, mixed ages' },
+  /* The target age rating (2026-12-10, age-rating.js). The field keeps its name; an old age group is read as its nearest rating. */
+  ageBand: Object.fromEntries(RATINGS.map((r) => [r.id, ratingLabel(r.id)])),
   scare: {
     cosy: 'Cosy-spooky: mystery and odd noises', spooky: 'Spooky: shadows and tension, nothing violent', tense: 'Tense chases, no gore',
     scary: 'Scary: jump scares, little blood', intense: 'Intense horror: gore allowed'
@@ -602,7 +604,7 @@ export function recordFromQuery(search, { dataset, lib }) {
     paletteOwn: (v) => Boolean(parseOwn(v)),
     paletteMade: (v) => Boolean(parseMade(v)),
     desc: (v) => v.length <= 1500,
-    ageBand: (v) => Object.hasOwn(VALUE_LABELS.ageBand, v),
+    ageBand: (v) => Boolean(ratingId(v)),
     scare: (v) => Object.hasOwn(VALUE_LABELS.scare, v),
     violence: (v) => Object.hasOwn(VALUE_LABELS.violence, v),
     flashing: (v) => Object.hasOwn(VALUE_LABELS.flashing, v),
@@ -614,7 +616,7 @@ export function recordFromQuery(search, { dataset, lib }) {
   for (const [field, check] of Object.entries(ok)) {
     const value = params.get(field);
     if (value === null || value === '') continue;
-    if (check(value)) record[field] = value;
+    if (check(value)) record[field] = field === 'ageBand' ? ratingId(value) : value;
     else ignored.push(`${field}=${value}`);
   }
   const questions = rawQuestions(dataset, record.gameTypeKey);

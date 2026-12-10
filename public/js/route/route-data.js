@@ -1,5 +1,6 @@
 // Ported from ForgeRouteLab (2026-12-07): the gameplay question route's data (verbs, setups, tick-list, structures, progress, bands, ages).
 import RouteExamples from './route-examples.js';
+import { RATINGS, AGE_ALIAS } from '../age-rating.js';
 const RouteData = (function () {
 // Route data: Level 1 verbs, Level 2 types (mapped to ForgeMVP ids), Level 3 lists. Plain text only.
   const VERBS = [
@@ -76,7 +77,8 @@ const RouteData = (function () {
     { id: 'social', label: 'Everyone together, no sides', line: 'Everyone together with no sides' }
   ];
   const SIZES = [['2-4', '2 to 4 players'], ['5-8', '5 to 8 players'], ['9-16', '9 to 16 players'], ['17-32', '17 to 32 players'], ['33+', '33 or more players']];
-  const AGES = [['u10', 'Kids under 10'], ['10-12', 'Ages 10 to 12'], ['teen', 'Teens, 13 to 17'], ['adult', 'Adults (18 and over)'], ['all', 'Everyone (mixed ages, including young children)']];
+  /* The age question asks for a target age rating (2026-12-10, age-rating.js): PEGI 3, 7, 12, 16 and 18. */
+  const AGES = RATINGS.map((r) => [r.id, r.label]);
   const VISITS = [['10', 'Under 10 minutes', 10], ['30', '10 to 30 minutes', 30], ['60', '30 to 60 minutes', 60], ['120', 'More than an hour', 999]];
   const ROUNDLENS = [['2', '1 to 2 minutes', 2], ['5', '3 to 5 minutes', 5], ['10', '6 to 10 minutes', 10], ['20', '11 to 20 minutes', 20], ['45', 'About 30 to 45 minutes', 45]];
   const VERB_MODES = {
@@ -269,7 +271,9 @@ const RouteData = (function () {
     { id: 'realistic', lvl: 3, label: 'Serious: realistic weapons and some blood', line: 'Violence: serious, with realistic weapons and some blood.' },
     { id: 'graphic', lvl: 4, label: 'Graphic: blood and gore', line: 'Violence: graphic, with blood and gore.' }
   ];
-  const AGE_CAP = { u10: { scare: 2, violence: 2, flicker: false }, '10-12': { scare: 3, violence: 2, flicker: false }, teen: { scare: 4, violence: 3, flicker: true }, adult: { scare: 5, violence: 4, flicker: true }, all: { scare: 5, violence: 4, flicker: true } };
+  /* What each rating may be offered; an old age group (a saved game from before the ratings) reads as its nearest rating. */
+  const AGE_CAP = Object.fromEntries(RATINGS.map((r) => [r.id, r.caps]));
+  for (const [old, id] of Object.entries(AGE_ALIAS)) AGE_CAP[old] = AGE_CAP[id];
 
 
   // ---- Feature switches. Flip to true to put a feature back. ----

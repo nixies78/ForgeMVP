@@ -113,7 +113,7 @@ test('ready is true once the key things are known', async () => {
   const record = { ...emptyRecord(), gameTypeKey: 'combat_box_fights', brandKey: 'original', setting: 'neon-city', tone: 'so-fast-you-barely-think', players: 'teams-against-each-other', session: 'under-5-minutes', answers: [{ qId: 'size', optionValue: '2v2' }] };
   const none = await turn({ reply: 'Hello', set: {} }, record);
   assert.equal(none.body.ready, false, 'age band and the creator\'s own description are still missing');
-  assert.deepEqual([...none.body.progress.missingCore].sort(), ['Age band', 'Game type choices', 'In your words']);
+  assert.deepEqual([...none.body.progress.missingCore].sort(), ['Age rating', 'Game type choices', 'In your words']);
   const out = await turn({ reply: 'Done!', set: { ageBand: '10-12', desc: 'Fast box fights with my friends.', answers: [{ qId: 'materials', optionValue: 'limited' }] }, confidence: { ageBand: 'sure', desc: 'sure' } }, record);
   assert.equal(out.body.ready, true);
   assert.deepEqual([...out.body.changed].sort(), ['ageBand', 'answers', 'desc']);
@@ -202,7 +202,7 @@ test('one description fills many fields, with the values checked and the confide
   const out = await turn(zelda);
   const r = out.body.record;
   assert.equal(r.desc, 'Like Zelda but in a style for kids');
-  assert.equal(r.ageBand, 'u10');
+  assert.equal(r.ageBand, 'pegi7', 'an old age group from the model is read as its nearest rating');
   assert.equal(r.scare, 'cosy');
   assert.equal(r.violence, 'cartoon');
   assert.equal(r.flashing, 'no');
@@ -221,11 +221,11 @@ test('one description fills many fields, with the values checked and the confide
 test('a guess never overwrites what the creator stated, but a stated change does', async () => {
   const record = { ...emptyRecord(), ageBand: 'teen', tone: 'tense-then-sudden', sure: { ageBand: true } };
   const guess = await turn({ reply: 'ok', set: { ageBand: 'u10', tone: 'slow-and-creeping' }, confidence: { ageBand: 'likely', tone: 'guess' } }, record);
-  assert.equal(guess.body.record.ageBand, 'teen', 'the stated age band stays');
+  assert.equal(guess.body.record.ageBand, 'pegi16', 'the stated age rating stays (an old age group reads as its nearest rating)');
   assert.equal(guess.body.record.tone, 'slow-and-creeping', 'a guess may replace a guess');
   assert.equal(guess.body.record.sure.ageBand, true);
   const said = await turn({ reply: 'ok', set: { ageBand: 'u10' }, confidence: { ageBand: 'sure' } }, record);
-  assert.equal(said.body.record.ageBand, 'u10');
+  assert.equal(said.body.record.ageBand, 'pegi7');
 });
 
 test('a business card the creator wrote is never replaced by the AI', () => {
@@ -239,7 +239,7 @@ test('a business card the creator wrote is never replaced by the AI', () => {
 test('the prompt carries the new allowed values, the reference games and what is already settled', () => {
   const prompt = buildSystemPrompt(ctx, { ...emptyRecord(), gameTypeKey: 'party_prop_hunt', ageBand: 'teen', sure: { ageBand: true } });
   assert.match(prompt, /### ageBand/);
-  assert.match(prompt, /u10: /);
+  assert.match(prompt, /pegi7: /);
   assert.match(prompt, /### scare/);
   assert.match(prompt, /### progress/);
   assert.match(prompt, /audience \(1 or 2 ids\)/);
@@ -282,7 +282,7 @@ test('with the switch on, a chat turn goes to OpenRouter with the key in the Aut
   };
   const out = await chatTurn(ctx, { messages: [{ role: 'user', content: 'hi' }], record: emptyRecord() }, { env: { FORGE_AI_PROVIDER: 'openrouter-deepseek', OPENROUTER_API_KEY: OR }, fetchImpl: f });
   assert.equal(out.status, 200);
-  assert.equal(out.body.record.ageBand, 'u10');
+  assert.equal(out.body.record.ageBand, 'pegi7');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://openrouter.ai/api/v1/chat/completions');
   assert.equal(calls[0].opts.headers.Authorization, `Bearer ${OR}`);

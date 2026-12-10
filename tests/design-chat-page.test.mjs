@@ -203,11 +203,11 @@ test('the panel groups every field, marks guesses and confirmed values, and says
 
 test('a correction in the panel is accepted only from the allowed options, and counts as confirmed', () => {
   const ctx = { lib, dataset };
-  let r = applyEdit({ ...emptyRecord(), gameTypeKey: 'party_prop_hunt' }, 'ageBand', 'u10', ctx);
-  assert.equal(r.ageBand, 'u10');
+  let r = applyEdit({ ...emptyRecord(), gameTypeKey: 'party_prop_hunt' }, 'ageBand', 'pegi7', ctx);
+  assert.equal(r.ageBand, 'pegi7');
   assert.equal(r.sure.ageBand, true);
   assert.equal(fieldState(r, 'ageBand'), 'sure');
-  assert.equal(applyEdit(r, 'ageBand', 'nonsense', ctx).ageBand, 'u10', 'an invented value changes nothing');
+  assert.equal(applyEdit(r, 'ageBand', 'nonsense', ctx).ageBand, 'pegi7', 'an invented value changes nothing');
   r = applyEdit(r, 'setting', 'setting:haunted-house', ctx);
   assert.equal(r.setting, 'haunted-house');
   assert.equal(r.brandKey, 'original');
@@ -220,16 +220,16 @@ test('a correction in the panel is accepted only from the allowed options, and c
 });
 
 test('a saved game round trip keeps the new fields, the confirmed marks and the business cards', () => {
-  const r = applyEdit(applyEdit({ ...fullRecord(), desc: 'Hide as a prop.' }, 'ageBand', 'u10', { lib, dataset }), 'audience', ['teens'], { lib, dataset });
+  const r = applyEdit(applyEdit({ ...fullRecord(), desc: 'Hide as a prop.' }, 'ageBand', 'pegi7', { lib, dataset }), 'audience', ['teens'], { lib, dataset });
   const back = readSaved(writeSaved({ log: [greeting()], record: r, ready: true }));
   assert.equal(back.record.desc, 'Hide as a prop.');
-  assert.equal(back.record.ageBand, 'u10');
+  assert.equal(back.record.ageBand, 'pegi7');
   assert.equal(back.record.sure.ageBand, true);
   assert.deepEqual(back.record.business.audience, ['teens']);
   /* and it travels to the guide in the link, with the business cards */
   const query = handoverHref(r, 'business');
   const { record } = recordFromQuery(query.slice('index.html'.length, query.indexOf('#')), { dataset, lib });
-  assert.equal(record.ageBand, 'u10');
+  assert.equal(record.ageBand, 'pegi7');
   assert.equal(record.sure.ageBand, true);
   assert.deepEqual(record.business.audience, ['teens']);
 });

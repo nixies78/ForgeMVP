@@ -16,6 +16,7 @@
 import { DESIGN_MODES, WALKTHROUGH_STEPS } from './content.js';
 import { emptyRecord, nextStep as recordNextStep, isRealBrand, migrateAiUse, controlsFor, camerasFor, winsFor, derivedAnswers, winFromAnswers } from '../design-record.js';
 import { familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS } from '../design-looks.js';
+import { ratingId } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
 
 export const SCREENS = [
@@ -243,7 +244,7 @@ export function recordFromState(state) {
     logicBy: d.logicBy || null,
     assetsBy: d.assetsBy || null,
     desc: d.desc || '',
-    ageBand: d.ageBand || null,
+    ageBand: ratingId(d.ageBand),
     scare: d.scare || null,
     violence: d.violence || null,
     flashing: d.flashing || null,

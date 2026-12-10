@@ -157,7 +157,7 @@ test('the document has a "How it plays" section from the route, and none without
   assert.equal(sec.title, 'How it plays');
   assert.ok(sec.blocks.length >= 6, 'one list per part of the route summary');
   const text = JSON.stringify(sec.blocks).toLowerCase();
-  for (const want of ['aimed at: ages 10 to 12', 'spooky', 'no flashing', 'solving']) assert.ok(text.includes(want), `says "${want}"`);
+  for (const want of ['age rating: pegi 12', 'spooky', 'no flashing', 'solving']) assert.ok(text.includes(want), `says "${want}"`);
   for (const block of sec.blocks) assert.ok(block.items.length && block.items.every((l) => l.trim()), 'no empty list, no empty line');
   const without = documentFor(null);
   assert.ok(!without.sections.some((s) => s.id === 'gameplay'), 'a design with no route has no such section');

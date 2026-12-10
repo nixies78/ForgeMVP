@@ -1,5 +1,6 @@
 // Ported from ForgeRouteLab (2026-12-07): the route's pure logic (bands, ages, setups, ticks, structure, progress, rules questions, summary).
 import D from './route-data.js';
+import { ratingOf, ratingId, ratingLabel, CATEGORIES } from '../age-rating.js';
 const RouteEngine = (function () {
 // Route engine: pure functions on an answers object `a`. Works in the browser and in node (for the test).
   let FORGE = {};
@@ -97,6 +98,7 @@ const RouteEngine = (function () {
   }
 
   function normalize(a) {
+    if (a.age) a.age = ratingId(a.age) || null; // an old age group reads as its nearest rating (age-rating.js)
     if (a.verb && a.band && !a.type) { const o = autoOption(a); if (o) { selectType(a, a.verb, o.id); return a; } }
     if (a.type && !typeObj(a)) a.type = null;
     if (a.type && !a.showAll && a.band && !typeBandOk(typeObj(a), a.band)) a.type = null;
@@ -273,16 +275,17 @@ const RouteEngine = (function () {
       if (opts.length) out.push({ id: 'loop_win', prompt: 'How does a player or team win?', options: opts });
       if (a.q.loop_win === 'firstscore') out.push({ id: 'loop_target', prompt: 'First to how many points?', options: [5, 10, 15, 25, 50, 100].map(n => loopOpt(String(n), String(n), `Winning: first to ${n} points.`)) });
     }
-    const cap = D.AGE_CAP[a.age] || D.AGE_CAP.all;
+    const cap = D.AGE_CAP[a.age] || D.AGE_CAP.pegi18;
+    const rating = ratingOf(a.age);
     if (A.threat) {
       const o = D.SCARE.filter(x => x.lvl <= cap.scare).map(x => loopOpt(x.id, x.label, x.line));
-      const note = a.age === 'u10' ? 'For kids under 10 only the gentler options are offered.' : a.age === '10-12' ? 'For ages 10 to 12 the scary and intense options are left out.' : a.age === 'teen' ? 'For teens the intense (gore) option is left out.' : a.age === 'all' ? 'Everyone includes young children: if you pick a stronger option, plan a warning screen and a way to turn it down.' : '';
+      const note = rating && rating.caps.scare < 5 ? `For ${rating.pegi} the scarier options are left out.` : '';
       out.push({ id: 'loop_scare', prompt: 'How scary should the threat be?', note, options: o });
     }
     if (a.verb === 'fight' || A.combat || A.bosses) {
       const sv = a.q.loop_scare; const vcap = Math.min(cap.violence, !A.threat || !sv ? 4 : (sv === "cosy" || sv === "spooky") ? 1 : sv === "tense" ? 3 : 4);
       const o = D.VIOLENCE.filter(x => x.lvl <= vcap).map(x => loopOpt(x.id, x.label, x.line));
-      const note = (A.threat && sv && vcap < cap.violence) ? 'Limited by the scare level you chose: a gentle threat goes with gentler fighting.' : (a.age === 'u10' || a.age === '10-12') ? 'For this age only cartoon and action fighting are offered.' : a.age === 'teen' ? 'For teens, graphic gore is left out.' : '';
+      const note = (A.threat && sv && vcap < cap.violence) ? 'Limited by the scare level you chose: a gentle threat goes with gentler fighting.' : rating && rating.caps.violence < 4 ? `For ${rating.pegi} only fighting up to that rating is offered.` : '';
       out.push({ id: 'loop_violence', prompt: 'How violent is the fighting?', note, options: o });
     }
     if (A.threat || (a.verb === 'survive' && (a.q.loop_scare === 'scary' || a.q.loop_scare === 'intense'))) {
@@ -354,7 +357,7 @@ const RouteEngine = (function () {
     if (eb === 'solo' || a.mode === 'solo') return 'One player, from the player-count screen.';
     return 'Players: ' + whoShort(a).toLowerCase() + ', ' + byId(D.BANDS, eb).short.toLowerCase() + ' (the only way this setup is played).';
   }
-  const STEP_TITLE = { verb: 'What players do', players: 'How many players', age: 'Age group', type: 'Closest setup', also: 'What else is in it', structure: 'How it is structured', progress: 'How players progress', who: 'Playing together', phases: 'Big match flow', session: 'Session length', rules: 'Rules and winning', summary: 'Game design summary' };
+  const STEP_TITLE = { verb: 'What players do', players: 'How many players', age: 'Age rating', type: 'Closest setup', also: 'What else is in it', structure: 'How it is structured', progress: 'How players progress', who: 'Playing together', phases: 'Big match flow', session: 'Session length', rules: 'Rules and winning', summary: 'Game design summary' };
 
   function stepComplete(a, step) {
     switch (step) {
@@ -395,7 +398,7 @@ const RouteEngine = (function () {
     const c = [];
     const v = verbObj(a); if (v) c.push({ label: v.label, step: 'verb' });
     if (a.band) c.push({ label: byId(D.BANDS, effBand(a)).short, step: 'players' });
-    if (a.age) c.push({ label: ({ u10: "Under 10", "10-12": "Ages 10-12", teen: "Teens", adult: "Adults", all: "All ages" })[a.age], step: "age" });
+    if (a.age) c.push({ label: (ratingOf(a.age) || {}).pegi || a.age, step: "age" });
     const t = typeObj(a); if (t) c.push({ label: t.label, step: 'type' });
     if (t) {
       const tk = ticks(a).filter(k => (D.TICKS_BY_VERB[a.verb] || []).includes(k));
@@ -442,8 +445,8 @@ const RouteEngine = (function () {
     if (!P.keep && !P.none && !P.build) pl.push('Nothing is saved between visits.');
     add('progress', 'How players progress', 'progress', pl);
     add('band', 'How many players', 'players', [`Players at once: ${atOnce(a)}.`]);
-    const age = D.AGES.find(x => x[0] === a.age), vis = D.VISITS.find(x => x[0] === a.visit);
-    add('age', 'What age it is for', 'age', age ? [`Aimed at: ${lc(age[1])}.`] : []);
+    const age = ratingOf(a.age), vis = D.VISITS.find(x => x[0] === a.visit);
+    add('age', 'Age rating', 'age', age ? [`Age rating: ${ratingLabel(age.id)}.`, ...CATEGORIES.map(([k, label]) => `${label}: ${lc(age.rules[k]).replace(/\.$/, '')}.`)] : []);
     const who = [];
     const eb = effBand(a);
     if (a.mode === 'solo') who.push('Players: solo, one player.');
@@ -477,7 +480,7 @@ const RouteEngine = (function () {
     if (pitchOn() && a.pitch && a.pitch.trim()) rows.push(['One sentence', a.pitch.trim(), 'verb']);
     if (v) rows.push(['Level 1: players do', v.label, 'verb']);
     if (a.band) rows.push(['Players at once', bandObj(a).label + (effBand(a) !== a.band ? ' (the setup you picked does not fit, so no limit applies)' : ''), 'players']);
-    if (a.age) rows.push(['Age group', D.AGES.find(x => x[0] === a.age)[1], 'age']);
+    if (a.age) rows.push(['Age rating', ratingLabel(a.age), 'age']);
     if (t) rows.push(['Level 2: type', t.label + (t.n ? ' (NEW)' : ''), 'type']);
     rows.push(['Level 3: what else', ticks(a).map(k => SHORT[k]).join(', ') || 'none', 'also']);
     if (a.structure) rows.push(['Level 3: structure', byId(D.STRUCTURES, a.structure).label, 'structure']);

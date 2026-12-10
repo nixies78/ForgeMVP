@@ -37,6 +37,7 @@ import { next as directorNext, choose as directorChoose, presume, summary as dir
 import { completeRecord } from './guide/quick-fill.js';
 import { rulesFill } from './business/engine.js';
 import { lookEntry } from './design-looks.js';
+import { ratingId } from './age-rating.js';
 import { rolesOfEntry } from './style/palette-logic.js';
 
 /* ================================================================================================ */
@@ -905,8 +906,9 @@ async function boot() {
     /* The profile guesses (who builds it, the time) must not undo what the creator said. */
     if ((chat.record.sure || {}).team) r.team = chat.record.team;
     if (!r.desc) r.desc = directorSummary(r, { lib, dataset })[0];
-    if (!r.ageBand) r.ageBand = ['playful', 'cosy', 'curious'].some((w) => String(tone || '').includes(w)) ? 'all' : 'teen';
-    const kids = ['u10', '10-12', 'all'].includes(r.ageBand);
+    if (!r.ageBand) r.ageBand = ['playful', 'cosy', 'curious'].some((w) => String(tone || '').includes(w)) ? 'pegi7' : 'pegi12';
+    r.ageBand = ratingId(r.ageBand) || 'pegi12';
+    const kids = ['pegi3', 'pegi7'].includes(r.ageBand);
     const key = String(r.gameTypeKey || '');
     if (!r.violence) r.violence = kids ? 'cartoon' : 'action';
     if (!r.scare) r.scare = kids ? 'cosy' : /horror|survival/.test(key) || /haunted|creep|dark/.test(`${r.setting} ${r.tone}`) ? 'spooky' : 'cosy';
