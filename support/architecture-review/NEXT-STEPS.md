@@ -8,6 +8,36 @@
 - Results page: `public/architecture-tests.html`.
 - `npm test` passes.
 
+**Next up: the build feedback loop.** See `support/build-feedback-loop.md`. The model upgrade scripts (v0.3 to v1.1) are in `tools/architecture-upgrades/`.
+
+**v1.1 results (2026-12-11).** All ten games pass with 0 errors and 56 of 56 scenarios. Every game is fully tuned with 0 problems. Average score went from 8.2 to 8.6 and average fit from 89.9% to 92.5%. Six games now score 9: Among Us, Hades, Kingdom Rush, Phasmophobia, Slay the Spire and Tetris. Tuning gaps fell from 98 to 61. 1,095 commands were sent, 234 of them from scenarios and 51 refused on purpose. The v1.2 to-do list is in `public/data/architecture/tests/summary.json`:
+- effects that half work, such as PlayCard not spending its cost, free Purchase prices and an empty GenerateRunMap;
+- cell layers;
+- triggers without a `match`, and target and range checks;
+- order bugs, such as the Tetris double spawn and Hades' reset wiping the new chamber;
+- resource costs and maximums;
+- checker gaps, such as misspelled tuning keys and field shapes.
+
+**v1.1 was built (2026-12-11).** The model, checker and tests were changed for the six v1.0 findings and the tuning pass's gaps. Model changes are in the scratchpad script to-v11.mjs, run after to-v10. The v1.0 model and results are kept in `support/architecture-review/v1.0-results/`. 117 of 150 commands now have effects (95 in v1.0). New:
+- **Effects for the remaining inputs:** Interact (held or instant), UseItem, Purchase, StartTurns and EndTurn, ActOnCell, ApplyArea, Craft, TransferItems, UpgradeSkill, PickUpItem, SetItemState, ChooseNext, GenerateRunMap, ChooseNode, DisconnectNetwork, ApplyForce and SetWeather.
+- **Triggers:** ability triggers are scoped by the holder, with an optional `match`; item triggers are scoped to the container an event names; triggers may send more commands.
+- **Order:** win conditions are tested at the end of the frame (and before a ScopeEnded), so revives come first; reactions can be `late` (after the rules); one rule setting can read another.
+- **Damage:** chance, rolled ranges, crits, resist percent and absorbing attributes; per-entity maximums; timed effects that end; Kill carries `by`; AttributeState is keyed by entity then attribute.
+- **Spawning:** spawns get their start tags, attributes and abilities.
+- **Refuses** for PickOffer, PlayCard cost, ActivateAbility blockedBy, UpgradeStructure, PlaceStructure footprints and materials, MoveOnGrid after the outcome, and MoveAction while Frozen; `expect` can name a refused send; expectState uses keys.
+- **Genre cores:** Tetris hold, kicks, O not turning, bag, lock delay, drop distance and T-spins; held actions; machines, crops and weather on the clock; squads that respawn and disband; encounter groups that advance; sleep that waits for every player; win-timer ties.
+- **New fields for the tuning gaps;** `tuning` maps on GameRules, EntityDefs and StructureDefs.
+- **New expression functions:** roll, chance, hasItems, after, footprintAt and corners; the scenario's random reaches command effects.
+
+**Real numbers: the tuning pass on v1.0 (same day).** Each game file now has `tuning` (real rows for every content table: 2,553 rows across the ten games), `tuningNote` (where the numbers come from) and `tuningGaps` (98 settings no table can hold). They are checked by `tuningProblems` in `public/js/architecture/explorer.js`, also available as `node tools/arch-tuning.mjs <id> | --all`, and shown on `public/architecture-explorer.html`, where each enemy, unit and tower shows its health, speed and damage at a glance. The model was not changed and no game was re-scored. Gaps for v1.1, in order of how many games hit them:
+- **Health has one maximum for everyone:** AttributeDefs.max caps the juggernaut (Kingdom Rush) and big monsters (Stardew). Each entity type needs its own maximum.
+- **Damage maths:** min-max ranges, crits, multipliers and multi-hit counts; armour, block and resistances absorbing damage first; Strength, Weak and Vulnerable (Kingdom Rush, Hades, Slay the Spire, Stardew, Factorio).
+- **How long a timed effect lasts** has no number (only a duration kind), and neither does splash radius or chance effects.
+- **What belongs to which level:** WaveDefs, PathDefs and RoomDefs have no level key (Kingdom Rush, Celeste).
+- **Prices in more than one currency or material** (Stardew buildings, Factorio research packs), quality multipliers, and drop and rarity odds.
+- **Per-game tuning the model has no table for:** meeting and vision timers (Among Us), machine and mining speeds and pollution (Factorio), DAS/ARR and scoring tables (Tetris), demolition (Rocket League), spring and block timings (Celeste).
+
+
 **v0.3 is built and re-tested (same day).** The model was changed for the ten v0.2 findings, and all ten agents re-laid out their games:
 - Average score went from 4.7 to 5.9.
 - Seven of ten games now "fit with extensions"; Factorio, Rocket League and Among Us still strain.

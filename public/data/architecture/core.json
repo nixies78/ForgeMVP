@@ -1,6 +1,6 @@
 {
-  "_note": "Forge's engine-neutral game architecture, DRAFT v1.0 (2026-12-11), for review. A small core every game has, plus modules a game switches on: a game that uses 1% of it is fine, as long as it can be tailored (per-game lifetimes and scopes, extra systems, extra rules, events and commands that plug into open categories). Only the ports, capabilities, roles and homes sections name engines; those mappings are Forge's reading of Unreal Engine, Unity, Godot and UEFN, to check against current docs, not Epic facts. Read by public/architecture.html, checked by public/js/architecture/check.js, and used by the per-game tests in public/data/architecture/tests/.",
-  "version": "1.0.0-draft",
+  "_note": "Forge's engine-neutral game architecture, DRAFT v1.1 (2026-12-11), for review. A small core every game has, plus modules a game switches on: a game that uses 1% of it is fine, as long as it can be tailored (per-game lifetimes and scopes, extra systems, extra rules, events and commands that plug into open categories). Only the ports, capabilities, roles and homes sections name engines; those mappings are Forge's reading of Unreal Engine, Unity, Godot and UEFN, to check against current docs, not Epic facts. Read by public/architecture.html, checked by public/js/architecture/check.js, and used by the per-game tests in public/data/architecture/tests/.",
+  "version": "1.1.0-draft",
   "status": "draft",
   "rules": [
     {
@@ -1859,19 +1859,6 @@
         },
         {
           "copy": false,
-          "id": "lock",
-          "on": "PieceMoved",
-          "if": {
-            "reads": [],
-            "test": "event.blocked and event.move == 'gravity' or event.move == 'hard drop'"
-          },
-          "send": "LockPiece",
-          "map": {
-            "how": "event.move"
-          }
-        },
-        {
-          "copy": false,
           "id": "clear",
           "on": "PieceLocked",
           "if": {
@@ -1889,14 +1876,65 @@
           "copy": false,
           "id": "next",
           "on": "PieceLocked",
-          "send": "SpawnPiece",
-          "set": {}
+          "if": {
+            "reads": [],
+            "test": "count(fullLines(GridState.cells, default(GridDefs.width, 10))) == 0"
+          },
+          "send": "SpawnPiece"
+        },
+        {
+          "copy": false,
+          "id": "next-after-clear",
+          "on": "CellsCleared",
+          "late": true,
+          "send": "SpawnPiece"
+        },
+        {
+          "copy": false,
+          "id": "lock",
+          "on": "PieceMoved",
+          "if": {
+            "reads": [],
+            "test": "(event.blocked and event.move == 'gravity' and default(GridDefs.lockDelayMs, 0) <= 0) or event.move == 'hard drop'"
+          },
+          "send": "LockPiece",
+          "map": {
+            "how": "event.move"
+          }
+        },
+        {
+          "copy": false,
+          "id": "lock-delay",
+          "on": "PieceMoved",
+          "if": {
+            "reads": [],
+            "test": "event.blocked and event.move == 'gravity' and default(GridDefs.lockDelayMs, 0) > 0 and not exists(Timers['lock'])"
+          },
+          "send": "StartTimer",
+          "map": {
+            "name": "'lock'",
+            "seconds": "GridDefs.lockDelayMs / 1000"
+          }
+        },
+        {
+          "copy": false,
+          "id": "lock-timer",
+          "on": "TimerExpired",
+          "if": {
+            "reads": [],
+            "test": "event.name == 'lock'"
+          },
+          "send": "LockPiece",
+          "map": {
+            "how": "'gravity'"
+          }
         }
       ],
       "listens": [
         "TimerExpired",
         "PieceMoved",
-        "PieceLocked"
+        "PieceLocked",
+        "CellsCleared"
       ],
       "sends": [
         {
@@ -1913,6 +1951,10 @@
         },
         {
           "id": "SpawnPiece",
+          "optional": true
+        },
+        {
+          "id": "StartTimer",
           "optional": true
         }
       ]
@@ -1939,11 +1981,16 @@
       ],
       "handles": [
         "Interact",
-        "SetFixture"
+        "SetFixture",
+        "CompleteInteraction"
       ],
       "sends": [
         {
           "id": "SetFlag",
+          "optional": true
+        },
+        {
+          "id": "CompleteInteraction",
           "optional": true
         }
       ],
@@ -1958,6 +2005,25 @@
       "ticks": true,
       "sendsAny": [
         "interaction"
+      ],
+      "reacts": [
+        {
+          "copy": false,
+          "id": "held-done",
+          "on": "TimerExpired",
+          "if": {
+            "reads": [],
+            "test": "event.name == 'interact'"
+          },
+          "send": "CompleteInteraction",
+          "map": {
+            "playerId": "event.for",
+            "entityId": "event.data"
+          }
+        }
+      ],
+      "listens": [
+        "TimerExpired"
       ]
     },
     {
@@ -1990,10 +2056,12 @@
         "LevelCompleted",
         "ChoicesOffered",
         "LocationChanged",
-        "LevelExited"
+        "LevelExited",
+        "NextChosen"
       ],
       "listens": [
-        "OutcomeReached"
+        "OutcomeReached",
+        "NextChosen"
       ],
       "uses": [
         "world"
@@ -2006,6 +2074,25 @@
         {
           "id": "MakeOffer",
           "optional": true
+        },
+        {
+          "id": "LoadLevel",
+          "optional": true
+        }
+      ],
+      "reacts": [
+        {
+          "copy": false,
+          "id": "load-choice",
+          "on": "NextChosen",
+          "if": {
+            "reads": [],
+            "test": "exists(LevelDefs[event.choice])"
+          },
+          "send": "LoadLevel",
+          "map": {
+            "levelId": "event.choice"
+          }
         }
       ]
     },
@@ -2313,7 +2400,8 @@
       ],
       "listens": [
         "TurnEnded",
-        "AttributeChanged"
+        "AttributeChanged",
+        "TimerExpired"
       ],
       "reacts": [
         {
@@ -2322,18 +2410,37 @@
           "on": "AttributeChanged",
           "if": {
             "reads": [],
-            "test": "event.attribute == 'health' and event.to <= 0 and event.from > 0"
+            "test": "event.to <= 0 and event.from > 0 and default(AttributeDefs[event.attribute].atZero, if(event.attribute == 'health', 'kill', 'none')) == 'kill'"
           },
           "send": "Kill",
           "map": {
             "entityId": "event.entityId",
-            "cause": "'health'"
+            "cause": "event.attribute",
+            "by": "default(event.source, '')"
+          }
+        },
+        {
+          "copy": false,
+          "id": "effect-ends",
+          "on": "TimerExpired",
+          "if": {
+            "reads": [],
+            "test": "startsWith(event.name, 'effect:')"
+          },
+          "send": "RemoveEffect",
+          "map": {
+            "effectId": "event.data",
+            "target": "event.for"
           }
         }
       ],
       "sends": [
         {
           "id": "Kill",
+          "optional": true
+        },
+        {
+          "id": "RemoveEffect",
           "optional": true
         }
       ]
@@ -2662,11 +2769,46 @@
         "ItemsTransferred",
         "ItemDropped",
         "ItemPickedUp",
-        "DeviceReading"
+        "DeviceReading",
+        "ItemStateChanged"
       ],
       "implements": [
         "resettable",
         "serializable"
+      ],
+      "reacts": [
+        {
+          "copy": false,
+          "id": "use-effect",
+          "on": "ItemUsed",
+          "if": {
+            "reads": [],
+            "test": "default(ItemDefs[event.itemId].useEffect, '') != ''"
+          },
+          "send": "ApplyEffect",
+          "map": {
+            "effectId": "ItemDefs[event.itemId].useEffect",
+            "target": "if(default(event.target, '') != '', event.target, default(Players[event.containerId].entityId, event.containerId))",
+            "source": "event.itemId"
+          }
+        },
+        {
+          "copy": false,
+          "id": "picked-up",
+          "on": "ItemPickedUp",
+          "if": {
+            "reads": [],
+            "test": "exists(WorldItems[event.entityId]) and default(WorldItems[event.entityId].heldBy, '') == ''"
+          },
+          "send": "DespawnEntity",
+          "map": {
+            "entityId": "event.entityId"
+          }
+        }
+      ],
+      "listens": [
+        "ItemUsed",
+        "ItemPickedUp"
       ]
     },
     {
@@ -2803,7 +2945,67 @@
         "serializable"
       ],
       "listens": [
-        "ScopeStarted"
+        "ScopeStarted",
+        "Purchased"
+      ],
+      "reacts": [
+        {
+          "copy": false,
+          "id": "deliver-item",
+          "on": "Purchased",
+          "if": {
+            "reads": [],
+            "test": "default(ShopDefs[event.offerId].kind, 'item') == 'item'"
+          },
+          "send": "AddItem",
+          "map": {
+            "containerId": "event.playerId",
+            "itemId": "ShopDefs[event.offerId].sells",
+            "count": "1"
+          }
+        },
+        {
+          "copy": false,
+          "id": "deliver-card",
+          "on": "Purchased",
+          "if": {
+            "reads": [],
+            "test": "default(ShopDefs[event.offerId].kind, 'item') == 'card'"
+          },
+          "send": "AddCard",
+          "map": {
+            "playerId": "event.playerId",
+            "cardId": "ShopDefs[event.offerId].sells"
+          }
+        },
+        {
+          "copy": false,
+          "id": "deliver-unlock",
+          "on": "Purchased",
+          "if": {
+            "reads": [],
+            "test": "default(ShopDefs[event.offerId].kind, 'item') == 'unlock'"
+          },
+          "send": "GrantUnlock",
+          "map": {
+            "playerId": "event.playerId",
+            "unlockId": "ShopDefs[event.offerId].sells"
+          }
+        },
+        {
+          "copy": false,
+          "id": "deliver-ability",
+          "on": "Purchased",
+          "if": {
+            "reads": [],
+            "test": "default(ShopDefs[event.offerId].kind, 'item') == 'ability'"
+          },
+          "send": "GrantAbility",
+          "map": {
+            "entityId": "default(Players[event.playerId].entityId, event.playerId)",
+            "abilityId": "ShopDefs[event.offerId].sells"
+          }
+        }
       ]
     },
     {
@@ -2829,16 +3031,22 @@
       ],
       "handles": [
         "SetRecipe",
-        "Craft"
+        "Craft",
+        "RunMachines"
       ],
       "listens": [
         "StructurePlaced",
-        "StructureRemoved"
+        "StructureRemoved",
+        "TimerExpired"
       ],
       "sends": [
         "TransferItems",
         "RemoveItem",
-        "AddItem"
+        "AddItem",
+        {
+          "id": "RunMachines",
+          "optional": true
+        }
       ],
       "emits": [
         "ItemProduced"
@@ -2848,6 +3056,21 @@
       ],
       "readsIf": [
         "Networks"
+      ],
+      "reacts": [
+        {
+          "copy": false,
+          "id": "tick",
+          "on": "TimerExpired",
+          "if": {
+            "reads": [],
+            "test": "event.name == 'machines'"
+          },
+          "send": "RunMachines",
+          "map": {
+            "seconds": "if(default(event.data, '') != '', event.data, 1)"
+          }
+        }
       ]
     },
     {
@@ -3658,7 +3881,8 @@
         "SetTile",
         "SetTileState",
         "ActOnCell",
-        "ApplyArea"
+        "ApplyArea",
+        "GrowCrops"
       ],
       "emits": [
         "TileChanged",
@@ -3667,6 +3891,27 @@
       "implements": [
         "serializable",
         "settles"
+      ],
+      "reacts": [
+        {
+          "copy": false,
+          "id": "grow",
+          "on": "DayStarted",
+          "if": {
+            "reads": [],
+            "test": "count(where(default(Tiles, []), 'layer', 'crop')) > 0"
+          },
+          "send": "GrowCrops"
+        }
+      ],
+      "listens": [
+        "DayStarted"
+      ],
+      "sends": [
+        {
+          "id": "GrowCrops",
+          "optional": true
+        }
       ]
     },
     {
@@ -3808,6 +4053,34 @@
         {
           "id": "SetMoveResource",
           "optional": true
+        },
+        {
+          "id": "AddTag",
+          "optional": true
+        },
+        {
+          "id": "RemoveTag",
+          "optional": true
+        },
+        {
+          "id": "Teleport",
+          "optional": true
+        },
+        {
+          "id": "SetFixture",
+          "optional": true
+        },
+        {
+          "id": "SetZoneProperty",
+          "optional": true
+        },
+        {
+          "id": "SetLives",
+          "optional": true
+        },
+        {
+          "id": "Revive",
+          "optional": true
         }
       ],
       "emits": [
@@ -3834,9 +4107,8 @@
           "key": "abilityId",
           "heldIn": "GrantedAbilities",
           "holder": "entityId",
-          "line": "A granted ability's triggers run for the entity that has it (row is the GrantedAbilities row: level). v1.0: an event that names another ability or entity does not fire it.",
+          "line": "A granted ability's triggers run for the entity that has it (row is the GrantedAbilities row: level). v1.1: an event that names another entity does not fire it; a trigger can narrow further with match (an expression over event, row, holder and def), so a passive reacts to any attack its holder makes and a kill reacts only to its own ability.",
           "scope": {
-            "abilityId": "abilityId",
             "entityId": "entityId"
           }
         },
@@ -3847,8 +4119,11 @@
           "heldIn": "Inventories",
           "list": "slots",
           "holder": "containerId",
-          "line": "An item's triggers run while a player or their character carries it (row is the slot, plus containerId). v1.0: an item in a chest or machine does nothing.",
-          "when": "has(Players.playerId, row.containerId) or has(Players.entityId, row.containerId)"
+          "line": "An item's triggers run while a player or their character carries it (row is the slot, plus containerId). v1.1: an event that names a container (ItemUsed) fires only the items in that container.",
+          "when": "has(Players.playerId, row.containerId) or has(Players.entityId, row.containerId)",
+          "scope": {
+            "containerId": "containerId"
+          }
         },
         {
           "data": "CardDefs",
@@ -4211,13 +4486,15 @@
         "FormSquad",
         "SetRallyPoint",
         "DisbandSquad",
-        "JoinSquad"
+        "JoinSquad",
+        "LeaveSquad"
       ],
       "listens": [
         "Died",
         "TimerExpired",
         "SquadChanged",
-        "EntitySpawned"
+        "EntitySpawned",
+        "SquadDisbanded"
       ],
       "sends": [
         "SpawnEntity",
@@ -4225,6 +4502,14 @@
         "StartTimer",
         {
           "id": "JoinSquad",
+          "optional": true
+        },
+        {
+          "id": "LeaveSquad",
+          "optional": true
+        },
+        {
+          "id": "DespawnEntity",
           "optional": true
         }
       ],
@@ -4236,23 +4521,6 @@
         "resettable"
       ],
       "reacts": [
-        {
-          "copy": false,
-          "id": "fill",
-          "on": "SquadChanged",
-          "if": {
-            "reads": [
-              "Squads"
-            ],
-            "test": "exists(Squads[event.squadId]) and count(Squads[event.squadId].members) == 0"
-          },
-          "forEach": "repeatEach(where(SquadDefs, 'squadDef', Squads[event.squadId].squadDef), 'member', 'size')",
-          "send": "SpawnEntity",
-          "map": {
-            "defId": "item",
-            "owner": "event.squadId"
-          }
-        },
         {
           "copy": false,
           "id": "join",
@@ -4267,6 +4535,59 @@
           "map": {
             "squadId": "event.owner",
             "entityId": "event.entityId"
+          }
+        },
+        {
+          "copy": false,
+          "id": "fill",
+          "on": "SquadChanged",
+          "if": {
+            "reads": [],
+            "test": "exists(Squads[event.squadId]) and count(Squads[event.squadId].members) == 0 and not exists(Timers['respawn'][event.squadId])"
+          },
+          "forEach": "repeatEach(where(default(SquadDefs, []), 'squadDef', Squads[event.squadId].squadDef), 'member', 'size')",
+          "send": "SpawnEntity",
+          "map": {
+            "defId": "item",
+            "owner": "event.squadId"
+          }
+        },
+        {
+          "copy": false,
+          "id": "member-died",
+          "on": "Died",
+          "if": {
+            "reads": [],
+            "test": "count(whereHas(default(Squads, []), 'members', event.entityId)) > 0"
+          },
+          "send": "LeaveSquad",
+          "map": {
+            "squadId": "first(whereHas(Squads, 'members', event.entityId)).squadId",
+            "entityId": "event.entityId"
+          }
+        },
+        {
+          "copy": false,
+          "id": "respawn",
+          "on": "TimerExpired",
+          "if": {
+            "reads": [],
+            "test": "event.name == 'respawn' and exists(Squads[event.for])"
+          },
+          "send": "SpawnEntity",
+          "map": {
+            "defId": "SquadDefs[Squads[event.for].squadDef].member",
+            "owner": "event.for"
+          }
+        },
+        {
+          "copy": false,
+          "id": "disband",
+          "on": "SquadDisbanded",
+          "forEach": "default(event.members, [])",
+          "send": "DespawnEntity",
+          "map": {
+            "entityId": "item"
           }
         }
       ]
@@ -4304,6 +4625,28 @@
       ],
       "implements": [
         "serializable"
+      ],
+      "reacts": [
+        {
+          "copy": false,
+          "id": "roll",
+          "on": "DayStarted",
+          "if": {
+            "reads": [],
+            "test": "exists(WeatherDefs)"
+          },
+          "send": "SetWeather",
+          "map": {
+            "kind": "default(first(pick(default(first(where(WeatherDefs, 'season', default(Calendar.season, ''))).kinds, default(first(WeatherDefs).kinds, [])), 'weight', 1)).kind, 'sunny')",
+            "day": "event.day"
+          }
+        }
+      ],
+      "sends": [
+        {
+          "id": "SetWeather",
+          "optional": true
+        }
       ]
     },
     {
@@ -4794,7 +5137,7 @@
       "when": [
         "win"
       ],
-      "line": "Highest score when the timer ends; or survive until it does. v1.0: a tie is a draw, or goes to overtime where the next score wins.",
+      "line": "Highest score when the timer ends; or survive until it does. v1.0: a tie is a draw, or goes to overtime where the next score wins. v1.1: 0-0 is a tie, and the overtime timer lives for the match.",
       "params": [
         {
           "id": "timer",
@@ -4811,8 +5154,8 @@
         {
           "id": "tied",
           "kind": "expression",
-          "default": "count(where(Scores, 'points', default(top(Scores, 'points').points, 0))) > 1",
-          "line": "When the end is a tie (default: two or more share the top score)."
+          "default": "($winner) == '' or count(where(Scores, 'points', default(top(Scores, 'points').points, 0))) > 1",
+          "line": "When the end is a tie (default: nobody leads, as at 0-0 before any score, or two or more share the top score; a side that wins by lasting is never tied)."
         },
         {
           "id": "overtime",
@@ -4858,7 +5201,8 @@
             "seconds": "if($overtimeSeconds > 0, $overtimeSeconds, 1000000)"
           },
           "set": {
-            "name": "overtime"
+            "name": "overtime",
+            "scope": "match"
           },
           "copy": false
         },
@@ -5442,7 +5786,9 @@
         "seed",
         "respawnSeconds (delay before a dead player respawns)",
         "vote (skip allowed, tie rule: none | random | revote, anonymous)",
-        "defaultRole (the role dealt once RoleDefs counts run out)"
+        "defaultRole (the role dealt once RoleDefs counts run out)",
+        "tuning (any named numbers the game's links read: meetingSeconds, das, arr, buttonCooldown)",
+        "cardCost (the attribute or currency card costs are paid from: Energy; empty: costs are not checked)"
       ]
     },
     {
@@ -5476,7 +5822,9 @@
         "bounty (currency paid to whoever kills it)",
         "livesCost (lives lost when it leaks)",
         "startLoadout (items, cards, abilities, relics it starts with)",
-        "lifespan (seconds; despawned after)"
+        "lifespan (seconds; despawned after)",
+        "maxAttributes (per attribute: this type's own maximum, such as { health: 1000 }; empty: AttributeDefs.max)",
+        "tuning (any named numbers this type's links read: killDistance, visionRange, splash)"
       ]
     },
     {
@@ -5515,7 +5863,8 @@
         "attribute",
         "min",
         "max",
-        "default"
+        "default",
+        "atZero (kill | none: what reaching 0 does; empty: kill for health, none for the rest)"
       ]
     },
     {
@@ -5534,7 +5883,15 @@
         "damageType",
         "attribute (the attribute an application changes: health, block; empty: none)",
         "attributeChange (add | subtract | set; empty: add)",
-        "amount (how much per application; the command's magnitude wins)"
+        "amount (how much per application; the command's magnitude wins)",
+        "seconds (how long a timed effect lasts; it is removed when the time runs out)",
+        "amountMax (each application rolls a whole number from amount to amountMax)",
+        "critChance (0-1)",
+        "critMultiplier (empty: 2)",
+        "absorbedBy (an attribute on the target that soaks the change first: Block, shield)",
+        "resistedBy (an attribute on the target that cuts the change by that many percent: armour, magicResist)",
+        "chance (0-1: the chance it applies at all)",
+        "radius (it applies to every entity this far from the target; the engine finds them)"
       ]
     },
     {
@@ -5604,7 +5961,8 @@
         "tileAction (what using it on a tile does: till, water, plant a crop)",
         "triggers (on event, if, send command)",
         "consumedOnUse",
-        "sellPrice"
+        "sellPrice",
+        "qualities (price multiplier per quality: { silver: 1.25, gold: 1.5 })"
       ]
     },
     {
@@ -5614,7 +5972,7 @@
       "keyedBy": "game",
       "fields": [
         "tableId",
-        "entries (itemId, weight)"
+        "entries (itemId, weight, chance 0-1, min, max)"
       ]
     },
     {
@@ -5694,7 +6052,10 @@
         "price (amount and currency)",
         "stock",
         "restocks (round | run | never)",
-        "requires (unlocks or other offers bought first)"
+        "requires (unlocks or other offers bought first)",
+        "currency (what price is paid in; empty: gold)",
+        "kind (item | card | unlock | ability | currency; empty: item)",
+        "materials (items paid as well as the price: [{ itemId, count }])"
       ]
     },
     {
@@ -5748,7 +6109,9 @@
         "upgradesTo (one or a choice)",
         "refund",
         "skills (name, ranks, cost per rank, effect per rank)",
-        "currency (what cost and refund are paid in; empty: gold)"
+        "currency (what cost and refund are paid in; empty: gold)",
+        "materials (items paid as well as the cost: [{ itemId, count }])",
+        "tuning (any named numbers: craftSpeed, miningSpeed, power, pollution)"
       ]
     },
     {
@@ -5773,7 +6136,8 @@
       "fields": [
         "wave",
         "groups (defId, count, path)",
-        "delay"
+        "delay",
+        "levelId (the level this wave belongs to; empty: every level)"
       ]
     },
     {
@@ -6036,7 +6400,10 @@
         "next",
         "hold",
         "stepAt",
-        "lockAt"
+        "lockAt",
+        "holdUsed (true once hold is used, until the piece locks)",
+        "lastMove",
+        "lastDrop (rows the last hard drop fell)"
       ],
       "timed": true,
       "line": " v1.0: gravity is a clock timer named gravity with every, so pausing or slowing the game slows the fall."
@@ -6088,7 +6455,8 @@
         "owner",
         "at",
         "facing",
-        "skillRanks"
+        "skillRanks",
+        "cells (the cells it covers: its footprint placed at at)"
       ]
     },
     {
@@ -6111,7 +6479,8 @@
         "day",
         "season",
         "timeOfDay",
-        "asleep"
+        "asleep",
+        "sleepers (players in bed; the day ends when every player is)"
       ],
       "tags": [
         "hud"
@@ -6126,10 +6495,16 @@
         "entityId",
         "attribute",
         "base",
-        "current"
+        "current",
+        "max (this entity's own maximum)",
+        "soaked (how much of the last change an absorbing attribute took)"
       ],
       "tags": [
         "hud"
+      ],
+      "key": [
+        "entityId",
+        "attribute"
       ]
     },
     {
@@ -6300,7 +6675,8 @@
         "entityId",
         "recipe",
         "progress",
-        "buffer"
+        "buffer",
+        "made (how many it has made)"
       ],
       "tags": [
         "hud"
@@ -6454,7 +6830,8 @@
         "resources (dashes, stamina, boost)",
         "timers (coyote, buffer)",
         "frame",
-        "lastTouchedBy"
+        "lastTouchedBy",
+        "lastForce (the last force applied; the engine's physics moves it)"
       ]
     },
     {
@@ -6472,7 +6849,7 @@
         "coyoteMs",
         "bufferMs",
         "stamina",
-        "actions (the named actions this profile accepts, and what each does)",
+        "actions (the named actions this profile accepts: { boost: { resource: 'boost', drainPerSecond: 33.3 } })",
         "tuning (any named numbers the rule reads: torque, boostDrain, airControl)"
       ]
     },
@@ -6560,7 +6937,7 @@
       "id": "RewardPools",
       "fields": [
         "poolId",
-        "entries (reward, kind: grant | upgrade | remove, weight, rarity, slot, requires)",
+        "entries (reward, kind: item | card | currency | unlock | ability | effect, weight, rarity, slot, requires, amount)",
         "from (the pool, or the player's own items, abilities, effects or cards)",
         "count",
         "unique"
@@ -6600,7 +6977,8 @@
         "pathId",
         "points",
         "branches",
-        "speedScale"
+        "speedScale",
+        "levelId (the level this path belongs to)"
       ]
     },
     {
@@ -6685,7 +7063,8 @@
         "layer",
         "cell",
         "tileId",
-        "state"
+        "state",
+        "age (days a crop has grown)"
       ]
     },
     {
@@ -6700,7 +7079,8 @@
         "states",
         "growth",
         "harvest (what acting on it yields, and the state after)",
-        "area (cells an item placed here affects: a sprinkler)"
+        "area (cells an item placed here affects: a sprinkler)",
+        "needsWater (false: a crop grows without watering)"
       ]
     },
     {
@@ -7181,7 +7561,8 @@
       "fields": [
         "pieceId",
         "cells (spawn cells, 'x,y')",
-        "color"
+        "color",
+        "rotates (false: it does not turn, like O)"
       ],
       "line": "The pieces a grid game drops and where each appears."
     }
@@ -7255,15 +7636,20 @@
     {
       "id": "CancelTimer",
       "payload": [
-        "name"
+        "name",
+        "for (whose timer; empty: any)"
       ],
       "effect": [
         {
           "data": "Timers",
           "op": "remove",
           "match": {
-            "name": "cmd.name"
-          }
+            "name": "cmd.name",
+            "for": "cmd.for"
+          },
+          "any": [
+            "for"
+          ]
         }
       ]
     },
@@ -7314,9 +7700,47 @@
           "set": {
             "entityId": "prev.entityId"
           }
+        },
+        {
+          "data": "AttributeState",
+          "op": "upsert",
+          "forEach": "keys(default(EntityDefs[cmd.defId].startAttributes, []))",
+          "match": {
+            "entityId": "prev.entityId",
+            "attribute": "item"
+          },
+          "set": {
+            "base": "EntityDefs[cmd.defId].startAttributes[item]",
+            "current": "EntityDefs[cmd.defId].startAttributes[item]",
+            "max": "default(default(EntityDefs[cmd.defId].maxAttributes, [])[item], default(AttributeDefs[item].max, ''))"
+          }
+        },
+        {
+          "data": "Tags",
+          "op": "upsert",
+          "if": "count(default(EntityDefs[cmd.defId].startTags, [])) > 0",
+          "match": {
+            "entityId": "prev.entityId"
+          },
+          "set": {
+            "tags": "concat(default(old.tags, []), EntityDefs[cmd.defId].startTags)"
+          }
+        },
+        {
+          "data": "GrantedAbilities",
+          "op": "upsert",
+          "forEach": "default(EntityDefs[cmd.defId].startAbilities, [])",
+          "match": {
+            "entityId": "prev.entityId",
+            "abilityId": "item"
+          },
+          "set": {
+            "level": "default(old.level, 1)"
+          }
         }
       ],
-      "refuse": "default(cmd.entityId, '') != '' and exists(EntityRegistry[cmd.entityId])"
+      "refuse": "default(cmd.entityId, '') != '' and exists(EntityRegistry[cmd.entityId])",
+      "line": " v1.1: the new entity gets EntityDefs.startTags, startAttributes (each capped by maxAttributes or AttributeDefs.max) and startAbilities."
     },
     {
       "id": "DespawnEntity",
@@ -7714,11 +8138,16 @@
             "m": "cmd.move",
             "dx": "if(m == 'left', -1, if(m == 'right', 1, 0))",
             "dy": "if(m == 'soft drop' or m == 'gravity', 1, if(m == 'hard drop', dropDistance(old.activePiece, old.cells, default(GridDefs.height, 20)), 0))",
-            "moved": "if(m == 'rotate cw', rotate(old.activePiece, 'cw'), if(m == 'rotate ccw', rotate(old.activePiece, 'ccw'), shift(old.activePiece, dx, dy)))",
-            "fits": "count(old.activePiece) > 0 and not overlaps(moved, old.cells) and not outside(moved, default(GridDefs.width, 10), default(GridDefs.height, 20))"
+            "turns": "(m == 'rotate cw' or m == 'rotate ccw') and default(PieceDefs[old.pieceKind].rotates, true) != false",
+            "spun": "if(m == 'rotate ccw', rotate(old.activePiece, 'ccw'), rotate(old.activePiece, 'cw'))",
+            "kicked": "if((not overlaps(spun, old.cells) and not outside(spun, default(GridDefs.width, 10), default(GridDefs.height, 20))), spun, if((not overlaps(shift(spun, -1, 0), old.cells) and not outside(shift(spun, -1, 0), default(GridDefs.width, 10), default(GridDefs.height, 20))), shift(spun, -1, 0), if((not overlaps(shift(spun, 1, 0), old.cells) and not outside(shift(spun, 1, 0), default(GridDefs.width, 10), default(GridDefs.height, 20))), shift(spun, 1, 0), if((not overlaps(shift(spun, 0, -1), old.cells) and not outside(shift(spun, 0, -1), default(GridDefs.width, 10), default(GridDefs.height, 20))), shift(spun, 0, -1), spun))))",
+            "moved": "if(m == 'rotate cw' or m == 'rotate ccw', if(turns, kicked, old.activePiece), shift(old.activePiece, dx, dy))",
+            "fits": "count(old.activePiece) > 0 and (not overlaps(moved, old.cells) and not outside(moved, default(GridDefs.width, 10), default(GridDefs.height, 20)))"
           },
           "set": {
-            "activePiece": "if(fits, moved, old.activePiece)"
+            "activePiece": "if(fits, moved, old.activePiece)",
+            "lastMove": "if(fits, m, old.lastMove)",
+            "lastDrop": "if(m == 'hard drop', dy, default(old.lastDrop, 0))"
           },
           "emits": [
             {
@@ -7736,9 +8165,44 @@
               },
               "if": "fits"
             }
+          ],
+          "if": "cmd.move != 'hold'"
+        },
+        {
+          "data": "GridState",
+          "op": "update",
+          "match": {},
+          "if": "cmd.move == 'hold' and not default(old.holdUsed, false)",
+          "let": {
+            "kind": "if(default(old.hold, '') != '', old.hold, first(old.next))"
+          },
+          "set": {
+            "hold": "old.pieceKind",
+            "pieceKind": "kind",
+            "activePiece": "default(PieceDefs[kind].cells, [])",
+            "next": "if(default(old.hold, '') != '', old.next, drop(old.next, 1))",
+            "holdUsed": "true"
+          },
+          "emits": [
+            {
+              "event": "PieceMoved",
+              "map": {
+                "move": "'hold'",
+                "cells": "row.activePiece",
+                "blocked": "false"
+              }
+            },
+            {
+              "event": "CellsChanged",
+              "map": {
+                "cells": "row.activePiece"
+              }
+            }
           ]
         }
-      ]
+      ],
+      "refuse": "default(ClockState.paused, false) or exists(Outcome) or count(default(GridState.activePiece, [])) == 0 and default(cmd.move, '') != 'hold'",
+      "line": " v1.1: refused while paused or after the outcome; O (PieceDefs.rotates false) does not turn; a rotation that does not fit tries a step left, right and up (kicks); hold swaps the piece once per lock; a hard drop records its distance."
     },
     {
       "id": "ClearCells",
@@ -7781,7 +8245,63 @@
       ],
       "tags": [
         "input"
-      ]
+      ],
+      "effect": [
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "Interacted",
+              "map": {
+                "playerId": "cmd.playerId",
+                "entityId": "cmd.entityId",
+                "state": "default(cmd.phase, 'pressed')"
+              }
+            }
+          ]
+        },
+        {
+          "data": "Timers",
+          "op": "upsert",
+          "match": {
+            "name": "'interact'",
+            "for": "cmd.playerId"
+          },
+          "set": {
+            "endsAt": "default(ClockState.now, 0) + default(InteractionDefs[EntityRegistry[cmd.entityId].defId].holdSeconds, 0)",
+            "data": "cmd.entityId",
+            "paused": "false",
+            "clock": "'game'",
+            "every": "0",
+            "scope": "''"
+          },
+          "if": "default(cmd.phase, 'pressed') == 'pressed' and default(InteractionDefs[EntityRegistry[cmd.entityId].defId].holdSeconds, 0) > 0"
+        },
+        {
+          "data": "Timers",
+          "op": "remove",
+          "match": {
+            "name": "'interact'",
+            "for": "cmd.playerId"
+          },
+          "if": "default(cmd.phase, 'pressed') == 'released'"
+        },
+        {
+          "op": "none",
+          "if": "default(cmd.phase, 'pressed') == 'pressed' and default(InteractionDefs[EntityRegistry[cmd.entityId].defId].holdSeconds, 0) <= 0",
+          "emits": [
+            {
+              "event": "InteractionCompleted",
+              "map": {
+                "playerId": "cmd.playerId",
+                "entityId": "cmd.entityId",
+                "defId": "default(EntityRegistry[cmd.entityId].defId, '')"
+              }
+            }
+          ]
+        }
+      ],
+      "line": " v1.1: pressed completes at once, or after InteractionDefs.holdSeconds (released before then cancels); announces Interacted, then InteractionCompleted."
     },
     {
       "id": "LoadLevel",
@@ -7868,7 +8388,8 @@
             "owner": "cmd.playerId",
             "at": "cmd.at",
             "facing": "cmd.facing",
-            "skillRanks": "[]"
+            "skillRanks": "[]",
+            "cells": "if(exists(cmd.at), footprintAt(default(StructureDefs[cmd.structureId].footprint, []), cmd.at), [])"
           },
           "emits": [
             {
@@ -7902,9 +8423,26 @@
               }
             }
           ]
+        },
+        {
+          "data": "Inventories",
+          "forEach": "default(StructureDefs[cmd.structureId].materials, [])",
+          "match": {
+            "containerId": "cmd.playerId"
+          },
+          "in": "slots",
+          "entry": {
+            "itemId": "item.itemId"
+          },
+          "op": "update",
+          "set": {
+            "count": "old.count - default(item.count, 1)"
+          },
+          "dropIf": "row.count <= 0"
         }
       ],
-      "refuse": "default(Wallets[cmd.playerId][default(StructureDefs[cmd.structureId].currency, 'gold')].amount, 0) < default(StructureDefs[cmd.structureId].cost, 0) or (exists(cmd.at) and count(where(Structures, 'at', cmd.at)) > 0)"
+      "refuse": "default(Wallets[cmd.playerId][default(StructureDefs[cmd.structureId].currency, 'gold')].amount, 0) < default(StructureDefs[cmd.structureId].cost, 0) or (exists(cmd.at) and (count(where(Structures, 'at', cmd.at)) > 0 or overlaps(footprintAt(default(StructureDefs[cmd.structureId].footprint, []), cmd.at), default(Structures.cells, [])))) or not hasItems(default(Inventories[cmd.playerId].slots, []), default(StructureDefs[cmd.structureId].materials, []))",
+      "line": " v1.1: every cell of the footprint must be free; materials are paid as well as the cost."
     },
     {
       "id": "RemoveStructure",
@@ -7972,7 +8510,8 @@
           "set": {
             "day": "default(cmd.day, default(old.day, 1))",
             "timeOfDay": "default(cmd.timeOfDay, 6)",
-            "asleep": "false"
+            "asleep": "false",
+            "sleepers": "[]"
           },
           "emits": [
             {
@@ -8009,8 +8548,68 @@
           "set": {
             "source": "cmd.source",
             "stacks": "default(old.stacks, 0) + 1",
-            "magnitude": "cmd.magnitude"
+            "magnitude": "cmd.magnitude",
+            "endsAt": "if(default(EffectDefs[cmd.effectId].seconds, 0) > 0, default(ClockState.now, 0) + EffectDefs[cmd.effectId].seconds, default(old.endsAt, ''))"
           }
+        },
+        {
+          "data": "AttributeState",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.target",
+            "attribute": "default(EffectDefs[cmd.effectId].absorbedBy, '')"
+          },
+          "if": "default(EffectDefs[cmd.effectId].absorbedBy, '') != ''",
+          "set": {
+            "soaked": "0"
+          }
+        },
+        {
+          "data": "Timers",
+          "op": "upsert",
+          "match": {
+            "name": "'effect:' + cmd.effectId",
+            "for": "cmd.target"
+          },
+          "set": {
+            "endsAt": "default(ClockState.now, 0) + EffectDefs[cmd.effectId].seconds",
+            "data": "cmd.effectId",
+            "paused": "false",
+            "clock": "'game'",
+            "every": "0",
+            "scope": "''"
+          },
+          "if": "default(EffectDefs[cmd.effectId].seconds, 0) > 0 and default(EffectDefs[cmd.effectId].duration, 'seconds') != 'instant'"
+        },
+        {
+          "data": "AttributeState",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.target",
+            "attribute": "default(EffectDefs[cmd.effectId].absorbedBy, '')"
+          },
+          "if": "default(EffectDefs[cmd.effectId].absorbedBy, '') != '' and default(EffectDefs[cmd.effectId].attributeChange, 'add') == 'subtract' and default(EffectDefs[cmd.effectId].attribute, '') != ''",
+          "let": {
+            "amt": "max(0, floor(default(cmd.magnitude, roll(default(EffectDefs[cmd.effectId].amount, 0), default(EffectDefs[cmd.effectId].amountMax, default(EffectDefs[cmd.effectId].amount, 0)))) * if(chance(default(EffectDefs[cmd.effectId].critChance, 0)), default(EffectDefs[cmd.effectId].critMultiplier, 2), 1) * (100 - if(default(EffectDefs[cmd.effectId].resistedBy, '') != '', default(AttributeState[cmd.target][EffectDefs[cmd.effectId].resistedBy].current, 0), 0)) / 100))",
+            "soak": "min(max(0, default(old.current, 0)), amt)"
+          },
+          "set": {
+            "current": "default(old.current, 0) - soak",
+            "soaked": "soak"
+          },
+          "emits": [
+            {
+              "event": "AttributeChanged",
+              "map": {
+                "entityId": "cmd.target",
+                "attribute": "default(EffectDefs[cmd.effectId].absorbedBy, '')",
+                "from": "default(old.current, 0)",
+                "to": "row.current",
+                "source": "default(cmd.source, '')"
+              },
+              "if": "soak > 0"
+            }
+          ]
         },
         {
           "data": "AttributeState",
@@ -8022,14 +8621,17 @@
           "let": {
             "attr": "EffectDefs[cmd.effectId].attribute",
             "how": "default(EffectDefs[cmd.effectId].attributeChange, 'add')",
-            "amt": "default(cmd.magnitude, default(EffectDefs[cmd.effectId].amount, 0))",
+            "base": "default(cmd.magnitude, roll(default(EffectDefs[cmd.effectId].amount, 0), default(EffectDefs[cmd.effectId].amountMax, default(EffectDefs[cmd.effectId].amount, 0)))) * if(how == 'subtract', if(chance(default(EffectDefs[cmd.effectId].critChance, 0)), default(EffectDefs[cmd.effectId].critMultiplier, 2), 1) * (100 - if(default(EffectDefs[cmd.effectId].resistedBy, '') != '', default(AttributeState[cmd.target][EffectDefs[cmd.effectId].resistedBy].current, 0), 0)) / 100, 1)",
+            "soaked": "if(default(EffectDefs[cmd.effectId].absorbedBy, '') != '' and how == 'subtract', default(AttributeState[cmd.target][default(EffectDefs[cmd.effectId].absorbedBy, '')].soaked, 0), 0)",
+            "amt": "if(how == 'subtract', max(0, floor(base) - soaked), base)",
             "was": "default(old.current, default(AttributeDefs[attr].default, 0))",
+            "top": "default(old.max, default(AttributeDefs[attr].max, 1000000000))",
             "raw": "if(how == 'subtract', was - amt, if(how == 'set', amt, was + amt))"
           },
           "if": "default(attr, '') != ''",
           "set": {
             "base": "default(old.base, was)",
-            "current": "max(default(AttributeDefs[attr].min, -1000000000), min(default(AttributeDefs[attr].max, 1000000000), raw))"
+            "current": "max(default(AttributeDefs[attr].min, -1000000000), min(top, raw))"
           },
           "emits": [
             {
@@ -8038,7 +8640,8 @@
                 "entityId": "cmd.target",
                 "attribute": "attr",
                 "from": "was",
-                "to": "row.current"
+                "to": "row.current",
+                "source": "default(cmd.source, '')"
               },
               "if": "row.current != was"
             }
@@ -8058,7 +8661,8 @@
           ]
         }
       ],
-      "line": "Apply an effect. v1.0: an effect that names an attribute changes AttributeState (clamped by AttributeDefs) and announces AttributeChanged; an instant one leaves no ActiveEffects row."
+      "line": "Apply an effect. v1.0: an effect that names an attribute changes AttributeState (clamped by AttributeDefs) and announces AttributeChanged; an instant one leaves no ActiveEffects row. v1.1: chance, a rolled amount (amount to amountMax), crits, resistedBy (a percent) and absorbedBy (Block soaks a hit first); clamped by the entity's own maximum; an effect with seconds ends when they run out (RemoveEffect).",
+      "refuse": "default(EffectDefs[cmd.effectId].chance, 1) < 1 and not chance(EffectDefs[cmd.effectId].chance)"
     },
     {
       "id": "RemoveEffect",
@@ -8152,7 +8756,8 @@
           ]
         }
       ],
-      "refuse": "not exists(GrantedAbilities[cmd.entityId][cmd.abilityId]) or default(GrantedAbilities[cmd.entityId][cmd.abilityId].cooldownEndsAt, 0) > default(ClockState.now, 0)"
+      "refuse": "not exists(GrantedAbilities[cmd.entityId][cmd.abilityId]) or default(GrantedAbilities[cmd.entityId][cmd.abilityId].cooldownEndsAt, 0) > default(ClockState.now, 0) or count(without(default(AbilityDefs[cmd.abilityId].blockedBy, []), default(Tags[cmd.entityId].tags, []))) < count(default(AbilityDefs[cmd.abilityId].blockedBy, []))",
+      "line": " v1.1: refused while the entity has any tag in AbilityDefs.blockedBy."
     },
     {
       "id": "CancelAbility",
@@ -8313,7 +8918,40 @@
       ],
       "tags": [
         "input"
-      ]
+      ],
+      "effect": [
+        {
+          "data": "Inventories",
+          "match": {
+            "containerId": "cmd.containerId"
+          },
+          "in": "slots",
+          "entry": {
+            "itemId": "cmd.itemId"
+          },
+          "op": "update",
+          "if": "default(ItemDefs[cmd.itemId].consumedOnUse, false)",
+          "set": {
+            "count": "old.count - 1"
+          },
+          "dropIf": "row.count <= 0"
+        },
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "ItemUsed",
+              "map": {
+                "containerId": "cmd.containerId",
+                "itemId": "cmd.itemId",
+                "target": "default(cmd.target, '')",
+                "consumed": "default(ItemDefs[cmd.itemId].consumedOnUse, false)"
+              }
+            }
+          ]
+        }
+      ],
+      "refuse": "sum(where(default(Inventories[cmd.containerId].slots, []), 'itemId', cmd.itemId).count) < 1"
     },
     {
       "id": "SpawnPickup",
@@ -8414,7 +9052,62 @@
       "tags": [
         "choice"
       ],
-      "reply": true
+      "reply": true,
+      "effect": [
+        {
+          "data": "Wallets",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId",
+            "currency": "default(ShopDefs[cmd.offerId].currency, 'gold')"
+          },
+          "if": "default(ShopDefs[cmd.offerId].price, 0) > 0",
+          "set": {
+            "amount": "old.amount - ShopDefs[cmd.offerId].price"
+          },
+          "emits": [
+            {
+              "event": "CurrencyChanged",
+              "map": {
+                "playerId": "cmd.playerId",
+                "currency": "default(ShopDefs[cmd.offerId].currency, 'gold')",
+                "amount": "row.amount",
+                "previous": "default(old.amount, 0)"
+              }
+            }
+          ]
+        },
+        {
+          "data": "Inventories",
+          "forEach": "default(ShopDefs[cmd.offerId].materials, [])",
+          "match": {
+            "containerId": "cmd.playerId"
+          },
+          "in": "slots",
+          "entry": {
+            "itemId": "item.itemId"
+          },
+          "op": "update",
+          "set": {
+            "count": "old.count - default(item.count, 1)"
+          },
+          "dropIf": "row.count <= 0"
+        },
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "Purchased",
+              "map": {
+                "playerId": "cmd.playerId",
+                "offerId": "cmd.offerId"
+              }
+            }
+          ]
+        }
+      ],
+      "refuse": "not exists(ShopDefs[cmd.offerId]) or default(Wallets[cmd.playerId][default(ShopDefs[cmd.offerId].currency, 'gold')].amount, 0) < default(ShopDefs[cmd.offerId].price, 0) or not hasItems(default(Inventories[cmd.playerId].slots, []), default(ShopDefs[cmd.offerId].materials, []))",
+      "line": " v1.1: refused without the price (ShopDefs.currency, default gold) or the materials; pays, announces Purchased, and the shop delivers ShopDefs.sells by kind. Stock is the game's own."
     },
     {
       "id": "SetRecipe",
@@ -8512,7 +9205,8 @@
           ]
         }
       ],
-      "refuse": "not has(Decks[cmd.playerId].hand, cmd.cardId)"
+      "refuse": "not has(Decks[cmd.playerId].hand, cmd.cardId) or (default(GameRules.cardCost, '') != '' and default(CardDefs[cmd.cardId].cost, 0) > default(AttributeState[default(Players[cmd.playerId].entityId, cmd.playerId)][GameRules.cardCost].current, default(Wallets[cmd.playerId][GameRules.cardCost].amount, 0)))",
+      "line": " v1.1: refused when the card costs more than the player has of GameRules.cardCost (an attribute such as Energy, or a currency)."
     },
     {
       "id": "ShuffleDeck",
@@ -8650,7 +9344,8 @@
       "payload": [
         "wave",
         "calledEarlyBy",
-        "secondsEarly"
+        "secondsEarly",
+        "levelId (empty: the loaded level, or any)"
       ],
       "effect": [
         {
@@ -8658,11 +9353,12 @@
           "op": "upsert",
           "match": {},
           "let": {
-            "n": "default(cmd.wave, default(old.wave, 0) + 1)"
+            "n": "default(cmd.wave, default(old.wave, 0) + 1)",
+            "def": "default(first(where(where(default(WaveDefs, []), 'wave', n), 'levelId', default(cmd.levelId, default(first(LevelState).levelId, '')))), WaveDefs[n])"
           },
           "set": {
             "wave": "n",
-            "alive": "count(repeatEach(default(WaveDefs[n].groups, []), 'defId', 'count'))",
+            "alive": "count(repeatEach(default(def.groups, []), 'defId', 'count'))",
             "nextAt": "''"
           },
           "emits": [
@@ -8676,7 +9372,8 @@
             }
           ]
         }
-      ]
+      ],
+      "line": " v1.1: WaveDefs rows may name a levelId; the wave for the loaded level is used."
     },
     {
       "id": "EndTurn",
@@ -8685,7 +9382,37 @@
       ],
       "tags": [
         "choice"
-      ]
+      ],
+      "effect": [
+        {
+          "data": "TurnState",
+          "op": "update",
+          "match": {},
+          "let": {
+            "next": "after(old.order, cmd.playerId)"
+          },
+          "set": {
+            "current": "next",
+            "turnNumber": "if(next == first(old.order), old.turnNumber + 1, old.turnNumber)"
+          },
+          "emits": [
+            {
+              "event": "TurnEnded",
+              "map": {
+                "playerId": "cmd.playerId"
+              }
+            },
+            {
+              "event": "TurnStarted",
+              "map": {
+                "playerId": "row.current",
+                "turnNumber": "row.turnNumber"
+              }
+            }
+          ]
+        }
+      ],
+      "refuse": "exists(TurnState) and default(TurnState.current, '') != '' and TurnState.current != cmd.playerId"
     },
     {
       "id": "GrantUnlock",
@@ -8807,7 +9534,8 @@
         "entityId",
         "action (any action the entity's movement profile names: jump, dash, boost, powerslide...)",
         "phase (pressed | held | released)",
-        "frame"
+        "frame",
+        "seconds (how long a held action was held)"
       ],
       "tags": [
         "input"
@@ -8819,10 +9547,10 @@
           "match": {
             "entityId": "cmd.entityId"
           },
-          "if": "default(cmd.phase, 'pressed') == 'pressed' and has(keys(old.resources), cmd.action)",
+          "if": "default(cmd.phase, 'pressed') == 'pressed' and has(keys(old.resources), default(MovementDefs[EntityDefs[EntityRegistry[cmd.entityId].defId].movementProfile].actions[cmd.action].resource, cmd.action))",
           "set": {
-            "resources[cmd.action]": "old.resources[cmd.action] - 1",
-            "moveState": "cmd.action"
+            "moveState": "cmd.action",
+            "resources[res]": "old.resources[res] - 1"
           },
           "emits": [
             {
@@ -8833,7 +9561,10 @@
                 "to": "cmd.action"
               }
             }
-          ]
+          ],
+          "let": {
+            "res": "default(MovementDefs[EntityDefs[EntityRegistry[cmd.entityId].defId].movementProfile].actions[cmd.action].resource, cmd.action)"
+          }
         },
         {
           "data": "Motion",
@@ -8855,17 +9586,57 @@
               }
             }
           ]
+        },
+        {
+          "data": "Motion",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.entityId"
+          },
+          "let": {
+            "res": "default(MovementDefs[EntityDefs[EntityRegistry[cmd.entityId].defId].movementProfile].actions[cmd.action].resource, cmd.action)",
+            "drain": "default(MovementDefs[EntityDefs[EntityRegistry[cmd.entityId].defId].movementProfile].actions[cmd.action].drainPerSecond, 0)"
+          },
+          "if": "default(cmd.phase, '') == 'held' and has(keys(old.resources), default(MovementDefs[EntityDefs[EntityRegistry[cmd.entityId].defId].movementProfile].actions[cmd.action].resource, cmd.action))",
+          "set": {
+            "resources[res]": "max(0, old.resources[res] - drain * default(cmd.seconds, 0))",
+            "moveState": "if(old.resources[res] - drain * default(cmd.seconds, 0) > 0, cmd.action, '')"
+          },
+          "emits": [
+            {
+              "event": "MoveStateChanged",
+              "map": {
+                "entityId": "cmd.entityId",
+                "from": "default(old.moveState, '')",
+                "to": "row.moveState"
+              },
+              "if": "row.moveState != old.moveState"
+            }
+          ]
         }
       ],
-      "refuse": "default(cmd.phase, 'pressed') == 'pressed' and has(keys(default(Motion[cmd.entityId].resources, [])), cmd.action) and Motion[cmd.entityId].resources[cmd.action] <= 0",
-      "line": "A movement action (jump, dash, boost). v1.0: an action the entity has a resource for spends one and is refused at 0; physics stays in the engine."
+      "refuse": "has(default(Tags[cmd.entityId].tags, []), 'Frozen') or has(default(Tags[cmd.entityId].tags, []), 'Stunned') or (default(cmd.phase, 'pressed') == 'pressed' and has(keys(default(Motion[cmd.entityId].resources, [])), default(MovementDefs[EntityDefs[EntityRegistry[cmd.entityId].defId].movementProfile].actions[cmd.action].resource, cmd.action)) and Motion[cmd.entityId].resources[default(MovementDefs[EntityDefs[EntityRegistry[cmd.entityId].defId].movementProfile].actions[cmd.action].resource, cmd.action)] <= 0)",
+      "line": "A movement action (jump, dash, boost). v1.0: an action the entity has a resource for spends one and is refused at 0; physics stays in the engine. v1.1: spends MovementDefs.actions[action].resource (or the action's own name); held drains drainPerSecond times seconds; refused while Frozen or Stunned."
     },
     {
       "id": "ApplyForce",
       "payload": [
         "entityId",
         "force"
-      ]
+      ],
+      "effect": [
+        {
+          "data": "Motion",
+          "op": "upsert",
+          "match": {
+            "entityId": "cmd.entityId"
+          },
+          "set": {
+            "lastForce": "cmd.force"
+          }
+        }
+      ],
+      "line": " v1.1: records the force; the engine's physics moves the entity."
     },
     {
       "id": "TransferItems",
@@ -8873,7 +9644,51 @@
         "moves (one or many: from, to, itemId, count)"
       ],
       "reply": true,
-      "batch": true
+      "batch": true,
+      "effect": [
+        {
+          "data": "Inventories",
+          "forEach": "default(cmd.moves, [])",
+          "match": {
+            "containerId": "item.from"
+          },
+          "in": "slots",
+          "entry": {
+            "itemId": "item.itemId"
+          },
+          "op": "update",
+          "set": {
+            "count": "old.count - default(item.count, 1)"
+          },
+          "dropIf": "row.count <= 0"
+        },
+        {
+          "data": "Inventories",
+          "forEach": "default(cmd.moves, [])",
+          "match": {
+            "containerId": "item.to"
+          },
+          "in": "slots",
+          "entry": {
+            "itemId": "item.itemId"
+          },
+          "op": "upsert",
+          "set": {
+            "count": "default(old.count, 0) + default(item.count, 1)"
+          },
+          "emits": [
+            {
+              "event": "ItemsTransferred",
+              "map": {
+                "from": "item.from",
+                "to": "item.to",
+                "itemId": "item.itemId",
+                "count": "default(item.count, 1)"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "SetSightRadius",
@@ -8924,7 +9739,7 @@
           "set": {
             "pieceKind": "kind",
             "activePiece": "at",
-            "next": "if(exists(cmd.pieceId), old.next, drop(old.next, 1))"
+            "next": "if(exists(cmd.pieceId), old.next, if(count(old.next) <= 7, concat(drop(old.next, 1), shuffle(default(GridDefs.pieces, PieceDefs.pieceId))), drop(old.next, 1)))"
           },
           "emits": [
             {
@@ -8940,7 +9755,8 @@
             }
           ]
         }
-      ]
+      ],
+      "line": " v1.1: the next queue refills with a shuffled bag of GridDefs.pieces (or every piece) when it runs low."
     },
     {
       "id": "LockPiece",
@@ -8955,7 +9771,8 @@
           "if": "count(old.activePiece) > 0",
           "set": {
             "cells": "concat(old.cells, old.activePiece)",
-            "activePiece": "[]"
+            "activePiece": "[]",
+            "holdUsed": "false"
           },
           "emits": [
             {
@@ -8963,13 +9780,14 @@
               "map": {
                 "cells": "old.activePiece",
                 "how": "default(cmd.how, 'gravity')",
-                "dropDistance": "0",
-                "spin": "'none'"
+                "dropDistance": "if(default(cmd.how, '') == 'hard drop', default(old.lastDrop, 0), 0)",
+                "spin": "if(old.pieceKind == 'T' and startsWith(default(old.lastMove, ''), 'rotate') and corners(first(old.activePiece), old.cells, default(GridDefs.width, 10), default(GridDefs.height, 20)) >= 3, 'T', 'none')"
               }
             }
           ]
         }
-      ]
+      ],
+      "line": " v1.1: announces the hard drop's distance and a T-spin (the last move a rotation, and 3 of the centre's corners filled)."
     },
     {
       "id": "ExhaustCard",
@@ -9099,7 +9917,7 @@
           ]
         }
       ],
-      "refuse": "not exists(Structures[cmd.entityId]) or default(Wallets[cmd.playerId][default(StructureDefs[default(cmd.to, first(StructureDefs[Structures[cmd.entityId].structureId].upgradesTo))].currency, 'gold')].amount, 0) < default(StructureDefs[default(cmd.to, first(StructureDefs[Structures[cmd.entityId].structureId].upgradesTo))].cost, 0) or default(default(cmd.to, first(StructureDefs[Structures[cmd.entityId].structureId].upgradesTo)), '') == ''"
+      "refuse": "not exists(Structures[cmd.entityId]) or default(Wallets[cmd.playerId][default(StructureDefs[default(cmd.to, first(StructureDefs[Structures[cmd.entityId].structureId].upgradesTo))].currency, 'gold')].amount, 0) < default(StructureDefs[default(cmd.to, first(StructureDefs[Structures[cmd.entityId].structureId].upgradesTo))].cost, 0) or default(default(cmd.to, first(StructureDefs[Structures[cmd.entityId].structureId].upgradesTo)), '') == '' or (default(cmd.to, '') != '' and not has(default(StructureDefs[Structures[cmd.entityId].structureId].upgradesTo, []), cmd.to))"
     },
     {
       "id": "SellStructure",
@@ -9164,7 +9982,33 @@
       ],
       "tags": [
         "choice"
-      ]
+      ],
+      "effect": [
+        {
+          "data": "LevelState",
+          "op": "update",
+          "forEach": "whereHas(LevelState, 'offered', cmd.choice).location",
+          "match": {
+            "location": "item"
+          },
+          "set": {
+            "offered": "[]"
+          }
+        },
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "NextChosen",
+              "map": {
+                "playerId": "cmd.playerId",
+                "choice": "cmd.choice"
+              }
+            }
+          ]
+        }
+      ],
+      "refuse": "count(whereHas(default(LevelState, []), 'offered', cmd.choice)) == 0"
     },
     {
       "id": "RevokeAbility",
@@ -9188,15 +10032,20 @@
           "op": "upsert",
           "match": {},
           "if": "not default(old.asleep, false)",
+          "let": {
+            "s": "addTo(default(old.sleepers, []), cmd.playerId)"
+          },
           "set": {
-            "asleep": "true"
+            "sleepers": "s",
+            "asleep": "count(s) >= max(1, count(Players))"
           },
           "emits": [
             {
               "event": "DayEnded",
               "map": {
                 "day": "default(old.day, 1)"
-              }
+              },
+              "if": "row.asleep"
             }
           ]
         }
@@ -9275,7 +10124,7 @@
           ]
         }
       ],
-      "refuse": "not exists(Offers[cmd.offerId]) or default(Offers[cmd.offerId].picked, '') != ''"
+      "refuse": "not exists(Offers[cmd.offerId]) or default(Offers[cmd.offerId].picked, '') != '' or count(where(default(Offers[cmd.offerId].choices, []), 'reward', cmd.choice)) == 0"
     },
     {
       "id": "FindPath",
@@ -9339,6 +10188,31 @@
       "id": "StartTurns",
       "payload": [
         "participants"
+      ],
+      "effect": [
+        {
+          "data": "TurnState",
+          "op": "upsert",
+          "match": {},
+          "let": {
+            "order": "default(cmd.participants, Players.playerId)"
+          },
+          "set": {
+            "participants": "order",
+            "order": "order",
+            "current": "first(order)",
+            "turnNumber": "1"
+          },
+          "emits": [
+            {
+              "event": "TurnStarted",
+              "map": {
+                "playerId": "row.current",
+                "turnNumber": "row.turnNumber"
+              }
+            }
+          ]
+        }
       ]
     },
     {
@@ -9409,18 +10283,23 @@
       "id": "PauseTimer",
       "payload": [
         "name",
-        "paused"
+        "paused",
+        "for (whose timer; empty: any)"
       ],
       "effect": [
         {
           "data": "Timers",
           "op": "update",
           "match": {
-            "name": "cmd.name"
+            "name": "cmd.name",
+            "for": "cmd.for"
           },
           "set": {
             "paused": "cmd.paused"
-          }
+          },
+          "any": [
+            "for"
+          ]
         }
       ]
     },
@@ -9456,6 +10335,28 @@
       "id": "DisconnectNetwork",
       "payload": [
         "entityId"
+      ],
+      "effect": [
+        {
+          "data": "Networks",
+          "op": "update",
+          "forEach": "whereHas(default(Networks, []), 'members', cmd.entityId).networkId",
+          "match": {
+            "networkId": "item"
+          },
+          "set": {
+            "members": "removeFrom(old.members, cmd.entityId)"
+          },
+          "emits": [
+            {
+              "event": "NetworkChanged",
+              "map": {
+                "networkId": "item",
+                "satisfaction": "row.satisfaction"
+              }
+            }
+          ]
+        }
       ]
     },
     {
@@ -9574,6 +10475,45 @@
         "containerId or entityId (an item in a container, or one lying in the world)",
         "slot",
         "state"
+      ],
+      "effect": [
+        {
+          "data": "WorldItems",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.containerId"
+          },
+          "set": {
+            "state": "cmd.state"
+          }
+        },
+        {
+          "data": "Inventories",
+          "match": {
+            "containerId": "cmd.containerId"
+          },
+          "in": "slots",
+          "entry": {
+            "itemId": "cmd.slot"
+          },
+          "op": "update",
+          "set": {
+            "state": "cmd.state"
+          }
+        },
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "ItemStateChanged",
+              "map": {
+                "containerId": "cmd.containerId",
+                "slot": "default(cmd.slot, '')",
+                "state": "cmd.state"
+              }
+            }
+          ]
+        }
       ]
     },
     {
@@ -9775,7 +10715,49 @@
       ],
       "tags": [
         "input"
-      ]
+      ],
+      "effect": [
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "ItemPickedUp",
+              "map": {
+                "containerId": "cmd.containerId",
+                "itemId": "WorldItems[cmd.entityId].itemId",
+                "entityId": "cmd.entityId"
+              }
+            }
+          ]
+        },
+        {
+          "data": "Inventories",
+          "match": {
+            "containerId": "cmd.containerId"
+          },
+          "in": "slots",
+          "entry": {
+            "itemId": "WorldItems[cmd.entityId].itemId"
+          },
+          "op": "upsert",
+          "if": "default(cmd.holdUntil, '') == ''",
+          "set": {
+            "count": "default(old.count, 0) + default(WorldItems[cmd.entityId].count, 1)"
+          }
+        },
+        {
+          "data": "WorldItems",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.entityId"
+          },
+          "if": "default(cmd.holdUntil, '') != ''",
+          "set": {
+            "heldBy": "cmd.containerId"
+          }
+        }
+      ],
+      "refuse": "not exists(WorldItems[cmd.entityId]) or default(WorldItems[cmd.entityId].heldBy, '') != ''"
     },
     {
       "id": "AddTally",
@@ -9956,7 +10938,31 @@
       "tags": [
         "choice"
       ],
-      "reply": true
+      "reply": true,
+      "effect": [
+        {
+          "data": "Structures",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.entityId"
+          },
+          "set": {
+            "skillRanks": "append(default(old.skillRanks, []), cmd.skill)"
+          },
+          "emits": [
+            {
+              "event": "StructureUpgraded",
+              "map": {
+                "entityId": "cmd.entityId",
+                "to": "''",
+                "skill": "cmd.skill",
+                "rank": "countOf(row.skillRanks, cmd.skill)"
+              }
+            }
+          ]
+        }
+      ],
+      "refuse": "not exists(Structures[cmd.entityId])"
     },
     {
       "id": "StartEncounter",
@@ -9994,6 +11000,25 @@
       "id": "GenerateRunMap",
       "payload": [
         "seed"
+      ],
+      "effect": [
+        {
+          "data": "RunMap",
+          "op": "upsert",
+          "match": {},
+          "set": {
+            "nodes": "default(old.nodes, [])",
+            "edges": "default(old.edges, [])",
+            "current": "''",
+            "visited": "[]"
+          },
+          "emits": [
+            {
+              "event": "RunMapGenerated",
+              "map": {}
+            }
+          ]
+        }
       ]
     },
     {
@@ -10004,7 +11029,29 @@
       ],
       "tags": [
         "choice"
-      ]
+      ],
+      "effect": [
+        {
+          "data": "RunMap",
+          "op": "update",
+          "match": {},
+          "set": {
+            "current": "cmd.nodeId",
+            "visited": "append(default(old.visited, []), cmd.nodeId)"
+          },
+          "emits": [
+            {
+              "event": "NodeChosen",
+              "map": {
+                "nodeId": "cmd.nodeId",
+                "kind": "default(first(where(default(old.nodes, []), 'nodeId', cmd.nodeId)).kind, '')"
+              }
+            }
+          ]
+        }
+      ],
+      "refuse": "exists(RunMap) and default(RunMap.current, '') != '' and count(where(where(default(RunMap.edges, []), 'from', RunMap.current), 'to', cmd.nodeId)) == 0",
+      "line": " v1.1: refused unless an edge leads from the current node (edges as { from, to }); the first choice is free."
     },
     {
       "id": "GenerateChunk",
@@ -10208,7 +11255,8 @@
             {
               "event": "SquadDisbanded",
               "map": {
-                "squadId": "cmd.squadId"
+                "squadId": "cmd.squadId",
+                "members": "default(old.members, [])"
               }
             }
           ]
@@ -10366,6 +11414,25 @@
       "payload": [
         "kind",
         "day"
+      ],
+      "effect": [
+        {
+          "data": "Weather",
+          "op": "upsert",
+          "match": {},
+          "set": {
+            "today": "cmd.kind"
+          },
+          "emits": [
+            {
+              "event": "WeatherChanged",
+              "map": {
+                "today": "cmd.kind",
+                "tomorrow": "default(old.tomorrow, '')"
+              }
+            }
+          ]
+        }
       ]
     },
     {
@@ -10378,6 +11445,23 @@
       ],
       "tags": [
         "input"
+      ],
+      "effect": [
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "CellActed",
+              "map": {
+                "playerId": "cmd.playerId",
+                "map": "cmd.map",
+                "cell": "cmd.cell",
+                "tileId": "default(first(where(where(default(Tiles, []), 'map', cmd.map), 'cell', cmd.cell)).tileId, '')",
+                "state": "default(first(where(where(default(Tiles, []), 'map', cmd.map), 'cell', cmd.cell)).state, '')"
+              }
+            }
+          ]
+        }
       ]
     },
     {
@@ -10387,6 +11471,31 @@
         "center",
         "shape (cells around it)",
         "state"
+      ],
+      "effect": [
+        {
+          "data": "Tiles",
+          "op": "update",
+          "forEach": "default(cmd.shape, [cmd.center])",
+          "match": {
+            "map": "cmd.map",
+            "cell": "item"
+          },
+          "set": {
+            "state": "cmd.state"
+          },
+          "emits": [
+            {
+              "event": "TileChanged",
+              "map": {
+                "map": "cmd.map",
+                "cell": "item",
+                "tileId": "row.tileId",
+                "state": "cmd.state"
+              }
+            }
+          ]
+        }
       ]
     },
     {
@@ -10410,7 +11519,50 @@
       ],
       "tags": [
         "choice"
-      ]
+      ],
+      "effect": [
+        {
+          "data": "Inventories",
+          "forEach": "default(RecipeDefs[cmd.recipeId].inputs, [])",
+          "match": {
+            "containerId": "cmd.containerId"
+          },
+          "in": "slots",
+          "entry": {
+            "itemId": "item.itemId"
+          },
+          "op": "update",
+          "set": {
+            "count": "old.count - default(item.count, 1) * default(cmd.count, 1)"
+          },
+          "dropIf": "row.count <= 0"
+        },
+        {
+          "data": "Inventories",
+          "forEach": "default(RecipeDefs[cmd.recipeId].outputs, [])",
+          "match": {
+            "containerId": "cmd.containerId"
+          },
+          "in": "slots",
+          "entry": {
+            "itemId": "item.itemId"
+          },
+          "op": "upsert",
+          "set": {
+            "count": "default(old.count, 0) + default(item.count, 1) * default(cmd.count, 1)"
+          },
+          "emits": [
+            {
+              "event": "ItemProduced",
+              "map": {
+                "entityId": "cmd.containerId",
+                "itemId": "item.itemId"
+              }
+            }
+          ]
+        }
+      ],
+      "refuse": "not exists(RecipeDefs[cmd.recipeId]) or not hasItems(default(Inventories[cmd.containerId].slots, []), default(RecipeDefs[cmd.recipeId].inputs, []))"
     },
     {
       "id": "QueueResearch",
@@ -10650,7 +11802,7 @@
       "payload": [
         "entityId"
       ],
-      "line": "Takes a dead entity out of the open encounter; the last one clears it. The encounters system sends it on Died.",
+      "line": "Takes a dead entity out of the open encounter; the last one clears it. The encounters system sends it on Died. v1.1: a cleared group announces EncounterGroupCleared (group: the index of the next group) and the next group spawns; the last group clears the encounter.",
       "effect": [
         {
           "data": "EncounterState",
@@ -10659,9 +11811,15 @@
             "cleared": "false"
           },
           "if": "has(old.alive, cmd.entityId)",
+          "let": {
+            "left": "removeFrom(old.alive, cmd.entityId)",
+            "groups": "count(default(EncounterDefs[old.encounterId].groups, []))",
+            "g": "default(old.group, 1)"
+          },
           "set": {
-            "alive": "removeFrom(old.alive, cmd.entityId)",
-            "cleared": "count(removeFrom(old.alive, cmd.entityId)) == 0"
+            "alive": "left",
+            "cleared": "count(left) == 0 and g >= groups",
+            "group": "if(count(left) == 0 and g < groups, g + 1, g)"
           },
           "emits": [
             {
@@ -10670,6 +11828,14 @@
                 "encounterId": "row.encounterId"
               },
               "if": "row.cleared"
+            },
+            {
+              "event": "EncounterGroupCleared",
+              "map": {
+                "encounterId": "row.encounterId",
+                "group": "row.group - 1"
+              },
+              "if": "count(left) == 0 and not row.cleared"
             }
           ]
         }
@@ -10727,6 +11893,148 @@
               }
             }
           ]
+        }
+      ]
+    },
+    {
+      "id": "CompleteInteraction",
+      "payload": [
+        "playerId",
+        "entityId"
+      ],
+      "line": "v1.1: a held interaction finished (sent when its timer ends).",
+      "effect": [
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "InteractionCompleted",
+              "map": {
+                "playerId": "cmd.playerId",
+                "entityId": "cmd.entityId",
+                "defId": "default(EntityRegistry[cmd.entityId].defId, '')"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "RunMachines",
+      "payload": [
+        "seconds"
+      ],
+      "line": "v1.1: machines work for some seconds: each with a recipe moves on by seconds / RecipeDefs.seconds (times its StructureDefs.tuning.craftSpeed) and makes one output per whole recipe.",
+      "effect": [
+        {
+          "data": "Machines",
+          "op": "update",
+          "forEach": "default(Machines, [])",
+          "match": {
+            "entityId": "item.entityId"
+          },
+          "if": "default(item.recipe, '') != ''",
+          "let": {
+            "p": "default(old.progress, 0) + default(cmd.seconds, 1) * default(default(StructureDefs[Structures[item.entityId].structureId].tuning, []).craftSpeed, 1) / max(0.001, default(RecipeDefs[item.recipe].seconds, 1))",
+            "done": "floor(p)"
+          },
+          "set": {
+            "progress": "p - done",
+            "made": "default(old.made, 0) + done"
+          },
+          "emits": [
+            {
+              "event": "ItemProduced",
+              "map": {
+                "entityId": "item.entityId",
+                "itemId": "default(first(default(RecipeDefs[item.recipe].outputs, [])).itemId, '')"
+              },
+              "if": "done >= 1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "GrowCrops",
+      "payload": [],
+      "line": "v1.1: a new day: every crop tile that was watered (or needs no water) grows a day, is ready at TileDefs.growth days, and dries out.",
+      "effect": [
+        {
+          "data": "Tiles",
+          "op": "update",
+          "forEach": "where(default(Tiles, []), 'layer', 'crop')",
+          "match": {
+            "map": "item.map",
+            "cell": "item.cell",
+            "layer": "'crop'"
+          },
+          "let": {
+            "grows": "old.state != 'ready' and (old.state == 'watered' or default(TileDefs[old.tileId].needsWater, true) == false)",
+            "age": "default(old.age, 0) + if(grows, 1, 0)",
+            "ready": "age >= default(TileDefs[old.tileId].growth, 1)"
+          },
+          "set": {
+            "age": "age",
+            "state": "if(old.state == 'ready' or (grows and ready), 'ready', if(grows, 'dry', old.state))"
+          },
+          "emits": [
+            {
+              "event": "TileChanged",
+              "map": {
+                "map": "item.map",
+                "cell": "item.cell",
+                "tileId": "row.tileId",
+                "state": "row.state"
+              },
+              "if": "row.state != old.state"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LeaveSquad",
+      "payload": [
+        "squadId",
+        "entityId"
+      ],
+      "line": "v1.1: a member leaves its squad (it died); a replacement comes after SquadDefs.respawnSeconds.",
+      "effect": [
+        {
+          "data": "Squads",
+          "op": "update",
+          "match": {
+            "squadId": "cmd.squadId"
+          },
+          "set": {
+            "members": "removeFrom(old.members, cmd.entityId)"
+          },
+          "emits": [
+            {
+              "event": "SquadChanged",
+              "map": {
+                "squadId": "cmd.squadId"
+              }
+            }
+          ]
+        },
+        {
+          "data": "Timers",
+          "op": "upsert",
+          "match": {
+            "name": "'respawn'",
+            "for": "cmd.squadId"
+          },
+          "set": {
+            "endsAt": "default(ClockState.now, 0) + default(SquadDefs[Squads[cmd.squadId].squadDef].respawnSeconds, 10)",
+            "data": "cmd.entityId",
+            "paused": "false",
+            "clock": "'game'",
+            "every": "0",
+            "scope": "'match'"
+          },
+          "if": "exists(Squads[cmd.squadId])"
         }
       ]
     }
@@ -11062,7 +12370,8 @@
         "entityId",
         "attribute",
         "from",
-        "to"
+        "to",
+        "source (who or what caused it)"
       ],
       "tags": [
         "hud"
@@ -12082,7 +13391,8 @@
     {
       "id": "SquadDisbanded",
       "payload": [
-        "squadId"
+        "squadId",
+        "members"
       ]
     },
     {
@@ -12108,6 +13418,29 @@
         "motion"
       ],
       "line": "An entity moved to a new position."
+    },
+    {
+      "id": "ItemStateChanged",
+      "payload": [
+        "containerId",
+        "slot",
+        "state"
+      ],
+      "tags": [
+        "inventory"
+      ],
+      "line": "v1.1: an item's state changed (a torch lit, a tool charged)."
+    },
+    {
+      "id": "NextChosen",
+      "payload": [
+        "playerId",
+        "choice"
+      ],
+      "tags": [
+        "levels"
+      ],
+      "line": "v1.1: a player chose where to go next from the offered choices."
     }
   ],
   "ports": [
@@ -12804,6 +14137,6 @@
     "frame": "Each event a scenario gives is its own frame: it and everything it causes are handled before the next given event. A given { \"wait\": seconds } is a frame too: game time moves on by seconds times the time scales, and every unpaused timer that ends announces TimerExpired. Inside a frame, one event at a time, first in first out. For each event: (1) the game's links waiting for it run, lowest order first, then file order; (2) then the reactions of the game's systems (a vote resolving when everyone has voted, an encounter counting its dead) and the triggers written in content that someone holds (an effect's, an ability's, an item's, a card's); (3) then the links of the rules the game picked (points by formula, payouts, win rules); (4) each command is handled at once, as it is sent: its effect changes the data before the next link reads it, and a refused command changes nothing; (5) the events a command announces join the end of the queue, except OutcomeReached, which goes ahead of any ScopeEnded still waiting; (6) after each event the win conditions are tested, and the first one met announces OutcomeReached once; (7) a ScopeEnded clears the data that lives for that scope when the frame ends (or just before that scope starts again in the same frame), so everything in the frame still reads it; data whose lifetime depends on its holder (a player's, a team's) is cleared by its holder's scope. A chain stops after 200 events, which is reported as a loop. v1.0: a wait moves time from timer to timer, so a timer that ends partway through changes the rest of the wait. Timers run on game time (scaled; stopped by a pause) or real time (clock: real), and one with every starts again when it ends. A win condition that holds sends DeclareOutcome with its reason. ScopeEnded clears rows by the data's holder field; a row with its own scope lives for that scope; a balance whose currency is kept across the scope stays.",
     "scenarios": "A game file may carry \"scenarios\": [{ \"name\", \"state\": { \"<Data>\": [rows] }, \"events\": [{ \"id\", \"payload\" } or { \"wait\": seconds }], \"expect\": [{ \"send\", \"fields\" }], \"exact\", \"expectEvents\": [{ \"id\", \"payload\" }], \"expectState\": [\"expression that must be true at the end\"], \"chain\": true }]. The checker plays the events through the frame above: links, reactions, triggers and rules send commands, effects change the state and announce events, and those run links in turn. expect matches the commands sent in order (a subsequence, or all of them with exact); expectEvents matches the events handled; expectState is tested on the final state. \"chain\": false plays only the events given, through the links (the v0.7 dry run). v1.0: a step can be { \"send\": \"Command\", \"fields\": { ... } }: the command is handled as player input would send it, refuse first. Triggers written in content are checked like links.",
     "effects": "A command may carry \"effect\": a list of steps { data, op: upsert | update | insert | remove | none, match: { field: expression }, set: { field: expression }, in, entry, dropIf, any, let, if, emits: [{ event, map, if, forEach }] }, and \"refuse\": an expression that, when true, refuses it. Expressions see cmd (the command), old (the row before; empty when new), row (the row after) and prev (the row the step before wrote). With \"in\", the step works on a list inside the matched row (an inventory's slots), finding the entry by \"entry\". A command with no effect is handled outside the dry run: the dry run records it as not modelled and goes on. A step may have \"let\" (named steps, which see cmd and old), \"if\" (skip the step when false) and \"any\" (match fields that match every row when the command leaves them empty). v0.9: a set key may be computed: \"field[expression]\" sets one key inside a map field (Motion.resources[cmd.resource]), and \"[expression]\" sets the field the expression names (a card pile). An emit with \"forEach\": an expression giving a list announces the event once per item, which its map reads as item. Game extensions may carry effects too. v1.0: a step with forEach runs once per item (item and index). op forget removes every row one entity or player holds from all data kept per that kind (keyedBy, value). Data[key] matches the data's declared key fields in order; nextId(prefix) makes ids that are never reused.",
-    "reactions": "v0.9: a system may carry \"reacts\": links it always has, in the same shape (on, if, send, map, set, expr, let). They run after the game's links and before the rules' links. A game turns one off with \"reactionsOff\": [\"<system>.<id>\"]. The triggers system carries \"contentTriggers\": where triggers are written in content (EffectDefs, AbilityDefs, ItemDefs, CardDefs, DialogueDefs) and who holds them; each trigger is { on, if, send, set, map } and its expressions see event, row (the holder's row), holder and def. v1.0: a link or reaction may send once per item of a list: forEach is an expression, and item is each entry. Entries of sends inherit the link's copy."
+    "reactions": "v0.9: a system may carry \"reacts\": links it always has, in the same shape (on, if, send, map, set, expr, let). They run after the game's links and before the rules' links. A game turns one off with \"reactionsOff\": [\"<system>.<id>\"]. The triggers system carries \"contentTriggers\": where triggers are written in content (EffectDefs, AbilityDefs, ItemDefs, CardDefs, DialogueDefs) and who holds them; each trigger is { on, if, send, set, map } and its expressions see event, row (the holder's row), holder and def. v1.0: a link or reaction may send once per item of a list: forEach is an expression, and item is each entry. Entries of sends inherit the link's copy. v1.1: a reaction with late: true runs after the picked rules' links (the grid spawns the next piece after a clear's score and win rules)."
   }
 }

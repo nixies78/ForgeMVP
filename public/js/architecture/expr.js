@@ -31,7 +31,8 @@
 
 export const FUNCTIONS = ['count', 'sum', 'min', 'max', 'floor', 'ceil', 'round', 'abs', 'if', 'random', 'has', 'exists', 'startsWith', 'hasTag', 'default', 'where', 'addTo', 'removeFrom', 'hasAll',
   'append', 'removeOne', 'take', 'drop', 'concat', 'first', 'mostCommon', 'countOf', 'whereIn', 'top',
-  'nextId', 'pick', 'shuffle', 'repeatEach', 'keys', 'values', 'shift', 'overlaps', 'outside', 'dropDistance', 'fullLines', 'clearLines', 'without', 'whereHas', 'pairs', 'rotate'];
+  'nextId', 'pick', 'shuffle', 'repeatEach', 'keys', 'values', 'shift', 'overlaps', 'outside', 'dropDistance', 'fullLines', 'clearLines', 'without', 'whereHas', 'pairs', 'rotate',
+  'roll', 'chance', 'hasItems', 'after', 'footprintAt', 'corners'];
 const WORDS = new Set(['and', 'or', 'not', 'in', 'true', 'false', 'null']);
 
 function tokenize(src) {
@@ -272,7 +273,7 @@ export function evaluate(tree, ctx) {
           case 'keys': { const m = val(args[0]); return m && typeof m === 'object' && !Array.isArray(m) ? Object.keys(m) : []; }
           case 'values': { const m = val(args[0]); return m && typeof m === 'object' && !Array.isArray(m) ? Object.values(m) : []; }
           case 'shift': { const dx = Number(val(args[1])) || 0; const dy = Number(val(args[2])) || 0; return list(val(args[0])).map((c) => { const [x, y] = cellOf(c); return cellText(x + dx, y + dy); }); }
-          case 'overlaps': { const b = new Set(list(val(args[1]))); return list(val(args[0])).some((c) => b.has(c)); }
+          case 'overlaps': { const flat = (v) => list(v).flatMap((x) => (Array.isArray(x) ? x : [x])); const b = new Set(flat(val(args[1]))); return flat(val(args[0])).some((c) => b.has(c)); } // v1.1: lists of lists too
           case 'outside': { const w = Number(val(args[1])); const h = Number(val(args[2])); return list(val(args[0])).some((c) => { const [x, y] = cellOf(c); return x < 0 || x >= w || y >= h; }); }
           case 'dropDistance': {
             const piece = list(val(args[0])); const board = new Set(list(val(args[1]))); const h = Number(val(args[2]));
@@ -298,6 +299,21 @@ export function evaluate(tree, ctx) {
             const [px, py] = cellOf(cells[0]); const cw = val(args[1]) !== 'ccw';
             return cells.map((c) => { const [x, y] = cellOf(c); return cw ? cellText(px - (y - py), py + (x - px)) : cellText(px + (y - py), py - (x - px)); });
           }
+          // v1.1: a whole number from a to b (the scenario's random decides; 0.5 when it gives none), and a chance.
+          case 'roll': { const lo = Number(val(args[0])) || 0; const hi = args.length > 1 && val(args[1]) != null && val(args[1]) !== '' ? Number(val(args[1])) : lo; return lo + Math.floor((ctx.random ?? 0.5) * (Math.max(hi, lo) - lo + 1 - 1e-9)); }
+          case 'chance': { const p = Number(val(args[0])); return Number.isFinite(p) ? (ctx.random ?? 0.5) < p : false; }
+          // v1.1: do these slots hold every need ([{ itemId, count }]) at once?
+          case 'hasItems': { const slots = list(val(args[0])); return list(val(args[1])).every((need) => !need || slots.filter((x) => x && x.itemId === need.itemId).reduce((t, x) => t + (Number(x.count) || 0), 0) >= (Number(need.count) || 1)); }
+          // v1.1: the entry after x in a list, going round to the first.
+          case 'after': { const l = list(val(args[0])); const i = l.indexOf(val(args[1])); return l.length ? l[(i + 1) % l.length] : undefined; }
+          // v1.1: a footprint (cells such as '0,0', '1,0') placed at a cell ('x,y'); an empty footprint is the cell alone.
+          case 'footprintAt': {
+            let fp = list(val(args[0]));
+            const size = fp.length === 1 && /^(\d+)x(\d+)$/.exec(String(fp[0])); // a size ('3x3') covers that many cells from the anchor
+            if (size) fp = Array.from({ length: Number(size[1]) * Number(size[2]) }, (_, i) => cellText(i % Number(size[1]), Math.floor(i / Number(size[1]))));
+            const [ax, ay] = cellOf(val(args[1])); return (fp.length ? fp : ['0,0']).map((c) => { const [x, y] = cellOf(c); return cellText(ax + x, ay + y); }); }
+          // v1.1: how many of a cell's four diagonal corners are filled or off the board (a T-spin needs 3).
+          case 'corners': { const [x, y] = cellOf(val(args[0])); const filled = new Set(list(val(args[1]))); const w = Number(val(args[2])) || 10; const h = Number(val(args[3])) || 20; return [[-1, -1], [1, -1], [-1, 1], [1, 1]].filter(([dx, dy]) => { const cx = x + dx; const cy = y + dy; return cx < 0 || cx >= w || cy >= h || filled.has(cellText(cx, cy)); }).length; }
           default: throw new Error(`there is no function called ${n.fn}`);
         }
       }

@@ -5,7 +5,7 @@
   "preset": "puzzle_mystery",
   "engine": "godot",
   "players": "1",
-  "summary": "Single-player guideline-style marathon Tetris on a 10x20 board: a piece queue spawned at PieceDefs cells, move, rotate, soft and hard drop as MoveOnGrid, gravity as a repeating game-clock timer restarted per level, lock, line clear and next spawn by the grid reactions, lines, level, combo, spin and back-to-back as game tallies, guideline line and T-spin scores times the pre-clear level through points-formula, a run clock that a pause stops, a 150-line finish (win-tally-target) or a block-out (win-board-full, BoardFull from SpawnPiece), and a saved local top-10. On v1.0 the board itself is in the dry run: three of five scenarios start from player input and run to the line clear, the next spawn or the game over.",
+  "summary": "Single-player guideline-style marathon Tetris on a 10x20 board: a 7-bag queue spawned at PieceDefs cells, move, rotate (with kicks; O does not turn), hold, soft and hard drop as MoveOnGrid, gravity as a repeating game-clock timer restarted per level from GridDefs.stepMs, lock delay, line clear and next spawn by the grid reactions, lines, level, combo, spin and back-to-back as game tallies, guideline line, T-spin and drop scores from GameRules.tuning through points-formula and two links, a run clock that a pause stops, a 150-line finish (win-tally-target) or a block-out (win-board-full), and a saved local top-10. On v1.1 all seven scenarios start from player input or a wait, and nothing is handed in: T-spins, drop distance, hold, kicks and the bag come from the model.",
   "history": [
     {
       "modelVersion": "0.2.0-draft",
@@ -55,12 +55,19 @@
       "fitPercent": 90,
       "verdict": "fits with extensions",
       "extensions": 5
+    },
+    {
+      "modelVersion": "0.9.0-draft",
+      "score": 8,
+      "fitPercent": 91,
+      "verdict": "fits with extensions",
+      "extensions": 5
     }
   ],
   "previous": {
-    "modelVersion": "0.9.0-draft",
+    "modelVersion": "1.0.0-draft",
     "score": 8,
-    "fitPercent": 91,
+    "fitPercent": 93,
     "verdict": "fits with extensions",
     "extensions": 5
   },
@@ -85,15 +92,16 @@
         "n": "event.count / GridDefs.width",
         "L": "default(Tallies['game']['level'].value, 1)",
         "s": "default(Tallies['game']['spin'].value, 0)",
-        "base": "if(s == 2, if(n == 1, 800, if(n == 2, 1200, 1600)), if(s == 1, if(n == 1, 200, 400), if(n == 1, 100, if(n == 2, 300, if(n == 3, 500, 800)))))",
-        "paid": "if(s == 2, 400, if(s == 1, 100, 0))",
-        "b2b": "if(default(Tallies['game']['b2b'].value, 0) >= 2, 1.5, 1)",
-        "combo": "50 * (default(Tallies['game']['combo'].value, 1) - 1)"
+        "base": "if(s == 2, if(n == 1, GameRules.tuning.tspinSingle, if(n == 2, GameRules.tuning.tspinDouble, GameRules.tuning.tspinTriple)), if(s == 1, if(n == 1, GameRules.tuning.miniSingle, GameRules.tuning.miniDouble), if(n == 1, GameRules.tuning.single, if(n == 2, GameRules.tuning.double, if(n == 3, GameRules.tuning.triple, GameRules.tuning.tetris)))))",
+        "paid": "if(s == 2, GameRules.tuning.tspinZero, if(s == 1, GameRules.tuning.miniZero, 0))",
+        "b2b": "if(default(Tallies['game']['b2b'].value, 0) >= 2, GameRules.tuning.b2bFactor, 1)",
+        "combo": "GameRules.tuning.comboStep * (default(Tallies['game']['combo'].value, 1) - 1)"
       },
       "points": "(base * b2b - paid + combo) * L",
       "reads": [
         "Tallies",
-        "GridDefs"
+        "GridDefs",
+        "GameRules"
       ],
       "if": "n > 0"
     },
@@ -108,7 +116,7 @@
     },
     "win-tally-target": {
       "tally": "lines",
-      "target": "if(default(TetrisTuning.marathonLines, 0) > 0, TetrisTuning.marathonLines, 1000000000)"
+      "target": "if(default(GameRules.tuning.marathonLines, 0) > 0, GameRules.tuning.marathonLines, 1000000000)"
     }
   },
   "links": [
@@ -116,7 +124,7 @@
       "id": "start-run",
       "on": "RoundStarted",
       "reads": [
-        "TetrisTuning"
+        "GameRules"
       ],
       "sends": [
         {
@@ -126,7 +134,7 @@
             "name": "level"
           },
           "map": {
-            "value": "TetrisTuning.startLevel"
+            "value": "GameRules.tuning.startLevel"
           }
         },
         {
@@ -142,7 +150,7 @@
           "copy": false
         }
       ],
-      "line": "A new run sets the level tally to the chosen start level (whose TallyChanged starts gravity through gravity-speed), starts the run clock (a tally timer on game time) and spawns the first piece off GridState.next at its PieceDefs spawn cells. After that grid spawns on its own (the grid.next reaction)."
+      "line": "A new run sets the level tally to the chosen start level (GameRules.tuning.startLevel; its TallyChanged starts gravity through gravity-speed), starts the run clock (a tally timer on game time) and spawns the first piece off GridState.next at its PieceDefs spawn cells. After that the spawn-next link and the grid.next-after-clear reaction spawn every piece."
     },
     {
       "id": "lock",
@@ -164,11 +172,11 @@
             "name": "spin"
           },
           "expr": {
-            "value": "if(event.spin == 'full', 2, if(event.spin == 'mini', 1, 0))"
+            "value": "if(event.spin == 'T' or event.spin == 'full', 2, if(event.spin == 'mini', 1, 0))"
           }
         }
       ],
-      "line": "One link, two commands: count locks since the last clear (for the combo) and keep this lock's spin as a number that the clear link and points-formula read."
+      "line": "One link, two commands: count locks since the last clear (for the combo) and keep this lock's spin as a number that the clear link and points-formula read. v1.1 announces spin 'T' (a full T-spin) or 'none'; 'mini' and 'full' are still read in case an engine fills them."
     },
     {
       "id": "lock-points",
@@ -177,12 +185,13 @@
       "order": 2,
       "let": {
         "L": "default(Tallies['game']['level'].value, 1)",
-        "drop": "if(event.how == 'hard drop', 2 * event.dropDistance, 0)",
-        "spinBonus": "if(event.spin == 'full', 400, if(event.spin == 'mini', 100, 0)) * L"
+        "drop": "if(event.how == 'hard drop', GameRules.tuning.hardDropPoints * event.dropDistance, 0)",
+        "spinBonus": "if(event.spin == 'T' or event.spin == 'full', GameRules.tuning.tspinZero, if(event.spin == 'mini', GameRules.tuning.miniZero, 0)) * L"
       },
       "if": {
         "reads": [
-          "Tallies"
+          "Tallies",
+          "GameRules"
         ],
         "test": "drop + spinBonus > 0"
       },
@@ -194,9 +203,10 @@
         "points": "drop + spinBonus"
       },
       "reads": [
-        "Tallies"
+        "Tallies",
+        "GameRules"
       ],
-      "line": "Hard drop 2 per row, plus the no-line spin bonus (400 or 100 times level). Whether the lock will clear lines is not known yet, so the spin bonus is always paid here and points-formula subtracts it (\"paid\"). In v1.0 LockPiece always announces dropDistance 0 and spin none, so in a model-driven chain this pays nothing: hard-drop points and spins only arrive when PieceLocked is handed in (or when the engine fills them)."
+      "line": "Hard drop pays hardDropPoints (2) per row of PieceLocked.dropDistance, plus the no-line T-spin bonus (tspinZero 400 times level). Whether the lock will clear lines is not known yet, so the spin bonus is always paid here and points-formula subtracts it (\"paid\"). v1.1: LockPiece announces the real drop distance and spin, so both come from the chain."
     },
     {
       "id": "soft-drop-points",
@@ -208,11 +218,55 @@
       },
       "set": {
         "who": "game",
-        "points": 1,
         "reason": "soft drop"
       },
       "copy": false,
-      "line": "v1.0: soft drop pays 1 per row as each soft-drop MoveOnGrid succeeds (PieceMoved, not blocked). Moved here from the lock, because PieceLocked.dropDistance is always 0 in the model."
+      "line": "Soft drop pays softDropPoints (1) per row as each soft-drop MoveOnGrid succeeds (PieceMoved, not blocked). Kept per move rather than at the lock: PieceLocked.dropDistance counts hard drops only.",
+      "expr": {
+        "points": "GameRules.tuning.softDropPoints"
+      },
+      "reads": [
+        "GameRules"
+      ]
+    },
+    {
+      "id": "spawn-next",
+      "on": "PieceLocked",
+      "order": 3,
+      "send": "SpawnPiece",
+      "copy": false,
+      "if": {
+        "reads": [
+          "GridState",
+          "GridDefs"
+        ],
+        "test": "count(fullLines(GridState.cells, default(GridDefs.width, 10))) == 0"
+      },
+      "reads": [
+        "GridState",
+        "GridDefs"
+      ],
+      "line": "Replaces grid.next (switched off in reactionsOff). v1.1 fault: grid.next tests for full lines after the grid.clear reaction has already cleared them, so every clear spawned twice (grid.next, then grid.next-after-clear) and the next piece in the queue was skipped. A game link runs before the reactions, so it sees the full lines; a lock that clears leaves the spawn to grid.next-after-clear."
+    },
+    {
+      "id": "cancel-lock",
+      "on": "PieceLocked",
+      "order": 4,
+      "send": "CancelTimer",
+      "copy": false,
+      "if": {
+        "reads": [
+          "Timers"
+        ],
+        "test": "exists(Timers['lock'])"
+      },
+      "set": {
+        "name": "lock"
+      },
+      "reads": [
+        "Timers"
+      ],
+      "line": "v1.1 starts a lock timer when gravity is blocked but nothing cancels it when the piece locks another way (a hard drop during the delay), so it would lock the next piece where it spawned. This link cancels it."
     },
     {
       "id": "clear",
@@ -275,30 +329,30 @@
       "order": 1,
       "send": "SetTally",
       "reads": [
-        "TetrisTuning"
+        "GameRules"
       ],
       "if": {
         "reads": [
-          "TetrisTuning"
+          "GameRules"
         ],
-        "test": "event.for == 'game' and event.name == 'lines' and floor(event.value / TetrisTuning.linesPerLevel) > floor(event.previous / TetrisTuning.linesPerLevel)"
+        "test": "event.for == 'game' and event.name == 'lines' and floor(event.value / GameRules.tuning.linesPerLevel) > floor(event.previous / GameRules.tuning.linesPerLevel)"
       },
       "set": {
         "for": "game",
         "name": "level"
       },
       "expr": {
-        "value": "TetrisTuning.startLevel + floor(event.value / TetrisTuning.linesPerLevel)"
+        "value": "GameRules.tuning.startLevel + floor(event.value / GameRules.tuning.linesPerLevel)"
       },
       "copy": false,
-      "line": "When lines crosses a multiple of linesPerLevel, level = startLevel + floor(lines / linesPerLevel). TallyChanged joins the end of the queue, so points-formula on CellsCleared has already scored at the old level."
+      "line": "When lines crosses a multiple of GameRules.tuning.linesPerLevel, level = startLevel + floor(lines / linesPerLevel). TallyChanged joins the end of the queue, so points-formula on CellsCleared has already scored at the old level."
     },
     {
       "id": "gravity-speed",
       "on": "TallyChanged",
       "send": "StartTimer",
       "reads": [
-        "TetrisTuning",
+        "GridDefs",
         "Outcome"
       ],
       "if": {
@@ -308,7 +362,7 @@
         "test": "event.for == 'game' and event.name == 'level' and count(Outcome) == 0"
       },
       "let": {
-        "s": "TetrisTuning.stepSeconds[min(event.value, count(TetrisTuning.stepSeconds)) - 1]"
+        "s": "GridDefs.stepMs[min(event.value, count(GridDefs.stepMs)) - 1] / 1000"
       },
       "set": {
         "name": "gravity"
@@ -318,7 +372,7 @@
         "every": "s"
       },
       "copy": false,
-      "line": "v1.0: gravity is a repeating game-clock timer named gravity that the grid.gravity reaction turns into MoveOnGrid gravity. Each level change (including the start level) restarts it at that level's step from TetrisTuning.stepSeconds (the guideline curve), so speed by level is one link; GridDefs.speedFrom is not read by anything in v1.0.",
+      "line": "Gravity is a repeating game-clock timer named gravity that the grid.gravity reaction turns into MoveOnGrid gravity. Each level change (including the start level) restarts it at that level's step from GridDefs.stepMs (v1.1: read here instead of the old TetrisTuning.stepSeconds). GridDefs.speedFrom is still read by nothing in the model, so this link is what ties speed to the level.",
       "order": 3
     },
     {
@@ -403,11 +457,43 @@
   ],
   "scenarios": [
     {
-      "name": "Input chain: a run starts at level 5 (gravity timer at 0.355 s), the I piece spawns from the queue, the player moves it right three times, a fourth move is blocked by the wall, and a hard drop locks it; the grid clears row 19 itself, the row above drops, the next piece (T) spawns, and the single scores 100 x 5",
+      "name": "Input chain: a run starts at level 5 (gravity timer at GridDefs.stepMs[4] = 0.355 s), the I piece spawns from the queue and the queue refills with a shuffled bag, the player moves it right three times, a fourth move is blocked by the wall, and a hard drop of 19 rows locks it (PieceLocked.dropDistance 19 pays 2 x 19); the grid clears row 19 itself, the row above drops, the single scores 100 x 5, and only then the next piece (T) spawns, once (late grid.next-after-clear; the spawn-next link stays quiet)",
       "state": {
         "GridDefs": {
           "width": 10,
-          "height": 20
+          "height": 20,
+          "pieces": [
+            "I",
+            "O",
+            "T",
+            "S",
+            "Z",
+            "J",
+            "L"
+          ],
+          "stepMs": [
+            1000,
+            793,
+            618,
+            473,
+            355,
+            262,
+            190,
+            135,
+            94,
+            64,
+            43,
+            28,
+            18,
+            11,
+            7,
+            5,
+            3,
+            2,
+            1.2,
+            0.7
+          ],
+          "lockDelayMs": 0
         },
         "PieceDefs": [
           {
@@ -418,7 +504,8 @@
               "5,0",
               "6,0"
             ],
-            "color": "cyan"
+            "color": "cyan",
+            "rotates": true
           },
           {
             "pieceId": "O",
@@ -428,7 +515,8 @@
               "4,1",
               "5,1"
             ],
-            "color": "yellow"
+            "color": "yellow",
+            "rotates": false
           },
           {
             "pieceId": "T",
@@ -438,7 +526,8 @@
               "5,1",
               "4,0"
             ],
-            "color": "purple"
+            "color": "purple",
+            "rotates": true
           },
           {
             "pieceId": "S",
@@ -448,7 +537,8 @@
               "4,0",
               "5,0"
             ],
-            "color": "green"
+            "color": "green",
+            "rotates": true
           },
           {
             "pieceId": "Z",
@@ -458,7 +548,8 @@
               "4,0",
               "3,0"
             ],
-            "color": "red"
+            "color": "red",
+            "rotates": true
           },
           {
             "pieceId": "J",
@@ -468,7 +559,8 @@
               "5,1",
               "3,0"
             ],
-            "color": "blue"
+            "color": "blue",
+            "rotates": true
           },
           {
             "pieceId": "L",
@@ -478,36 +570,38 @@
               "5,1",
               "5,0"
             ],
-            "color": "orange"
+            "color": "orange",
+            "rotates": true
           }
         ],
-        "TetrisTuning": {
-          "linesPerLevel": 10,
-          "startLevel": 5,
-          "maxLockResets": 15,
-          "marathonLines": 150,
-          "stepSeconds": [
-            1,
-            0.793,
-            0.618,
-            0.473,
-            0.355,
-            0.262,
-            0.19,
-            0.135,
-            0.094,
-            0.064,
-            0.043,
-            0.028,
-            0.018,
-            0.011,
-            0.007,
-            0.005,
-            0.003,
-            0.002,
-            0.0012,
-            0.0007
-          ]
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "linesPerLevel": 10,
+            "startLevel": 5,
+            "marathonLines": 150,
+            "maxLockResets": 15,
+            "single": 100,
+            "double": 300,
+            "triple": 500,
+            "tetris": 800,
+            "tspinZero": 400,
+            "tspinSingle": 800,
+            "tspinDouble": 1200,
+            "tspinTriple": 1600,
+            "miniZero": 100,
+            "miniSingle": 200,
+            "miniDouble": 400,
+            "b2bFactor": 1.5,
+            "comboStep": 50,
+            "softDropPoints": 1,
+            "hardDropPoints": 2,
+            "dasSeconds": 0.167,
+            "arrSeconds": 0.033,
+            "softDropFactor": 20,
+            "previewCount": 5,
+            "holdEnabled": 1
+          }
         },
         "ClockState": {
           "now": 0
@@ -648,16 +742,20 @@
           }
         },
         {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 38,
+            "reason": "hard drop and spin"
+          }
+        },
+        {
           "send": "ClearCells",
           "fields": {
             "lines": [
               19
             ]
           }
-        },
-        {
-          "send": "SpawnPiece",
-          "fields": {}
         },
         {
           "send": "AddTally",
@@ -694,6 +792,10 @@
             "points": 500,
             "reason": "formula"
           }
+        },
+        {
+          "send": "SpawnPiece",
+          "fields": {}
         }
       ],
       "exact": true,
@@ -770,7 +872,17 @@
         {
           "id": "PieceLocked",
           "payload": {
-            "how": "hard drop"
+            "how": "hard drop",
+            "dropDistance": 19,
+            "spin": "none"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 38,
+            "previous": 0
           }
         },
         {
@@ -794,8 +906,19 @@
           "id": "ScoreChanged",
           "payload": {
             "who": "game",
-            "points": 500,
-            "previous": 0
+            "points": 538,
+            "previous": 38
+          }
+        },
+        {
+          "id": "CellsChanged",
+          "payload": {
+            "cells": [
+              "4,1",
+              "3,1",
+              "5,1",
+              "4,0"
+            ]
           }
         }
       ],
@@ -804,51 +927,218 @@
         "hasAll(GridState.cells, ['0,19', '1,19'])",
         "GridState.pieceKind == 'T'",
         "hasAll(GridState.activePiece, ['4,1', '3,1', '5,1', '4,0'])",
-        "count(GridState.next) == 1 and first(GridState.next) == 'O'",
+        "count(GridState.next) == 8 and first(GridState.next) == 'O' and hasAll(GridState.next, ['I', 'O', 'T', 'S', 'Z', 'J', 'L'])",
         "Timers['gravity'].every == 0.355",
         "Tallies['game']['time'].timerStartedAt == 0",
-        "Scores['game'].points == 500",
+        "Scores['game'].points == 538",
         "Tallies['game']['level'].value == 5",
         "Tallies['game']['lines'].value == 1",
         "Tallies['game']['combo'].value == 1",
         "Tallies['game']['locks'].value == 0",
         "count(Outcome) == 0"
-      ]
+      ],
+      "random": 0.5
     },
     {
-      "name": "Scoring chain (spin handed in): a back-to-back T-spin double at level 3 pays 400 x 3 at the lock and (1200 x 1.5 - 400 + 50) x 3 at the clear, extends combo and back-to-back, and does not level up or finish. PieceLocked is given because LockPiece never announces a spin in v1.0.",
+      "name": "Scoring chain from input: at level 3 a T rests pointing right in a T slot (row 19 full but column 4, row 18 full but columns 3-5, an overhang at 3,17); the player rotates it clockwise into the slot and gravity locks it; LockPiece announces spin T (last move a rotation, 3 of the centre's 4 corners filled), the lock pays tspinZero 400 x 3, the grid clears rows 18 and 19, and the back-to-back T-spin double pays (1200 x 1.5 - 400 + 50) x 3, extends combo and back-to-back, the overhang drops to row 19 and the next piece (O) spawns; no level up, no finish",
       "state": {
         "GridDefs": {
-          "width": 10
+          "width": 10,
+          "height": 20,
+          "pieces": [
+            "I",
+            "O",
+            "T",
+            "S",
+            "Z",
+            "J",
+            "L"
+          ],
+          "stepMs": [
+            1000,
+            793,
+            618,
+            473,
+            355,
+            262,
+            190,
+            135,
+            94,
+            64,
+            43,
+            28,
+            18,
+            11,
+            7,
+            5,
+            3,
+            2,
+            1.2,
+            0.7
+          ],
+          "lockDelayMs": 0
         },
-        "TetrisTuning": {
-          "linesPerLevel": 10,
-          "startLevel": 1,
-          "maxLockResets": 15,
-          "marathonLines": 150,
-          "stepSeconds": [
-            1,
-            0.793,
-            0.618,
-            0.473,
-            0.355,
-            0.262,
-            0.19,
-            0.135,
-            0.094,
-            0.064,
-            0.043,
-            0.028,
-            0.018,
-            0.011,
-            0.007,
-            0.005,
-            0.003,
-            0.002,
-            0.0012,
-            0.0007
-          ]
+        "PieceDefs": [
+          {
+            "pieceId": "I",
+            "cells": [
+              "4,0",
+              "3,0",
+              "5,0",
+              "6,0"
+            ],
+            "color": "cyan",
+            "rotates": true
+          },
+          {
+            "pieceId": "O",
+            "cells": [
+              "4,0",
+              "5,0",
+              "4,1",
+              "5,1"
+            ],
+            "color": "yellow",
+            "rotates": false
+          },
+          {
+            "pieceId": "T",
+            "cells": [
+              "4,1",
+              "3,1",
+              "5,1",
+              "4,0"
+            ],
+            "color": "purple",
+            "rotates": true
+          },
+          {
+            "pieceId": "S",
+            "cells": [
+              "4,1",
+              "3,1",
+              "4,0",
+              "5,0"
+            ],
+            "color": "green",
+            "rotates": true
+          },
+          {
+            "pieceId": "Z",
+            "cells": [
+              "4,1",
+              "5,1",
+              "4,0",
+              "3,0"
+            ],
+            "color": "red",
+            "rotates": true
+          },
+          {
+            "pieceId": "J",
+            "cells": [
+              "4,1",
+              "3,1",
+              "5,1",
+              "3,0"
+            ],
+            "color": "blue",
+            "rotates": true
+          },
+          {
+            "pieceId": "L",
+            "cells": [
+              "4,1",
+              "3,1",
+              "5,1",
+              "5,0"
+            ],
+            "color": "orange",
+            "rotates": true
+          }
+        ],
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "linesPerLevel": 10,
+            "startLevel": 1,
+            "marathonLines": 150,
+            "maxLockResets": 15,
+            "single": 100,
+            "double": 300,
+            "triple": 500,
+            "tetris": 800,
+            "tspinZero": 400,
+            "tspinSingle": 800,
+            "tspinDouble": 1200,
+            "tspinTriple": 1600,
+            "miniZero": 100,
+            "miniSingle": 200,
+            "miniDouble": 400,
+            "b2bFactor": 1.5,
+            "comboStep": 50,
+            "softDropPoints": 1,
+            "hardDropPoints": 2,
+            "dasSeconds": 0.167,
+            "arrSeconds": 0.033,
+            "softDropFactor": 20,
+            "previewCount": 5,
+            "holdEnabled": 1
+          }
         },
+        "ClockState": {
+          "now": 0
+        },
+        "GridState": {
+          "cells": [
+            "0,19",
+            "1,19",
+            "2,19",
+            "3,19",
+            "5,19",
+            "6,19",
+            "7,19",
+            "8,19",
+            "9,19",
+            "0,18",
+            "1,18",
+            "2,18",
+            "6,18",
+            "7,18",
+            "8,18",
+            "9,18",
+            "3,17"
+          ],
+          "activePiece": [
+            "4,18",
+            "4,17",
+            "4,19",
+            "5,18"
+          ],
+          "pieceKind": "T",
+          "next": [
+            "O",
+            "I",
+            "S",
+            "Z",
+            "J",
+            "L",
+            "T",
+            "O"
+          ],
+          "hold": "",
+          "lastMove": "soft drop"
+        },
+        "Timers": [
+          {
+            "name": "gravity",
+            "for": "",
+            "endsAt": 1,
+            "every": 1,
+            "clock": "game",
+            "paused": false
+          }
+        ],
         "Tallies": [
           {
             "for": "game",
@@ -890,25 +1180,49 @@
       },
       "events": [
         {
-          "id": "PieceLocked",
-          "payload": {
-            "cells": [],
-            "how": "spin",
-            "dropDistance": 0,
-            "spin": "full"
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "rotate cw"
           }
         },
         {
-          "id": "CellsCleared",
-          "payload": {
-            "count": 20,
-            "by": "grid-lines"
-          }
+          "wait": 1
         }
       ],
       "expectEvents": [
         {
-          "id": "PieceLocked"
+          "id": "PieceMoved",
+          "payload": {
+            "move": "rotate cw",
+            "cells": [
+              "4,18",
+              "5,18",
+              "3,18",
+              "4,19"
+            ],
+            "blocked": false
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "gravity"
+          }
+        },
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "gravity",
+            "blocked": true
+          }
+        },
+        {
+          "id": "PieceLocked",
+          "payload": {
+            "how": "gravity",
+            "dropDistance": 0,
+            "spin": "T"
+          }
         },
         {
           "id": "TallyChanged",
@@ -925,7 +1239,14 @@
           }
         },
         {
-          "id": "CellsCleared"
+          "id": "CellsCleared",
+          "payload": {
+            "count": 20,
+            "lines": [
+              18,
+              19
+            ]
+          }
         },
         {
           "id": "TallyChanged",
@@ -956,6 +1277,17 @@
             "points": 6550,
             "previous": 2200
           }
+        },
+        {
+          "id": "CellsChanged",
+          "payload": {
+            "cells": [
+              "4,0",
+              "5,0",
+              "4,1",
+              "5,1"
+            ]
+          }
         }
       ],
       "expectState": [
@@ -966,15 +1298,50 @@
         "Tallies['game']['b2b'].value == 2",
         "Tallies['game']['locks'].value == 0",
         "Tallies['game']['spin'].value == 2",
+        "count(GridState.cells) == 1",
+        "has(GridState.cells, '3,19')",
+        "GridState.pieceKind == 'O'",
         "not exists(Outcome.winner)"
       ]
     },
     {
-      "name": "Finish chain from input: at 148 lines, level 15, after 600 s, the player rotates the I upright, moves it five columns right and hard drops it into the well; the grid clears four rows, scores 800 x 15 at the old level, levels up to 16, win-tally-target ends the marathon at 152 lines (winner game, reason tally target), the run clock stops at 600 s, gravity is cancelled, a new best level (not lines) is kept and the run goes to the top-10",
+      "name": "Finish chain from input: at 148 lines, level 15, after 600 s, the player rotates the I upright, moves it five columns right and hard drops it 17 rows into the well (2 x 17 at the lock); the grid clears four rows, scores 800 x 15 at the old level, levels up to 16, win-tally-target (GameRules.tuning.marathonLines) ends the marathon at 152 lines (winner game, reason tally target), the run clock stops at 600 s, gravity is cancelled, a new best level (not lines) is kept and the run goes to the top-10; the next piece (O) still spawns after the win (late reaction; SpawnPiece is not refused after the outcome)",
       "state": {
         "GridDefs": {
           "width": 10,
-          "height": 20
+          "height": 20,
+          "pieces": [
+            "I",
+            "O",
+            "T",
+            "S",
+            "Z",
+            "J",
+            "L"
+          ],
+          "stepMs": [
+            1000,
+            793,
+            618,
+            473,
+            355,
+            262,
+            190,
+            135,
+            94,
+            64,
+            43,
+            28,
+            18,
+            11,
+            7,
+            5,
+            3,
+            2,
+            1.2,
+            0.7
+          ],
+          "lockDelayMs": 0
         },
         "PieceDefs": [
           {
@@ -985,7 +1352,8 @@
               "5,0",
               "6,0"
             ],
-            "color": "cyan"
+            "color": "cyan",
+            "rotates": true
           },
           {
             "pieceId": "O",
@@ -995,7 +1363,8 @@
               "4,1",
               "5,1"
             ],
-            "color": "yellow"
+            "color": "yellow",
+            "rotates": false
           },
           {
             "pieceId": "T",
@@ -1005,7 +1374,8 @@
               "5,1",
               "4,0"
             ],
-            "color": "purple"
+            "color": "purple",
+            "rotates": true
           },
           {
             "pieceId": "S",
@@ -1015,7 +1385,8 @@
               "4,0",
               "5,0"
             ],
-            "color": "green"
+            "color": "green",
+            "rotates": true
           },
           {
             "pieceId": "Z",
@@ -1025,7 +1396,8 @@
               "4,0",
               "3,0"
             ],
-            "color": "red"
+            "color": "red",
+            "rotates": true
           },
           {
             "pieceId": "J",
@@ -1035,7 +1407,8 @@
               "5,1",
               "3,0"
             ],
-            "color": "blue"
+            "color": "blue",
+            "rotates": true
           },
           {
             "pieceId": "L",
@@ -1045,37 +1418,10 @@
               "5,1",
               "5,0"
             ],
-            "color": "orange"
+            "color": "orange",
+            "rotates": true
           }
         ],
-        "TetrisTuning": {
-          "linesPerLevel": 10,
-          "startLevel": 1,
-          "maxLockResets": 15,
-          "marathonLines": 150,
-          "stepSeconds": [
-            1,
-            0.793,
-            0.618,
-            0.473,
-            0.355,
-            0.262,
-            0.19,
-            0.135,
-            0.094,
-            0.064,
-            0.043,
-            0.028,
-            0.018,
-            0.011,
-            0.007,
-            0.005,
-            0.003,
-            0.002,
-            0.0012,
-            0.0007
-          ]
-        },
         "ClockState": {
           "now": 600
         },
@@ -1195,7 +1541,36 @@
             "name": "level",
             "best": 12
           }
-        ]
+        ],
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "linesPerLevel": 10,
+            "startLevel": 1,
+            "marathonLines": 150,
+            "maxLockResets": 15,
+            "single": 100,
+            "double": 300,
+            "triple": 500,
+            "tetris": 800,
+            "tspinZero": 400,
+            "tspinSingle": 800,
+            "tspinDouble": 1200,
+            "tspinTriple": 1600,
+            "miniZero": 100,
+            "miniSingle": 200,
+            "miniDouble": 400,
+            "b2bFactor": 1.5,
+            "comboStep": 50,
+            "softDropPoints": 1,
+            "hardDropPoints": 2,
+            "dasSeconds": 0.167,
+            "arrSeconds": 0.033,
+            "softDropFactor": 20,
+            "previewCount": 5,
+            "holdEnabled": 1
+          }
+        }
       },
       "events": [
         {
@@ -1271,7 +1646,16 @@
         {
           "id": "PieceLocked",
           "payload": {
-            "how": "hard drop"
+            "how": "hard drop",
+            "dropDistance": 17,
+            "spin": "none"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "points": 50034,
+            "previous": 50000
           }
         },
         {
@@ -1297,8 +1681,8 @@
         {
           "id": "ScoreChanged",
           "payload": {
-            "points": 62000,
-            "previous": 50000
+            "points": 62034,
+            "previous": 50034
           }
         },
         {
@@ -1336,7 +1720,7 @@
       "expectState": [
         "count(GridState.cells) == 0",
         "GridState.pieceKind == 'O'",
-        "Scores['game'].points == 62000",
+        "Scores['game'].points == 62034",
         "Tallies['game']['level'].value == 16",
         "Tallies['game']['combo'].value == 1",
         "Tallies['game']['b2b'].value == 1",
@@ -1345,7 +1729,7 @@
         "Outcome.reason == 'tally target'",
         "count(Timers) == 0",
         "count(HighScores) == 1",
-        "HighScores['game'].score == 62000",
+        "HighScores['game'].score == 62034",
         "HighScores['game'].lines == 152",
         "HighScores['game'].level == 16",
         "HighScores['game'].time == 600",
@@ -1355,11 +1739,43 @@
       ]
     },
     {
-      "name": "Break chain: a no-line mini T-spin (handed in: v1.0 never announces a spin) pays 100 x 2; the next piece (I) spawns, the player soft-drops it 5 rows (1 point each), gravity carries it 11 more rows and locks it on the 12th tick; the grid clears the single, which restarts the combo, breaks back-to-back and scores 100 x 2",
+      "name": "Break chain with lock delay (GridDefs.lockDelayMs 500): a T resting pointing right on the left stack is rotated into a notch under an overhang; gravity is blocked at 1 s and starts the 0.5 s lock timer, which locks it at 1.5 s with spin T and no line (tspinZero 400 x 2); the next piece (I) spawns, the player soft-drops it 5 rows (1 point each), gravity carries it 11 more rows, the blocked step at 13 s starts the lock timer and it locks at 13.5 s; the grid clears the single, which restarts the combo, breaks back-to-back and scores 100 x 2",
       "state": {
         "GridDefs": {
           "width": 10,
-          "height": 20
+          "height": 20,
+          "pieces": [
+            "I",
+            "O",
+            "T",
+            "S",
+            "Z",
+            "J",
+            "L"
+          ],
+          "stepMs": [
+            1000,
+            793,
+            618,
+            473,
+            355,
+            262,
+            190,
+            135,
+            94,
+            64,
+            43,
+            28,
+            18,
+            11,
+            7,
+            5,
+            3,
+            2,
+            1.2,
+            0.7
+          ],
+          "lockDelayMs": 500
         },
         "PieceDefs": [
           {
@@ -1370,7 +1786,8 @@
               "5,0",
               "6,0"
             ],
-            "color": "cyan"
+            "color": "cyan",
+            "rotates": true
           },
           {
             "pieceId": "O",
@@ -1380,7 +1797,8 @@
               "4,1",
               "5,1"
             ],
-            "color": "yellow"
+            "color": "yellow",
+            "rotates": false
           },
           {
             "pieceId": "T",
@@ -1390,7 +1808,8 @@
               "5,1",
               "4,0"
             ],
-            "color": "purple"
+            "color": "purple",
+            "rotates": true
           },
           {
             "pieceId": "S",
@@ -1400,7 +1819,8 @@
               "4,0",
               "5,0"
             ],
-            "color": "green"
+            "color": "green",
+            "rotates": true
           },
           {
             "pieceId": "Z",
@@ -1410,7 +1830,8 @@
               "4,0",
               "3,0"
             ],
-            "color": "red"
+            "color": "red",
+            "rotates": true
           },
           {
             "pieceId": "J",
@@ -1420,7 +1841,8 @@
               "5,1",
               "3,0"
             ],
-            "color": "blue"
+            "color": "blue",
+            "rotates": true
           },
           {
             "pieceId": "L",
@@ -1430,36 +1852,38 @@
               "5,1",
               "5,0"
             ],
-            "color": "orange"
+            "color": "orange",
+            "rotates": true
           }
         ],
-        "TetrisTuning": {
-          "linesPerLevel": 10,
-          "startLevel": 1,
-          "maxLockResets": 15,
-          "marathonLines": 150,
-          "stepSeconds": [
-            1,
-            0.793,
-            0.618,
-            0.473,
-            0.355,
-            0.262,
-            0.19,
-            0.135,
-            0.094,
-            0.064,
-            0.043,
-            0.028,
-            0.018,
-            0.011,
-            0.007,
-            0.005,
-            0.003,
-            0.002,
-            0.0012,
-            0.0007
-          ]
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "linesPerLevel": 10,
+            "startLevel": 1,
+            "marathonLines": 150,
+            "maxLockResets": 15,
+            "single": 100,
+            "double": 300,
+            "triple": 500,
+            "tetris": 800,
+            "tspinZero": 400,
+            "tspinSingle": 800,
+            "tspinDouble": 1200,
+            "tspinTriple": 1600,
+            "miniZero": 100,
+            "miniSingle": 200,
+            "miniDouble": 400,
+            "b2bFactor": 1.5,
+            "comboStep": 50,
+            "softDropPoints": 1,
+            "hardDropPoints": 2,
+            "dasSeconds": 0.167,
+            "arrSeconds": 0.033,
+            "softDropFactor": 20,
+            "previewCount": 5,
+            "holdEnabled": 1
+          }
         },
         "ClockState": {
           "now": 0
@@ -1494,19 +1918,32 @@
             "8,19",
             "9,19",
             "0,16",
-            "1,16",
             "2,16",
             "7,16",
             "8,16",
-            "9,16"
+            "9,16",
+            "0,14"
           ],
-          "activePiece": [],
+          "activePiece": [
+            "1,15",
+            "1,14",
+            "1,16",
+            "2,15"
+          ],
           "pieceKind": "T",
           "next": [
             "I",
+            "T",
+            "O",
+            "S",
+            "Z",
+            "J",
+            "L",
+            "I",
             "T"
           ],
-          "hold": ""
+          "hold": "",
+          "lastMove": "soft drop"
         },
         "Timers": [
           {
@@ -1559,13 +1996,13 @@
       },
       "events": [
         {
-          "id": "PieceLocked",
-          "payload": {
-            "cells": [],
-            "how": "spin",
-            "dropDistance": 0,
-            "spin": "mini"
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "rotate cw"
           }
+        },
+        {
+          "wait": 1.5
         },
         {
           "send": "MoveOnGrid",
@@ -1603,16 +2040,55 @@
       ],
       "expectEvents": [
         {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "rotate cw",
+            "cells": [
+              "1,15",
+              "2,15",
+              "0,15",
+              "1,16"
+            ],
+            "blocked": false
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "gravity"
+          }
+        },
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "gravity",
+            "blocked": true
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "lock"
+          }
+        },
+        {
+          "id": "PieceLocked",
+          "payload": {
+            "how": "gravity",
+            "spin": "T"
+          }
+        },
+        {
           "id": "TallyChanged",
           "payload": {
             "name": "spin",
-            "value": 1
+            "value": 2
           }
         },
         {
           "id": "ScoreChanged",
           "payload": {
-            "points": 3200
+            "points": 3800
           }
         },
         {
@@ -1631,19 +2107,13 @@
         {
           "id": "ScoreChanged",
           "payload": {
-            "points": 3201
+            "points": 3801
           }
         },
         {
           "id": "ScoreChanged",
           "payload": {
-            "points": 3205
-          }
-        },
-        {
-          "id": "TimerExpired",
-          "payload": {
-            "name": "gravity"
+            "points": 3805
           }
         },
         {
@@ -1667,9 +2137,16 @@
           }
         },
         {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "lock"
+          }
+        },
+        {
           "id": "PieceLocked",
           "payload": {
-            "how": "gravity"
+            "how": "gravity",
+            "spin": "none"
           }
         },
         {
@@ -1699,28 +2176,62 @@
         {
           "id": "ScoreChanged",
           "payload": {
-            "points": 3405
+            "points": 4005
           }
         }
       ],
       "expectState": [
-        "Scores['game'].points == 3405",
+        "Scores['game'].points == 4005",
         "Tallies['game']['combo'].value == 1",
         "Tallies['game']['b2b'].value == 0",
         "Tallies['game']['lines'].value == 15",
         "Tallies['game']['level'].value == 2",
         "Tallies['game']['locks'].value == 0",
-        "count(GridState.cells) == 27",
+        "count(GridState.cells) == 31",
+        "hasAll(GridState.cells, ['0,16', '1,16', '2,16', '0,15'])",
         "GridState.pieceKind == 'T'",
-        "ClockState.now == 12"
+        "ClockState.now == 13.5",
+        "not exists(Timers['lock'])"
       ]
     },
     {
-      "name": "Game-over chain with a pause: a run starts (gravity 1 s at level 1), an O falls one row, the player pauses (AdvancePhase to paused stops game time and gravity) for 300 s, resumes, and on the next tick the O is blocked and locks; the next O cannot spawn, so the grid announces BoardFull, win-board-full declares the loss, the run clock stops at 2 s, gravity is cancelled (5 more seconds move nothing), and a hard drop pressed after the game over still locks a piece and causes a second BoardFull whose DeclareOutcome is refused",
+      "name": "Game-over chain with a pause: a run starts (gravity 1 s at level 1), an O falls one row, the player pauses (AdvancePhase to paused stops game time and gravity) for 300 s, resumes, and on the next tick the O is blocked and locks; the next O cannot spawn, so the grid announces BoardFull, win-board-full declares the loss, the run clock stops at 2 s, gravity is cancelled (5 more seconds move nothing), and a hard drop pressed after the game over is refused (v1.1: MoveOnGrid refuses after the outcome), so the board, the score and the top-10 stay as they were",
       "state": {
         "GridDefs": {
           "width": 10,
-          "height": 20
+          "height": 20,
+          "pieces": [
+            "I",
+            "O",
+            "T",
+            "S",
+            "Z",
+            "J",
+            "L"
+          ],
+          "stepMs": [
+            1000,
+            793,
+            618,
+            473,
+            355,
+            262,
+            190,
+            135,
+            94,
+            64,
+            43,
+            28,
+            18,
+            11,
+            7,
+            5,
+            3,
+            2,
+            1.2,
+            0.7
+          ],
+          "lockDelayMs": 0
         },
         "PieceDefs": [
           {
@@ -1731,7 +2242,8 @@
               "5,0",
               "6,0"
             ],
-            "color": "cyan"
+            "color": "cyan",
+            "rotates": true
           },
           {
             "pieceId": "O",
@@ -1741,7 +2253,8 @@
               "4,1",
               "5,1"
             ],
-            "color": "yellow"
+            "color": "yellow",
+            "rotates": false
           },
           {
             "pieceId": "T",
@@ -1751,7 +2264,8 @@
               "5,1",
               "4,0"
             ],
-            "color": "purple"
+            "color": "purple",
+            "rotates": true
           },
           {
             "pieceId": "S",
@@ -1761,7 +2275,8 @@
               "4,0",
               "5,0"
             ],
-            "color": "green"
+            "color": "green",
+            "rotates": true
           },
           {
             "pieceId": "Z",
@@ -1771,7 +2286,8 @@
               "4,0",
               "3,0"
             ],
-            "color": "red"
+            "color": "red",
+            "rotates": true
           },
           {
             "pieceId": "J",
@@ -1781,7 +2297,8 @@
               "5,1",
               "3,0"
             ],
-            "color": "blue"
+            "color": "blue",
+            "rotates": true
           },
           {
             "pieceId": "L",
@@ -1791,37 +2308,10 @@
               "5,1",
               "5,0"
             ],
-            "color": "orange"
+            "color": "orange",
+            "rotates": true
           }
         ],
-        "TetrisTuning": {
-          "linesPerLevel": 10,
-          "startLevel": 1,
-          "maxLockResets": 15,
-          "marathonLines": 150,
-          "stepSeconds": [
-            1,
-            0.793,
-            0.618,
-            0.473,
-            0.355,
-            0.262,
-            0.19,
-            0.135,
-            0.094,
-            0.064,
-            0.043,
-            0.028,
-            0.018,
-            0.011,
-            0.007,
-            0.005,
-            0.003,
-            0.002,
-            0.0012,
-            0.0007
-          ]
-        },
         "ClockState": {
           "now": 0,
           "realNow": 0
@@ -1870,7 +2360,12 @@
           "next": [
             "O",
             "O",
-            "T"
+            "T",
+            "I",
+            "S",
+            "Z",
+            "J",
+            "L"
           ],
           "hold": ""
         },
@@ -1885,7 +2380,36 @@
             "name": "level",
             "best": 3
           }
-        ]
+        ],
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "linesPerLevel": 10,
+            "startLevel": 1,
+            "marathonLines": 150,
+            "maxLockResets": 15,
+            "single": 100,
+            "double": 300,
+            "triple": 500,
+            "tetris": 800,
+            "tspinZero": 400,
+            "tspinSingle": 800,
+            "tspinDouble": 1200,
+            "tspinTriple": 1600,
+            "miniZero": 100,
+            "miniSingle": 200,
+            "miniDouble": 400,
+            "b2bFactor": 1.5,
+            "comboStep": 50,
+            "softDropPoints": 1,
+            "hardDropPoints": 2,
+            "dasSeconds": 0.167,
+            "arrSeconds": 0.033,
+            "softDropFactor": 20,
+            "previewCount": 5,
+            "holdEnabled": 1
+          }
+        }
       },
       "events": [
         {
@@ -2013,24 +2537,8 @@
           "send": "MoveOnGrid",
           "fields": {
             "move": "hard drop"
-          }
-        },
-        {
-          "send": "LockPiece",
-          "fields": {
-            "how": "hard drop"
-          }
-        },
-        {
-          "send": "SpawnPiece",
-          "fields": {}
-        },
-        {
-          "send": "DeclareOutcome",
-          "fields": {
-            "loser": "player",
-            "reason": "board full"
-          }
+          },
+          "refused": true
         }
       ],
       "expectEvents": [
@@ -2120,22 +2628,6 @@
             "name": "time",
             "value": 2
           }
-        },
-        {
-          "id": "PieceMoved",
-          "payload": {
-            "move": "hard drop",
-            "blocked": true
-          }
-        },
-        {
-          "id": "PieceLocked",
-          "payload": {
-            "how": "hard drop"
-          }
-        },
-        {
-          "id": "BoardFull"
         }
       ],
       "expectState": [
@@ -2152,7 +2644,819 @@
         "HighScores['game'].level == 1",
         "HighScores['game'].score == 0",
         "TallyBests['game']['lines'].best == 40",
-        "TallyBests['game']['level'].best == 3"
+        "TallyBests['game']['level'].best == 3",
+        "count(GridState.cells) == 38",
+        "GridState.pieceKind == 'O'",
+        "count(Outcome) == 1"
+      ]
+    },
+    {
+      "name": "Handling chain from input: a run starts with an empty board and the queue I, T, O; the I spawns and the queue refills with a shuffled 7-bag of GridDefs.pieces; hold puts the I away and brings the T, a second hold before the lock does nothing (once per lock); the T turns clockwise, moves four columns left to the wall, and a second clockwise turn that does not fit is kicked a step right; a hard drop of 17 rows pays 2 x 17 with no spin (the last move was the drop); the O spawns, a rotate leaves its cells where they are (PieceDefs.rotates false), and hold, free again after the lock, swaps it for the held I at its spawn cells",
+      "random": 0.5,
+      "state": {
+        "GridDefs": {
+          "width": 10,
+          "height": 20,
+          "pieces": [
+            "I",
+            "O",
+            "T",
+            "S",
+            "Z",
+            "J",
+            "L"
+          ],
+          "stepMs": [
+            1000,
+            793,
+            618,
+            473,
+            355,
+            262,
+            190,
+            135,
+            94,
+            64,
+            43,
+            28,
+            18,
+            11,
+            7,
+            5,
+            3,
+            2,
+            1.2,
+            0.7
+          ],
+          "lockDelayMs": 0
+        },
+        "PieceDefs": [
+          {
+            "pieceId": "I",
+            "cells": [
+              "4,0",
+              "3,0",
+              "5,0",
+              "6,0"
+            ],
+            "color": "cyan",
+            "rotates": true
+          },
+          {
+            "pieceId": "O",
+            "cells": [
+              "4,0",
+              "5,0",
+              "4,1",
+              "5,1"
+            ],
+            "color": "yellow",
+            "rotates": false
+          },
+          {
+            "pieceId": "T",
+            "cells": [
+              "4,1",
+              "3,1",
+              "5,1",
+              "4,0"
+            ],
+            "color": "purple",
+            "rotates": true
+          },
+          {
+            "pieceId": "S",
+            "cells": [
+              "4,1",
+              "3,1",
+              "4,0",
+              "5,0"
+            ],
+            "color": "green",
+            "rotates": true
+          },
+          {
+            "pieceId": "Z",
+            "cells": [
+              "4,1",
+              "5,1",
+              "4,0",
+              "3,0"
+            ],
+            "color": "red",
+            "rotates": true
+          },
+          {
+            "pieceId": "J",
+            "cells": [
+              "4,1",
+              "3,1",
+              "5,1",
+              "3,0"
+            ],
+            "color": "blue",
+            "rotates": true
+          },
+          {
+            "pieceId": "L",
+            "cells": [
+              "4,1",
+              "3,1",
+              "5,1",
+              "5,0"
+            ],
+            "color": "orange",
+            "rotates": true
+          }
+        ],
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "linesPerLevel": 10,
+            "startLevel": 1,
+            "marathonLines": 150,
+            "maxLockResets": 15,
+            "single": 100,
+            "double": 300,
+            "triple": 500,
+            "tetris": 800,
+            "tspinZero": 400,
+            "tspinSingle": 800,
+            "tspinDouble": 1200,
+            "tspinTriple": 1600,
+            "miniZero": 100,
+            "miniSingle": 200,
+            "miniDouble": 400,
+            "b2bFactor": 1.5,
+            "comboStep": 50,
+            "softDropPoints": 1,
+            "hardDropPoints": 2,
+            "dasSeconds": 0.167,
+            "arrSeconds": 0.033,
+            "softDropFactor": 20,
+            "previewCount": 5,
+            "holdEnabled": 1
+          }
+        },
+        "ClockState": {
+          "now": 0
+        },
+        "GridState": {
+          "cells": [],
+          "activePiece": [],
+          "next": [
+            "I",
+            "T",
+            "O"
+          ],
+          "hold": ""
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "hold"
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "hold"
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "rotate cw"
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "left"
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "left"
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "left"
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "left"
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "rotate cw"
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "hard drop"
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "rotate cw"
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "hold"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CellsChanged",
+          "payload": {
+            "cells": [
+              "4,0",
+              "3,0",
+              "5,0",
+              "6,0"
+            ]
+          }
+        },
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "hold",
+            "cells": [
+              "4,1",
+              "3,1",
+              "5,1",
+              "4,0"
+            ],
+            "blocked": false
+          }
+        },
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "rotate cw",
+            "cells": [
+              "4,1",
+              "4,0",
+              "4,2",
+              "5,1"
+            ],
+            "blocked": false
+          }
+        },
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "left",
+            "cells": [
+              "0,1",
+              "0,0",
+              "0,2",
+              "1,1"
+            ],
+            "blocked": false
+          }
+        },
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "rotate cw",
+            "cells": [
+              "1,1",
+              "2,1",
+              "0,1",
+              "1,2"
+            ],
+            "blocked": false
+          }
+        },
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "hard drop",
+            "cells": [
+              "1,18",
+              "2,18",
+              "0,18",
+              "1,19"
+            ],
+            "blocked": false
+          }
+        },
+        {
+          "id": "PieceLocked",
+          "payload": {
+            "how": "hard drop",
+            "dropDistance": 17,
+            "spin": "none"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 34,
+            "previous": 0
+          }
+        },
+        {
+          "id": "CellsChanged",
+          "payload": {
+            "cells": [
+              "4,0",
+              "5,0",
+              "4,1",
+              "5,1"
+            ]
+          }
+        },
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "rotate cw",
+            "cells": [
+              "4,0",
+              "5,0",
+              "4,1",
+              "5,1"
+            ],
+            "blocked": false
+          }
+        },
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "hold",
+            "cells": [
+              "4,0",
+              "3,0",
+              "5,0",
+              "6,0"
+            ],
+            "blocked": false
+          }
+        }
+      ],
+      "expectState": [
+        "GridState.hold == 'O'",
+        "GridState.pieceKind == 'I'",
+        "hasAll(GridState.activePiece, ['4,0', '3,0', '5,0', '6,0'])",
+        "GridState.holdUsed == true",
+        "count(GridState.cells) == 4 and hasAll(GridState.cells, ['1,18', '2,18', '0,18', '1,19'])",
+        "count(GridState.next) == 7",
+        "hasAll(GridState.next, ['I', 'O', 'T', 'S', 'Z', 'J', 'L'])",
+        "Scores['game'].points == 34",
+        "Tallies['game']['locks'].value == 1",
+        "count(Outcome) == 0"
+      ]
+    },
+    {
+      "name": "Lock-delay chain (shows two v1.1 faults): with GridDefs.lockDelayMs 500 a T resting in the T slot is rotated in (a T-spin position); gravity is blocked at 1 s and starts the lock timer, and the player hard drops at 1.2 s; the hard drop moved 0 rows but still counts as the last move, so LockPiece announces spin none and the T-spin double scores as a plain double (300 x 1, back-to-back reset); the cancel-lock link cancels the running lock timer (v1.1 leaves it running, which would lock the next piece at 1.5 s), so the O that spawns after the clear just falls one row on the next gravity tick",
+      "state": {
+        "GridDefs": {
+          "width": 10,
+          "height": 20,
+          "pieces": [
+            "I",
+            "O",
+            "T",
+            "S",
+            "Z",
+            "J",
+            "L"
+          ],
+          "stepMs": [
+            1000,
+            793,
+            618,
+            473,
+            355,
+            262,
+            190,
+            135,
+            94,
+            64,
+            43,
+            28,
+            18,
+            11,
+            7,
+            5,
+            3,
+            2,
+            1.2,
+            0.7
+          ],
+          "lockDelayMs": 500
+        },
+        "PieceDefs": [
+          {
+            "pieceId": "I",
+            "cells": [
+              "4,0",
+              "3,0",
+              "5,0",
+              "6,0"
+            ],
+            "color": "cyan",
+            "rotates": true
+          },
+          {
+            "pieceId": "O",
+            "cells": [
+              "4,0",
+              "5,0",
+              "4,1",
+              "5,1"
+            ],
+            "color": "yellow",
+            "rotates": false
+          },
+          {
+            "pieceId": "T",
+            "cells": [
+              "4,1",
+              "3,1",
+              "5,1",
+              "4,0"
+            ],
+            "color": "purple",
+            "rotates": true
+          },
+          {
+            "pieceId": "S",
+            "cells": [
+              "4,1",
+              "3,1",
+              "4,0",
+              "5,0"
+            ],
+            "color": "green",
+            "rotates": true
+          },
+          {
+            "pieceId": "Z",
+            "cells": [
+              "4,1",
+              "5,1",
+              "4,0",
+              "3,0"
+            ],
+            "color": "red",
+            "rotates": true
+          },
+          {
+            "pieceId": "J",
+            "cells": [
+              "4,1",
+              "3,1",
+              "5,1",
+              "3,0"
+            ],
+            "color": "blue",
+            "rotates": true
+          },
+          {
+            "pieceId": "L",
+            "cells": [
+              "4,1",
+              "3,1",
+              "5,1",
+              "5,0"
+            ],
+            "color": "orange",
+            "rotates": true
+          }
+        ],
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "linesPerLevel": 10,
+            "startLevel": 1,
+            "marathonLines": 150,
+            "maxLockResets": 15,
+            "single": 100,
+            "double": 300,
+            "triple": 500,
+            "tetris": 800,
+            "tspinZero": 400,
+            "tspinSingle": 800,
+            "tspinDouble": 1200,
+            "tspinTriple": 1600,
+            "miniZero": 100,
+            "miniSingle": 200,
+            "miniDouble": 400,
+            "b2bFactor": 1.5,
+            "comboStep": 50,
+            "softDropPoints": 1,
+            "hardDropPoints": 2,
+            "dasSeconds": 0.167,
+            "arrSeconds": 0.033,
+            "softDropFactor": 20,
+            "previewCount": 5,
+            "holdEnabled": 1
+          }
+        },
+        "ClockState": {
+          "now": 0
+        },
+        "GridState": {
+          "cells": [
+            "0,19",
+            "1,19",
+            "2,19",
+            "3,19",
+            "5,19",
+            "6,19",
+            "7,19",
+            "8,19",
+            "9,19",
+            "0,18",
+            "1,18",
+            "2,18",
+            "6,18",
+            "7,18",
+            "8,18",
+            "9,18",
+            "3,17"
+          ],
+          "activePiece": [
+            "4,18",
+            "4,17",
+            "4,19",
+            "5,18"
+          ],
+          "pieceKind": "T",
+          "next": [
+            "O",
+            "I",
+            "S",
+            "Z",
+            "J",
+            "L",
+            "T",
+            "O"
+          ],
+          "hold": "",
+          "lastMove": "soft drop"
+        },
+        "Timers": [
+          {
+            "name": "gravity",
+            "for": "",
+            "endsAt": 1,
+            "every": 1,
+            "clock": "game",
+            "paused": false
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "level",
+            "value": 1
+          },
+          {
+            "for": "game",
+            "name": "lines",
+            "value": 0
+          },
+          {
+            "for": "game",
+            "name": "locks",
+            "value": 0
+          },
+          {
+            "for": "game",
+            "name": "combo",
+            "value": 0
+          },
+          {
+            "for": "game",
+            "name": "b2b",
+            "value": 1
+          },
+          {
+            "for": "game",
+            "name": "spin",
+            "value": 0
+          }
+        ],
+        "Scores": [
+          {
+            "who": "game",
+            "points": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "rotate cw"
+          }
+        },
+        {
+          "wait": 1.2
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "hard drop"
+          }
+        },
+        {
+          "wait": 0.9
+        }
+      ],
+      "expect": [
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "rotate cw"
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "gravity"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "lock",
+            "seconds": 0.5
+          }
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "hard drop"
+          }
+        },
+        {
+          "send": "LockPiece",
+          "fields": {
+            "how": "hard drop"
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "lock"
+          }
+        },
+        {
+          "send": "ClearCells",
+          "fields": {
+            "lines": [
+              18,
+              19
+            ]
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 300,
+            "reason": "formula"
+          }
+        },
+        {
+          "send": "SpawnPiece",
+          "fields": {}
+        },
+        {
+          "send": "MoveOnGrid",
+          "fields": {
+            "move": "gravity"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "rotate cw",
+            "cells": [
+              "4,18",
+              "5,18",
+              "3,18",
+              "4,19"
+            ],
+            "blocked": false
+          }
+        },
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "gravity",
+            "blocked": true
+          }
+        },
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "hard drop",
+            "cells": [
+              "4,18",
+              "5,18",
+              "3,18",
+              "4,19"
+            ],
+            "blocked": false
+          }
+        },
+        {
+          "id": "PieceLocked",
+          "payload": {
+            "how": "hard drop",
+            "dropDistance": 0,
+            "spin": "none"
+          }
+        },
+        {
+          "id": "CellsCleared",
+          "payload": {
+            "count": 20,
+            "lines": [
+              18,
+              19
+            ]
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 300,
+            "previous": 0
+          }
+        },
+        {
+          "id": "CellsChanged",
+          "payload": {
+            "cells": [
+              "4,0",
+              "5,0",
+              "4,1",
+              "5,1"
+            ]
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "gravity"
+          }
+        },
+        {
+          "id": "PieceMoved",
+          "payload": {
+            "move": "gravity",
+            "cells": [
+              "4,1",
+              "5,1",
+              "4,2",
+              "5,2"
+            ],
+            "blocked": false
+          }
+        }
+      ],
+      "expectState": [
+        "Scores['game'].points == 300",
+        "Tallies['game']['spin'].value == 0",
+        "Tallies['game']['b2b'].value == 0",
+        "Tallies['game']['lines'].value == 2",
+        "not exists(Timers['lock'])",
+        "GridState.pieceKind == 'O'",
+        "hasAll(GridState.activePiece, ['4,1', '5,1', '4,2', '5,2'])",
+        "count(GridState.cells) == 1",
+        "ClockState.now == 2.1"
       ]
     }
   ],
@@ -2180,19 +3484,15 @@
   "content": [
     {
       "table": "GridDefs",
-      "rows": "One row: width 10, height 20 (hidden rows above are cells with y < 0, which outside() allows); rotation: SRS with kicks and sequence: 7-bag are written down, but v1.0 reads neither (rotate turns about the first cell, the queue is not refilled). stepMs by level and speedFrom are unread; the step per level is TetrisTuning.stepSeconds."
+      "rows": "One row: width 10, height 20 (hidden rows above are cells with y < 0, which outside() allows), pieces (the bag SpawnPiece shuffles), lockDelayMs 500 (v1.1: a blocked gravity step starts a lock timer), stepMs: the guideline gravity curve for levels 1-20 (read by the gravity-speed link). rotation and sequence are written down; v1.1 has one fixed kick rule and one bag rule, so nothing reads them. speedFrom is still unread."
     },
     {
       "table": "PieceDefs",
-      "rows": "v1.0 content: the 7 tetrominoes, each with spawn cells (first cell = the rotation pivot) and colour: I 4,0 3,0 5,0 6,0; O 4,0 5,0 4,1 5,1; T 4,1 3,1 5,1 4,0; S, Z, J, L likewise. SpawnPiece reads the cells; the scenarios carry the full table."
+      "rows": "The 7 tetrominoes, each with spawn cells (first cell = the rotation pivot), colour and rotates (false for O, which v1.1 does not turn): I 4,0 3,0 5,0 6,0; O 4,0 5,0 4,1 5,1; T 4,1 3,1 5,1 4,0; S, Z, J, L likewise. SpawnPiece and hold read the cells; the scenarios carry the full table."
     },
     {
       "table": "GameRules",
-      "rows": "seed (0 = random each run). Nothing else: line points are in the points-formula settings and the level tuning has its own table."
-    },
-    {
-      "table": "TetrisTuning",
-      "rows": "linesPerLevel 10, startLevel 1 (menu pick 1-15), maxLockResets 15 (unused in v1.0), marathonLines 150 (0 = endless), stepSeconds: the guideline gravity curve for levels 1-20 (1, 0.793, 0.618 ... 0.0007). Read by start-run, level-up, gravity-speed, points-formula and win-tally-target."
+      "rows": "seed (0 = random each run) and, v1.1, tuning: the named numbers the links and rules read (linesPerLevel 10, startLevel 1, marathonLines 150, every line, T-spin, back-to-back, combo and drop score) plus those only the engine reads (maxLockResets 15, DAS, ARR, soft-drop factor, preview count, hold). Replaces the v1.0 TetrisTuning extension."
     },
     {
       "table": "FlowDef",
@@ -2207,37 +3507,37 @@
     {
       "concept": "Playfield (10x20 plus hidden rows)",
       "to": "GridDefs.width/height; GridState.cells (grid)",
-      "how": "v1.0: cells are 'x,y' strings and every board change is a command effect, so the dry run sees the board: scenarios check the cells left after a clear (row 18 dropping to row 19) and the empty board after a Tetris."
+      "how": "Cells are 'x,y' strings and every board change is a command effect, so the dry run sees the board: scenarios check the cells left after a clear (row 18 dropping to row 19, the overhang falling after a T-spin double) and the empty board after a Tetris."
     },
     {
       "concept": "Player moves, rotate, soft and hard drop",
       "to": "MoveOnGrid from Controls (input) -> grid; PieceMoved",
-      "how": "v1.0: MoveOnGrid has an effect (shift, rotate, dropDistance, with overlaps/outside), and scenarios send it as player input. A move into the wall is PieceMoved blocked: true and changes nothing (input chain scenario)."
+      "how": "MoveOnGrid has an effect (shift, rotate, dropDistance, with overlaps/outside), and scenarios send it as player input. A move into the wall is PieceMoved blocked: true and changes nothing; v1.1 refuses it while paused and after the outcome (game-over scenario)."
     },
     {
       "concept": "Hold",
-      "to": "MoveOnGrid move hold; GridState.hold",
-      "how": "Not modelled: 'hold' falls through MoveOnGrid's effect as a zero shift, so it announces a successful PieceMoved and CellsChanged with nothing swapped."
+      "to": "MoveOnGrid move hold; GridState.hold, holdUsed",
+      "how": "v1.1: hold swaps the piece with GridState.hold (or the head of next) at its spawn cells, once per lock; LockPiece frees it again (handling scenario: a second hold does nothing, the hold after the lock swaps the O for the I)."
     },
     {
       "concept": "SRS rotation, wall kicks, T-spin detection",
-      "to": "GridDefs.rotation (data only); rotate(cells) about the first cell; PieceLocked.spin",
-      "how": "rotate() turns about the first cell with no kicks (the O piece moves when rotated), and LockPiece always announces spin none, so T-spins only reach scoring when PieceLocked is handed in (scoring and break scenarios)."
+      "to": "MoveOnGrid rotate (rotate + kicks); PieceDefs.rotates; LockPiece -> PieceLocked.spin",
+      "how": "v1.1: O does not turn (rotates false), a turn that does not fit tries one step left, right and up (handling scenario: a kick off the left wall), and LockPiece announces spin T when the last move was a turn and 3 of the centre's corners are filled (scoring and break scenarios). Not SRS: no per-piece kick tables, no mini T-spins, and a 0-row hard drop after the turn erases the spin (lock-delay scenario)."
     },
     {
       "concept": "7-bag, spawn and next queue",
-      "to": "SpawnPiece (grid.next reaction, start-run link); PieceDefs; GridState.next/pieceKind",
-      "how": "v1.0: SpawnPiece spawns the head of next at its PieceDefs cells and announces BoardFull when they are filled. The queue is never refilled (no piece-sequence rule), so a long run would empty it."
+      "to": "SpawnPiece (start-run, spawn-next link, grid.next-after-clear); GridDefs.pieces; PieceDefs; GridState.next/pieceKind",
+      "how": "v1.1: SpawnPiece refills the queue with a shuffled bag of GridDefs.pieces whenever 7 or fewer are left, using the scenario's random (input and handling scenarios check the bag holds all seven). grid.next is switched off: it spawned a second piece after every clear (spawn-next link)."
     },
     {
       "concept": "Gravity and speed by level",
-      "to": "Timer gravity (clock, every) -> grid.gravity reaction -> MoveOnGrid gravity; link gravity-speed",
-      "how": "v1.0: gravity is a repeating game-clock timer; each level change restarts it at TetrisTuning.stepSeconds[level]. A scenario wait drops the piece row by row (break scenario: 11 gravity rows then a lock on the 12th tick)."
+      "to": "Timer gravity (clock, every) -> grid.gravity reaction -> MoveOnGrid gravity; link gravity-speed reads GridDefs.stepMs",
+      "how": "Gravity is a repeating game-clock timer; each level change restarts it at GridDefs.stepMs[level] / 1000. A scenario wait drops the piece row by row (break scenario: 11 gravity rows then the lock)."
     },
     {
       "concept": "Lock and lock delay",
-      "to": "grid.lock reaction (blocked gravity or hard drop) -> LockPiece -> PieceLocked",
-      "how": "The lock is in the chain; lock delay and the 15-move reset cap are not (a blocked gravity step locks at once)."
+      "to": "grid.lock / grid.lock-delay / grid.lock-timer reactions -> LockPiece -> PieceLocked; link cancel-lock",
+      "how": "v1.1: with GridDefs.lockDelayMs a blocked gravity step starts a lock timer and the piece locks when it ends (break scenario: blocked at 13 s, locked at 13.5 s). The cancel-lock link stops a timer left running by a hard drop (lock-delay scenario). No move resets: maxLockResets is read by nothing."
     },
     {
       "concept": "Line clear",
@@ -2252,7 +3552,7 @@
     {
       "concept": "Score",
       "to": "points-formula on CellsCleared; links lock-points (PieceLocked) and soft-drop-points (PieceMoved)",
-      "how": "Line and spin points by formula at the pre-clear level. Soft drop now pays 1 per successful soft-drop PieceMoved. Hard-drop points read PieceLocked.dropDistance, which v1.0 always sets to 0, so a model-driven hard drop pays nothing for its rows."
+      "how": "Line and spin points by formula at the pre-clear level, every value from GameRules.tuning. v1.1: hard drop pays 2 per row of PieceLocked.dropDistance and a T-spin pays tspinZero at the lock (input, finish, handling and scoring scenarios); soft drop pays 1 per successful soft-drop PieceMoved."
     },
     {
       "concept": "Game over (block out)",
@@ -2261,13 +3561,13 @@
     },
     {
       "concept": "Marathon finish (150 lines)",
-      "to": "win-any: win-tally-target { tally: lines, target: TetrisTuning.marathonLines }",
-      "how": "v1.0 rule in place of the game link. Its winner is the tally's for (game) and its reason is fixed (\"tally target\"), which is what the top-10 records."
+      "to": "win-any: win-tally-target { tally: lines, target: GameRules.tuning.marathonLines }",
+      "how": "Its winner is the tally's for (game) and its reason is fixed (\"tally target\"), which is what the top-10 records. v1.1 tests it once the frame's commands have run; the late next-after-clear reaction still spawns a piece after the win."
     },
     {
       "concept": "Pause",
       "to": "AdvancePhase (sent as input) -> PhaseChanged -> link pause-clock -> SetTimeScale pause layer",
-      "how": "v1.0: gravity runs on the game clock, so a pause provably freezes the board as well as the run clock (300 s paused, no gravity step). Input is not blocked while paused or after the game over."
+      "how": "Gravity runs on the game clock, so a pause freezes the board as well as the run clock (300 s paused, no gravity step). v1.1: MoveOnGrid is refused while paused and after the outcome, so the hard drop pressed after the game over changes nothing."
     },
     {
       "concept": "Run clock, bests and top-10",
@@ -2281,21 +3581,6 @@
     }
   ],
   "extensions": [
-    {
-      "kind": "data",
-      "id": "TetrisTuning",
-      "lifetime": "content",
-      "authority": "replicated",
-      "keyedBy": "game",
-      "fields": [
-        "linesPerLevel",
-        "startLevel",
-        "maxLockResets",
-        "marathonLines",
-        "stepSeconds"
-      ],
-      "why": "Lines per level, the start level, the lock-reset cap, the marathon line goal and the gravity step per level (stepSeconds, read by the gravity-speed link) still have no field in GridDefs or GameRules in v1.0 (GridDefs has \"stepMs by level\" and speedFrom, but nothing reads them: gravity is a plain timer). An open content table, owned by content. maxLockResets is unused because v1.0 has no lock delay."
-    },
     {
       "kind": "system",
       "id": "highscores",
@@ -2324,7 +3609,7 @@
         "serializable"
       ],
       "purpose": "Keeps the local top-10 (who, score, lines, level, time, reason) and asks Save to write it when a run ends with a new entry. The record-run link sends it RecordRun on OutcomeReached.",
-      "why": "TallyBests keeps one best value per tally, and the score lives in Scores. A ranked, capped list of whole runs still has no home in v1.0; RecordRun has an effect, but trimming to 10 and sorting are not expressible in an effect.",
+      "why": "TallyBests keeps one best value per tally, and the score lives in Scores. A ranked, capped list of whole runs still has no home in v1.1; RecordRun has an effect, but trimming to 10 and sorting are not expressible in an effect.",
       "handles": [
         "RecordRun"
       ]
@@ -2399,7 +3684,7 @@
         "ui"
       ],
       "purpose": "Draws the board, the active piece and its ghost, the next queue and the hold slot.",
-      "why": "v1.0 still has no model system with the board role, so every grid game writes the same view."
+      "why": "v1.1 still has no model system with the board role, so every grid game writes the same view."
     }
   ],
   "engineLayout": [
@@ -2424,8 +3709,8 @@
       "home": "Fixed 60 Hz _physics_process; ClockState.now and the scale layers on the Clock autoload. The gravity timer (name gravity, every = the level step) lives in the Clock's timer list like any other, so pause and slow motion reach it; at high levels the step (0.0007 s) is below one frame, so the Godot adapter must apply several gravity rows per tick (20G), which a timer that fires once per end cannot say."
     },
     {
-      "thing": "GridDefs, GameRules, TetrisTuning, FlowDef",
-      "home": "Custom Resource classes saved as .tres (TetrominoDef with rotations; a kick-table Resource; a speed curve array). Matches the content home."
+      "thing": "GridDefs, PieceDefs, GameRules (with tuning), FlowDef",
+      "home": "Custom Resource classes saved as .tres (TetrominoDef with rotations; a kick-table Resource the model cannot describe yet; the speed curve as GridDefs.stepMs; GameRules.tuning as a Dictionary). Matches the content home."
     },
     {
       "thing": "Random pieces stream",
@@ -2445,56 +3730,62 @@
     }
   ],
   "review": {
-    "score": 8,
-    "fitPercent": 93,
+    "score": 9,
+    "fitPercent": 96,
     "verdict": "fits with extensions",
-    "summary": "v1.0 puts the board in the dry run. MoveOnGrid, LockPiece, ClearCells and SpawnPiece have effects, gravity is a game-clock timer and the grid reactions lock, clear and spawn, so three scenarios start from player input (moves, rotate, soft and hard drop, pause) and run through the real lock, line clear, next spawn, scoring, level-up and both endings, with no command not modelled in any scenario. What is still not generated is the Tetris-specific part of the board: spins (LockPiece always says none), hard-drop distance (always 0), SRS kicks, hold, lock delay and the bag refill. I found three faults in v1.0 itself (grid.next ordering, locking an overlapping piece, O rotation). Extensions stay at 5; v1.0 covers none of them, but one game link (marathon) became a rule and two new links use v1.0 (gravity-speed, soft-drop-points).",
+    "summary": "v1.1 generates the Tetris-specific half of the board that v1.0 left to hand-in events: hold, kicks, O not turning, the 7-bag, lock delay, hard-drop distance and T-spins all come from MoveOnGrid, SpawnPiece and LockPiece effects, and input after the game over is refused. No scenario hands in an event any more: all seven start from MoveOnGrid, AdvancePhase or a wait, and the two that used to hand in PieceLocked with a spin now rotate a real T into a real slot. The tuning gaps moved into GridDefs.stepMs, PieceDefs.rotates and GameRules.tuning, which retires the TetrisTuning extension (5 to 4). I found four faults in v1.1 itself: grid.next spawns a second piece after every clear (worked around with reactionsOff and a game link), the lock timer is never cancelled, a 0-row hard drop erases a T-spin, and PieceLocked.spin is documented as none/mini/full but announced as T.",
     "fixed": [
-      "MoveOnGrid has an effect and scenarios can send it: the input chain moves the I right three times, is blocked by the wall on the fourth (PieceMoved blocked: true, nothing changed) and hard drops 19 rows; the finish chain rotates the I upright first.",
-      "The grid reactions lock (blocked gravity or hard drop), clear full lines (fullLines/clearLines) and spawn the next piece, so PieceLocked, CellsCleared and BoardFull are no longer handed in for the input, finish and game-over chains; the scenarios check the cells left after the clear.",
-      "Gravity is a repeating clock timer: a wait drops the piece row by row and locks it, the pause provably freezes gravity (it is on the game clock), and speed by level is one link restarting the timer (v0.9 gap: \"grid does not use the clock\").",
-      "SpawnPiece announces BoardFull when its PieceDefs cells are filled, so the block-out cause is in the chain, not only its consequences (v0.9 gap).",
-      "win-tally-target replaces the marathon game link (v0.9 recommendation), and DeclareOutcome's refuse is shown from player input: a hard drop pressed after the game over causes a second BoardFull whose DeclareOutcome is refused.",
-      "Scenarios start from commands (v0.9 recommendation): MoveOnGrid and AdvancePhase are sent as player input, so the pause no longer feeds PhaseChanged by hand.",
-      "CellsCleared carries lines, and count is defined (rows x width), answering the v0.9 \"cells or rows\" gap.",
-      "Every v0.9 scenario failure was the chain running further (grid.next now spawns; activePiece is cells, so the kind moved to pieceKind); none needed weakening."
+      "Hold (handling scenario): MoveOnGrid hold puts the I away and brings the T, a second hold before the lock does nothing, and after the lock hold swaps the O for the held I at its spawn cells (v1.0: a zero shift that announced a successful move).",
+      "O does not turn (handling scenario): PieceDefs.rotates false leaves its cells where they are (v1.0 fault: it moved a column).",
+      "Kicks (handling scenario): a T turned against the left wall is kicked a step right instead of being refused.",
+      "Bag (input and handling scenarios): SpawnPiece refills GridState.next with a shuffled bag of GridDefs.pieces; both check the queue holds all seven pieces (v1.0: the queue ran dry).",
+      "Lock delay (break and lock-delay scenarios): with GridDefs.lockDelayMs 500 a blocked gravity step starts a lock timer and the piece locks 0.5 s later (v1.0: at once).",
+      "Drop distance (input, finish and handling scenarios): PieceLocked.dropDistance is the hard drop's rows (19, 17, 17), so hard-drop points come from the chain (v1.0: always 0).",
+      "T-spins (scoring and break scenarios): a T turned into a slot with 3 corners filled locks with spin T; the back-to-back T-spin double and the no-line T-spin are no longer handed in as PieceLocked.",
+      "Input refused after the outcome (game-over scenario): the hard drop pressed after the game over is refused, so there is no second lock and no second BoardFull (v1.0 fault).",
+      "Scores after a clear come before the next spawn (grid.next-after-clear is late), so the 150th line wins before the next piece can block out (v1.0 ordering fault), shown in the finish scenario.",
+      "Tuning gaps answered: line, T-spin, back-to-back, combo and drop points, DAS, ARR, soft-drop factor, preview count, hold and the lock-reset cap are in GameRules.tuning; the gravity curve is GridDefs.stepMs. The TetrisTuning extension is gone."
     ],
     "strengths": [
-      "Input to outcome in one chain: MoveOnGrid -> PieceMoved -> LockPiece -> PieceLocked -> ClearCells -> CellsCleared -> tallies and points-formula -> level-up -> win-tally-target -> DeclareOutcome -> clock, bests, top-10, gravity cancelled. Nothing in it is not modelled.",
-      "The FIFO frame still fits: the game links on PieceLocked read the locked cells before the grid.clear reaction clears them; scoring is at the old level; level-up comes after.",
-      "Timers stepped one by one make gravity testable: 5 soft drops, then 11 gravity rows and a lock on the 12th tick, all checked against the cells.",
-      "Pause through the clock's scale layer stops gravity and the run clock alike; realNow shows the 300 s that passed.",
-      "Grid expression functions (shift, rotate, overlaps, outside, dropDistance, fullLines, clearLines) are enough to write and test a falling-block board in data."
+      "Input to outcome with nothing handed in: MoveOnGrid -> PieceMoved -> LockPiece (with spin and drop distance) -> ClearCells -> tallies and points-formula -> level-up -> win-tally-target -> DeclareOutcome -> clock, bests, top-10, gravity cancelled.",
+      "The grid expression functions (rotate, shift, overlaps, outside, dropDistance, fullLines, clearLines, corners, shuffle) are enough to state SRS-like play, T-spin detection and the bag in data, and the scenario's random makes the bag testable.",
+      "Lock delay is plain timers on the game clock, so a wait walks gravity, the block, the lock timer and the lock in order, and a pause stops all of them.",
+      "GameRules.tuning lets the score table live in content: points-formula and the drop links read named numbers instead of literals.",
+      "reactionsOff plus a game link is a clean way round a faulty reaction without forking the system."
+    ],
+    "scenariosProve": [
+      "Input chain: move, wall block, 19-row hard drop (38 points), clear, score at level 5, bag refill, and exactly one spawn after the clear.",
+      "Scoring chain: a real back-to-back T-spin double from a turn into a slot, locked by gravity.",
+      "Finish chain: rotate, move, 17-row hard drop, Tetris, level-up, marathon win, bests and top-10.",
+      "Break chain: a real no-line T-spin locked by the lock-delay timer, soft drop, gravity, a second lock delay, the single that breaks back-to-back.",
+      "Game-over chain: pause freezes gravity, block-out loss, and input refused after the outcome.",
+      "Handling chain: hold once per lock, a wall kick, O not turning, the 7-bag and the drop distance.",
+      "Lock-delay chain: a hard drop during the lock delay, the cancel-lock link, and the 0-row hard drop that erases the T-spin (a v1.1 fault)."
     ],
     "gaps": [
-      "Spins and drop distance: LockPiece's effect always announces dropDistance 0 and spin 'none', so T-spins (the centre of modern Tetris scoring) and hard-drop points never come from a chain. Two scenarios still hand in PieceLocked with a spin; hard drop pays 0 for its rows in the model.",
-      "Fault (ordering): grid.next spawns on PieceLocked in the same step as grid.clear, before the clear's consequences (lines tally, win rules) run. When the 150th line and a blocked spawn happen on the same lock, BoardFull is handled first and the run is lost; win-tally-target's DeclareOutcome is then refused. In Tetris the marathon ends at the clear.",
-      "Fault (lock): grid.lock locks a blocked hard drop even when the piece already overlaps filled cells, and LockPiece concatenates without a check, so a cell can be filled twice. MoveOnGrid has no refuse after an outcome or while paused, so input after the game over still changes the board.",
-      "Fault (rotation): rotate() turns about the first cell, so the O piece moves a column when rotated, and there are no wall kicks; GridDefs.rotation is read by nothing.",
-      "Hold is not modelled: MoveOnGrid 'hold' is a zero shift that announces a successful PieceMoved.",
-      "No lock delay or move-reset cap: a blocked gravity step locks at once. TetrisTuning.maxLockResets is unused.",
-      "The queue is never refilled: SpawnPiece drops the head of GridState.next and there is no piece-sequence rule (7-bag); an empty queue spawns an empty piece silently.",
-      "Gravity faster than a frame (20G at high levels) cannot be said by a timer that moves one row per end; GridDefs.stepMs and speedFrom are unread, so speed per level is a game link and TetrisTuning.stepSeconds.",
-      "win-tally-target has no reason or side: its winner is the tally's for (\"game\" in a solo game) and its reason is \"tally target\", and it does not test event.for or key, so any tally named lines would end the run.",
-      "RecordRun can only insert: keeping the top-10 to ten rows sorted by score cannot be written as an effect.",
-      "Helper tallies (locks, spin, time) share the hud/menu tags and TallyChanged's cue tag; there is still no hidden or cue flag per tally.",
-      "Godot mapping unchanged: homes do not say the bus is a FIFO queue drained in one step (signals are depth-first), and match-state and rules-authority map to multiplayer nodes, wrong for an offline game."
+      "Fault (spawn): grid.next tests for full lines after grid.clear has already cleared them, so every clear spawns twice (grid.next, then grid.next-after-clear) and the next piece in the queue is skipped. Input chain: without reactionsOff and the spawn-next link it sends three SpawnPiece and ends on the O instead of the T.",
+      "Fault (lock delay): nothing cancels the lock timer when the piece locks another way, so a hard drop during the delay leaves it running and it locks the next piece where it spawned. Lock-delay chain: without the cancel-lock link the O locks at 1.5 s. Nor does a move or turn restart it (no maxLockResets), or a piece that slides off a ledge stop it.",
+      "Fault (spin): a hard drop that moves 0 rows still becomes GridState.lastMove, so turning a T into a slot and hard dropping in place locks with spin none and pays a plain double (lock-delay chain). Only gravity or the lock timer keeps a T-spin.",
+      "Fault (payload): PieceLocked.spin is documented as none | mini | full and how lists spin, but LockPiece announces 'T' or 'none'; there is no mini, so the guideline mini T-spin cannot be scored (scoring and break chains read 'T').",
+      "SpawnPiece is not refused after the outcome: the late next-after-clear still spawns the O after the marathon is won (finish chain); a spawn that overlaps would announce BoardFull after a win.",
+      "Turning an O is a successful move: PieceMoved rotate with blocked false and GridState.lastMove becomes rotate (handling chain). Harmless for scoring (only T spins), but a view would play a turn sound.",
+      "Kicks are one rule for all pieces (left, right, up), not SRS tables; GridDefs.rotation and sequence are still read by nothing, and GridDefs.speedFrom is unread, so speed by level is still a game link.",
+      "win-tally-target has no reason or side setting and does not test event.for; RecordRun can only insert, so the top-10 cannot be kept to ten rows (highscores extension).",
+      "Godot mapping unchanged: homes do not say the bus is a FIFO queue drained in one step, and match-state and rules-authority map to multiplayer nodes, wrong for an offline game."
     ],
     "recommendations": [
-      "grid: let MoveOnGrid record the rows a hard or soft drop moved and whether the last successful move was a rotation (GridState.lastMove, dropped), and give LockPiece a spin test through the gridrule (3-corner for T), so PieceLocked.dropDistance and spin are real.",
-      "grid reactions: spawn the next piece after the clear's consequences, for example on CellsCleared or a SettleDone event, and skip it once Outcome is set; or test win rules before the grid.next reaction runs.",
-      "LockPiece: refuse when the active piece overlaps the cells; MoveOnGrid: refuse once Outcome is set or while the clock is paused (or let flow gate input by phase).",
-      "rotate: take a pivot per piece (PieceDefs.pivot, or none for O) and kick tables from GridDefs.rotation; add hold to MoveOnGrid's effect (swap pieceKind with GridState.hold, once per piece).",
-      "A piecerule contract (bag, random, NES re-roll) that SpawnPiece calls to refill GridState.next, picked by GridDefs.sequence.",
-      "Lock delay: a lock timer started when a gravity move is blocked and restarted by a successful move up to a cap (GridDefs.lockDelayMs, maxLockResets).",
-      "Gravity: read GridDefs.stepMs by level and speedFrom in a grid reaction to TallyChanged, and let one gravity end move several rows (rows per step) for 20G.",
-      "win-tally-target: add reason, side and for settings.",
-      "Effects: a \"keep\": { by, top } option on insert, which would retire highscores and RecordRun. A TallyDefs table with hud, cue and hidden per tally. A model boardView whenever grid is on.",
-      "Godot homes: say the bus is a FIFO queue drained in one step, not signals; map rules-authority and match-state to a plain Node when online is off."
+      "grid.next: test the board as the PieceLocked event saw it (event.cells with the cells before the clear), or drop it and spawn from LockPiece's effect when no line is full; one spawn per lock either way.",
+      "Lock delay: cancel the lock timer in LockPiece's effect, restart it on a successful move or turn up to GridDefs.maxLockResets, and cancel it when gravity is no longer blocked.",
+      "MoveOnGrid: leave lastMove alone when a hard or soft drop moves 0 rows; for O (rotates false) announce the turn as blocked and leave lastMove alone.",
+      "LockPiece: announce spin full or mini (the two-front-corners rule) to match the PieceLocked payload, and fix the payload's how list.",
+      "SpawnPiece: refuse once Outcome is set (or make the late reaction test it).",
+      "Kicks: a kick table per piece class in GridDefs (or a KickDefs table) picked by GridDefs.rotation, and a pivot per piece.",
+      "Gravity: a grid reaction to TallyChanged that reads GridDefs.stepMs by GridDefs.speedFrom, with rows per step for 20G, would retire the gravity-speed link.",
+      "win-tally-target: reason, side and for settings. Effects: a \"keep\": { by, top } option on insert, to retire highscores and RecordRun. A model boardView whenever grid is on."
     ]
   },
   "checker": {
-    "modelVersion": "1.0.0-draft",
+    "modelVersion": "1.1.0-draft",
     "errors": [],
     "warnings": [],
     "notes": [
@@ -2607,11 +3898,11 @@
     "usedPercent": 25,
     "usedModules": 4,
     "totalModules": 56,
-    "extensionCount": 5,
+    "extensionCount": 4,
     "extensionSystems": 2,
     "scenarios": [
       {
-        "name": "Input chain: a run starts at level 5 (gravity timer at 0.355 s), the I piece spawns from the queue, the player moves it right three times, a fourth move is blocked by the wall, and a hard drop locks it; the grid clears row 19 itself, the row above drops, the next piece (T) spawns, and the single scores 100 x 5",
+        "name": "Input chain: a run starts at level 5 (gravity timer at GridDefs.stepMs[4] = 0.355 s), the I piece spawns from the queue and the queue refills with a shuffled bag, the player moves it right three times, a fourth move is blocked by the wall, and a hard drop of 19 rows locks it (PieceLocked.dropDistance 19 pays 2 x 19); the grid clears row 19 itself, the row above drops, the single scores 100 x 5, and only then the next piece (T) spawns, once (late grid.next-after-clear; the spawn-next link stays quiet)",
         "sent": [
           {
             "link": "start-run",
@@ -2717,6 +4008,16 @@
             "on": "PieceLocked"
           },
           {
+            "link": "lock-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "hard drop and spin",
+              "points": 38
+            },
+            "on": "PieceLocked"
+          },
+          {
             "link": "grid.clear",
             "send": "ClearCells",
             "fields": {
@@ -2724,12 +4025,6 @@
                 19
               ]
             },
-            "on": "PieceLocked"
-          },
-          {
-            "link": "grid.next",
-            "send": "SpawnPiece",
-            "fields": {},
             "on": "PieceLocked"
           },
           {
@@ -2781,6 +4076,12 @@
               "points": 500
             },
             "on": "CellsCleared"
+          },
+          {
+            "link": "grid.next-after-clear",
+            "send": "SpawnPiece",
+            "fields": {},
+            "on": "CellsCleared"
           }
         ],
         "events": [
@@ -2798,20 +4099,45 @@
           "CellsChanged",
           "PieceLocked",
           "TallyChanged",
+          "ScoreChanged",
           "CellsCleared",
-          "CellsChanged",
           "TallyChanged",
           "TallyChanged",
           "TallyChanged",
-          "ScoreChanged"
+          "ScoreChanged",
+          "CellsChanged"
         ],
         "opaque": [],
         "chain": true,
         "passed": true
       },
       {
-        "name": "Scoring chain (spin handed in): a back-to-back T-spin double at level 3 pays 400 x 3 at the lock and (1200 x 1.5 - 400 + 50) x 3 at the clear, extends combo and back-to-back, and does not level up or finish. PieceLocked is given because LockPiece never announces a spin in v1.0.",
+        "name": "Scoring chain from input: at level 3 a T rests pointing right in a T slot (row 19 full but column 4, row 18 full but columns 3-5, an overhang at 3,17); the player rotates it clockwise into the slot and gravity locks it; LockPiece announces spin T (last move a rotation, 3 of the centre's 4 corners filled), the lock pays tspinZero 400 x 3, the grid clears rows 18 and 19, and the back-to-back T-spin double pays (1200 x 1.5 - 400 + 50) x 3, extends combo and back-to-back, the overhang drops to row 19 and the next piece (O) spawns; no level up, no finish",
         "sent": [
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "rotate cw"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "grid.gravity",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "gravity"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "grid.lock",
+            "send": "LockPiece",
+            "fields": {
+              "how": "gravity"
+            },
+            "on": "PieceMoved"
+          },
           {
             "link": "lock",
             "send": "AddTally",
@@ -2843,9 +4169,14 @@
             "on": "PieceLocked"
           },
           {
-            "link": "grid.next",
-            "send": "SpawnPiece",
-            "fields": {},
+            "link": "grid.clear",
+            "send": "ClearCells",
+            "fields": {
+              "lines": [
+                18,
+                19
+              ]
+            },
             "on": "PieceLocked"
           },
           {
@@ -2897,27 +4228,37 @@
               "points": 4350
             },
             "on": "CellsCleared"
+          },
+          {
+            "link": "grid.next-after-clear",
+            "send": "SpawnPiece",
+            "fields": {},
+            "on": "CellsCleared"
           }
         ],
         "events": [
+          "PieceMoved",
+          "CellsChanged",
+          "TimerExpired",
+          "PieceMoved",
           "PieceLocked",
           "TallyChanged",
           "TallyChanged",
           "ScoreChanged",
-          "CellsChanged",
           "CellsCleared",
           "TallyChanged",
           "TallyChanged",
           "TallyChanged",
           "TallyChanged",
-          "ScoreChanged"
+          "ScoreChanged",
+          "CellsChanged"
         ],
         "opaque": [],
         "chain": true,
         "passed": true
       },
       {
-        "name": "Finish chain from input: at 148 lines, level 15, after 600 s, the player rotates the I upright, moves it five columns right and hard drops it into the well; the grid clears four rows, scores 800 x 15 at the old level, levels up to 16, win-tally-target ends the marathon at 152 lines (winner game, reason tally target), the run clock stops at 600 s, gravity is cancelled, a new best level (not lines) is kept and the run goes to the top-10",
+        "name": "Finish chain from input: at 148 lines, level 15, after 600 s, the player rotates the I upright, moves it five columns right and hard drops it 17 rows into the well (2 x 17 at the lock); the grid clears four rows, scores 800 x 15 at the old level, levels up to 16, win-tally-target (GameRules.tuning.marathonLines) ends the marathon at 152 lines (winner game, reason tally target), the run clock stops at 600 s, gravity is cancelled, a new best level (not lines) is kept and the run goes to the top-10; the next piece (O) still spawns after the win (late reaction; SpawnPiece is not refused after the outcome)",
         "sent": [
           {
             "link": "scenario",
@@ -3004,6 +4345,16 @@
             "on": "PieceLocked"
           },
           {
+            "link": "lock-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "hard drop and spin",
+              "points": 34
+            },
+            "on": "PieceLocked"
+          },
+          {
             "link": "grid.clear",
             "send": "ClearCells",
             "fields": {
@@ -3014,12 +4365,6 @@
                 19
               ]
             },
-            "on": "PieceLocked"
-          },
-          {
-            "link": "grid.next",
-            "send": "SpawnPiece",
-            "fields": {},
             "on": "PieceLocked"
           },
           {
@@ -3070,6 +4415,12 @@
               "who": "game",
               "points": 12000
             },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "grid.next-after-clear",
+            "send": "SpawnPiece",
+            "fields": {},
             "on": "CellsCleared"
           },
           {
@@ -3131,7 +4482,7 @@
             "send": "RecordRun",
             "fields": {
               "who": "game",
-              "score": 62000,
+              "score": 62034,
               "lines": 152,
               "level": 16,
               "time": 600,
@@ -3160,13 +4511,14 @@
           "CellsChanged",
           "PieceLocked",
           "TallyChanged",
+          "ScoreChanged",
           "CellsCleared",
-          "CellsChanged",
           "TallyChanged",
           "TallyChanged",
           "TallyChanged",
           "TallyChanged",
           "ScoreChanged",
+          "CellsChanged",
           "TallyChanged",
           "OutcomeReached",
           "TallyChanged",
@@ -3177,8 +4529,41 @@
         "passed": true
       },
       {
-        "name": "Break chain: a no-line mini T-spin (handed in: v1.0 never announces a spin) pays 100 x 2; the next piece (I) spawns, the player soft-drops it 5 rows (1 point each), gravity carries it 11 more rows and locks it on the 12th tick; the grid clears the single, which restarts the combo, breaks back-to-back and scores 100 x 2",
+        "name": "Break chain with lock delay (GridDefs.lockDelayMs 500): a T resting pointing right on the left stack is rotated into a notch under an overhang; gravity is blocked at 1 s and starts the 0.5 s lock timer, which locks it at 1.5 s with spin T and no line (tspinZero 400 x 2); the next piece (I) spawns, the player soft-drops it 5 rows (1 point each), gravity carries it 11 more rows, the blocked step at 13 s starts the lock timer and it locks at 13.5 s; the grid clears the single, which restarts the combo, breaks back-to-back and scores 100 x 2",
         "sent": [
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "rotate cw"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "grid.gravity",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "gravity"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "grid.lock-delay",
+            "send": "StartTimer",
+            "fields": {
+              "name": "lock",
+              "seconds": 0.5
+            },
+            "on": "PieceMoved"
+          },
+          {
+            "link": "grid.lock-timer",
+            "send": "LockPiece",
+            "fields": {
+              "how": "gravity"
+            },
+            "on": "TimerExpired"
+          },
           {
             "link": "lock",
             "send": "AddTally",
@@ -3195,7 +4580,7 @@
             "fields": {
               "for": "game",
               "name": "spin",
-              "value": 1
+              "value": 2
             },
             "on": "PieceLocked"
           },
@@ -3205,12 +4590,12 @@
             "fields": {
               "who": "game",
               "reason": "hard drop and spin",
-              "points": 200
+              "points": 800
             },
             "on": "PieceLocked"
           },
           {
-            "link": "grid.next",
+            "link": "spawn-next",
             "send": "SpawnPiece",
             "fields": {},
             "on": "PieceLocked"
@@ -3228,8 +4613,8 @@
             "send": "AwardPoints",
             "fields": {
               "who": "game",
-              "points": 1,
-              "reason": "soft drop"
+              "reason": "soft drop",
+              "points": 1
             },
             "on": "PieceMoved"
           },
@@ -3246,8 +4631,8 @@
             "send": "AwardPoints",
             "fields": {
               "who": "game",
-              "points": 1,
-              "reason": "soft drop"
+              "reason": "soft drop",
+              "points": 1
             },
             "on": "PieceMoved"
           },
@@ -3264,8 +4649,8 @@
             "send": "AwardPoints",
             "fields": {
               "who": "game",
-              "points": 1,
-              "reason": "soft drop"
+              "reason": "soft drop",
+              "points": 1
             },
             "on": "PieceMoved"
           },
@@ -3282,8 +4667,8 @@
             "send": "AwardPoints",
             "fields": {
               "who": "game",
-              "points": 1,
-              "reason": "soft drop"
+              "reason": "soft drop",
+              "points": 1
             },
             "on": "PieceMoved"
           },
@@ -3300,8 +4685,8 @@
             "send": "AwardPoints",
             "fields": {
               "who": "game",
-              "points": 1,
-              "reason": "soft drop"
+              "reason": "soft drop",
+              "points": 1
             },
             "on": "PieceMoved"
           },
@@ -3402,12 +4787,21 @@
             "on": "TimerExpired"
           },
           {
-            "link": "grid.lock",
+            "link": "grid.lock-delay",
+            "send": "StartTimer",
+            "fields": {
+              "name": "lock",
+              "seconds": 0.5
+            },
+            "on": "PieceMoved"
+          },
+          {
+            "link": "grid.lock-timer",
             "send": "LockPiece",
             "fields": {
               "how": "gravity"
             },
-            "on": "PieceMoved"
+            "on": "TimerExpired"
           },
           {
             "link": "lock",
@@ -3437,12 +4831,6 @@
                 16
               ]
             },
-            "on": "PieceLocked"
-          },
-          {
-            "link": "grid.next",
-            "send": "SpawnPiece",
-            "fields": {},
             "on": "PieceLocked"
           },
           {
@@ -3494,9 +4882,20 @@
               "points": 200
             },
             "on": "CellsCleared"
+          },
+          {
+            "link": "grid.next-after-clear",
+            "send": "SpawnPiece",
+            "fields": {},
+            "on": "CellsCleared"
           }
         ],
         "events": [
+          "PieceMoved",
+          "CellsChanged",
+          "TimerExpired",
+          "PieceMoved",
+          "TimerExpired",
           "PieceLocked",
           "TallyChanged",
           "TallyChanged",
@@ -3552,22 +4951,23 @@
           "CellsChanged",
           "TimerExpired",
           "PieceMoved",
+          "TimerExpired",
           "PieceLocked",
           "TallyChanged",
           "TallyChanged",
           "CellsCleared",
-          "CellsChanged",
           "TallyChanged",
           "TallyChanged",
           "TallyChanged",
-          "ScoreChanged"
+          "ScoreChanged",
+          "CellsChanged"
         ],
         "opaque": [],
         "chain": true,
         "passed": true
       },
       {
-        "name": "Game-over chain with a pause: a run starts (gravity 1 s at level 1), an O falls one row, the player pauses (AdvancePhase to paused stops game time and gravity) for 300 s, resumes, and on the next tick the O is blocked and locks; the next O cannot spawn, so the grid announces BoardFull, win-board-full declares the loss, the run clock stops at 2 s, gravity is cancelled (5 more seconds move nothing), and a hard drop pressed after the game over still locks a piece and causes a second BoardFull whose DeclareOutcome is refused",
+        "name": "Game-over chain with a pause: a run starts (gravity 1 s at level 1), an O falls one row, the player pauses (AdvancePhase to paused stops game time and gravity) for 300 s, resumes, and on the next tick the O is blocked and locks; the next O cannot spawn, so the grid announces BoardFull, win-board-full declares the loss, the run clock stops at 2 s, gravity is cancelled (5 more seconds move nothing), and a hard drop pressed after the game over is refused (v1.1: MoveOnGrid refuses after the outcome), so the board, the score and the top-10 stay as they were",
         "sent": [
           {
             "link": "start-run",
@@ -3683,7 +5083,7 @@
             "on": "PieceLocked"
           },
           {
-            "link": "grid.next",
+            "link": "spawn-next",
             "send": "SpawnPiece",
             "fields": {},
             "on": "PieceLocked"
@@ -3754,6 +5154,142 @@
             "fields": {
               "move": "hard drop"
             },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TallyChanged",
+          "CellsChanged",
+          "TimerExpired",
+          "PieceMoved",
+          "CellsChanged",
+          "PhaseChanged",
+          "TimeScaled",
+          "PhaseChanged",
+          "TimeScaled",
+          "TimerExpired",
+          "PieceMoved",
+          "PieceLocked",
+          "TallyChanged",
+          "BoardFull",
+          "CellsChanged",
+          "OutcomeReached",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Handling chain from input: a run starts with an empty board and the queue I, T, O; the I spawns and the queue refills with a shuffled 7-bag of GridDefs.pieces; hold puts the I away and brings the T, a second hold before the lock does nothing (once per lock); the T turns clockwise, moves four columns left to the wall, and a second clockwise turn that does not fit is kicked a step right; a hard drop of 17 rows pays 2 x 17 with no spin (the last move was the drop); the O spawns, a rotate leaves its cells where they are (PieceDefs.rotates false), and hold, free again after the lock, swaps it for the held I at its spawn cells",
+        "sent": [
+          {
+            "link": "start-run",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "level",
+              "value": 1
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-run",
+            "send": "StartTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "time"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-run",
+            "send": "SpawnPiece",
+            "fields": {},
+            "on": "RoundStarted"
+          },
+          {
+            "link": "gravity-speed",
+            "send": "StartTimer",
+            "fields": {
+              "name": "gravity",
+              "seconds": 1,
+              "every": 1
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "hold"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "hold"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "rotate cw"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "left"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "left"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "left"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "left"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "rotate cw"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "hard drop"
+            },
             "on": "(scenario)"
           },
           {
@@ -3785,45 +5321,237 @@
             "on": "PieceLocked"
           },
           {
-            "link": "grid.next",
+            "link": "lock-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "hard drop and spin",
+              "points": 34
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "spawn-next",
             "send": "SpawnPiece",
             "fields": {},
             "on": "PieceLocked"
           },
           {
-            "link": "rule:win-board-full",
-            "send": "DeclareOutcome",
+            "link": "scenario",
+            "send": "MoveOnGrid",
             "fields": {
-              "loser": "player",
-              "reason": "board full"
+              "move": "rotate cw"
             },
-            "on": "BoardFull",
-            "refused": true
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "hold"
+            },
+            "on": "(scenario)"
           }
         ],
         "events": [
           "RoundStarted",
           "TallyChanged",
           "CellsChanged",
-          "TimerExpired",
           "PieceMoved",
           "CellsChanged",
-          "PhaseChanged",
-          "TimeScaled",
-          "PhaseChanged",
-          "TimeScaled",
+          "PieceMoved",
+          "CellsChanged",
+          "PieceMoved",
+          "CellsChanged",
+          "PieceMoved",
+          "CellsChanged",
+          "PieceMoved",
+          "CellsChanged",
+          "PieceMoved",
+          "CellsChanged",
+          "PieceMoved",
+          "CellsChanged",
+          "PieceMoved",
+          "CellsChanged",
+          "PieceLocked",
+          "TallyChanged",
+          "ScoreChanged",
+          "CellsChanged",
+          "PieceMoved",
+          "CellsChanged",
+          "PieceMoved",
+          "CellsChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Lock-delay chain (shows two v1.1 faults): with GridDefs.lockDelayMs 500 a T resting in the T slot is rotated in (a T-spin position); gravity is blocked at 1 s and starts the lock timer, and the player hard drops at 1.2 s; the hard drop moved 0 rows but still counts as the last move, so LockPiece announces spin none and the T-spin double scores as a plain double (300 x 1, back-to-back reset); the cancel-lock link cancels the running lock timer (v1.1 leaves it running, which would lock the next piece at 1.5 s), so the O that spawns after the clear just falls one row on the next gravity tick",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "rotate cw"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "grid.gravity",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "gravity"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "grid.lock-delay",
+            "send": "StartTimer",
+            "fields": {
+              "name": "lock",
+              "seconds": 0.5
+            },
+            "on": "PieceMoved"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "hard drop"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "grid.lock",
+            "send": "LockPiece",
+            "fields": {
+              "how": "hard drop"
+            },
+            "on": "PieceMoved"
+          },
+          {
+            "link": "lock",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "locks",
+              "amount": 1
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "lock",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "spin",
+              "value": 0
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "cancel-lock",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "lock"
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "grid.clear",
+            "send": "ClearCells",
+            "fields": {
+              "lines": [
+                18,
+                19
+              ]
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "clear",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "lines",
+              "amount": 2
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 1
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "b2b",
+              "value": 0
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "locks",
+              "value": 0
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 300
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "grid.next-after-clear",
+            "send": "SpawnPiece",
+            "fields": {},
+            "on": "CellsCleared"
+          },
+          {
+            "link": "grid.gravity",
+            "send": "MoveOnGrid",
+            "fields": {
+              "move": "gravity"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "PieceMoved",
+          "CellsChanged",
           "TimerExpired",
           "PieceMoved",
-          "PieceLocked",
-          "TallyChanged",
-          "BoardFull",
-          "CellsChanged",
-          "OutcomeReached",
-          "TallyChanged",
           "PieceMoved",
+          "CellsChanged",
           "PieceLocked",
           "TallyChanged",
-          "BoardFull",
+          "CellsCleared",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "ScoreChanged",
+          "CellsChanged",
+          "TimerExpired",
+          "PieceMoved",
           "CellsChanged"
         ],
         "opaque": [],
@@ -3831,5 +5559,211 @@
         "passed": true
       }
     ]
-  }
+  },
+  "tuning": {
+    "GridDefs": [
+      {
+        "width": 10,
+        "height": 20,
+        "pieces": [
+          "I",
+          "O",
+          "T",
+          "S",
+          "Z",
+          "J",
+          "L"
+        ],
+        "stepMs": [
+          1000,
+          793,
+          618,
+          473,
+          355,
+          262,
+          190,
+          135,
+          94,
+          64,
+          43,
+          28,
+          18,
+          11,
+          7,
+          5,
+          3,
+          2,
+          1.2,
+          0.7
+        ],
+        "lockDelayMs": 500,
+        "speedFrom": "level",
+        "rotation": "SRS-style turn about the first cell, kicks one step left, right or up (v1.1)",
+        "sequence": "7-bag"
+      }
+    ],
+    "PieceDefs": [
+      {
+        "pieceId": "I",
+        "cells": [
+          "4,0",
+          "3,0",
+          "5,0",
+          "6,0"
+        ],
+        "color": "cyan",
+        "rotates": true
+      },
+      {
+        "pieceId": "O",
+        "cells": [
+          "4,0",
+          "5,0",
+          "4,1",
+          "5,1"
+        ],
+        "color": "yellow",
+        "rotates": false
+      },
+      {
+        "pieceId": "T",
+        "cells": [
+          "4,1",
+          "3,1",
+          "5,1",
+          "4,0"
+        ],
+        "color": "purple",
+        "rotates": true
+      },
+      {
+        "pieceId": "S",
+        "cells": [
+          "4,1",
+          "3,1",
+          "4,0",
+          "5,0"
+        ],
+        "color": "green",
+        "rotates": true
+      },
+      {
+        "pieceId": "Z",
+        "cells": [
+          "4,1",
+          "5,1",
+          "4,0",
+          "3,0"
+        ],
+        "color": "red",
+        "rotates": true
+      },
+      {
+        "pieceId": "J",
+        "cells": [
+          "4,1",
+          "3,1",
+          "5,1",
+          "3,0"
+        ],
+        "color": "blue",
+        "rotates": true
+      },
+      {
+        "pieceId": "L",
+        "cells": [
+          "4,1",
+          "3,1",
+          "5,1",
+          "5,0"
+        ],
+        "color": "orange",
+        "rotates": true
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 1,
+        "teamCount": 1,
+        "seed": 0,
+        "tuning": {
+          "linesPerLevel": 10,
+          "startLevel": 1,
+          "marathonLines": 150,
+          "maxLockResets": 15,
+          "single": 100,
+          "double": 300,
+          "triple": 500,
+          "tetris": 800,
+          "tspinZero": 400,
+          "tspinSingle": 800,
+          "tspinDouble": 1200,
+          "tspinTriple": 1600,
+          "miniZero": 100,
+          "miniSingle": 200,
+          "miniDouble": 400,
+          "b2bFactor": 1.5,
+          "comboStep": 50,
+          "softDropPoints": 1,
+          "hardDropPoints": 2,
+          "dasSeconds": 0.167,
+          "arrSeconds": 0.033,
+          "softDropFactor": 20,
+          "previewCount": 5,
+          "holdEnabled": 1
+        }
+      }
+    ],
+    "FlowDef": [
+      {
+        "mode": "runs",
+        "scopes": [
+          "round"
+        ],
+        "phases": [
+          "title",
+          "playing",
+          "paused",
+          "results"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "PhaseDefs": [
+      {
+        "phase": "title",
+        "next": "playing",
+        "seconds": ""
+      },
+      {
+        "phase": "playing",
+        "next": "results",
+        "seconds": ""
+      },
+      {
+        "phase": "paused",
+        "next": "",
+        "seconds": ""
+      },
+      {
+        "phase": "results",
+        "next": "title",
+        "seconds": ""
+      }
+    ]
+  },
+  "tuningNote": "Real Tetris Guideline values where well known: 10x20 board, 7-bag, 0.5 s lock delay with 15 move resets, 10 lines per level, 150-line marathon, the guideline gravity curve (GridDefs.stepMs, milliseconds per row for levels 1-20, from (0.8-(L-1)*0.007)^(L-1)), the guideline line, T-spin, back-to-back (x1.5), combo (50) and drop points, and DAS about 0.167 s / ARR about 0.033 s. previewCount 5, holdEnabled 1, roundSeconds 0, lives 1, seed 0 (random) and the phase flow are designed for this plan. Times in GameRules.tuning are seconds; GridDefs stepMs and lockDelayMs are milliseconds; points are per line clear before the level multiplier.",
+  "tuningGaps": [
+    "SRS kick tables: five tests per turn and direction, with the I piece on its own table, and true rotation centres (the I and O turn about a point between cells). v1.1 kicks one step left, right or up and turns about the first cell; GridDefs.rotation is text, with no field for a table.",
+    "T-spin mini versus full (the two-front-corners rule): LockPiece announces only spin T or none, so GameRules.tuning.miniZero, miniSingle and miniDouble are tuned but nothing can pay them.",
+    "Lock-delay move resets: GameRules.tuning.maxLockResets (15) has no model field and nothing reads it; no field says that a move or turn restarts the lock timer.",
+    "Top-out rules (block out against lock out above the visible field) and the spawn rows above the visible 20: no field; PieceDefs.cells put the spawn in rows 0-1.",
+    "Gravity faster than one row per step (20G at the top levels): GridDefs.stepMs has no rows-per-step, so 0.7 ms is a timer that moves one row each time it ends.",
+    "Handling (dasSeconds, arrSeconds, softDropFactor), previewCount and holdEnabled are in GameRules.tuning, but no model system reads them: they are for the engine's input and view code (MoveOnGrid hold is always available)."
+  ],
+  "reactionsOff": [
+    "grid.next"
+  ]
 }

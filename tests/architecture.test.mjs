@@ -549,7 +549,7 @@ test('a refused command changes nothing; list effects edit a row\'s entries; opa
     { id: 'buy', on: 'LaneEnded', send: 'SpendCurrency', set: { playerId: 'p1', currency: 'gold', amount: 10 } },
     { id: 'loot', on: 'LaneEnded', send: 'AddItem', set: { containerId: 'p1', itemId: 'gem', count: 2 } },
     { id: 'use', on: 'LaneEnded', send: 'RemoveItem', set: { containerId: 'p1', itemId: 'gem', count: 1 } },
-    { id: 'path', on: 'LaneEnded', send: 'ApplyForce', set: { entityId: 'orc' } }
+    { id: 'path', on: 'LaneEnded', send: 'DropItem', set: { containerId: 'p1', itemId: 'gem' } }
   ] };
   const res = dryRun(arch, inst, { state: { Wallets: [{ playerId: 'p1', currency: 'gold', amount: 4 }] }, events: [{ id: 'LaneEnded', payload: {} }] });
   assert.deepEqual(res.problems, []);
@@ -557,7 +557,7 @@ test('a refused command changes nothing; list effects edit a row\'s entries; opa
   assert.equal(res.state.Wallets[0].amount, 4);
   assert.deepEqual(res.state.Inventories[0].slots, [{ itemId: 'gem', count: 1 }]);
   assert.deepEqual(res.events.map((e) => e.id), ['LaneEnded', 'ItemAdded', 'ItemRemoved']);
-  assert.ok(res.opaque.includes('ApplyForce'));
+  assert.ok(res.opaque.includes('DropItem'));
 });
 
 test('points by formula is a rule link with let steps; its formula is checked', async () => {
@@ -568,10 +568,11 @@ test('points by formula is a rule link with let steps; its formula is checked', 
   } };
   const res = dryRun(arch, inst, { state: { Tallies: [{ for: 'game', name: 'lines', value: 12 }] }, events: [{ id: 'CellsCleared', payload: { count: 40 } }] });
   assert.deepEqual(res.problems, []);
-  assert.deepEqual(res.sent.map((s) => [s.send, s.fields.points, s.fields.who]), [['AwardPoints', 1600, 'game'], ['DeclareOutcome', undefined, undefined]]);
+  // v1.1: the grid spawns the next piece after the clear's score (a late reaction), and the win is tested at the end of the frame.
+  assert.deepEqual(res.sent.map((s) => [s.send, s.fields.points, s.fields.who]), [['AwardPoints', 1600, 'game'], ['SpawnPiece', undefined, undefined], ['DeclareOutcome', undefined, undefined]]);
   // v0.9: win-first-to is a rule link too: 1600 passes the target of 1000, so it declares the scorer the winner.
-  assert.equal(res.sent[1].fields.winner, 'game');
-  assert.deepEqual(res.events.map((e) => e.id), ['CellsCleared', 'ScoreChanged', 'OutcomeReached']);
+  assert.equal(res.sent[2].fields.winner, 'game');
+  assert.deepEqual(res.events.map((e) => e.id), ['CellsCleared', 'ScoreChanged', 'CellsChanged', 'OutcomeReached']);
   const broken = { ...inst, ruleSettings: { ...inst.ruleSettings, 'points-formula': { ...inst.ruleSettings['points-formula'], points: '100 times n' } } };
   assert.ok(checkInstance(arch, broken).errors.some((e) => /does not parse/.test(e.text)));
 });
@@ -667,7 +668,7 @@ test('v0.9, v1.0: a wait moves game time from timer to timer; a timed scale ends
   assert.deepEqual(res.problems, []);
   assert.equal(res.state.ClockState[0].now, 5, 'v1.0: 2 real s at half speed is 1 s, the scale ends, 2 s at full speed, then 2 s more');
   assert.equal(res.state.ClockState[0].realNow, 6);
-  assert.deepEqual(res.events.map((e) => e.id), ['CellsCleared', 'TimeScaled', 'TimerExpired', 'TimeScaled', 'TimerExpired']);
+  assert.deepEqual(res.events.map((e) => e.id), ['CellsCleared', 'TimeScaled', 'CellsChanged', 'TimerExpired', 'TimeScaled', 'TimerExpired']); // v1.1: the next piece spawns after the clear
   assert.equal(res.sent.find((x) => x.link === 'clock.scale-back').fields.scale, 1);
   assert.equal(res.state.ClockState[0].scales.assist, 1);
 });
@@ -907,13 +908,14 @@ test('v1.0: content triggers are checked like links and scoped to their holder; 
   assert.match(texts, /sends CallVote, which Triggers may not send|sends CallVote, which .* may not send/);
   assert.match(texts, /event that does not exist: NoEvent/);
   const state = {
-    AbilityDefs: [{ abilityId: 'kill', triggers: [{ on: 'AbilityActivated', send: 'AddTag', set: { tag: 'used' }, map: { entityId: 'holder' } }] }, { abilityId: 'vent', triggers: [{ on: 'AbilityActivated', send: 'AddTag', set: { tag: 'vented' }, map: { entityId: 'holder' } }] }],
-    GrantedAbilities: [{ entityId: 'imp', abilityId: 'kill' }, { entityId: 'imp', abilityId: 'vent' }],
+    // v1.1: ability triggers are scoped by the holder entity; match narrows one to its own ability; a passive has none.
+    AbilityDefs: [{ abilityId: 'kill', triggers: [{ on: 'AbilityActivated', match: 'event.abilityId == def.abilityId', send: 'AddTag', set: { tag: 'used' }, map: { entityId: 'holder' } }] }, { abilityId: 'vent', triggers: [{ on: 'AbilityActivated', match: 'event.abilityId == def.abilityId', send: 'AddTag', set: { tag: 'vented' }, map: { entityId: 'holder' } }] }, { abilityId: 'rage', triggers: [{ on: 'AbilityActivated', send: 'AddTag', set: { tag: 'angry' }, map: { entityId: 'holder' } }] }],
+    GrantedAbilities: [{ entityId: 'imp', abilityId: 'kill' }, { entityId: 'imp', abilityId: 'vent' }, { entityId: 'imp', abilityId: 'rage' }, { entityId: 'crew', abilityId: 'rage' }],
     ItemDefs: [{ itemId: 'ring', triggers: [{ on: 'TurnEnded', send: 'AddTag', set: { tag: 'healed' }, map: { entityId: 'holder' } }] }],
     Inventories: [{ containerId: 'chest1', slots: [{ itemId: 'ring', count: 1 }] }, { containerId: 'p1', slots: [{ itemId: 'ring', count: 1 }] }], Players: [{ playerId: 'p1' }]
   };
   const res = dryRun(arch, inst, { state, events: [{ id: 'AbilityActivated', payload: { entityId: 'imp', abilityId: 'vent' } }, { id: 'TurnEnded', payload: { playerId: 'p1' } }] });
-  assert.deepEqual(res.sent.map((x) => `${x.link}:${x.fields.entityId}`), ['trigger:AbilityDefs.vent:imp', 'trigger:ItemDefs.ring:p1'], 'only the ability that fired, and not the ring in the chest');
+  assert.deepEqual(res.sent.map((x) => `${x.link}:${x.fields.entityId}`), ['trigger:AbilityDefs.vent:imp', 'trigger:AbilityDefs.rage:imp', 'trigger:ItemDefs.ring:p1'], 'the ability that fired and the holder\'s passive, not another entity\'s, and not the ring in the chest');
   const r2 = dryRun(arch, { ...inst, modules: ['economy'], links: [{ id: 'two', on: 'CurrencyChanged', copy: false, sends: [{ send: 'GrantCurrency', set: { currency: 'x', amount: 1 }, map: { playerId: "'p9'" } }] }] }, { state: {}, events: [{ id: 'CurrencyChanged', payload: { playerId: 'p1', currency: 'gold', amount: 5 } }] });
   assert.equal(r2.sent[0].copied, undefined, 'copy: false on the link reaches each entry of sends');
 });
@@ -954,4 +956,165 @@ test('v1.0: sleeping ends the day scope before the next day starts; notes count 
   const bad = copy();
   bad.data.find((x) => x.id === 'Offers').key = ['nope'];
   assert.ok(check(bad, all).errors.some((e) => /Offers is keyed by nope/.test(e.text)));
+});
+
+/* ---------------------------------------------------------------- v1.1 */
+
+test('v1.1: damage soaks into block, is cut by resistance, rolls a range and crits; the type has its own maximum; a timed effect ends', async () => {
+  const { dryRun } = await import('../public/js/architecture/check.js');
+  const inst = { id: 'a', name: 'A', engine: 'godot', modules: ['attributes', 'vitals'] };
+  const state = {
+    EffectDefs: [{ effectId: 'slash', duration: 'instant', attribute: 'health', attributeChange: 'subtract', amount: 10, amountMax: 20, absorbedBy: 'block', resistedBy: 'armour', critChance: 0.5, critMultiplier: 2 },
+      { effectId: 'heal', duration: 'instant', attribute: 'health', attributeChange: 'add', amount: 500 },
+      { effectId: 'slow', duration: 'seconds', seconds: 3 }],
+    AttributeDefs: [{ attribute: 'health', min: 0, max: 1000 }, { attribute: 'block', min: 0 }, { attribute: 'armour', min: 0 }],
+    AttributeState: [{ entityId: 'ogre', attribute: 'health', base: 100, current: 100, max: 120 }, { entityId: 'ogre', attribute: 'block', current: 5 }, { entityId: 'ogre', attribute: 'armour', current: 50 }]
+  };
+  // random 0.25: the roll gives 10 + floor(0.25 * 11) = 12, the crit lands (0.25 < 0.5): 24, armour halves it: 12; block soaks 5.
+  const res = dryRun(arch, inst, { state, random: 0.25, events: [{ send: 'ApplyEffect', fields: { effectId: 'slash', target: 'ogre', source: 'hero' } }] });
+  assert.deepEqual(res.problems, []);
+  const at = (a) => res.state.AttributeState.find((r) => r.attribute === a).current;
+  assert.equal(at('block'), 0, 'block soaked first');
+  assert.equal(at('health'), 93, '12 after armour, 5 of it soaked');
+  assert.equal(res.events.find((e) => e.id === 'AttributeChanged' && e.payload.attribute === 'health').payload.source, 'hero');
+  const healed = dryRun(arch, inst, { state, events: [{ send: 'ApplyEffect', fields: { effectId: 'heal', target: 'ogre' } }] });
+  assert.equal(healed.state.AttributeState.find((r) => r.attribute === 'health').current, 120, 'capped by the ogre\'s own maximum');
+  const timed = dryRun(arch, inst, { state, events: [{ send: 'ApplyEffect', fields: { effectId: 'slow', target: 'ogre' } }, { wait: 4 }] });
+  assert.ok(timed.events.some((e) => e.id === 'EffectRemoved'), 'the effect ends after its seconds');
+  assert.equal((timed.state.ActiveEffects || []).length, 0);
+  const lucky = dryRun(arch, inst, { state: { ...state, EffectDefs: [{ effectId: 'maybe', attribute: 'health', attributeChange: 'subtract', amount: 1, chance: 0.1 }] }, random: 0.5, events: [{ send: 'ApplyEffect', fields: { effectId: 'maybe', target: 'ogre' } }] });
+  assert.equal(lucky.sent[0].refused, true, 'a chance that fails is refused');
+});
+
+test('v1.1: a spawned entity gets its start tags, attributes (with its maximum) and abilities; zero health kills with by', async () => {
+  const { dryRun } = await import('../public/js/architecture/check.js');
+  const inst = { id: 'a', name: 'A', engine: 'godot', modules: ['attributes', 'vitals', 'abilities'] };
+  const state = { EntityDefs: [{ defId: 'orc', startTags: ['Enemy'], startAttributes: { health: 80 }, maxAttributes: { health: 80 }, startAbilities: ['club'] }],
+    AttributeDefs: [{ attribute: 'health', min: 0, max: 1000 }], EffectDefs: [{ effectId: 'hit', duration: 'instant', attribute: 'health', attributeChange: 'subtract', amount: 100 }] };
+  const res = dryRun(arch, inst, { state, events: [{ send: 'SpawnEntity', fields: { defId: 'orc', owner: 'wave#1' } }, { send: 'ApplyEffect', fields: { effectId: 'hit', target: 'orc#1', source: 'archer' } }] });
+  assert.deepEqual(res.problems, []);
+  assert.deepEqual(res.state.Tags, [{ entityId: 'orc#1', tags: ['Enemy'] }]);
+  assert.equal(res.state.GrantedAbilities[0].abilityId, 'club');
+  assert.ok(res.sent.some((x) => x.send === 'Kill' && x.fields.by === 'archer'), 'Kill carries who did it');
+});
+
+test('v1.1: the inputs work: use an item, buy, take turns, craft, transfer, interact and hold', async () => {
+  const { dryRun } = await import('../public/js/architecture/check.js');
+  const inst = { id: 'a', name: 'A', engine: 'godot', modules: ['inventory', 'economy', 'turns', 'production', 'interaction', 'attributes'] };
+  const state = {
+    Players: [{ playerId: 'p1', entityId: 'hero' }, { playerId: 'p2' }],
+    ItemDefs: [{ itemId: 'potion', consumedOnUse: true, useEffect: 'heal' }], EffectDefs: [{ effectId: 'heal', duration: 'instant', attribute: 'health', amount: 5 }],
+    Inventories: [{ containerId: 'p1', slots: [{ itemId: 'potion', count: 1 }, { itemId: 'ore', count: 3 }] }, { containerId: 'chest', slots: [] }],
+    ShopDefs: [{ offerId: 'sword', sells: 'sword', price: 30, materials: [{ itemId: 'ore', count: 1 }] }],
+    Wallets: [{ playerId: 'p1', currency: 'gold', amount: 50 }],
+    RecipeDefs: [{ recipeId: 'bar', inputs: [{ itemId: 'ore', count: 2 }], outputs: [{ itemId: 'bar', count: 1 }] }],
+    InteractionDefs: [{ defId: 'panel', holdSeconds: 2 }], EntityRegistry: [{ entityId: 'panel-1', defId: 'panel' }]
+  };
+  const res = dryRun(arch, inst, { state, events: [
+    { send: 'UseItem', fields: { containerId: 'p1', itemId: 'potion' } },
+    { send: 'UseItem', fields: { containerId: 'p1', itemId: 'potion' } },
+    { send: 'Purchase', fields: { playerId: 'p1', offerId: 'sword' } },
+    { send: 'Purchase', fields: { playerId: 'p1', offerId: 'sword' } },
+    { send: 'Craft', fields: { containerId: 'p1', recipeId: 'bar' } },
+    { send: 'Craft', fields: { containerId: 'p1', recipeId: 'bar' } },
+    { send: 'TransferItems', fields: { moves: [{ from: 'p1', to: 'chest', itemId: 'sword', count: 1 }] } },
+    { send: 'StartTurns', fields: {} }, { send: 'EndTurn', fields: { playerId: 'p2' } }, { send: 'EndTurn', fields: { playerId: 'p1' } }, { send: 'EndTurn', fields: { playerId: 'p2' } },
+    { send: 'Interact', fields: { playerId: 'p1', entityId: 'panel-1', phase: 'pressed' } }, { wait: 3 }
+  ] });
+  assert.deepEqual(res.problems, []);
+  const refused = res.sent.filter((s) => s.link === 'scenario' && s.refused).map((s) => s.send);
+  assert.deepEqual(refused, ['UseItem', 'Purchase', 'Craft', 'EndTurn'], 'a second potion, a second sword, a second bar, and p2 ending p1\'s turn');
+  assert.ok(res.sent.some((s) => s.link === 'inventory.use-effect' && s.send === 'ApplyEffect' && s.fields.target === 'hero'));
+  const slots = (c) => res.state.Inventories.find((i) => i.containerId === c).slots;
+  assert.deepEqual(slots('chest'), [{ itemId: 'sword', count: 1 }]);
+  assert.deepEqual(slots('p1'), [{ itemId: 'bar', count: 1 }]);
+  assert.equal(res.state.Wallets[0].amount, 20);
+  assert.deepEqual([res.state.TurnState[0].current, res.state.TurnState[0].turnNumber], ['p1', 2], 'p1, then p2, then round to p1 on turn 2');
+  assert.ok(res.events.some((e) => e.id === 'InteractionCompleted' && e.payload.playerId === 'p1'), 'held for 2 s');
+});
+
+test('v1.1: refuses: an off-offer pick, a card too dear, a blocked ability, an upgrade off the tree, a taken footprint', async () => {
+  const { applyCommand } = await import('../public/js/architecture/check.js');
+  const a2 = JSON.parse(JSON.stringify(arch));
+  const st = {
+    Offers: [{ offerId: 'o1', playerId: 'p1', choices: [{ reward: 'zeus' }] }],
+    Players: [{ playerId: 'p1', entityId: 'hero' }], GameRules: [{ cardCost: 'Energy' }], CardDefs: [{ cardId: 'bash', cost: 2 }], Decks: [{ playerId: 'p1', hand: ['bash'] }],
+    AttributeState: [{ entityId: 'hero', attribute: 'Energy', current: 1 }],
+    AbilityDefs: [{ abilityId: 'kill', blockedBy: ['in-vent'] }], GrantedAbilities: [{ entityId: 'imp', abilityId: 'kill' }], Tags: [{ entityId: 'imp', tags: ['in-vent'] }],
+    StructureDefs: [{ structureId: 'arch-1', upgradesTo: ['arch-2'] }, { structureId: 'mage-2' }, { structureId: 'drill', footprint: '2x2' }],
+    Structures: [{ entityId: 't1', structureId: 'arch-1', at: '0,0', cells: ['0,0'] }, { entityId: 'd1', structureId: 'drill', at: '5,5', cells: ['5,5', '6,5', '5,6', '6,6'] }]
+  };
+  assert.equal(applyCommand(a2, JSON.parse(JSON.stringify(st)), 'PickOffer', { playerId: 'p1', offerId: 'o1', choice: 'ares' }).refused, true);
+  assert.equal(applyCommand(a2, JSON.parse(JSON.stringify(st)), 'PickOffer', { playerId: 'p1', offerId: 'o1', choice: 'zeus' }).refused, undefined);
+  assert.equal(applyCommand(a2, JSON.parse(JSON.stringify(st)), 'PlayCard', { playerId: 'p1', cardId: 'bash' }).refused, true);
+  assert.equal(applyCommand(a2, JSON.parse(JSON.stringify(st)), 'ActivateAbility', { entityId: 'imp', abilityId: 'kill' }).refused, true);
+  assert.equal(applyCommand(a2, JSON.parse(JSON.stringify(st)), 'UpgradeStructure', { playerId: 'p1', entityId: 't1', to: 'mage-2' }).refused, true);
+  assert.equal(applyCommand(a2, JSON.parse(JSON.stringify(st)), 'PlaceStructure', { playerId: 'p1', structureId: 'drill', at: '4,4' }).refused, true, '4,4 to 5,5 overlaps the drill at 5,5');
+  assert.equal(applyCommand(a2, JSON.parse(JSON.stringify(st)), 'PlaceStructure', { playerId: 'p1', structureId: 'drill', at: '2,2' }).refused, undefined);
+});
+
+test('v1.1: Tetris: the next piece waits for the clear\'s rules, hold swaps once, O does not turn, rotations kick, input stops after the outcome', async () => {
+  const { applyCommand } = await import('../public/js/architecture/check.js');
+  const base = () => ({ GridDefs: [{ width: 10, height: 20, pieces: ['I', 'O', 'T'] }], PieceDefs: [{ pieceId: 'O', cells: ['4,0', '5,0', '4,1', '5,1'], rotates: false }, { pieceId: 'T', cells: ['4,1', '3,1', '5,1', '4,0'] }, { pieceId: 'I', cells: ['4,0', '3,0', '5,0', '6,0'] }],
+    GridState: [{ cells: [], activePiece: ['4,0', '5,0', '4,1', '5,1'], pieceKind: 'O', next: ['T', 'I'], hold: '' }] });
+  const s = base();
+  applyCommand(arch, s, 'MoveOnGrid', { move: 'rotate cw' });
+  assert.deepEqual(s.GridState[0].activePiece, ['4,0', '5,0', '4,1', '5,1'], 'O does not turn');
+  applyCommand(arch, s, 'MoveOnGrid', { move: 'hold' });
+  assert.deepEqual([s.GridState[0].pieceKind, s.GridState[0].hold], ['T', 'O']);
+  assert.equal(applyCommand(arch, s, 'MoveOnGrid', { move: 'hold' }).events.length, 0, 'hold once per piece');
+  const k = base();
+  k.GridState[0] = { ...k.GridState[0], pieceKind: 'I', activePiece: ['0,5', '1,5', '2,5', '3,5'] };
+  applyCommand(arch, k, 'MoveOnGrid', { move: 'rotate cw' });
+  assert.ok(k.GridState[0].activePiece.every((c) => Number(c.split(',')[0]) >= 0), 'a rotation into the wall kicks back onto the board');
+  const over = base();
+  over.Outcome = [{ winner: 'game' }];
+  assert.equal(applyCommand(arch, over, 'MoveOnGrid', { move: 'left' }).refused, true);
+  const spawn = base();
+  spawn.GridState[0].next = ['T'];
+  applyCommand(arch, spawn, 'SpawnPiece', {});
+  assert.equal(spawn.GridState[0].next.length, 3, 'the bag refills');
+});
+
+test('v1.1: a timer win by lasting is not a tie, 0-0 is; the second encounter group spawns; the day waits for every sleeper', async () => {
+  const { dryRun } = await import('../public/js/architecture/check.js');
+  const rl = { id: 'r', name: 'R', engine: 'godot', modules: ['scoring', 'win', 'clock'], strategies: ['win-timer'], ruleSettings: { 'win-timer': { timer: 'round' } } };
+  const tie = dryRun(arch, rl, { state: {}, events: [{ id: 'TimerExpired', payload: { name: 'round' } }] });
+  assert.equal(tie.state.Outcome[0].reason, 'draw', '0-0 with no score rows is a draw');
+  const last = { ...rl, ruleSettings: { 'win-timer': { timer: 'round', winner: "'crew'" } } };
+  const won = dryRun(arch, last, { state: {}, events: [{ id: 'TimerExpired', payload: { name: 'round' } }] });
+  assert.deepEqual([won.state.Outcome[0].winner, won.state.Outcome[0].reason], ['crew', 'time']);
+  const enc = { id: 'e', name: 'E', engine: 'godot', modules: ['encounters', 'vitals'] };
+  const fight = dryRun(arch, enc, { state: { EncounterDefs: [{ encounterId: 'room', groups: [['rat'], ['wolf']] }] }, events: [{ send: 'StartEncounter', fields: { encounterId: 'room' } }, { send: 'Kill', fields: { entityId: 'rat#1' } }] });
+  assert.ok(fight.events.some((e) => e.id === 'EntitySpawned' && e.payload.defId === 'wolf'), 'the second group spawns');
+  assert.equal(fight.state.EncounterState[0].cleared, false);
+  const farm = { id: 'f', name: 'F', engine: 'godot', modules: ['calendar'] };
+  const one = dryRun(arch, farm, { state: { Players: [{ playerId: 'p1' }, { playerId: 'p2' }], Calendar: [{ day: 3 }] }, events: [{ send: 'RequestSleep', fields: { playerId: 'p1' } }] });
+  assert.ok(!one.events.some((e) => e.id === 'DayEnded'), 'one of two in bed');
+  const both = dryRun(arch, farm, { state: { Players: [{ playerId: 'p1' }, { playerId: 'p2' }], Calendar: [{ day: 3 }] }, events: [{ send: 'RequestSleep', fields: { playerId: 'p1' } }, { send: 'RequestSleep', fields: { playerId: 'p2' } }] });
+  assert.ok(both.events.some((e) => e.id === 'DayEnded'));
+  assert.deepEqual(both.state.Calendar[0].sleepers, []);
+});
+
+test('v1.1: a revive comes before the lose test; crops grow on a new day; squads replace the dead; expect can name a refused send; expectState uses keys', async () => {
+  const { dryRun, checkInstance } = await import('../public/js/architecture/check.js');
+  const inst = { id: 'a', name: 'A', engine: 'godot', modules: ['attributes', 'vitals', 'win'], strategies: ['win-conditions'],
+    ruleSettings: { 'win-conditions': { conditions: [{ side: 'player', result: 'lose', when: "exists(LifeState['hero']) and LifeState['hero'].alive == false" }] } },
+    links: [{ id: 'lizard-tail', on: 'Died', if: { reads: [], test: "event.entityId == 'hero'" }, send: 'Revive', map: { entityId: 'event.entityId' } }] };
+  const state = { EffectDefs: [{ effectId: 'hit', duration: 'instant', attribute: 'health', attributeChange: 'subtract', amount: 99 }], AttributeState: [{ entityId: 'hero', attribute: 'health', current: 10 }] };
+  const res = dryRun(arch, inst, { state, events: [{ send: 'ApplyEffect', fields: { effectId: 'hit', target: 'hero' } }] });
+  assert.ok(res.events.some((e) => e.id === 'Revived'));
+  assert.equal(res.state.Outcome, undefined, 'revived before the lose test');
+  const farm = { id: 'f', name: 'F', engine: 'godot', modules: ['calendar', 'tilemap'] };
+  const grow = dryRun(arch, farm, { state: { TileDefs: [{ tileId: 'parsnip', growth: 2 }], Tiles: [{ map: 'farm', layer: 'crop', cell: '1,1', tileId: 'parsnip', state: 'watered', age: 1 }], Calendar: [{ day: 1 }] }, events: [{ send: 'SkipTo', fields: { day: 2 } }] });
+  assert.equal(grow.state.Tiles[0].state, 'ready');
+  const sq = { id: 's', name: 'S', engine: 'godot', modules: ['squads', 'vitals', 'clock'] };
+  const sqState = { SquadDefs: [{ squadDef: 'militia', member: 'footman', size: 2, respawnSeconds: 10 }], Squads: [{ squadId: 'sq1', squadDef: 'militia', members: ['f1', 'f2'] }] };
+  const died = dryRun(arch, sq, { state: sqState, events: [{ send: 'Kill', fields: { entityId: 'f1' } }, { wait: 11 }] });
+  assert.ok(died.events.some((e) => e.id === 'EntitySpawned' && e.payload.defId === 'footman'), 'a replacement after respawnSeconds');
+  assert.equal(died.state.Squads[0].members.length, 2);
+  const shop = { id: 'b', name: 'B', engine: 'godot', modules: ['economy', 'inventory'], scenarios: [{ name: 'too poor', state: { ShopDefs: [{ offerId: 'x', sells: 'x', price: 5 }], Offers: [{ offerId: 'o1', playerId: 'p1', choices: [] }] },
+    events: [{ send: 'Purchase', fields: { playerId: 'p1', offerId: 'x' } }], expect: [{ send: 'Purchase', refused: true }], expectState: ["Offers['o1'].playerId == 'p1'"] }] };
+  const r = checkInstance(arch, shop);
+  assert.equal(r.scenarios[0].passed, true, JSON.stringify(r.scenarios[0]));
 });

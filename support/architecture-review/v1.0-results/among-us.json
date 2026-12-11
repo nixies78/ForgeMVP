@@ -1,0 +1,5978 @@
+{
+  "id": "among-us",
+  "name": "Among Us",
+  "type": "Social deduction: hidden impostors, tasks and meetings",
+  "preset": "social_roleplay",
+  "engine": "uefn",
+  "players": "4-15",
+  "summary": "Crewmates walk a top-down ship doing tasks while 1-3 hidden impostors kill, vent and sabotage; any body report or the emergency button calls a meeting with chat and a timed vote that ejects one player, and the crew wins on tasks or by ejecting every impostor while the impostors win on living numbers or an unfixed critical sabotage.",
+  "modules": [
+    "online",
+    "roles",
+    "reveals",
+    "voting",
+    "communication",
+    "space",
+    "zones",
+    "motion",
+    "vision",
+    "spawning",
+    "interaction",
+    "abilities",
+    "triggers",
+    "vitals",
+    "objectives",
+    "tallies",
+    "win"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "move-character",
+    "calc-add-multiply",
+    "spawn-fixed",
+    "win-any",
+    "win-objectives",
+    "win-timer",
+    "win-roles"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-objectives",
+        "win-timer",
+        "win-roles"
+      ]
+    },
+    "win-objectives": {
+      "side": "crewmate"
+    },
+    "win-timer": {
+      "timer": "critical",
+      "winner": "'impostor'"
+    },
+    "win-roles": {
+      "conditions": [
+        {
+          "side": "crewmate",
+          "result": "win",
+          "reads": [
+            "Roles",
+            "Players",
+            "LifeState"
+          ],
+          "when": "count(Roles) > 0 and (count(where(Roles, 'roleId', 'impostor')) - count(whereIn(where(LifeState, 'alive', false), 'entityId', whereIn(Players, 'playerId', where(Roles, 'roleId', 'impostor').playerId).entityId))) <= 0"
+        },
+        {
+          "side": "impostor",
+          "result": "win",
+          "reads": [
+            "Roles",
+            "Players",
+            "LifeState"
+          ],
+          "when": "count(Roles) > 0 and (count(where(Roles, 'roleId', 'impostor')) - count(whereIn(where(LifeState, 'alive', false), 'entityId', whereIn(Players, 'playerId', where(Roles, 'roleId', 'impostor').playerId).entityId))) > 0 and (count(where(Roles, 'roleId', 'impostor')) - count(whereIn(where(LifeState, 'alive', false), 'entityId', whereIn(Players, 'playerId', where(Roles, 'roleId', 'impostor').playerId).entityId))) >= (count(where(Roles, 'roleId', 'crewmate')) - count(whereIn(where(LifeState, 'alive', false), 'entityId', whereIn(Players, 'playerId', where(Roles, 'roleId', 'crewmate').playerId).entityId)))"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Votes": "encounter"
+  },
+  "needs": [
+    "custom-ui",
+    "runtime-spawn"
+  ],
+  "links": [
+    {
+      "id": "impostor-abilities",
+      "on": "RoleAssigned",
+      "send": "GrantAbility",
+      "forEach": "AbilityDefs",
+      "if": {
+        "reads": [
+          "AbilityDefs",
+          "Players"
+        ],
+        "test": "event.roleId == 'impostor' and has(row.tags, 'impostor')"
+      },
+      "map": {
+        "entityId": "Players[event.playerId].entityId",
+        "abilityId": "row.abilityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "impostor-tag",
+      "on": "RoleAssigned",
+      "send": "AddTag",
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "event.roleId == 'impostor'"
+      },
+      "map": {
+        "entityId": "Players[event.playerId].entityId"
+      },
+      "set": {
+        "tag": "impostor"
+      },
+      "order": 2
+    },
+    {
+      "id": "deal-tasks",
+      "on": "RoleAssigned",
+      "send": "AssignObjectives",
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "set": {
+        "listId": "crew"
+      },
+      "order": 3
+    },
+    {
+      "id": "console-advances-task",
+      "on": "InteractionCompleted",
+      "send": "AdvanceObjective",
+      "if": {
+        "reads": [
+          "ObjectiveState"
+        ],
+        "test": "exists(ObjectiveState[event.playerId][event.defId]) and ObjectiveState[event.playerId][event.defId].done != true and ObjectiveState[event.playerId][event.defId].fake != true"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "objectiveId": "event.defId"
+      },
+      "set": {
+        "amount": 1
+      },
+      "order": 1
+    },
+    {
+      "id": "task-done",
+      "on": "ObjectiveUpdated",
+      "send": "CompleteObjective",
+      "if": {
+        "reads": [
+          "ObjectiveDefs",
+          "ObjectiveState"
+        ],
+        "test": "event.count >= ObjectiveDefs[event.objectiveId].counts.target and ObjectiveState[event.playerId][event.objectiveId].done != true and ObjectiveState[event.playerId][event.objectiveId].fake != true"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "objectiveId": "event.objectiveId"
+      }
+    },
+    {
+      "id": "kill-leaves-body",
+      "on": "Died",
+      "send": "SpawnEntity",
+      "if": {
+        "reads": [],
+        "test": "event.cause == 'kill'"
+      },
+      "map": {
+        "at": "event.entityId",
+        "owner": "event.entityId"
+      },
+      "set": {
+        "defId": "corpse"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "leaver-dies",
+      "on": "PlayerLeft",
+      "send": "Kill",
+      "if": {
+        "reads": [
+          "Players",
+          "LifeState"
+        ],
+        "test": "exists(Players[event.playerId]) and LifeState[Players[event.playerId].entityId].alive != false"
+      },
+      "map": {
+        "entityId": "Players[event.playerId].entityId"
+      },
+      "set": {
+        "cause": "left",
+        "by": ""
+      },
+      "copy": false
+    },
+    {
+      "id": "doors-unlock",
+      "on": "TimerExpired",
+      "send": "SetZoneProperty",
+      "if": {
+        "reads": [],
+        "test": "startsWith(event.name, 'doors-')"
+      },
+      "map": {
+        "zoneId": "event.for"
+      },
+      "set": {
+        "property": "doorsLocked",
+        "value": false
+      },
+      "order": 1
+    },
+    {
+      "id": "fix-panel",
+      "on": "InteractionCompleted",
+      "send": "SetFixture",
+      "if": {
+        "reads": [
+          "Fixtures"
+        ],
+        "test": "event.defId == 'fix-panel' and Fixtures[event.entityId].state == 'broken'"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "set": {
+        "state": "working"
+      },
+      "copy": false,
+      "order": 4
+    },
+    {
+      "id": "critical-countdown",
+      "on": "FixtureChanged",
+      "send": "StartTimer",
+      "if": {
+        "reads": [],
+        "test": "event.state == 'broken' and event.entityId in ['reactor', 'o2']"
+      },
+      "map": {
+        "for": "event.entityId"
+      },
+      "expr": {
+        "seconds": "if(event.entityId == 'reactor', 30, 45)"
+      },
+      "set": {
+        "name": "critical"
+      },
+      "order": 1
+    },
+    {
+      "id": "critical-fixed",
+      "on": "FixtureChanged",
+      "send": "CancelTimer",
+      "if": {
+        "reads": [],
+        "test": "event.state == 'working' and event.entityId in ['reactor', 'o2']"
+      },
+      "set": {
+        "name": "critical"
+      },
+      "order": 2
+    },
+    {
+      "id": "lights-out",
+      "on": "FixtureChanged",
+      "send": "SetSightRadius",
+      "forEach": "player",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.entityId == 'lights' and event.state == 'broken' and not hasTag(row.entityId, 'impostor')"
+      },
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "set": {
+        "radius": 1.5
+      },
+      "order": 3
+    },
+    {
+      "id": "lights-on",
+      "on": "FixtureChanged",
+      "send": "SetSightRadius",
+      "forEach": "player",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.entityId == 'lights' and event.state == 'working' and not hasTag(row.entityId, 'impostor')"
+      },
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "set": {
+        "radius": 6
+      },
+      "order": 4
+    },
+    {
+      "id": "comms-blanks-admin",
+      "on": "FixtureChanged",
+      "send": "HideFrom",
+      "forEach": "player",
+      "if": {
+        "reads": [],
+        "test": "event.entityId == 'comms' and event.state == 'broken'"
+      },
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "set": {
+        "what": "ZoneOccupancy"
+      },
+      "order": 5
+    },
+    {
+      "id": "admin-shows-counts",
+      "on": "Interacted",
+      "send": "RevealTo",
+      "if": {
+        "reads": [
+          "Fixtures"
+        ],
+        "test": "event.entityId == 'admin-table' and Fixtures['comms'].state != 'broken'"
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "set": {
+        "what": "ZoneOccupancy",
+        "summary": "count",
+        "seconds": 0
+      }
+    },
+    {
+      "id": "admin-hides-on-leave",
+      "on": "ZoneLeft",
+      "send": "HideFrom",
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "event.zoneId == 'admin' and exists(where(Players, 'entityId', event.entityId))"
+      },
+      "map": {
+        "playerId": "where(Players, 'entityId', event.entityId).playerId"
+      },
+      "set": {
+        "what": "ZoneOccupancy"
+      }
+    },
+    {
+      "id": "report-body",
+      "on": "InteractionCompleted",
+      "send": "StartScope",
+      "if": {
+        "reads": [
+          "Players",
+          "LifeState",
+          "MatchState"
+        ],
+        "test": "event.defId == 'corpse' and LifeState[Players[event.playerId].entityId].alive != false and MatchState.phase == 'playing'"
+      },
+      "map": {
+        "id": "event.entityId"
+      },
+      "set": {
+        "scope": "encounter",
+        "for": ""
+      },
+      "order": 2
+    },
+    {
+      "id": "button-spends-use",
+      "on": "InteractionCompleted",
+      "send": "AddTally",
+      "if": {
+        "reads": [
+          "Players",
+          "LifeState",
+          "MatchState",
+          "Tallies",
+          "Timers",
+          "Fixtures"
+        ],
+        "test": "event.defId == 'emergency-button' and LifeState[Players[event.playerId].entityId].alive != false and MatchState.phase == 'playing' and not exists(Tallies[event.playerId]['meetings']) and not exists(Timers['button-cooldown']) and Fixtures['reactor'].state != 'broken' and Fixtures['o2'].state != 'broken'"
+      },
+      "map": {
+        "for": "event.playerId"
+      },
+      "set": {
+        "name": "meetings",
+        "amount": 1
+      },
+      "order": 3
+    },
+    {
+      "id": "button-calls-meeting",
+      "on": "TallyChanged",
+      "send": "StartScope",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'meetings' and event.value > event.previous"
+      },
+      "set": {
+        "scope": "encounter",
+        "id": "button",
+        "for": ""
+      }
+    },
+    {
+      "id": "meeting-opens",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'encounter'"
+      },
+      "sends": [
+        {
+          "send": "AdvancePhase",
+          "set": {
+            "to": "meeting",
+            "reason": "meeting"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "discussion",
+            "seconds": 90
+          },
+          "copy": false
+        }
+      ],
+      "order": 1
+    },
+    {
+      "id": "meeting-clears-corpses",
+      "on": "ScopeStarted",
+      "send": "DespawnEntity",
+      "forEach": "EntityRegistry",
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "event.scope == 'encounter' and row.defId == 'corpse'"
+      },
+      "map": {
+        "entityId": "row.entityId"
+      },
+      "order": 2
+    },
+    {
+      "id": "meeting-gathers",
+      "on": "ScopeStarted",
+      "forEach": "player",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'encounter'"
+      },
+      "sends": [
+        {
+          "send": "AddTag",
+          "map": {
+            "entityId": "row.entityId"
+          },
+          "set": {
+            "tag": "frozen"
+          }
+        },
+        {
+          "send": "Teleport",
+          "map": {
+            "entityId": "row.entityId"
+          },
+          "set": {
+            "at": "meeting-table",
+            "resetVelocity": true
+          }
+        }
+      ],
+      "order": 3
+    },
+    {
+      "id": "meeting-ends-venting",
+      "on": "ScopeStarted",
+      "forEach": "player",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.scope == 'encounter' and hasTag(row.entityId, 'in-vent')"
+      },
+      "sends": [
+        {
+          "send": "RemoveTag",
+          "map": {
+            "entityId": "row.entityId"
+          },
+          "set": {
+            "tag": "in-vent"
+          }
+        },
+        {
+          "send": "SetFlag",
+          "expr": {
+            "key": "'vent:' + row.entityId"
+          },
+          "set": {
+            "value": ""
+          }
+        }
+      ],
+      "order": 4
+    },
+    {
+      "id": "meeting-opens-doors",
+      "on": "ScopeStarted",
+      "send": "SetZoneProperty",
+      "forEach": "ZoneState",
+      "if": {
+        "reads": [
+          "ZoneState"
+        ],
+        "test": "event.scope == 'encounter'"
+      },
+      "map": {
+        "zoneId": "row.zoneId"
+      },
+      "set": {
+        "property": "doorsLocked",
+        "value": false
+      },
+      "order": 5
+    },
+    {
+      "id": "meeting-ends-critical",
+      "on": "ScopeStarted",
+      "send": "SetFixture",
+      "forEach": "Fixtures",
+      "if": {
+        "reads": [
+          "Fixtures"
+        ],
+        "test": "event.scope == 'encounter' and row.state == 'broken' and row.entityId in ['reactor', 'o2']"
+      },
+      "map": {
+        "entityId": "row.entityId"
+      },
+      "set": {
+        "state": "working"
+      },
+      "copy": false,
+      "order": 6
+    },
+    {
+      "id": "discussion-calls-vote",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'discussion'"
+      },
+      "sends": [
+        {
+          "send": "CallVote",
+          "set": {
+            "topic": "eject",
+            "eligible": []
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "vote",
+            "seconds": 120
+          },
+          "copy": false
+        }
+      ],
+      "order": 3
+    },
+    {
+      "id": "vote-phase",
+      "on": "VoteStarted",
+      "send": "AdvancePhase",
+      "set": {
+        "to": "voting",
+        "reason": "voting"
+      }
+    },
+    {
+      "id": "vote-ejects",
+      "on": "VoteResolved",
+      "send": "Kill",
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "not event.tied and not event.skipped and exists(Players[event.result])"
+      },
+      "map": {
+        "entityId": "Players[event.result].entityId"
+      },
+      "set": {
+        "cause": "vote",
+        "by": ""
+      },
+      "order": 1
+    },
+    {
+      "id": "eject-confirms-role",
+      "on": "VoteResolved",
+      "send": "RevealTo",
+      "forEach": "player",
+      "if": {
+        "reads": [],
+        "test": "not event.tied and not event.skipped and exists(event.result) and event.result != ''"
+      },
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "expr": {
+        "what": "'Roles[' + event.result + ']'",
+        "value": "Roles[event.result].roleId"
+      },
+      "set": {
+        "summary": "value",
+        "seconds": 6
+      },
+      "order": 2
+    },
+    {
+      "id": "ejection-screen",
+      "on": "VoteResolved",
+      "sends": [
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "vote"
+          }
+        },
+        {
+          "send": "AdvancePhase",
+          "set": {
+            "to": "ejection",
+            "reason": "ejection"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "ejection",
+            "seconds": 6
+          },
+          "copy": false
+        }
+      ],
+      "order": 3
+    },
+    {
+      "id": "meeting-ends",
+      "on": "TimerExpired",
+      "send": "EndScope",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'ejection'"
+      },
+      "set": {
+        "scope": "encounter",
+        "reason": "ejected",
+        "for": ""
+      },
+      "order": 4
+    },
+    {
+      "id": "meeting-unfreezes",
+      "on": "ScopeEnded",
+      "send": "RemoveTag",
+      "forEach": "player",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'encounter'"
+      },
+      "map": {
+        "entityId": "row.entityId"
+      },
+      "set": {
+        "tag": "frozen"
+      },
+      "order": 1
+    },
+    {
+      "id": "back-to-play",
+      "on": "ScopeEnded",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'encounter'"
+      },
+      "sends": [
+        {
+          "send": "AdvancePhase",
+          "set": {
+            "to": "playing",
+            "reason": "playing"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "button-cooldown",
+            "seconds": 15
+          },
+          "copy": false
+        }
+      ],
+      "order": 2
+    },
+    {
+      "id": "kill-cooldown-resets",
+      "on": "ScopeEnded",
+      "send": "ResetCooldown",
+      "forEach": "GrantedAbilities",
+      "if": {
+        "reads": [
+          "GrantedAbilities"
+        ],
+        "test": "event.scope == 'encounter' and row.abilityId == 'kill'"
+      },
+      "map": {
+        "entityId": "row.entityId",
+        "abilityId": "row.abilityId"
+      },
+      "set": {
+        "seconds": 25
+      },
+      "order": 3
+    },
+    {
+      "id": "ability-vent",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "Tags",
+          "TeleportLinks"
+        ],
+        "test": "event.abilityId == 'vent' and not hasTag(event.entityId, 'in-vent') and not hasTag(event.entityId, 'frozen') and exists(TeleportLinks[event.target])"
+      },
+      "sends": [
+        {
+          "send": "AddTag",
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "set": {
+            "tag": "in-vent"
+          }
+        },
+        {
+          "send": "SetFlag",
+          "expr": {
+            "key": "'vent:' + event.entityId"
+          },
+          "map": {
+            "value": "event.target"
+          }
+        }
+      ],
+      "order": 1
+    },
+    {
+      "id": "ability-vent-move",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "Tags",
+          "TeleportLinks",
+          "Flags"
+        ],
+        "test": "event.abilityId == 'vent-move' and hasTag(event.entityId, 'in-vent') and has(TeleportLinks[Flags['vent:' + event.entityId].value].to, event.target)"
+      },
+      "sends": [
+        {
+          "send": "Teleport",
+          "map": {
+            "entityId": "event.entityId",
+            "at": "TeleportLinks[event.target].at"
+          },
+          "set": {
+            "resetVelocity": true
+          }
+        },
+        {
+          "send": "SetFlag",
+          "expr": {
+            "key": "'vent:' + event.entityId"
+          },
+          "map": {
+            "value": "event.target"
+          }
+        }
+      ],
+      "order": 2
+    },
+    {
+      "id": "ability-vent-exit",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.abilityId == 'vent-exit' and hasTag(event.entityId, 'in-vent')"
+      },
+      "sends": [
+        {
+          "send": "RemoveTag",
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "set": {
+            "tag": "in-vent"
+          }
+        },
+        {
+          "send": "SetFlag",
+          "expr": {
+            "key": "'vent:' + event.entityId"
+          },
+          "set": {
+            "value": ""
+          }
+        }
+      ],
+      "order": 3
+    },
+    {
+      "id": "ability-sabotage",
+      "on": "AbilityActivated",
+      "send": "SetFixture",
+      "if": {
+        "reads": [
+          "Tags",
+          "Fixtures"
+        ],
+        "test": "event.abilityId == 'sabotage' and not hasTag(event.entityId, 'frozen') and not has(Fixtures.state, 'broken')"
+      },
+      "map": {
+        "entityId": "event.target",
+        "by": "event.entityId"
+      },
+      "set": {
+        "state": "broken"
+      },
+      "order": 4
+    },
+    {
+      "id": "ability-sabotage-doors",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.abilityId == 'sabotage-doors' and not hasTag(event.entityId, 'frozen')"
+      },
+      "sends": [
+        {
+          "send": "SetZoneProperty",
+          "map": {
+            "zoneId": "event.target"
+          },
+          "set": {
+            "property": "doorsLocked",
+            "value": true
+          }
+        },
+        {
+          "send": "StartTimer",
+          "expr": {
+            "name": "'doors-' + event.target"
+          },
+          "map": {
+            "for": "event.target"
+          },
+          "set": {
+            "seconds": 10
+          }
+        }
+      ],
+      "order": 5
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Dealing from the AssignRoles command to a crew task win: AssignRoles deals the one impostor from RoleDefs (to p1, whatever the random: see the AssignRoles fault) (the rest get GameRules.defaultRole); RoleAssigned grants the impostor every impostor ability and the tag, and AssignObjectives deals everyone the crew list, fake for the impostor (RoleDefs.fakeObjectives); the impostor's console use is ignored; the crew's last task step completes the objective and win-objectives declares the crew",
+      "state": {
+        "MatchState": {
+          "phase": "playing",
+          "round": 1
+        },
+        "ClockState": [
+          {
+            "now": 0,
+            "scales": {},
+            "paused": false
+          }
+        ],
+        "GameRules": {
+          "defaultRole": "crewmate"
+        },
+        "RoleDefs": [
+          {
+            "roleId": "impostor",
+            "count": 1,
+            "winsWith": "impostor",
+            "fakeObjectives": true
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "red"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "blue"
+          },
+          {
+            "playerId": "p3",
+            "entityId": "green"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "red",
+            "alive": true
+          },
+          {
+            "entityId": "blue",
+            "alive": true
+          },
+          {
+            "entityId": "green",
+            "alive": true
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "kill",
+            "cooldown": 25,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "in-vent",
+              "frozen"
+            ],
+            "targets": {
+              "alive": true,
+              "notTag": "impostor"
+            },
+            "triggers": [
+              {
+                "on": "AbilityActivated",
+                "if": "not hasTag(holder, 'in-vent') and not hasTag(holder, 'frozen') and not hasTag(event.target, 'impostor')",
+                "send": "Kill",
+                "map": {
+                  "entityId": "event.target",
+                  "by": "holder"
+                },
+                "set": {
+                  "cause": "kill"
+                }
+              }
+            ]
+          },
+          {
+            "abilityId": "vent",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          },
+          {
+            "abilityId": "vent-move",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ]
+          },
+          {
+            "abilityId": "vent-exit",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ]
+          },
+          {
+            "abilityId": "sabotage",
+            "cooldown": 30,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          },
+          {
+            "abilityId": "sabotage-doors",
+            "cooldown": 30,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "fix-wiring",
+            "counts": {
+              "target": 2
+            },
+            "lists": [
+              "crew"
+            ]
+          },
+          {
+            "objectiveId": "swipe-card",
+            "counts": {
+              "target": 1
+            },
+            "lists": [
+              "crew"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "AssignRoles",
+          "fields": {}
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "wiring-admin",
+            "defId": "fix-wiring"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p2",
+            "entityId": "wiring-admin",
+            "defId": "fix-wiring"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p2",
+            "entityId": "wiring-electrical",
+            "defId": "fix-wiring"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p2",
+            "entityId": "card-admin",
+            "defId": "swipe-card"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p3",
+            "entityId": "card-admin",
+            "defId": "swipe-card"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p3",
+            "entityId": "wiring-admin",
+            "defId": "fix-wiring"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p3",
+            "entityId": "wiring-electrical",
+            "defId": "fix-wiring"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "RoleAssigned",
+          "payload": {
+            "playerId": "p1",
+            "roleId": "impostor"
+          }
+        },
+        {
+          "id": "RoleAssigned",
+          "payload": {
+            "playerId": "p2",
+            "roleId": "crewmate"
+          }
+        },
+        {
+          "id": "AbilityGranted",
+          "payload": {
+            "entityId": "red",
+            "abilityId": "kill"
+          }
+        },
+        {
+          "id": "AbilityGranted",
+          "payload": {
+            "entityId": "red",
+            "abilityId": "sabotage-doors"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "red",
+            "tag": "impostor",
+            "added": true
+          }
+        },
+        {
+          "id": "ObjectiveUpdated",
+          "payload": {
+            "playerId": "p2",
+            "objectiveId": "fix-wiring",
+            "count": 2
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "playerId": "p2",
+            "objectiveId": "fix-wiring"
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "playerId": "p3",
+            "objectiveId": "fix-wiring"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "crewmate",
+            "reason": "objectives done"
+          }
+        }
+      ],
+      "expectState": [
+        "count(where(Roles, 'roleId', 'impostor')) == 1 and Roles['p2'].roleId == 'crewmate' and Roles['p3'].roleId == 'crewmate'",
+        "count(GrantedAbilities['red']) == 6 and not exists(GrantedAbilities['blue']) and not exists(GrantedAbilities['green'])",
+        "hasTag('red', 'impostor') and not hasTag('blue', 'impostor')",
+        "count(ObjectiveState) == 6 and count(where(ObjectiveState, 'fake', true)) == 2",
+        "ObjectiveState['p1']['fix-wiring'].count == 0 and ObjectiveState['p1']['fix-wiring'].fake == true",
+        "ObjectiveState['p3']['fix-wiring'].done == true and ObjectiveState['p2']['swipe-card'].done == true",
+        "Outcome.winner == 'crewmate' and Outcome.reason == 'objectives done'"
+      ]
+    },
+    {
+      "name": "Vents and kills to an impostor win, from the ActivateAbility command: blue enters a vent, moves only along a link, cannot kill from inside, climbs out; the kill button is refused while the cooldown runs; 25 s later blue kills red (a body); red cannot be killed twice, a fellow impostor cannot be killed, and killing green wins on living numbers. The kill is an AbilityDefs trigger that purple also holds, and only blue's fires",
+      "state": {
+        "MatchState": {
+          "phase": "playing",
+          "round": 1
+        },
+        "ClockState": [
+          {
+            "now": 0,
+            "scales": {},
+            "paused": false
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "red"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "blue"
+          },
+          {
+            "playerId": "p3",
+            "entityId": "green"
+          },
+          {
+            "playerId": "p4",
+            "entityId": "yellow"
+          },
+          {
+            "playerId": "p5",
+            "entityId": "purple"
+          },
+          {
+            "playerId": "p6",
+            "entityId": "orange"
+          }
+        ],
+        "Roles": [
+          {
+            "playerId": "p1",
+            "roleId": "crewmate"
+          },
+          {
+            "playerId": "p2",
+            "roleId": "impostor"
+          },
+          {
+            "playerId": "p3",
+            "roleId": "crewmate"
+          },
+          {
+            "playerId": "p4",
+            "roleId": "crewmate"
+          },
+          {
+            "playerId": "p5",
+            "roleId": "impostor"
+          },
+          {
+            "playerId": "p6",
+            "roleId": "crewmate"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "blue",
+            "tags": [
+              "impostor"
+            ]
+          },
+          {
+            "entityId": "purple",
+            "tags": [
+              "impostor"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "red",
+            "alive": true
+          },
+          {
+            "entityId": "blue",
+            "alive": true
+          },
+          {
+            "entityId": "green",
+            "alive": true
+          },
+          {
+            "entityId": "yellow",
+            "alive": true
+          },
+          {
+            "entityId": "purple",
+            "alive": true
+          },
+          {
+            "entityId": "orange",
+            "alive": true
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "red",
+            "defId": "crewmate",
+            "owner": "red"
+          },
+          {
+            "entityId": "blue",
+            "defId": "crewmate",
+            "owner": "blue"
+          },
+          {
+            "entityId": "green",
+            "defId": "crewmate",
+            "owner": "green"
+          },
+          {
+            "entityId": "yellow",
+            "defId": "crewmate",
+            "owner": "yellow"
+          },
+          {
+            "entityId": "purple",
+            "defId": "crewmate",
+            "owner": "purple"
+          },
+          {
+            "entityId": "orange",
+            "defId": "crewmate",
+            "owner": "orange"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "kill",
+            "cooldown": 25,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "in-vent",
+              "frozen"
+            ],
+            "targets": {
+              "alive": true,
+              "notTag": "impostor"
+            },
+            "triggers": [
+              {
+                "on": "AbilityActivated",
+                "if": "not hasTag(holder, 'in-vent') and not hasTag(holder, 'frozen') and not hasTag(event.target, 'impostor')",
+                "send": "Kill",
+                "map": {
+                  "entityId": "event.target",
+                  "by": "holder"
+                },
+                "set": {
+                  "cause": "kill"
+                }
+              }
+            ]
+          },
+          {
+            "abilityId": "vent",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          },
+          {
+            "abilityId": "vent-move",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ]
+          },
+          {
+            "abilityId": "vent-exit",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ]
+          },
+          {
+            "abilityId": "sabotage",
+            "cooldown": 30,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          },
+          {
+            "abilityId": "sabotage-doors",
+            "cooldown": 30,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "vent",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "vent-move",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "vent-exit",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "sabotage",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "sabotage-doors",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "purple",
+            "abilityId": "kill",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "purple",
+            "abilityId": "vent",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "purple",
+            "abilityId": "vent-move",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "purple",
+            "abilityId": "vent-exit",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "purple",
+            "abilityId": "sabotage",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "purple",
+            "abilityId": "sabotage-doors",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "TeleportLinks": [
+          {
+            "nodeId": "vent-elec",
+            "to": [
+              "vent-medbay",
+              "vent-security"
+            ],
+            "at": "electrical-vent"
+          },
+          {
+            "nodeId": "vent-medbay",
+            "to": [
+              "vent-elec",
+              "vent-security"
+            ],
+            "at": "medbay-vent"
+          },
+          {
+            "nodeId": "vent-security",
+            "to": [
+              "vent-elec",
+              "vent-medbay"
+            ],
+            "at": "security-vent"
+          },
+          {
+            "nodeId": "vent-cafe",
+            "to": [
+              "vent-admin",
+              "vent-nav"
+            ],
+            "at": "cafeteria-vent"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "vent",
+            "target": "vent-elec"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "vent-move",
+            "target": "vent-medbay"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "vent-move",
+            "target": "vent-cafe"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "target": "yellow"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "vent-exit",
+            "target": ""
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "target": "red"
+          }
+        },
+        {
+          "wait": 25
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "target": "red"
+          }
+        },
+        {
+          "wait": 25
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "target": "red"
+          }
+        },
+        {
+          "wait": 25
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "target": "purple"
+          }
+        },
+        {
+          "wait": 25
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "target": "green"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "blue",
+            "abilityId": "vent",
+            "target": "vent-elec"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "blue",
+            "tag": "in-vent",
+            "added": true
+          }
+        },
+        {
+          "id": "Teleported",
+          "payload": {
+            "entityId": "blue",
+            "at": "medbay-vent"
+          }
+        },
+        {
+          "id": "FlagChanged",
+          "payload": {
+            "key": "vent:blue",
+            "value": "vent-medbay"
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "target": "yellow"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "blue",
+            "tag": "in-vent",
+            "added": false
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "red",
+            "by": "blue",
+            "cause": "kill",
+            "defId": "crewmate"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "corpse",
+            "owner": "red"
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "target": "purple"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "green",
+            "by": "blue",
+            "cause": "kill"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "impostor"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "corpse",
+            "owner": "green"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['red'].alive == false and LifeState['green'].alive == false and LifeState['yellow'].alive == true and LifeState['orange'].alive == true and LifeState['purple'].alive == true",
+        "count(where(EntityRegistry, 'defId', 'corpse')) == 2",
+        "where(where(EntityRegistry, 'defId', 'corpse'), 'owner', 'red').location == 'red'",
+        "Motion['blue'].position == 'medbay-vent'",
+        "not hasTag('blue', 'in-vent') and Flags['vent:blue'].value == ''",
+        "ClockState.now == 100",
+        "GrantedAbilities['blue']['kill'].cooldownEndsAt == 125 and GrantedAbilities['purple']['kill'].cooldownEndsAt == 0",
+        "Outcome.winner == 'impostor'"
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "target": "red"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "target": "red"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "red",
+            "by": "blue",
+            "cause": "kill"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "target": "red"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "red",
+            "by": "blue",
+            "cause": "kill"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A whole meeting in game time, from the players' commands: the reactor is sabotaged (ActivateAbility), so the button does nothing; a ghost cannot report; a live report opens the meeting, which clears the body, freezes and gathers everyone, pulls blue out of the vent, opens the doors and ends the reactor crisis (no meltdown at 30 s); the discussion timer calls a vote, whose empty eligible now means the living, so the ghost's CastVote is refused; the vote timer runs out with no ballots (skip); the ejection timer closes the meeting; the button waits out its cooldown and then calls the next meeting",
+      "state": {
+        "MatchState": {
+          "phase": "playing",
+          "round": 1
+        },
+        "ClockState": [
+          {
+            "now": 0,
+            "scales": {},
+            "paused": false
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "red"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "blue"
+          },
+          {
+            "playerId": "p3",
+            "entityId": "green"
+          },
+          {
+            "playerId": "p4",
+            "entityId": "yellow"
+          }
+        ],
+        "Roles": [
+          {
+            "playerId": "p1",
+            "roleId": "crewmate"
+          },
+          {
+            "playerId": "p2",
+            "roleId": "impostor"
+          },
+          {
+            "playerId": "p3",
+            "roleId": "crewmate"
+          },
+          {
+            "playerId": "p4",
+            "roleId": "crewmate"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "blue",
+            "tags": [
+              "impostor"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "red",
+            "alive": true
+          },
+          {
+            "entityId": "blue",
+            "alive": true
+          },
+          {
+            "entityId": "green",
+            "alive": true
+          },
+          {
+            "entityId": "yellow",
+            "alive": false
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "red",
+            "defId": "crewmate",
+            "owner": "red"
+          },
+          {
+            "entityId": "blue",
+            "defId": "crewmate",
+            "owner": "blue"
+          },
+          {
+            "entityId": "green",
+            "defId": "crewmate",
+            "owner": "green"
+          },
+          {
+            "entityId": "yellow",
+            "defId": "crewmate",
+            "owner": "yellow"
+          },
+          {
+            "entityId": "corpse#9",
+            "defId": "corpse",
+            "owner": "yellow",
+            "location": "yellow"
+          }
+        ],
+        "Fixtures": [
+          {
+            "entityId": "lights",
+            "state": "working"
+          },
+          {
+            "entityId": "comms",
+            "state": "working"
+          },
+          {
+            "entityId": "reactor",
+            "state": "working"
+          },
+          {
+            "entityId": "o2",
+            "state": "working"
+          }
+        ],
+        "ZoneState": [
+          {
+            "zoneId": "cafeteria",
+            "properties": []
+          },
+          {
+            "zoneId": "electrical",
+            "properties": [
+              {
+                "property": "doorsLocked",
+                "value": true
+              }
+            ]
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "kill",
+            "cooldown": 25,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "in-vent",
+              "frozen"
+            ],
+            "targets": {
+              "alive": true,
+              "notTag": "impostor"
+            },
+            "triggers": [
+              {
+                "on": "AbilityActivated",
+                "if": "not hasTag(holder, 'in-vent') and not hasTag(holder, 'frozen') and not hasTag(event.target, 'impostor')",
+                "send": "Kill",
+                "map": {
+                  "entityId": "event.target",
+                  "by": "holder"
+                },
+                "set": {
+                  "cause": "kill"
+                }
+              }
+            ]
+          },
+          {
+            "abilityId": "vent",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          },
+          {
+            "abilityId": "vent-move",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ]
+          },
+          {
+            "abilityId": "vent-exit",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ]
+          },
+          {
+            "abilityId": "sabotage",
+            "cooldown": 30,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          },
+          {
+            "abilityId": "sabotage-doors",
+            "cooldown": 30,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "vent",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "vent-move",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "vent-exit",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "sabotage",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "sabotage-doors",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "TeleportLinks": [
+          {
+            "nodeId": "vent-elec",
+            "to": [
+              "vent-medbay",
+              "vent-security"
+            ],
+            "at": "electrical-vent"
+          },
+          {
+            "nodeId": "vent-medbay",
+            "to": [
+              "vent-elec",
+              "vent-security"
+            ],
+            "at": "medbay-vent"
+          },
+          {
+            "nodeId": "vent-security",
+            "to": [
+              "vent-elec",
+              "vent-medbay"
+            ],
+            "at": "security-vent"
+          },
+          {
+            "nodeId": "vent-cafe",
+            "to": [
+              "vent-admin",
+              "vent-nav"
+            ],
+            "at": "cafeteria-vent"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "sabotage",
+            "target": "reactor"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "button",
+            "defId": "emergency-button"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "vent",
+            "target": "vent-elec"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p4",
+            "entityId": "corpse#9",
+            "defId": "corpse"
+          }
+        },
+        {
+          "wait": 10
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p3",
+            "entityId": "corpse#9",
+            "defId": "corpse"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "button",
+            "defId": "emergency-button"
+          }
+        },
+        {
+          "wait": 90
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p4",
+            "option": "p2"
+          }
+        },
+        {
+          "wait": 120
+        },
+        {
+          "wait": 6
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "button",
+            "defId": "emergency-button"
+          }
+        },
+        {
+          "wait": 15
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "button",
+            "defId": "emergency-button"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "reactor",
+            "state": "broken"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "encounter",
+            "id": "corpse#9",
+            "for": ""
+          }
+        },
+        {
+          "id": "PhaseChanged",
+          "payload": {
+            "from": "playing",
+            "to": "meeting"
+          }
+        },
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "corpse#9"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "red",
+            "tag": "frozen",
+            "added": true
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "blue",
+            "tag": "in-vent",
+            "added": false
+          }
+        },
+        {
+          "id": "ZoneChanged",
+          "payload": {
+            "zoneId": "electrical",
+            "property": "doorsLocked",
+            "value": false
+          }
+        },
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "reactor",
+            "state": "working"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "discussion"
+          }
+        },
+        {
+          "id": "VoteStarted",
+          "payload": {
+            "voteId": "vote#1",
+            "topic": "eject"
+          }
+        },
+        {
+          "id": "PhaseChanged",
+          "payload": {
+            "from": "meeting",
+            "to": "voting"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "vote"
+          }
+        },
+        {
+          "id": "VoteResolved",
+          "payload": {
+            "voteId": "vote#1",
+            "skipped": true,
+            "tied": false
+          }
+        },
+        {
+          "id": "PhaseChanged",
+          "payload": {
+            "from": "voting",
+            "to": "ejection"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "ejection"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "encounter",
+            "reason": "ejected"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "red",
+            "tag": "frozen",
+            "added": false
+          }
+        },
+        {
+          "id": "PhaseChanged",
+          "payload": {
+            "from": "ejection",
+            "to": "playing"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "button-cooldown"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "meetings",
+            "value": 1,
+            "previous": 0
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "encounter",
+            "id": "button",
+            "for": ""
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.now == 241",
+        "MatchState.phase == 'meeting'",
+        "Tallies['p1']['meetings'].value == 1 and not exists(Tallies['p3']['meetings']) and not exists(Tallies['p4']['meetings'])",
+        "not exists(EntityRegistry['corpse#9'])",
+        "Fixtures['reactor'].state == 'working' and not exists(Timers['critical'])",
+        "not exists(Outcome)",
+        "not exists(Votes)",
+        "not hasTag('blue', 'in-vent') and Flags['vent:blue'].value == ''",
+        "hasTag('red', 'frozen') and hasTag('yellow', 'frozen')",
+        "GrantedAbilities['blue']['kill'].cooldownEndsAt == 251",
+        "Timers['discussion'].endsAt == 331",
+        "not exists(Timers['button-cooldown'])"
+      ],
+      "expect": [
+        {
+          "send": "CallVote",
+          "fields": {
+            "topic": "eject"
+          }
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p4",
+            "option": "p2"
+          }
+        },
+        {
+          "send": "ResolveVote",
+          "fields": {
+            "voteId": "vote#1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "The vote ejects the last impostor, from CastVote: a crewmate who leaves mid-vote dies with no body and his CastVote is refused (not eligible); blue's ballot is the last eligible one and the voting system resolves the vote itself (all voted); blue is ejected with no body, everyone is shown the role (RevealTo value impostor), and the crew wins on living numbers",
+      "state": {
+        "MatchState": {
+          "phase": "voting",
+          "round": 1
+        },
+        "ClockState": [
+          {
+            "now": 150,
+            "scales": {},
+            "paused": false
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "red"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "blue"
+          },
+          {
+            "playerId": "p3",
+            "entityId": "green"
+          },
+          {
+            "playerId": "p4",
+            "entityId": "yellow"
+          }
+        ],
+        "Roles": [
+          {
+            "playerId": "p1",
+            "roleId": "crewmate"
+          },
+          {
+            "playerId": "p2",
+            "roleId": "impostor"
+          },
+          {
+            "playerId": "p3",
+            "roleId": "crewmate"
+          },
+          {
+            "playerId": "p4",
+            "roleId": "crewmate"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "blue",
+            "tags": [
+              "impostor",
+              "frozen"
+            ]
+          },
+          {
+            "entityId": "red",
+            "tags": [
+              "frozen"
+            ]
+          },
+          {
+            "entityId": "green",
+            "tags": [
+              "frozen"
+            ]
+          },
+          {
+            "entityId": "yellow",
+            "tags": [
+              "frozen"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "red",
+            "alive": true
+          },
+          {
+            "entityId": "blue",
+            "alive": true
+          },
+          {
+            "entityId": "green",
+            "alive": true
+          },
+          {
+            "entityId": "yellow",
+            "alive": true
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "red",
+            "defId": "crewmate",
+            "owner": "red"
+          },
+          {
+            "entityId": "blue",
+            "defId": "crewmate",
+            "owner": "blue"
+          },
+          {
+            "entityId": "green",
+            "defId": "crewmate",
+            "owner": "green"
+          },
+          {
+            "entityId": "yellow",
+            "defId": "crewmate",
+            "owner": "yellow"
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "vent",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "vent-move",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "vent-exit",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "sabotage",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "sabotage-doors",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "Timers": [
+          {
+            "name": "vote",
+            "endsAt": 210,
+            "paused": false,
+            "for": "",
+            "data": ""
+          }
+        ],
+        "Votes": [
+          {
+            "voteId": "vote#1",
+            "options": [],
+            "eligible": [
+              "p1",
+              "p2",
+              "p3"
+            ],
+            "ballots": [
+              {
+                "playerId": "p1",
+                "option": "p2"
+              },
+              {
+                "playerId": "p3",
+                "option": "p2"
+              }
+            ]
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "kill",
+            "cooldown": 25,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "in-vent",
+              "frozen"
+            ],
+            "targets": {
+              "alive": true,
+              "notTag": "impostor"
+            },
+            "triggers": [
+              {
+                "on": "AbilityActivated",
+                "if": "not hasTag(holder, 'in-vent') and not hasTag(holder, 'frozen') and not hasTag(event.target, 'impostor')",
+                "send": "Kill",
+                "map": {
+                  "entityId": "event.target",
+                  "by": "holder"
+                },
+                "set": {
+                  "cause": "kill"
+                }
+              }
+            ]
+          },
+          {
+            "abilityId": "vent",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          },
+          {
+            "abilityId": "vent-move",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ]
+          },
+          {
+            "abilityId": "vent-exit",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ]
+          },
+          {
+            "abilityId": "sabotage",
+            "cooldown": 30,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          },
+          {
+            "abilityId": "sabotage-doors",
+            "cooldown": 30,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "PlayerLeft",
+          "payload": {
+            "playerId": "p4"
+          }
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p4",
+            "option": "p1"
+          }
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p2",
+            "option": "skip"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "yellow",
+            "cause": "left"
+          }
+        },
+        {
+          "id": "VoteCast",
+          "payload": {
+            "voteId": "vote#1",
+            "playerId": "p2"
+          }
+        },
+        {
+          "id": "VoteResolved",
+          "payload": {
+            "voteId": "vote#1",
+            "result": "p2",
+            "tied": false,
+            "skipped": false
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "blue",
+            "cause": "vote"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "crewmate"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['blue'].alive == false and LifeState['yellow'].alive == false and LifeState['red'].alive == true",
+        "count(where(EntityRegistry, 'defId', 'corpse')) == 0",
+        "not exists(Votes) and not exists(Timers['vote'])",
+        "Reveals['p1']['Roles[p2]'].value == 'impostor' and Reveals['p1']['Roles[p2]'].mode == 'value' and Reveals['p3']['Roles[p2]'].until == 156",
+        "MatchState.phase == 'ejection'",
+        "Outcome.winner == 'crewmate'"
+      ],
+      "expect": [
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p4",
+            "option": "p1"
+          }
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p2",
+            "option": "skip"
+          }
+        },
+        {
+          "send": "ResolveVote",
+          "fields": {
+            "voteId": "vote#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "blue",
+            "cause": "vote"
+          }
+        },
+        {
+          "send": "RevealTo",
+          "fields": {
+            "playerId": "p1",
+            "what": "Roles[p2]",
+            "value": "impostor"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sabotage to an impostor win in game time, from ActivateAbility: lights break (sight radius drops for the crew); 30 s later a reactor sabotage does nothing while the lights are still out; a fix panel repairs the lights; the sabotage button is then refused on cooldown; at 60 s the reactor breaks and starts its 30 s countdown and an O2 sabotage is refused on cooldown; door sabotage locks Electrical and its timer unlocks it after 10 s; 20 s later the critical timer ends with the reactor still broken and win-timer declares the impostors",
+      "state": {
+        "MatchState": {
+          "phase": "playing",
+          "round": 1
+        },
+        "ClockState": [
+          {
+            "now": 0,
+            "scales": {},
+            "paused": false
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "red"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "blue"
+          },
+          {
+            "playerId": "p3",
+            "entityId": "green"
+          },
+          {
+            "playerId": "p4",
+            "entityId": "yellow"
+          }
+        ],
+        "Roles": [
+          {
+            "playerId": "p1",
+            "roleId": "crewmate"
+          },
+          {
+            "playerId": "p2",
+            "roleId": "impostor"
+          },
+          {
+            "playerId": "p3",
+            "roleId": "crewmate"
+          },
+          {
+            "playerId": "p4",
+            "roleId": "crewmate"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "blue",
+            "tags": [
+              "impostor"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "red",
+            "alive": true
+          },
+          {
+            "entityId": "blue",
+            "alive": true
+          },
+          {
+            "entityId": "green",
+            "alive": true
+          },
+          {
+            "entityId": "yellow",
+            "alive": true
+          }
+        ],
+        "Fixtures": [
+          {
+            "entityId": "lights",
+            "state": "working"
+          },
+          {
+            "entityId": "comms",
+            "state": "working"
+          },
+          {
+            "entityId": "reactor",
+            "state": "working"
+          },
+          {
+            "entityId": "o2",
+            "state": "working"
+          }
+        ],
+        "ZoneState": [
+          {
+            "zoneId": "electrical",
+            "properties": [
+              {
+                "property": "doorsLocked",
+                "value": false
+              }
+            ]
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "kill",
+            "cooldown": 25,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "in-vent",
+              "frozen"
+            ],
+            "targets": {
+              "alive": true,
+              "notTag": "impostor"
+            },
+            "triggers": [
+              {
+                "on": "AbilityActivated",
+                "if": "not hasTag(holder, 'in-vent') and not hasTag(holder, 'frozen') and not hasTag(event.target, 'impostor')",
+                "send": "Kill",
+                "map": {
+                  "entityId": "event.target",
+                  "by": "holder"
+                },
+                "set": {
+                  "cause": "kill"
+                }
+              }
+            ]
+          },
+          {
+            "abilityId": "vent",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          },
+          {
+            "abilityId": "vent-move",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ]
+          },
+          {
+            "abilityId": "vent-exit",
+            "cooldown": 0,
+            "tags": [
+              "impostor"
+            ]
+          },
+          {
+            "abilityId": "sabotage",
+            "cooldown": 30,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          },
+          {
+            "abilityId": "sabotage-doors",
+            "cooldown": 30,
+            "tags": [
+              "impostor"
+            ],
+            "blockedBy": [
+              "frozen"
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "blue",
+            "abilityId": "kill",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "vent",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "vent-move",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "vent-exit",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "sabotage",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "blue",
+            "abilityId": "sabotage-doors",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "sabotage",
+            "target": "lights"
+          }
+        },
+        {
+          "wait": 30
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "sabotage",
+            "target": "reactor"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "lights",
+            "defId": "fix-panel"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "sabotage",
+            "target": "reactor"
+          }
+        },
+        {
+          "wait": 30
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "sabotage",
+            "target": "reactor"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "sabotage",
+            "target": "o2"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "sabotage-doors",
+            "target": "electrical"
+          }
+        },
+        {
+          "wait": 10
+        },
+        {
+          "wait": 20
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "lights",
+            "state": "broken"
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "blue",
+            "abilityId": "sabotage",
+            "target": "reactor"
+          }
+        },
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "lights",
+            "state": "working"
+          }
+        },
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "reactor",
+            "state": "broken"
+          }
+        },
+        {
+          "id": "ZoneChanged",
+          "payload": {
+            "zoneId": "electrical",
+            "property": "doorsLocked",
+            "value": true
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "doors-electrical",
+            "for": "electrical"
+          }
+        },
+        {
+          "id": "ZoneChanged",
+          "payload": {
+            "zoneId": "electrical",
+            "property": "doorsLocked",
+            "value": false
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "critical",
+            "for": "reactor"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "impostor",
+            "reason": "time"
+          }
+        }
+      ],
+      "expectState": [
+        "Fixtures['lights'].state == 'working' and Fixtures['reactor'].state == 'broken' and Fixtures['o2'].state == 'working'",
+        "Fixtures['reactor'].brokenBy == 'blue' and Fixtures['lights'].brokenBy == 'blue'",
+        "Visibility['p1'].radius == 6 and not exists(Visibility['p2'])",
+        "where(ZoneState['electrical'].properties, 'property', 'doorsLocked').value == false",
+        "GrantedAbilities['blue']['sabotage'].cooldownEndsAt == 90",
+        "ClockState.now == 90 and count(Timers) == 0",
+        "Outcome.winner == 'impostor' and Outcome.reason == 'time'"
+      ],
+      "expect": [
+        {
+          "send": "SetFixture",
+          "fields": {
+            "entityId": "lights",
+            "state": "broken",
+            "by": "blue"
+          }
+        },
+        {
+          "send": "SetFixture",
+          "fields": {
+            "entityId": "reactor",
+            "state": "broken",
+            "by": "blue"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "critical",
+            "seconds": 30,
+            "for": "reactor"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "blue",
+            "abilityId": "sabotage",
+            "target": "o2"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "impostor",
+            "reason": "time"
+          }
+        }
+      ]
+    }
+  ],
+  "tags": {
+    "data": {
+      "GrantedAbilities": [
+        "hud"
+      ],
+      "ChatLog": [
+        "menu"
+      ]
+    },
+    "events": {
+      "Interacted": [
+        "menu"
+      ]
+    }
+  },
+  "fallbacks": {
+    "per-player-vision": {
+      "to": "Everyone sees the whole lit ship: no crew or impostor sight radius, and the lights sabotage dims the ship for all players with one global post-process device. A venting impostor is hidden with Hide(), which is global anyway. Kills out of sight and the lights sabotage's main effect are lost.",
+      "disables": [
+        "vision",
+        "SetSightRadius"
+      ]
+    },
+    "text-input": {
+      "to": "Quick chat: the meeting chat box is a grid of preset phrases and player names (Where?, I saw <name> vent, Skip, <name> is sus); each button sends SendChat with the phrase as its text. Fortnite's own voice chat carries the rest. Free typing is lost.",
+      "disables": []
+    }
+  },
+  "content": [
+    {
+      "table": "RoleDefs",
+      "rows": "impostor (count 1-3 from the lobby setting, winsWith impostor, fakeObjectives true); GameRules.defaultRole crewmate takes everyone else, so no crewmate count is needed. AssignRoles deals Roles and announces RoleAssigned (v1.0). roles still does not grant RoleDefs.abilities, so one link (impostor-abilities, forEach AbilityDefs) grants every ability tagged impostor, a second adds the impostor tag and a third sends AssignObjectives with the crew list."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "kill (cooldown 25, tags impostor, blockedBy in-vent and frozen), vent, vent-move, vent-exit, sabotage (cooldown 30), sabotage-doors (cooldown 30). kill carries its effect as an AbilityDefs trigger on AbilityActivated (Kill unless the holder is in a vent or frozen or the target is an impostor); v1.0 scopes it to the holder and the ability, so the id test is gone. The vent and sabotage effects send AddTag, RemoveTag, Teleport, SetFixture and SetZoneProperty, which the triggers system may not send (v1.0 checks this), so they are five game links (ability-vent ... ability-sabotage-doors) on AbilityActivated testing event.abilityId. blockedBy is still not read by ActivateAbility."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "in-vent (hidden; blocks kill), frozen (motion stops, blocks abilities), impostor. Death is LifeState.alive, not a tag: Kill writes it, and the links read LifeState[character].alive."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "crewmate character (movementProfile walk; dataLifetime round), corpse (spawned by kill-leaves-body at the victim, owner = the victim; its InteractionDefs row 'corpse' is the report; a meeting despawns it), emergency button, task consoles (defId = the objective they advance), admin table, fix panels (the panel is the fixture it repairs), vents"
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "Task consoles, one row per task: defId = objectiveId, holdSeconds as the minigame's length (Download 9 s, Submit Scan 10 s, Swipe Card 2 s...), players 1. corpse (report; range 1.5, holdSeconds 0). emergency-button (holdSeconds 0). fix-panel (on the lights, comms, reactor and o2 fixtures; the reactor's needs 2 players at once, o2's holdSeconds 3 for the code); the fix-panel link sends SetFixture(that entity, working) checkably, instead of relying on InteractionDefs.result."
+    },
+    {
+      "table": "FlowDef",
+      "rows": "mode rounds, roundsToPlay 1; scopes round, encounter (one encounter per meeting); phases lobby, intro (role reveal), playing, meeting (discussion), voting, ejection, results. The links name the phase they move to (AdvancePhase to), so no PhaseDefs order is needed."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "About 30 tasks on The Skeld (Fix Wiring counts.target 3, Download/Upload 2, Swipe Card 1, Submit Scan, Empty Garbage...), each perPlayer, lists: crew. AssignObjectives (v1.0) gives each player every ObjectiveDefs row whose lists hold crew, fake for the impostor through RoleDefs.fakeObjectives. The random subset of N short and M long tasks per player is not expressible: AssignObjectives deals the whole list. AdvanceObjective only counts, so the task-done link sends CompleteObjective at counts.target."
+    },
+    {
+      "table": "GameRules",
+      "rows": "seed; defaultRole crewmate; vote = { skip allowed, tie rule none, anonymous from the lobby setting }. Still no field for discussion seconds, voting seconds, emergency meetings per player, button cooldown, kill cooldown, vision or task counts: 90 s, 120 s, 15 s, 25 s and one meeting each are written into links and AbilityDefs."
+    },
+    {
+      "table": "TeleportLinks",
+      "rows": "The Skeld's vent network, one node per vent with the nodes it links to and where it puts you (vent-elec to vent-medbay and vent-security; vent-cafe to vent-admin and vent-nav...). Server-only, so crew clients do not learn the network. Replaces the VentDefs extension."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "walk: move-character, crewmate speed from the lobby setting, no jump, no dash"
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "The 14 rooms of The Skeld with property doorsLocked; who is in each room is ZoneOccupancy (server-only), shown at the admin table through Reveals"
+    },
+    {
+      "table": "Fixtures (rows at round start)",
+      "rows": "lights, comms, reactor, o2, all working. Door sabotage is a zone property with its own doors-<room> timer. A meeting repairs a broken reactor or o2 (meeting-ends-critical), which cancels the critical timer through critical-fixed."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Hidden impostor role",
+      "to": "roles (AssignRoles, Roles, RoleDefs, GameRules.defaultRole); links impostor-abilities (forEach AbilityDefs), impostor-tag, deal-tasks",
+      "how": "AssignRoles deals RoleDefs counts and gives the rest defaultRole, announcing RoleAssigned. One forEach link grants every AbilityDefs row tagged impostor to Players[event.playerId].entityId; another adds the impostor tag; a third sends AssignObjectives(crew). Scenario 1 starts from the AssignRoles command. Fault: the impostor always lands on the first player."
+    },
+    {
+      "concept": "Walking the ship and rooms",
+      "to": "Motion (motion) with move-character; ZoneOccupancy (zones)",
+      "how": "Walking is the engine character. A meeting freezes and Teleports everyone to the table (both in one forEach link with sends); Teleport now writes Motion.position, which scenario 2 asserts for a vent move."
+    },
+    {
+      "concept": "Tasks and the task bar",
+      "to": "objectives (AssignObjectives, AdvanceObjective, CompleteObjective, ObjectiveDefs.lists, fake), interaction (holdSeconds), links console-advances-task and task-done",
+      "how": "AssignObjectives deals the crew list to every player, fake for the impostor (RoleDefs.fakeObjectives). A held console completes; console-advances-task advances only a real, unfinished row of that player; task-done completes it at counts.target. win-objectives (side crewmate) declares the crew when every non-fake row is done. Scenario 1 deals six rows and plays all six real task steps."
+    },
+    {
+      "concept": "Kill and body",
+      "to": "AbilityDefs.kill trigger + vitals Kill + link kill-leaves-body",
+      "how": "ActivateAbility (refused while the cooldown runs) announces AbilityActivated; the kill ability's own trigger, scoped to its holder, sends Kill(target, cause kill, by holder); Kill refuses the dead; the trigger refuses an impostor target and a kill from a vent or while frozen. kill-leaves-body spawns the corpse only on cause kill. Scenario 2 plays it from the command, with a cooldown refusal and purple holding the same trigger without firing."
+    },
+    {
+      "concept": "Vents",
+      "to": "TeleportLinks (content), the vent, vent-move and vent-exit abilities, links ability-vent, ability-vent-move, ability-vent-exit, the in-vent tag, a vent:<character> flag",
+      "how": "ActivateAbility on a vent ability runs a game link (tag + flag, teleport + flag, untag + clear): the triggers system may not send AddTag, Teleport or RemoveTag. vent-move only teleports along has(TeleportLinks[current].to, target). A meeting pulls every venter out and clears the flag. Scenarios 2 and 3."
+    },
+    {
+      "concept": "Report and emergency button",
+      "to": "interaction (corpse, emergency-button), tallies, Timers, Fixtures, LifeState, MatchState.phase; links report-body, button-spends-use, button-calls-meeting",
+      "how": "A live player using a corpse during play opens the encounter. The button spends the one use only if the presser is alive, the phase is playing, no use is spent, button-cooldown is not running and neither reactor nor o2 is broken. Scenario 3 plays a refused press during the reactor crisis, a ghost's report, a press during the meeting (phase guard, now real), a press during the cooldown and a good press after a 15 s wait."
+    },
+    {
+      "concept": "The meeting as an encounter",
+      "to": "flow StartScope/EndScope, AdvancePhase (to); links meeting-opens, -clears-corpses, -gathers, -ends-venting, -opens-doors, -ends-critical; meeting-unfreezes, back-to-play, kill-cooldown-resets",
+      "how": "ScopeStarted moves the phase to meeting and starts the 90 s discussion (one link, two sends), despawns corpses, freezes and gathers, ends venting, opens doors and repairs a critical sabotage. ScopeEnded unfreezes, returns to playing, starts the button cooldown and resets kill cooldowns to now + 25. Scenario 3 plays it in game time."
+    },
+    {
+      "concept": "Voting and ejection",
+      "to": "voting (CallVote eligible, CastVote, ResolveVote, reactions all-voted and time-up), links discussion-calls-vote, vote-phase, vote-ejects, eject-confirms-role, ejection-screen, meeting-ends",
+      "how": "The discussion timer calls the vote with an empty eligible, which v1.0 makes the living, and starts the 120 s vote timer. CastVote refuses a player who is not eligible (scenario 3: a ghost; scenario 4: a leaver). The voting system resolves the vote when every eligible ballot is in (scenario 4) or the vote timer ends (scenario 3, a skip). A clear result kills the ejected character with cause vote (no body) and sends RevealTo with value = the role to everyone for 6 s; the ejection timer closes the meeting."
+    },
+    {
+      "concept": "Sabotage",
+      "to": "sabotage / sabotage-doors abilities, links ability-sabotage and ability-sabotage-doors, Fixtures (SetFixture, FixtureChanged, brokenBy), fix panels, Timers, zones; rule win-timer",
+      "how": "ActivateAbility (30 s cooldown) runs ability-sabotage, which breaks the target unless something is already broken; critical-countdown starts the 30/45 s critical timer and critical-fixed cancels it; a fix panel or a meeting repairs. When critical ends, win-timer (timer critical, winner impostor) declares the impostors. Door timers unlock rooms. Scenario 5 plays a crisis blocked by the lights, two cooldown refusals and the meltdown."
+    },
+    {
+      "concept": "Admin map",
+      "to": "ZoneOccupancy (server-only), Reveals; links admin-shows-counts, comms-blanks-admin, admin-hides-on-leave",
+      "how": "Interacted on the admin table, while comms works, sends RevealTo(ZoneOccupancy, count); comms breaking hides it; leaving Admin hides it. RevealTo and HideFrom now write Reveals; scenario 4 checks the ejection reveal in Reveals with its until time."
+    },
+    {
+      "concept": "Meeting chat and dead chat",
+      "to": "communication (SendChat, ChatLog, Channels), text-input fallback",
+      "how": "communication moves players to the meeting and dead channels and keeps ChatLog per channel with group authority; UEFN uses the quick-chat fallback. SendChat is still not modelled, and no scenario plays chat."
+    },
+    {
+      "concept": "Crew vision and lights",
+      "to": "Visibility (vision), SetSightRadius; structured fallback",
+      "how": "SetSightRadius now writes Visibility, so scenario 5 checks the crew back at radius 6 and the impostor untouched. On UEFN the fallback turns vision and SetSightRadius off and dims the ship for everyone."
+    },
+    {
+      "concept": "Ghosts and leavers",
+      "to": "LifeState, Channels; link leaver-dies",
+      "how": "LifeState.alive false blocks the report and the button and keeps ghosts out of the vote's eligible list; crew ghosts' tasks still count. A player who leaves is killed with cause left, so no body and the living counts drop (scenario 4)."
+    },
+    {
+      "concept": "Who wins",
+      "to": "win-any of win-objectives, win-timer and win-roles",
+      "how": "win-objectives (crew on every real task done) and win-timer (impostors when the critical timer ends) are rule links that send DeclareOutcome. win-roles keeps the two numbers wins, now counted from Roles and LifeState with whereIn instead of tallies kept by links: crew when no impostor lives, impostors when living impostors >= living crew. Every scenario ends in the winner it expects, or asserts there is none."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Rules systems (roles, reveals, objectives, interaction, voting, communication, tallies, zones, win, flow, blackboard) and the links table",
+      "home": "One game_manager creative_device in Verse rather than one device per system: separate devices would need editable references to each other to share the bus. The 34 links are a table of event subscriptions on the device with their parsed if, let, set, map, expr and sends; forEach player is a loop over GetPlayspace().GetPlayers(). The voting reactions and the win-rule links are the same kind of subscription, built in."
+    },
+    {
+      "thing": "Group and per-player data (Roles, Reveals, ObjectiveState, Tallies, ChatLog per channel, GrantedAbilities)",
+      "home": "weak_map(player, t) on the game device. 'group' and 'owner' are enforced only by which player_ui the device writes to. Votes stay a server map until VoteResolved. The vent:<character> flags are a server map too."
+    },
+    {
+      "thing": "Crewmate bodies (entities, Motion, LifeState, Tags)",
+      "home": "fort_character, not a Scene Graph entity: Players.entityId maps the player to their fort_character. Teleport is TeleportTo, the frozen tag a stasis effect. Kill is the device setting its own LifeState, not a Fortnite elimination, which would send the player to spectate or respawn. Vents: TeleportTo TeleportLinks[node].at, Hide()/Show() while inside."
+    },
+    {
+      "thing": "Line of sight (vision, Visibility)",
+      "home": "Fallback, not a home: UEFN has no per-player fog or lighting. vision and SetSightRadius are off; lights becomes a global post-process device."
+    },
+    {
+      "thing": "Corpses (spawned by kill-leaves-body, EntityRegistry)",
+      "home": "creative_prop spawned with SpawnProp at the victim's transform; disposed on ScopeStarted. Counts against the prop budget (runtime-spawn: partial), and a spawned prop cannot carry a new button_device, so the report is a proximity check in Verse."
+    },
+    {
+      "thing": "Task consoles, emergency button, fix panels (interaction, InteractionDefs, Fixtures)",
+      "home": "button_device per console with its Interact Time as holdSeconds. The reactor's two-at-once fix needs two buttons and a Verse check that both are held; Fixtures live on the game device."
+    },
+    {
+      "thing": "Task minigames, task list and bar, vent arrows, voting screen, quick chat (hud, menus)",
+      "home": "Verse UI canvases per player_ui, reading hud/menu-tagged data. Minigames are cosmetic: the server completes the task on the hold time. No text box exists, so chat is the quick-chat fallback plus Fortnite voice. The vent arrows send vent-move with the linked node as target."
+    },
+    {
+      "thing": "Content tables (ObjectiveDefs, InteractionDefs, TeleportLinks, ZoneDefs, RoleDefs, AbilityDefs)",
+      "home": "Verse constants and editable arrays on the game device; consoles, panels and vents as @editable device references so positions come from the placed devices. AbilityDefs triggers become a per-ability handler table keyed by abilityId on the device, so an AbilityActivated runs only its own ability's handler (the dry run runs all of them and makes each test the id)."
+    },
+    {
+      "thing": "Timers, scopes and cooldowns (discussion, ejection, button-cooldown, critical, doors-<room>, kill cooldown)",
+      "home": "End times on the device (now + seconds, as v0.9 now writes them) plus spawn{} tasks using Sleep(); the timer's for is a field on the task. The kill cooldown is GrantedAbilities.cooldownEndsAt; ResetCooldown on ScopeEnded sets it to now + 25."
+    },
+    {
+      "thing": "Rooms (zones, ZoneState, ZoneOccupancy, Reveals)",
+      "home": "mutator_zone_device or volume per room raising enter/exit events to the game device; ZoneOccupancy as a server-only map. Door sabotage toggles barrier devices per room."
+    }
+  ],
+  "review": {
+    "score": 9,
+    "fitPercent": 93,
+    "verdict": "fits",
+    "summary": "v1.0 answers most of what the v0.9 review asked for: scenarios now start from the player's commands (AssignRoles, ActivateAbility, CastVote), dealing is a chain (AssignRoles, AssignObjectives with fake cover lists), the kill trigger is scoped to its holder and ability, triggers in content are checked, and CallVote's empty eligible means the living. All five scenarios pass with no command that is not modelled, four start from a command and four show refusals (an ability on cooldown, a ghost's and a leaver's vote). It is not a 10: the new trigger check showed the triggers system may not send AddTag, Teleport, RemoveTag, SetFixture or SetZoneProperty, so the vent and sabotage effects went back to five links; AssignRoles always deals the impostor to the first player; ActivateAbility still ignores blockedBy; and the Interact hold and chat are not modelled.",
+    "fixed": [
+      "Scenarios start from commands: scenario 1 from AssignRoles, scenarios 2, 3 and 5 from ActivateAbility, scenarios 3 and 4 from CastVote. Refusals are played: ActivateAbility on cooldown (scenario 2 kill, scenario 5 sabotage twice), CastVote from a ghost (scenario 3) and from a leaver who is not eligible (scenario 4). In v0.9 every ability scenario began at AbilityActivated and every ballot was seeded.",
+      "Dealing is modelled: AssignRoles deals RoleDefs counts with GameRules.defaultRole for the rest, and AssignObjectives deals every row of a list, fake through RoleDefs.fakeObjectives. Scenario 1 no longer seeds Roles, RoleAssigned or ObjectiveState: it deals six objective rows (two fake) and plays the crew to a win. The impostor-cover list and the hand-made fake rows are gone.",
+      "Ability triggers are scoped: the kill trigger lost its event.entityId == holder and event.abilityId == def.abilityId test, and scenario 2 shows purple holding the same trigger without firing on blue's kills (GrantedAbilities purple cooldown untouched, one Kill per activation).",
+      "Triggers in content are checked (rule triggers). It found five real problems in the v0.9 file (see the fault below), which v0.9 passed silently.",
+      "CallVote with an empty eligible leaves out the dead, so discussion-calls-vote no longer builds the living list with whereIn; scenario 3 proves it with the ghost's refused ballot.",
+      "RevealTo stores value and mode: the ejection reveal now carries the role (value impostor, mode value). Scenario 4 recorded the v0.9 fault on purpose (value was the summary string) and now asserts the fix.",
+      "Time steps from timer to timer and kill cooldowns use real end times: scenario 2 runs 100 s of waits between kills and asserts cooldownEndsAt 125; scenario 5 runs to 90 s with two refused sabotages in between.",
+      "The \"nothing reacts to VoteCast\" note is gone, because notes now count reactions."
+    ],
+    "strengths": [
+      "Every chain is played from player input where the input is modelled, and none of the five scenarios has a command that is not modelled. Asserted state covers Roles, GrantedAbilities, Tags, ObjectiveState (fake rows), LifeState, EntityRegistry, Motion, Flags, Fixtures, ZoneState, Visibility, Reveals (value, mode, until), Timers, Votes, Tallies, MatchState.phase, ClockState.now and Outcome.",
+      "Model behaviour carries more of the rules: ActivateAbility refuses a running cooldown, CastVote refuses the ineligible, CallVote leaves out ghosts, Kill refuses the dead, ResolveVote owns tie and skip, the voting system owns when a vote ends, DeclareOutcome lets the first rule decide.",
+      "The meeting scenario remains the whole social loop in one chain: sabotage, refused press, ghost report, live report, meeting side effects, crisis repair, discussion, a ghost's refused ballot, timed skip, ejection, unfreeze, cooldowns and the next meeting.",
+      "No extensions, 39 links (34 + the five ability links the trigger check forced), one content trigger, three win rules; the UEFN limits stay machine-readable as fallbacks."
+    ],
+    "gaps": [
+      "Fault in v1.0: the triggers system's sends list is closed and has no AddTag, RemoveTag, Teleport, SetFixture or SetZoneProperty, so an ability whose effect is a tag, a teleport (blink, vent) or a world change cannot live in AbilityDefs.triggers. Repro: an AbilityDefs row with triggers [{ on: AbilityActivated, send: Teleport }] in scenario state gives \"sends Teleport, which Triggers may not send\". The five vent and sabotage effects are game links that test event.abilityId again, the thing triggers were meant to remove.",
+      "Fault in v1.0: AssignRoles shuffles only the RoleDefs pool (sum of counts) and deals it in Players order, so the leftover defaultRole always goes to the last players. With RoleDefs impostor count 1 and 4 players, p1 is the impostor for every random value; adding crewmate count 14 deals no impostor at all for any random tried. Repro: AssignRoles {} with RoleDefs [{impostor, count 1}], GameRules.defaultRole crewmate, Players p1-p4, random 0.05 or 0.99: always p1=impostor. Scenario 1 asserts one impostor and states the fault in its name.",
+      "ActivateAbility still ignores AbilityDefs.blockedBy, so a kill pressed inside a vent is not refused: it announces AbilityActivated and spends the 25 s cooldown, and only the trigger's own tag test stops the Kill. Repro: Tags blue [in-vent], AbilityDefs kill blockedBy [in-vent], send ActivateAbility(blue, kill) -> not refused, cooldownEndsAt = now + 25. Scenario 2 waits the cooldown out after this.",
+      "Interact is still not modelled, so task consoles, the report, the button and fix panels are given as InteractionCompleted events: holdSeconds, a held task broken off by moving, and the reactor needing two players at once are never played. SendChat and SetChannel are not modelled either (meeting and dead chat).",
+      "AssignObjectives deals the whole list. Among Us deals every common task plus a random N short and M long; there is no count or pick per list.",
+      "GameRules still has no home for the host settings (discussion 90 s, vote 120 s, button cooldown 15 s, kill cooldown 25 s, meetings per player, crisis 30/45 s): they are written into links and AbilityDefs.",
+      "The vent an impostor is in is still a vent:<character> flag and three abilities; roles still does not grant RoleDefs.abilities (one forEach link does it); RevealTo's what is free text built by concatenation; abilities drags in an empty Stats and effects that UEFN must build."
+    ],
+    "recommendations": [
+      "triggers: let content triggers send any command a system may send for the content's module (abilities triggers: AddTag, RemoveTag, Teleport, SetFixture, SetZoneProperty, SpawnEntity...), or give AbilityDefs a sendsAny tag set, so ability effects are not forced back into game links.",
+      "roles: AssignRoles should pad the pool to count(Players) with defaultRole before shuffling (shuffle(concat(repeatEach(RoleDefs, 'roleId', 'count'), ...))) or shuffle Players, and cap counts at the number of players, so a 1-impostor deal is random.",
+      "abilities: refuse ActivateAbility when the entity has a tag in AbilityDefs.blockedBy (and check targets), so a blocked press does not spend the cooldown.",
+      "interaction: give Interact an effect (pressed/held/released with InteractionDefs.holdSeconds and players) that announces InteractionCompleted, so task, report and button scenarios start from the player's command.",
+      "objectives: AssignObjectives with a per-list count (pick n of the short list), and roles: grant RoleDefs.abilities on RoleAssigned as a reaction.",
+      "GameRules: open host-set fields readable by links and AbilityDefs.cooldown."
+    ]
+  },
+  "previous": {
+    "modelVersion": "0.9.0-draft",
+    "score": 9,
+    "fitPercent": 91,
+    "verdict": "fits",
+    "extensions": 0
+  },
+  "history": [
+    {
+      "modelVersion": "0.2.0-draft",
+      "score": 5,
+      "fitPercent": 45,
+      "verdict": "strains",
+      "extensions": 31
+    },
+    {
+      "modelVersion": "0.3.0-draft",
+      "score": 6,
+      "fitPercent": 55,
+      "verdict": "strains",
+      "extensions": 30
+    },
+    {
+      "modelVersion": "0.4.0-draft",
+      "score": 6,
+      "fitPercent": 60,
+      "verdict": "strains",
+      "extensions": 29
+    },
+    {
+      "modelVersion": "0.5.0-draft",
+      "score": 6,
+      "fitPercent": 65,
+      "verdict": "strains",
+      "extensions": 28
+    },
+    {
+      "modelVersion": "0.6.0-draft",
+      "score": 6,
+      "fitPercent": 70,
+      "verdict": "strains",
+      "extensions": 26
+    },
+    {
+      "modelVersion": "0.7.0-draft",
+      "score": 8,
+      "fitPercent": 85,
+      "verdict": "fits with extensions",
+      "extensions": 5
+    },
+    {
+      "modelVersion": "0.8.0-draft",
+      "score": 8,
+      "fitPercent": 88,
+      "verdict": "fits",
+      "extensions": 0
+    }
+  ],
+  "checker": {
+    "modelVersion": "1.0.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do data only one player may see (needed by Reveals). Check the limits before building.",
+        "ids": [
+          "hidden-info"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do voice and proximity chat you control (needed by Chat and pings). Check the limits before building.",
+        "ids": [
+          "voice-chat"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN cannot do typing free text (needed by Chat and pings); this game falls back: Quick chat: the meeting chat box is a grid of preset phrases and player names (Where?, I saw <name> vent, Skip, <name> is sus); each button sends SendChat with the phrase as its text. Fortnite's own voice chat carries the rest. Free typing is lost.",
+        "ids": [
+          "text-input"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN cannot do different view of the world per player (fog of war) (needed by Line of sight); this game falls back: Everyone sees the whole lit ship: no crew or impostor sight radius, and the lights sabotage dims the ship for all players with one global post-process device. A venting impostor is hidden with Hide(), which is global anyway. Kills out of sight and the lights sabotage's main effect are lost.",
+        "ids": [
+          "per-player-vision"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do fully custom screens (needed by this game). Check the limits before building.",
+        "ids": [
+          "custom-ui"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do spawning things while playing (needed by this game). Check the limits before building.",
+        "ids": [
+          "runtime-spawn"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Stats and effects is switched on because Abilities needs it.",
+        "ids": [
+          "attributes"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "On UEFN, vision does nothing (turned off by the different view of the world per player (fog of war) fallback).",
+        "ids": [
+          "vision",
+          "per-player-vision"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "On UEFN, SetSightRadius does nothing (turned off by the different view of the world per player (fog of war) fallback).",
+        "ids": [
+          "SetSightRadius",
+          "per-player-vision"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "spawning",
+      "reveals",
+      "roles",
+      "voting",
+      "communication",
+      "space",
+      "interaction",
+      "zones",
+      "motion",
+      "vision",
+      "attributes",
+      "abilities",
+      "vitals",
+      "triggers",
+      "objectives",
+      "tallies",
+      "win"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "spawning",
+      "roles",
+      "voting",
+      "communication",
+      "space",
+      "interaction",
+      "attributes",
+      "abilities",
+      "vitals",
+      "objectives",
+      "win",
+      "motion",
+      "vision",
+      "zones",
+      "triggers",
+      "tallies",
+      "reveals",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "Reveals",
+        "support": "partial"
+      },
+      {
+        "id": "voice-chat",
+        "name": "Voice and proximity chat you control",
+        "by": "Chat and pings",
+        "support": "partial"
+      },
+      {
+        "id": "text-input",
+        "name": "Typing free text",
+        "by": "Chat and pings",
+        "support": "no"
+      },
+      {
+        "id": "per-player-vision",
+        "name": "Different view of the world per player (fog of war)",
+        "by": "Line of sight",
+        "support": "no"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "this game",
+        "support": "partial"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "this game",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 31,
+    "totalSystems": 69,
+    "usedPercent": 45,
+    "usedModules": 18,
+    "totalModules": 56,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Dealing from the AssignRoles command to a crew task win: AssignRoles deals the one impostor from RoleDefs (to p1, whatever the random: see the AssignRoles fault) (the rest get GameRules.defaultRole); RoleAssigned grants the impostor every impostor ability and the tag, and AssignObjectives deals everyone the crew list, fake for the impostor (RoleDefs.fakeObjectives); the impostor's console use is ignored; the crew's last task step completes the objective and win-objectives declares the crew",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "AssignRoles",
+            "fields": {},
+            "on": "(scenario)"
+          },
+          {
+            "link": "impostor-abilities",
+            "send": "GrantAbility",
+            "fields": {
+              "entityId": "red",
+              "abilityId": "kill"
+            },
+            "on": "RoleAssigned"
+          },
+          {
+            "link": "impostor-abilities",
+            "send": "GrantAbility",
+            "fields": {
+              "entityId": "red",
+              "abilityId": "vent"
+            },
+            "on": "RoleAssigned"
+          },
+          {
+            "link": "impostor-abilities",
+            "send": "GrantAbility",
+            "fields": {
+              "entityId": "red",
+              "abilityId": "vent-move"
+            },
+            "on": "RoleAssigned"
+          },
+          {
+            "link": "impostor-abilities",
+            "send": "GrantAbility",
+            "fields": {
+              "entityId": "red",
+              "abilityId": "vent-exit"
+            },
+            "on": "RoleAssigned"
+          },
+          {
+            "link": "impostor-abilities",
+            "send": "GrantAbility",
+            "fields": {
+              "entityId": "red",
+              "abilityId": "sabotage"
+            },
+            "on": "RoleAssigned"
+          },
+          {
+            "link": "impostor-abilities",
+            "send": "GrantAbility",
+            "fields": {
+              "entityId": "red",
+              "abilityId": "sabotage-doors"
+            },
+            "on": "RoleAssigned"
+          },
+          {
+            "link": "impostor-tag",
+            "send": "AddTag",
+            "fields": {
+              "tag": "impostor",
+              "entityId": "red"
+            },
+            "on": "RoleAssigned"
+          },
+          {
+            "link": "deal-tasks",
+            "send": "AssignObjectives",
+            "fields": {
+              "listId": "crew",
+              "playerId": "p1"
+            },
+            "on": "RoleAssigned"
+          },
+          {
+            "link": "deal-tasks",
+            "send": "AssignObjectives",
+            "fields": {
+              "listId": "crew",
+              "playerId": "p2"
+            },
+            "on": "RoleAssigned"
+          },
+          {
+            "link": "deal-tasks",
+            "send": "AssignObjectives",
+            "fields": {
+              "listId": "crew",
+              "playerId": "p3"
+            },
+            "on": "RoleAssigned"
+          },
+          {
+            "link": "console-advances-task",
+            "send": "AdvanceObjective",
+            "fields": {
+              "amount": 1,
+              "playerId": "p2",
+              "objectiveId": "fix-wiring"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "console-advances-task",
+            "send": "AdvanceObjective",
+            "fields": {
+              "amount": 1,
+              "playerId": "p2",
+              "objectiveId": "fix-wiring"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "task-done",
+            "send": "CompleteObjective",
+            "fields": {
+              "playerId": "p2",
+              "objectiveId": "fix-wiring"
+            },
+            "on": "ObjectiveUpdated"
+          },
+          {
+            "link": "console-advances-task",
+            "send": "AdvanceObjective",
+            "fields": {
+              "amount": 1,
+              "playerId": "p2",
+              "objectiveId": "swipe-card"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "task-done",
+            "send": "CompleteObjective",
+            "fields": {
+              "playerId": "p2",
+              "objectiveId": "swipe-card"
+            },
+            "on": "ObjectiveUpdated"
+          },
+          {
+            "link": "console-advances-task",
+            "send": "AdvanceObjective",
+            "fields": {
+              "amount": 1,
+              "playerId": "p3",
+              "objectiveId": "swipe-card"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "task-done",
+            "send": "CompleteObjective",
+            "fields": {
+              "playerId": "p3",
+              "objectiveId": "swipe-card"
+            },
+            "on": "ObjectiveUpdated"
+          },
+          {
+            "link": "console-advances-task",
+            "send": "AdvanceObjective",
+            "fields": {
+              "amount": 1,
+              "playerId": "p3",
+              "objectiveId": "fix-wiring"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "console-advances-task",
+            "send": "AdvanceObjective",
+            "fields": {
+              "amount": 1,
+              "playerId": "p3",
+              "objectiveId": "fix-wiring"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "task-done",
+            "send": "CompleteObjective",
+            "fields": {
+              "playerId": "p3",
+              "objectiveId": "fix-wiring"
+            },
+            "on": "ObjectiveUpdated"
+          },
+          {
+            "link": "rule:win-objectives",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "crewmate",
+              "reason": "objectives done"
+            },
+            "on": "ObjectiveCompleted"
+          }
+        ],
+        "events": [
+          "RoleAssigned",
+          "RoleAssigned",
+          "RoleAssigned",
+          "AbilityGranted",
+          "AbilityGranted",
+          "AbilityGranted",
+          "AbilityGranted",
+          "AbilityGranted",
+          "AbilityGranted",
+          "TagChanged",
+          "ObjectiveUpdated",
+          "ObjectiveUpdated",
+          "ObjectiveUpdated",
+          "ObjectiveUpdated",
+          "ObjectiveUpdated",
+          "ObjectiveUpdated",
+          "InteractionCompleted",
+          "InteractionCompleted",
+          "ObjectiveUpdated",
+          "InteractionCompleted",
+          "ObjectiveUpdated",
+          "ObjectiveCompleted",
+          "InteractionCompleted",
+          "ObjectiveUpdated",
+          "ObjectiveCompleted",
+          "InteractionCompleted",
+          "ObjectiveUpdated",
+          "ObjectiveCompleted",
+          "InteractionCompleted",
+          "ObjectiveUpdated",
+          "InteractionCompleted",
+          "ObjectiveUpdated",
+          "ObjectiveCompleted",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Vents and kills to an impostor win, from the ActivateAbility command: blue enters a vent, moves only along a link, cannot kill from inside, climbs out; the kill button is refused while the cooldown runs; 25 s later blue kills red (a body); red cannot be killed twice, a fellow impostor cannot be killed, and killing green wins on living numbers. The kill is an AbilityDefs trigger that purple also holds, and only blue's fires",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "vent",
+              "target": "vent-elec"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-vent",
+            "send": "AddTag",
+            "fields": {
+              "tag": "in-vent",
+              "entityId": "blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "ability-vent",
+            "send": "SetFlag",
+            "fields": {
+              "value": "vent-elec",
+              "key": "vent:blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "vent-move",
+              "target": "vent-medbay"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-vent-move",
+            "send": "Teleport",
+            "fields": {
+              "resetVelocity": true,
+              "entityId": "blue",
+              "at": "medbay-vent"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "ability-vent-move",
+            "send": "SetFlag",
+            "fields": {
+              "value": "vent-medbay",
+              "key": "vent:blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "vent-move",
+              "target": "vent-cafe"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "kill",
+              "target": "yellow"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "vent-exit",
+              "target": ""
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-vent-exit",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "in-vent",
+              "entityId": "blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "ability-vent-exit",
+            "send": "SetFlag",
+            "fields": {
+              "value": "",
+              "key": "vent:blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "kill",
+              "target": "red"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "kill",
+              "target": "red"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:AbilityDefs.kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "kill",
+              "entityId": "red",
+              "by": "blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "kill-leaves-body",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "corpse",
+              "at": "red",
+              "owner": "red"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "kill",
+              "target": "red"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:AbilityDefs.kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "kill",
+              "entityId": "red",
+              "by": "blue"
+            },
+            "on": "AbilityActivated",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "kill",
+              "target": "purple"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "kill",
+              "target": "green"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:AbilityDefs.kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "kill",
+              "entityId": "green",
+              "by": "blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "rule:win-roles",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "impostor",
+              "loser": "",
+              "reason": "impostor win condition"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "kill-leaves-body",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "corpse",
+              "at": "green",
+              "owner": "green"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "TagChanged",
+          "FlagChanged",
+          "AbilityActivated",
+          "Teleported",
+          "FlagChanged",
+          "AbilityActivated",
+          "AbilityActivated",
+          "AbilityActivated",
+          "TagChanged",
+          "FlagChanged",
+          "AbilityActivated",
+          "Died",
+          "EntitySpawned",
+          "AbilityActivated",
+          "AbilityActivated",
+          "AbilityActivated",
+          "Died",
+          "OutcomeReached",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A whole meeting in game time, from the players' commands: the reactor is sabotaged (ActivateAbility), so the button does nothing; a ghost cannot report; a live report opens the meeting, which clears the body, freezes and gathers everyone, pulls blue out of the vent, opens the doors and ends the reactor crisis (no meltdown at 30 s); the discussion timer calls a vote, whose empty eligible now means the living, so the ghost's CastVote is refused; the vote timer runs out with no ballots (skip); the ejection timer closes the meeting; the button waits out its cooldown and then calls the next meeting",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "sabotage",
+              "target": "reactor"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-sabotage",
+            "send": "SetFixture",
+            "fields": {
+              "state": "broken",
+              "entityId": "reactor",
+              "by": "blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "critical-countdown",
+            "send": "StartTimer",
+            "fields": {
+              "name": "critical",
+              "for": "reactor",
+              "seconds": 30
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "vent",
+              "target": "vent-elec"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-vent",
+            "send": "AddTag",
+            "fields": {
+              "tag": "in-vent",
+              "entityId": "blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "ability-vent",
+            "send": "SetFlag",
+            "fields": {
+              "value": "vent-elec",
+              "key": "vent:blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "report-body",
+            "send": "StartScope",
+            "fields": {
+              "scope": "encounter",
+              "for": "",
+              "id": "corpse#9"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "meeting-opens",
+            "send": "AdvancePhase",
+            "fields": {
+              "to": "meeting",
+              "reason": "meeting"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-opens",
+            "send": "StartTimer",
+            "fields": {
+              "name": "discussion",
+              "seconds": 90
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-clears-corpses",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "corpse#9"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "AddTag",
+            "fields": {
+              "tag": "frozen",
+              "entityId": "red"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "Teleport",
+            "fields": {
+              "at": "meeting-table",
+              "resetVelocity": true,
+              "entityId": "red"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "AddTag",
+            "fields": {
+              "tag": "frozen",
+              "entityId": "blue"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "Teleport",
+            "fields": {
+              "at": "meeting-table",
+              "resetVelocity": true,
+              "entityId": "blue"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "AddTag",
+            "fields": {
+              "tag": "frozen",
+              "entityId": "green"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "Teleport",
+            "fields": {
+              "at": "meeting-table",
+              "resetVelocity": true,
+              "entityId": "green"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "AddTag",
+            "fields": {
+              "tag": "frozen",
+              "entityId": "yellow"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "Teleport",
+            "fields": {
+              "at": "meeting-table",
+              "resetVelocity": true,
+              "entityId": "yellow"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-ends-venting",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "in-vent",
+              "entityId": "blue"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-ends-venting",
+            "send": "SetFlag",
+            "fields": {
+              "value": "",
+              "key": "vent:blue"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-opens-doors",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "doorsLocked",
+              "value": false,
+              "zoneId": "cafeteria"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-opens-doors",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "doorsLocked",
+              "value": false,
+              "zoneId": "electrical"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-ends-critical",
+            "send": "SetFixture",
+            "fields": {
+              "state": "working",
+              "entityId": "reactor"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "critical-fixed",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "critical"
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "discussion-calls-vote",
+            "send": "CallVote",
+            "fields": {
+              "topic": "eject",
+              "eligible": []
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "discussion-calls-vote",
+            "send": "StartTimer",
+            "fields": {
+              "name": "vote",
+              "seconds": 120
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "vote-phase",
+            "send": "AdvancePhase",
+            "fields": {
+              "to": "voting",
+              "reason": "voting"
+            },
+            "on": "VoteStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "CastVote",
+            "fields": {
+              "playerId": "p4",
+              "option": "p2"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "voting.time-up",
+            "send": "ResolveVote",
+            "fields": {
+              "voteId": "vote#1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "ejection-screen",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "vote"
+            },
+            "on": "VoteResolved"
+          },
+          {
+            "link": "ejection-screen",
+            "send": "AdvancePhase",
+            "fields": {
+              "to": "ejection",
+              "reason": "ejection"
+            },
+            "on": "VoteResolved"
+          },
+          {
+            "link": "ejection-screen",
+            "send": "StartTimer",
+            "fields": {
+              "name": "ejection",
+              "seconds": 6
+            },
+            "on": "VoteResolved"
+          },
+          {
+            "link": "meeting-ends",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "reason": "ejected",
+              "for": ""
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "meeting-unfreezes",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "frozen",
+              "entityId": "red"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "meeting-unfreezes",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "frozen",
+              "entityId": "blue"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "meeting-unfreezes",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "frozen",
+              "entityId": "green"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "meeting-unfreezes",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "frozen",
+              "entityId": "yellow"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "back-to-play",
+            "send": "AdvancePhase",
+            "fields": {
+              "to": "playing",
+              "reason": "playing"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "back-to-play",
+            "send": "StartTimer",
+            "fields": {
+              "name": "button-cooldown",
+              "seconds": 15
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "kill-cooldown-resets",
+            "send": "ResetCooldown",
+            "fields": {
+              "seconds": 25,
+              "entityId": "blue",
+              "abilityId": "kill"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "button-spends-use",
+            "send": "AddTally",
+            "fields": {
+              "name": "meetings",
+              "amount": 1,
+              "for": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "button-calls-meeting",
+            "send": "StartScope",
+            "fields": {
+              "scope": "encounter",
+              "id": "button",
+              "for": ""
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "meeting-opens",
+            "send": "AdvancePhase",
+            "fields": {
+              "to": "meeting",
+              "reason": "meeting"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-opens",
+            "send": "StartTimer",
+            "fields": {
+              "name": "discussion",
+              "seconds": 90
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "AddTag",
+            "fields": {
+              "tag": "frozen",
+              "entityId": "red"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "Teleport",
+            "fields": {
+              "at": "meeting-table",
+              "resetVelocity": true,
+              "entityId": "red"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "AddTag",
+            "fields": {
+              "tag": "frozen",
+              "entityId": "blue"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "Teleport",
+            "fields": {
+              "at": "meeting-table",
+              "resetVelocity": true,
+              "entityId": "blue"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "AddTag",
+            "fields": {
+              "tag": "frozen",
+              "entityId": "green"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "Teleport",
+            "fields": {
+              "at": "meeting-table",
+              "resetVelocity": true,
+              "entityId": "green"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "AddTag",
+            "fields": {
+              "tag": "frozen",
+              "entityId": "yellow"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-gathers",
+            "send": "Teleport",
+            "fields": {
+              "at": "meeting-table",
+              "resetVelocity": true,
+              "entityId": "yellow"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-opens-doors",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "doorsLocked",
+              "value": false,
+              "zoneId": "cafeteria"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "meeting-opens-doors",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "doorsLocked",
+              "value": false,
+              "zoneId": "electrical"
+            },
+            "on": "ScopeStarted"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "FixtureChanged",
+          "InteractionCompleted",
+          "AbilityActivated",
+          "TagChanged",
+          "FlagChanged",
+          "InteractionCompleted",
+          "InteractionCompleted",
+          "ScopeStarted",
+          "PhaseChanged",
+          "EntityDespawned",
+          "TagChanged",
+          "Teleported",
+          "TagChanged",
+          "Teleported",
+          "TagChanged",
+          "Teleported",
+          "TagChanged",
+          "Teleported",
+          "TagChanged",
+          "FlagChanged",
+          "ZoneChanged",
+          "ZoneChanged",
+          "FixtureChanged",
+          "InteractionCompleted",
+          "TimerExpired",
+          "VoteStarted",
+          "PhaseChanged",
+          "TimerExpired",
+          "VoteResolved",
+          "PhaseChanged",
+          "TimerExpired",
+          "ScopeEnded",
+          "TagChanged",
+          "TagChanged",
+          "TagChanged",
+          "TagChanged",
+          "PhaseChanged",
+          "InteractionCompleted",
+          "TimerExpired",
+          "InteractionCompleted",
+          "TallyChanged",
+          "ScopeStarted",
+          "PhaseChanged",
+          "TagChanged",
+          "Teleported",
+          "TagChanged",
+          "Teleported",
+          "TagChanged",
+          "Teleported",
+          "TagChanged",
+          "Teleported"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "The vote ejects the last impostor, from CastVote: a crewmate who leaves mid-vote dies with no body and his CastVote is refused (not eligible); blue's ballot is the last eligible one and the voting system resolves the vote itself (all voted); blue is ejected with no body, everyone is shown the role (RevealTo value impostor), and the crew wins on living numbers",
+        "sent": [
+          {
+            "link": "leaver-dies",
+            "send": "Kill",
+            "fields": {
+              "cause": "left",
+              "by": "",
+              "entityId": "yellow"
+            },
+            "on": "PlayerLeft"
+          },
+          {
+            "link": "scenario",
+            "send": "CastVote",
+            "fields": {
+              "playerId": "p4",
+              "option": "p1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "CastVote",
+            "fields": {
+              "playerId": "p2",
+              "option": "skip"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "voting.all-voted",
+            "send": "ResolveVote",
+            "fields": {
+              "voteId": "vote#1"
+            },
+            "on": "VoteCast"
+          },
+          {
+            "link": "vote-ejects",
+            "send": "Kill",
+            "fields": {
+              "cause": "vote",
+              "by": "",
+              "entityId": "blue"
+            },
+            "on": "VoteResolved"
+          },
+          {
+            "link": "eject-confirms-role",
+            "send": "RevealTo",
+            "fields": {
+              "summary": "value",
+              "seconds": 6,
+              "playerId": "p1",
+              "what": "Roles[p2]",
+              "value": "impostor"
+            },
+            "on": "VoteResolved"
+          },
+          {
+            "link": "eject-confirms-role",
+            "send": "RevealTo",
+            "fields": {
+              "summary": "value",
+              "seconds": 6,
+              "playerId": "p2",
+              "what": "Roles[p2]",
+              "value": "impostor"
+            },
+            "on": "VoteResolved"
+          },
+          {
+            "link": "eject-confirms-role",
+            "send": "RevealTo",
+            "fields": {
+              "summary": "value",
+              "seconds": 6,
+              "playerId": "p3",
+              "what": "Roles[p2]",
+              "value": "impostor"
+            },
+            "on": "VoteResolved"
+          },
+          {
+            "link": "eject-confirms-role",
+            "send": "RevealTo",
+            "fields": {
+              "summary": "value",
+              "seconds": 6,
+              "playerId": "p4",
+              "what": "Roles[p2]",
+              "value": "impostor"
+            },
+            "on": "VoteResolved"
+          },
+          {
+            "link": "ejection-screen",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "vote"
+            },
+            "on": "VoteResolved"
+          },
+          {
+            "link": "ejection-screen",
+            "send": "AdvancePhase",
+            "fields": {
+              "to": "ejection",
+              "reason": "ejection"
+            },
+            "on": "VoteResolved"
+          },
+          {
+            "link": "ejection-screen",
+            "send": "StartTimer",
+            "fields": {
+              "name": "ejection",
+              "seconds": 6
+            },
+            "on": "VoteResolved"
+          },
+          {
+            "link": "rule:win-roles",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "crewmate",
+              "loser": "",
+              "reason": "crewmate win condition"
+            },
+            "on": "VoteResolved"
+          }
+        ],
+        "events": [
+          "PlayerLeft",
+          "Died",
+          "VoteCast",
+          "VoteResolved",
+          "Died",
+          "Revealed",
+          "Revealed",
+          "Revealed",
+          "Revealed",
+          "PhaseChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Sabotage to an impostor win in game time, from ActivateAbility: lights break (sight radius drops for the crew); 30 s later a reactor sabotage does nothing while the lights are still out; a fix panel repairs the lights; the sabotage button is then refused on cooldown; at 60 s the reactor breaks and starts its 30 s countdown and an O2 sabotage is refused on cooldown; door sabotage locks Electrical and its timer unlocks it after 10 s; 20 s later the critical timer ends with the reactor still broken and win-timer declares the impostors",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "sabotage",
+              "target": "lights"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-sabotage",
+            "send": "SetFixture",
+            "fields": {
+              "state": "broken",
+              "entityId": "lights",
+              "by": "blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "lights-out",
+            "send": "SetSightRadius",
+            "fields": {
+              "radius": 1.5,
+              "playerId": "p1"
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "lights-out",
+            "send": "SetSightRadius",
+            "fields": {
+              "radius": 1.5,
+              "playerId": "p3"
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "lights-out",
+            "send": "SetSightRadius",
+            "fields": {
+              "radius": 1.5,
+              "playerId": "p4"
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "sabotage",
+              "target": "reactor"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "fix-panel",
+            "send": "SetFixture",
+            "fields": {
+              "state": "working",
+              "entityId": "lights"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "lights-on",
+            "send": "SetSightRadius",
+            "fields": {
+              "radius": 6,
+              "playerId": "p1"
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "lights-on",
+            "send": "SetSightRadius",
+            "fields": {
+              "radius": 6,
+              "playerId": "p3"
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "lights-on",
+            "send": "SetSightRadius",
+            "fields": {
+              "radius": 6,
+              "playerId": "p4"
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "sabotage",
+              "target": "reactor"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "sabotage",
+              "target": "reactor"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-sabotage",
+            "send": "SetFixture",
+            "fields": {
+              "state": "broken",
+              "entityId": "reactor",
+              "by": "blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "critical-countdown",
+            "send": "StartTimer",
+            "fields": {
+              "name": "critical",
+              "for": "reactor",
+              "seconds": 30
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "sabotage",
+              "target": "o2"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "blue",
+              "abilityId": "sabotage-doors",
+              "target": "electrical"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-sabotage-doors",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "doorsLocked",
+              "value": true,
+              "zoneId": "electrical"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "ability-sabotage-doors",
+            "send": "StartTimer",
+            "fields": {
+              "seconds": 10,
+              "for": "electrical",
+              "name": "doors-electrical"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "doors-unlock",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "doorsLocked",
+              "value": false,
+              "zoneId": "electrical"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:win-timer#1",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "time",
+              "winner": "impostor"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "FixtureChanged",
+          "AbilityActivated",
+          "InteractionCompleted",
+          "FixtureChanged",
+          "AbilityActivated",
+          "FixtureChanged",
+          "AbilityActivated",
+          "ZoneChanged",
+          "TimerExpired",
+          "ZoneChanged",
+          "TimerExpired",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  },
+  "tuning": {
+    "RoleDefs": [
+      {
+        "roleId": "impostor",
+        "count": 1,
+        "winsWith": "impostor",
+        "fakeObjectives": true
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "kill",
+        "cooldown": 25,
+        "tags": [
+          "impostor"
+        ],
+        "blockedBy": [
+          "in-vent",
+          "frozen"
+        ],
+        "targets": {
+          "alive": true,
+          "notTag": "impostor"
+        },
+        "triggers": [
+          {
+            "on": "AbilityActivated",
+            "if": "not hasTag(holder, 'in-vent') and not hasTag(holder, 'frozen') and not hasTag(event.target, 'impostor')",
+            "send": "Kill",
+            "map": {
+              "entityId": "event.target",
+              "by": "holder"
+            },
+            "set": {
+              "cause": "kill"
+            }
+          }
+        ]
+      },
+      {
+        "abilityId": "vent",
+        "cooldown": 0,
+        "tags": [
+          "impostor"
+        ],
+        "blockedBy": [
+          "frozen"
+        ]
+      },
+      {
+        "abilityId": "vent-move",
+        "cooldown": 0,
+        "tags": [
+          "impostor"
+        ]
+      },
+      {
+        "abilityId": "vent-exit",
+        "cooldown": 0,
+        "tags": [
+          "impostor"
+        ]
+      },
+      {
+        "abilityId": "sabotage",
+        "cooldown": 30,
+        "tags": [
+          "impostor"
+        ],
+        "blockedBy": [
+          "frozen"
+        ]
+      },
+      {
+        "abilityId": "sabotage-doors",
+        "cooldown": 30,
+        "tags": [
+          "impostor"
+        ],
+        "blockedBy": [
+          "frozen"
+        ]
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "in-vent",
+        "blocks": [
+          "kill"
+        ]
+      },
+      {
+        "tag": "frozen",
+        "blocks": [
+          "move",
+          "kill",
+          "vent",
+          "sabotage",
+          "sabotage-doors"
+        ]
+      },
+      {
+        "tag": "impostor",
+        "blocks": []
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "crewmate",
+        "prefab": "crewmate",
+        "startTags": [],
+        "movementProfile": "walk",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "corpse",
+        "prefab": "corpse",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "emergency-button",
+        "prefab": "emergency-button",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "admin-table",
+        "prefab": "admin-table",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "lights",
+        "prefab": "fix-panel-lights",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "comms",
+        "prefab": "fix-panel-comms",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "reactor",
+        "prefab": "fix-panel-reactor",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "o2",
+        "prefab": "fix-panel-o2",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "vent",
+        "prefab": "vent",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "swipe-card",
+        "prefab": "console-swipe-card",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "fix-wiring",
+        "prefab": "console-fix-wiring",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "calibrate-distributor",
+        "prefab": "console-calibrate-distributor",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "chart-course",
+        "prefab": "console-chart-course",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "clean-o2-filter",
+        "prefab": "console-clean-o2-filter",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "divert-power",
+        "prefab": "console-divert-power",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "upload-data",
+        "prefab": "console-upload-data",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "stabilize-steering",
+        "prefab": "console-stabilize-steering",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "unlock-manifolds",
+        "prefab": "console-unlock-manifolds",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "prime-shields",
+        "prefab": "console-prime-shields",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "empty-chute",
+        "prefab": "console-empty-chute",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "align-engine-output",
+        "prefab": "console-align-engine-output",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "clear-asteroids",
+        "prefab": "console-clear-asteroids",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "empty-garbage",
+        "prefab": "console-empty-garbage",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "fuel-engines",
+        "prefab": "console-fuel-engines",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "inspect-sample",
+        "prefab": "console-inspect-sample",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "start-reactor",
+        "prefab": "console-start-reactor",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "submit-scan",
+        "prefab": "console-submit-scan",
+        "dataLifetime": "round"
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "swipe-card",
+        "holdSeconds": 2,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "fix-wiring",
+        "holdSeconds": 4,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "calibrate-distributor",
+        "holdSeconds": 6,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "chart-course",
+        "holdSeconds": 4,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "clean-o2-filter",
+        "holdSeconds": 6,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "divert-power",
+        "holdSeconds": 2,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "upload-data",
+        "holdSeconds": 9,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "stabilize-steering",
+        "holdSeconds": 2,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "unlock-manifolds",
+        "holdSeconds": 5,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "prime-shields",
+        "holdSeconds": 3,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "empty-chute",
+        "holdSeconds": 3,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "align-engine-output",
+        "holdSeconds": 4,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "clear-asteroids",
+        "holdSeconds": 15,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "empty-garbage",
+        "holdSeconds": 3,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "fuel-engines",
+        "holdSeconds": 3,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "inspect-sample",
+        "holdSeconds": 3,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "start-reactor",
+        "holdSeconds": 15,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "submit-scan",
+        "holdSeconds": 10,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "corpse",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "emergency-button",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "fix-panel",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 1.5
+      }
+    ],
+    "FlowDef": [
+      {
+        "mode": "rounds",
+        "scopes": [
+          "round",
+          "encounter"
+        ],
+        "phases": [
+          "lobby",
+          "intro",
+          "playing",
+          "meeting",
+          "voting",
+          "ejection",
+          "results"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "swipe-card",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "common"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "fix-wiring",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 2
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "common"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "calibrate-distributor",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "short"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "chart-course",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "short"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "clean-o2-filter",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "short"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "divert-power",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 2
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "short"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "upload-data",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 2
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "short"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "stabilize-steering",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "short"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "unlock-manifolds",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "short"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "prime-shields",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "short"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "empty-chute",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "short"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "align-engine-output",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 2
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "long"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "clear-asteroids",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "long"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "empty-garbage",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 2
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "long"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "fuel-engines",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 4
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "long"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "inspect-sample",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 2
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "long"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "start-reactor",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "long"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "submit-scan",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "crew",
+          "long"
+        ],
+        "total": true
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "seed": "random",
+        "vote": {
+          "skip": true,
+          "tie": "none",
+          "anonymous": false
+        },
+        "defaultRole": "crewmate"
+      }
+    ],
+    "TeleportLinks": [
+      {
+        "nodeId": "vent-elec",
+        "to": [
+          "vent-medbay",
+          "vent-security"
+        ],
+        "at": "electrical-vent"
+      },
+      {
+        "nodeId": "vent-medbay",
+        "to": [
+          "vent-elec",
+          "vent-security"
+        ],
+        "at": "medbay-vent"
+      },
+      {
+        "nodeId": "vent-security",
+        "to": [
+          "vent-elec",
+          "vent-medbay"
+        ],
+        "at": "security-vent"
+      },
+      {
+        "nodeId": "vent-cafe",
+        "to": [
+          "vent-admin",
+          "vent-nav"
+        ],
+        "at": "cafeteria-vent"
+      },
+      {
+        "nodeId": "vent-admin",
+        "to": [
+          "vent-cafe",
+          "vent-hallway"
+        ],
+        "at": "admin-vent"
+      },
+      {
+        "nodeId": "vent-hallway",
+        "to": [
+          "vent-cafe",
+          "vent-admin"
+        ],
+        "at": "east-hallway-vent"
+      },
+      {
+        "nodeId": "vent-nav",
+        "to": [
+          "vent-weapons",
+          "vent-shields"
+        ],
+        "at": "navigation-vent"
+      },
+      {
+        "nodeId": "vent-weapons",
+        "to": [
+          "vent-nav"
+        ],
+        "at": "weapons-vent"
+      },
+      {
+        "nodeId": "vent-shields",
+        "to": [
+          "vent-nav"
+        ],
+        "at": "shields-vent"
+      },
+      {
+        "nodeId": "vent-upper-engine",
+        "to": [
+          "vent-reactor-top"
+        ],
+        "at": "upper-engine-vent"
+      },
+      {
+        "nodeId": "vent-reactor-top",
+        "to": [
+          "vent-upper-engine"
+        ],
+        "at": "reactor-top-vent"
+      },
+      {
+        "nodeId": "vent-lower-engine",
+        "to": [
+          "vent-reactor-bottom"
+        ],
+        "at": "lower-engine-vent"
+      },
+      {
+        "nodeId": "vent-reactor-bottom",
+        "to": [
+          "vent-lower-engine"
+        ],
+        "at": "reactor-bottom-vent"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "walk",
+        "rule": "move-character",
+        "speed": 3,
+        "jump": false,
+        "dash": false
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "cafeteria",
+        "properties": {
+          "doorsLocked": false
+        }
+      },
+      {
+        "zoneId": "weapons",
+        "properties": {}
+      },
+      {
+        "zoneId": "navigation",
+        "properties": {}
+      },
+      {
+        "zoneId": "o2",
+        "properties": {}
+      },
+      {
+        "zoneId": "shields",
+        "properties": {}
+      },
+      {
+        "zoneId": "communications",
+        "properties": {}
+      },
+      {
+        "zoneId": "storage",
+        "properties": {
+          "doorsLocked": false
+        }
+      },
+      {
+        "zoneId": "admin",
+        "properties": {}
+      },
+      {
+        "zoneId": "electrical",
+        "properties": {
+          "doorsLocked": false
+        }
+      },
+      {
+        "zoneId": "lower-engine",
+        "properties": {
+          "doorsLocked": false
+        }
+      },
+      {
+        "zoneId": "upper-engine",
+        "properties": {
+          "doorsLocked": false
+        }
+      },
+      {
+        "zoneId": "reactor",
+        "properties": {}
+      },
+      {
+        "zoneId": "security",
+        "properties": {
+          "doorsLocked": false
+        }
+      },
+      {
+        "zoneId": "medbay",
+        "properties": {
+          "doorsLocked": false
+        }
+      }
+    ],
+    "Fixtures": [
+      {
+        "entityId": "lights",
+        "state": "working"
+      },
+      {
+        "entityId": "comms",
+        "state": "working"
+      },
+      {
+        "entityId": "reactor",
+        "state": "working"
+      },
+      {
+        "entityId": "o2",
+        "state": "working"
+      }
+    ]
+  },
+  "tuningNote": "Task list, step counts, the 14 rooms, which rooms have doors and the vent pairs follow The Skeld as the real game has it; the impostor count (1, lobby range 1-3), kill cooldown 25 s and sabotage 30 s are this plan's values (the real lobby sets the kill cooldown between 10 and 60 s), and minigame hold times, ranges and walk speed are designed, not published. Units: seconds; range and speed in metres and metres per second (speed 3 at the 1x lobby setting); roundSeconds 0 means no round time limit.",
+  "tuningGaps": [
+    "Meeting timers (discussion 90 s, voting 120 s, ejection screen 6 s) and the button cooldown (15 s) are written into links; this plan uses no PhaseDefs and GameRules has no field for them",
+    "Emergency meetings per player (1) is a number in the button link, not a setting",
+    "Lobby task counts per player (common 1, long 1, short 2) and the random subset dealt: AssignObjectives deals the whole crew list",
+    "Vision radius for crew and impostors (and the lights-out radius) is in the lights links; no table holds sight radius",
+    "Kill distance (short, normal, long) has no field: AbilityDefs.targets gives no range for kill here",
+    "Sabotage critical countdowns (reactor 30 s, O2 45 s) and how long sabotaged doors stay shut are written into links",
+    "Per-fixture fix needs share the one fix-panel InteractionDefs row: reactor needs 2 players at once, O2 a 3 s code, lights and comms their own minigames",
+    "Inspect Sample's 60 s wait between its two steps has no field",
+    "Ghost movement (dead players pass through walls and still do tasks) has no movement profile in this plan",
+    "Fix Wiring is 3 panels in the real game; target 2 is kept to match the plan's scenario"
+  ]
+}

@@ -375,7 +375,8 @@
       "if": {
         "reads": [
           "Players",
-          "AttributeState"
+          "AttributeState",
+          "GameRules"
         ],
         "test": "event.reward == 'rest'"
       },
@@ -390,7 +391,7 @@
         "source": "rest-site"
       },
       "expr": {
-        "magnitude": "floor(default(AttributeState[me]['MaxHP'].current, 0) * 0.3)"
+        "magnitude": "floor(default(AttributeState[me]['MaxHP'].current, 0) * default(GameRules.tuning.restHealPercent, 30) / 100)"
       },
       "copy": false
     },
@@ -452,11 +453,13 @@
       "on": "EncounterCleared",
       "send": "GrantCurrency",
       "let": {
-        "kind": "EncounterDefs[event.encounterId].kind"
+        "kind": "EncounterDefs[event.encounterId].kind",
+        "tun": "default(GameRules.tuning, [])"
       },
       "if": {
         "reads": [
-          "EncounterDefs"
+          "EncounterDefs",
+          "GameRules"
         ],
         "test": "kind in ['normal', 'elite', 'boss'] and not has(EncounterDefs[event.encounterId].tags, 'final')"
       },
@@ -468,7 +471,7 @@
         "currency": "gold"
       },
       "expr": {
-        "amount": "floor(random() * 11) + if(kind == 'normal', 10, if(kind == 'elite', 25, 95))"
+        "amount": "if(kind == 'normal', roll(default(tun.goldNormalMin, 10), default(tun.goldNormalMax, 20)), if(kind == 'elite', roll(default(tun.goldEliteMin, 25), default(tun.goldEliteMax, 35)), roll(default(tun.goldBossMin, 95), default(tun.goldBossMax, 105))))"
       },
       "order": 2,
       "copy": false
@@ -479,9 +482,10 @@
       "send": "MakeOffer",
       "if": {
         "reads": [
-          "EncounterDefs"
+          "EncounterDefs",
+          "GameRules"
         ],
-        "test": "EncounterDefs[event.encounterId].kind != 'event' and random() < 0.4 and not has(EncounterDefs[event.encounterId].tags, 'final')"
+        "test": "EncounterDefs[event.encounterId].kind != 'event' and chance(default(GameRules.tuning.potionChance, 0.4)) and not has(EncounterDefs[event.encounterId].tags, 'final')"
       },
       "forEach": "player",
       "map": {
@@ -532,6 +536,25 @@
         "count": 3
       },
       "order": 5
+    },
+    {
+      "id": "node-loads-room",
+      "on": "NodeChosen",
+      "send": "LoadLevel",
+      "if": {
+        "reads": [
+          "RunMap"
+        ],
+        "test": "exists(RunMap)"
+      },
+      "expr": {
+        "levelId": "default(first(where(default(RunMap.nodes, []), 'nodeId', event.nodeId)).level, event.kind)"
+      },
+      "set": {
+        "location": "spire"
+      },
+      "order": 1,
+      "copy": false
     },
     {
       "id": "tally-floor",
@@ -628,6 +651,22 @@
         "entityId": "event.entityId"
       },
       "order": 5
+    },
+    {
+      "id": "fight-starts-turns",
+      "on": "EncounterStarted",
+      "send": "StartTurns",
+      "if": {
+        "reads": [
+          "EncounterDefs"
+        ],
+        "test": "EncounterDefs[event.encounterId].kind in ['normal', 'elite', 'boss']"
+      },
+      "expr": {
+        "participants": "concat(Players.playerId, ['enemies'])"
+      },
+      "order": 3,
+      "copy": false
     },
     {
       "id": "turn-start-block-loss",
@@ -744,7 +783,7 @@
     },
     {
       "id": "lizard-tail",
-      "on": "AttributeChanged",
+      "on": "Died",
       "let": {
         "me": "event.entityId",
         "owner": "default(EntityRegistry[event.entityId].owner, '')"
@@ -753,12 +792,19 @@
         "reads": [
           "Tags",
           "Inventories",
-          "EntityRegistry"
+          "EntityRegistry",
+          "AttributeState"
         ],
-        "test": "event.attribute == 'health' and event.to <= 0 and event.from > 0 and hasTag(me, 'Player') and has(Inventories[owner].slots.itemId, 'lizard-tail')"
+        "test": "hasTag(me, 'Player') and has(Inventories[owner].slots.itemId, 'lizard-tail')"
       },
       "order": 1,
       "sends": [
+        {
+          "send": "Revive",
+          "map": {
+            "entityId": "me"
+          }
+        },
         {
           "send": "ApplyEffect",
           "set": {
@@ -793,26 +839,6 @@
           }
         }
       ],
-      "copy": false
-    },
-    {
-      "id": "zero-health-kills",
-      "on": "AttributeChanged",
-      "if": {
-        "reads": [
-          "AttributeState",
-          "LifeState"
-        ],
-        "test": "event.attribute == 'health' and event.to <= 0 and default(AttributeState[event.entityId]['health'].current, 0) <= 0 and default(LifeState[event.entityId].alive, true)"
-      },
-      "send": "Kill",
-      "map": {
-        "entityId": "event.entityId"
-      },
-      "set": {
-        "cause": "health"
-      },
-      "order": 2,
       "copy": false
     },
     {
@@ -853,19 +879,23 @@
   "content": [
     {
       "table": "FlowDef",
-      "rows": "mode 'runs'; scopes outermost first: run (one climb), round (one act, opened at run start by run-starts-act-and-clock and after each boss level completes by act-ends-next-act), encounter (one map room, opened and closed by levels.open-scope / levels.close-scope). The v0.8 eventOrder (triggers before links on EncounterCleared) is dropped: the v0.9 frame fixes the order (links, then reactions and content triggers, then rule links) and nothing in Spire depends on Burning Blood healing before the rewards"
+      "rows": "mode 'runs'; scopes outermost first: run (one climb), round (one act, opened at run start by run-starts-act-and-clock and after each boss level completes by act-ends-next-act), encounter (one map room, opened and closed by levels.open-scope / levels.close-scope). The v0.8 eventOrder (triggers before links on EncounterCleared) is dropped: the v0.9 frame fixes the order (links, then reactions and content triggers, then rule links) and nothing in Spire depends on Burning Blood healing before the rewards. v1.1: each fight's turns are TurnState with participants [player, 'enemies'] (fight-starts-turns sends StartTurns on EncounterStarted); EndTurn passes between them, so the enemies' turn is a TurnStarted with playerId 'enemies'"
+    },
+    {
+      "table": "GameRules",
+      "rows": "One row: cardCost 'Energy' (v1.1: PlayCard is refused when the card costs more Energy than the player's character has; the card-spends-energy link still does the spending). tuning holds the run's named numbers the links read or a designer sets: combat gold ranges and the potion chance (read by reward-gold and reward-potion), the rest-site heal percent (read by pick-rest), card rarity odds, shop price jitter, sale and removal prices, potion slots, the Unknown room roll and relic counters (Pen Nib, Nunchaku). MakeOffer, the shop stock and the map do not read the odds yet."
     },
     {
       "table": "EntityDefs",
-      "rows": "The four characters (startTags Player; startAttributes health 80 / MaxHP 80 / MaxEnergy 3 for the Ironclad; startLoadout = starting deck and starting relic: 5 Strike, 4 Defend, Bash, Burning Blood) and every enemy (Cultist, Jaw Worm, Louse, Gremlin Nob, Lagavulin, Slime Boss, The Champ, Time Eater, Corrupt Heart...; startTags Enemy; startAttributes health). SpawnEntity's effect writes EntityRegistry and Players.entityId but hands out none of startAttributes, startTags or startLoadout, so a spawned louse's health comes from AttributeDefs.health.default (12) in the scenarios."
+      "rows": "The four characters (startTags Player; startAttributes health 80 / MaxHP 80 / MaxEnergy 3 for the Ironclad, maxAttributes health 80; startLoadout = starting relic; tuning gives the starting deck counts, Defect's orb slots and Watcher's stance multipliers) and every enemy (Cultist, Jaw Worm, Louse, Gremlin Nob, Lagavulin, Slime Boss, The Champ, Time Eater, Corrupt Heart...; startTags Enemy; startAttributes health; tuning gives the rolled health range and the ascension range; the Heart's Invincible cap and Time Eater's Time Warp count). v1.1: SpawnEntity writes startTags, startAttributes (capped by maxAttributes) and startAbilities, so a spawned louse has its own health (scenario 2) and the Ironclad his Player tag (scenario 1); startLoadout is still not handed out, and health is one number, not rolled from the range."
     },
     {
       "table": "CardDefs",
-      "rows": "Every card per colour (Ironclad red, Silent green, Defect blue, Watcher purple, colourless, curses, statuses): cost (incl. X), rarity, exhausts, retain, upgradesTo, type, target and flags, and the card's effects as triggers on CardPlayed: Strike = ApplyEffect damage 6 on event.target; Bash = damage 8 and vulnerable 2; Defend = block 5 on Players[holder].entityId; Pommel Strike = damage 9 and DrawCards 1. Scenario 2 runs Bash's two triggers. On-draw and on-exhaust cards are triggers on CardDrawn / CardMoved"
+      "rows": "Every card per colour (Ironclad red, Silent green, Defect blue, Watcher purple, colourless, curses, statuses): cost (incl. X), rarity, exhausts, retain, upgradesTo, type, target and flags, and the card's effects as triggers on CardPlayed: Strike = ApplyEffect damage 6 on event.target; Bash = damage 8 and vulnerable 2; Defend = block 5 on Players[holder].entityId; Pommel Strike = damage 9 and DrawCards 1. Scenario 2 runs Bash's two triggers. On-draw and on-exhaust cards are triggers on CardDrawn / CardMoved; GameRules.cardCost Energy makes PlayCard refuse a card dearer than the Energy left (scenario 2: Defend at 0 Energy), while card-spends-energy pays the cost"
     },
     {
       "table": "EffectDefs",
-      "rows": "v1.0 attribute effects, all duration instant: damage (health, subtract), heal (health, add), block (Block, add), lose-block (Block, subtract), set-energy (Energy, set), spend-energy (Energy, subtract), neow-max-hp (MaxHP, add, amount 8). Statuses with rows: Vulnerable, Weak, Frail (duration turns), Strength, Dexterity, Artifact, Barricade and the powers (forever, cleared with the encounter scope by holder). Poison, Metallicize, Ritual, Demon Form, Thorns and Feel No Pain carry triggers on TurnStarted / TurnEnded. Heal cannot be capped at MaxHP: AttributeDefs.max is one number for every entity."
+      "rows": "v1.0 attribute effects, all duration instant: damage (health, subtract, absorbedBy Block), heal (health, add), block (Block, add), lose-block (Block, subtract), set-energy (Energy, set), spend-energy (Energy, subtract), neow-max-hp (MaxHP, add, amount 8), and one damage-N per enemy hit (absorbedBy Block; Louse Bite rolls 5-7 with amountMax). v1.1: absorbedBy makes Block soak a hit before health (scenarios 2, 4 and 5); HP loss (lose-hp-6) is not absorbed. Statuses with rows: Vulnerable, Weak, Frail (duration turns), Strength, Dexterity, Artifact, Barricade and the powers (forever, cleared with the encounter scope by holder). Poison, Metallicize, Ritual, Demon Form, Thorns and Feel No Pain carry triggers on TurnStarted / TurnEnded. Strength, Weak, Vulnerable and Frail still change nothing by themselves: resistedBy can only cut a hit, not add to it."
     },
     {
       "table": "AttributeDefs",
@@ -881,7 +911,7 @@
     },
     {
       "table": "ItemDefs",
-      "rows": "Potions (Fire Potion, Block Potion, Fairy in a Bottle...) with useEffect and consumedOnUse (UseItem has no effect); every relic as a held item in the player's container (where offers.grant-item puts a picked relic), with triggers that run while it is carried and target Players[holder].entityId: Burning Blood (EncounterCleared: heal 6) and Anchor (EncounterStarted: block 10) run in scenarios 2, 3 and 5; Bag of Marbles, Lantern, Pen Nib, Nunchaku and Maw Bank are triggers too. Lizard Tail and Calipers are game links: Lizard Tail needs a \"would die\" hook and a heal before the death test, Calipers changes how much block the turn removes."
+      "rows": "Potions (Fire Potion, Block Potion, Fairy in a Bottle...) with useEffect and consumedOnUse: v1.1 UseItem refuses a potion not carried, spends it and the inventory applies its useEffect to the target (scenario 5: the Fire Potion kills the Heart). Every relic is a held item in the player's container (where offers.grant-item puts a picked relic), with triggers that run while it is carried and target Players[holder].entityId: Burning Blood (EncounterCleared: heal 6) and Anchor (EncounterStarted: block 10) run in scenarios 2, 3 and 5; Bag of Marbles, Lantern, Pen Nib, Nunchaku and Maw Bank are triggers too. Lizard Tail and Calipers are game links: Lizard Tail revives on Died (v1.1 tests the lose condition after the frame, so the revive comes first), Calipers changes how much block the turn removes."
     },
     {
       "table": "EncounterDefs",
@@ -893,7 +923,7 @@
     },
     {
       "table": "RunMapDefs",
-      "rows": "15 rows x 7 wide, path count, node kinds and weights (monster, elite, rest, shop, ?, treasure) and rules (no elites before row 6, a rest site before the boss, treasure at row 9, boss at the end); one table for every act, since GenerateRunMap has no act"
+      "rows": "15 rows x 7 wide, path count, node kinds and weights (monster, elite, rest, shop, ?, treasure) and rules (no elites before row 6, a rest site before the boss, treasure at row 9, boss at the end); one table for every act. v1.1 GenerateRunMap writes RunMap but reads none of this (nodes stay empty, scenario 1), so scenario 2 gives the map in its state; ChooseNode refuses a node with no edge from the current one, and node-loads-room loads the chosen node's level."
     },
     {
       "table": "LevelDefs",
@@ -901,11 +931,11 @@
     },
     {
       "table": "RewardPools",
-      "rows": "Card rewards per room kind (cards-normal/elite/boss: count 3, unique, rarity; entries 'requires' the character's colour), potions, relic tiers, boss relics (count 3), chest relics, Neow's four blessings; campfire (rest, smith), smith-upgrade and remove-a-card. Entries carry the v1.0 kinds the offers reactions grant (card, item, effect); the field's own text still says \"grant | upgrade | remove\", and remove / upgrade have no reaction. MakeOffer draws by weight; unique, rarity odds and the colour filter are not applied."
+      "rows": "Card rewards per room kind (cards-normal/elite/boss: count 3, unique, rarity; entries 'requires' the character's colour), potions, relic tiers, boss relics (count 3), chest relics, Neow's four blessings; campfire (rest, smith), smith-upgrade and remove-a-card. Entries carry the v1.0 kinds the offers reactions grant (card, item, effect); the field's own text still says \"grant | upgrade | remove\", and remove / upgrade have no reaction. MakeOffer draws by weight; unique, rarity odds and the colour filter are not applied. PickOffer now refuses a choice that was not offered (scenario 2)."
     },
     {
       "table": "ShopDefs",
-      "rows": "Cards, colourless cards, relics, potions and 'card-removal' (sells a removal), each with a price in gold and restocks; a fixed list, not rolled per visit (gap)"
+      "rows": "Cards, colourless cards, relics, potions and 'card-removal', each with a price, currency gold and kind (card or item), stock and restocks. Purchase (v1.1) pays and delivers ShopDefs.sells by kind, but sells is a rolled description ('a common card of your colour'), not an id, so the stock rolled per visit is still the game's own; card-removal has no kind for a removal (it stays empty, and removal-bought-offer turns it into an offer). No scenario buys yet."
     },
     {
       "table": "CurrencyDefs",
@@ -913,7 +943,7 @@
     },
     {
       "table": "DialogueDefs",
-      "rows": "'choose-character' (choices, no sends) and one node per character picked ('ironclad-chosen' sends SetFlag character = ironclad, which character-picked-spawns turns into the spawn). One node per ? event, keyed by its encounterId, whose lines send dialogue-tagged commands from DialogueDefs.sends (GrantCurrency, SpendCurrency, ApplyEffect with a magnitude, AddCard with a pile, AddItem, MakeOffer, StartEncounter). ChooseLine has no effect, so scenario 1 hands in the chosen line's DialogueLine"
+      "rows": "'choose-character' (choices, no sends) and one node per character picked ('ironclad-chosen' sends SetFlag character = ironclad, which character-picked-spawns turns into the spawn). One node per ? event, keyed by its encounterId, whose lines send dialogue-tagged commands from DialogueDefs.sends (GrantCurrency, SpendCurrency, ApplyEffect with a magnitude, AddCard with a pile, AddItem, MakeOffer, StartEncounter). ChooseLine still has no effect in v1.1, so scenario 1 hands in the chosen line's DialogueLine"
     },
     {
       "table": "UnlockDefs",
@@ -933,7 +963,7 @@
     {
       "concept": "Branching act map",
       "to": "RunMap + RunMapDefs (runmap), spire-map (board view)",
-      "how": "GenerateRunMap builds the node graph per act; ChooseNode moves along an edge and loads the node's level; NodeChosen is tagged savepoint. Neither command has an effect in v1.0, so scenario 2 starts the room with LoadLevel (what ChooseNode would send) and GenerateRunMap is the only \"not modelled\" command in the scenarios (1 and 3)."
+      "how": "GenerateRunMap writes RunMap per act; ChooseNode moves along an edge (v1.1: refused when no edge leads from the current node) and node-loads-room loads the node's level; NodeChosen is tagged savepoint. v1.1 GenerateRunMap reads no RunMapDefs and leaves nodes empty, so scenario 2 gives the act map in its state. Scenarios 1, 2 and 3."
     },
     {
       "concept": "Character and starting kit",
@@ -948,7 +978,7 @@
     {
       "concept": "Encounter cleared",
       "to": "Kill -> Died -> encounters.defeated reaction -> MarkDefeated -> EncounterCleared",
-      "how": "An enemy's health reaching 0 sends Kill (zero-health-kills), Died despawns it (enemy-death-despawns; DespawnEntity forgets its attributes and effects) and the encounters reaction marks it defeated; the last one clears the encounter. Every death in the scenarios now comes from damage, none is handed in. Scenarios 2, 3 and 5."
+      "how": "An enemy's health reaching 0 sends Kill (the attributes.zero-health reaction, by the attacker or card), Died despawns it (enemy-death-despawns; DespawnEntity forgets its attributes and effects) and the encounters reaction marks it defeated; the last one clears the encounter. Every death in the scenarios now comes from damage, none is handed in. Scenarios 2, 3 and 5."
     },
     {
       "concept": "Combat piles",
@@ -968,12 +998,12 @@
     {
       "concept": "Enemy intents and turn order",
       "to": "AiState.intent (ai) -> ActivateAbility (abilities); TurnState with turns-player-then-world",
-      "how": "AI picks each enemy's move from AiDefs and emits IntentChosen; EndTurn is choice-tagged. EndTurn and StartTurns still have no effect, so the scenarios hand in TurnStarted and TurnEnded."
+      "how": "AI picks each enemy's move from AiDefs and emits IntentChosen. v1.1: fight-starts-turns sends StartTurns with participants [player, 'enemies'] on EncounterStarted; EndTurn passes the turn and is refused out of turn, so the enemies' turn is a TurnStarted with playerId 'enemies'. Nothing on that turn activates each enemy's chosen ability yet, so the scenarios send the AI's ApplyEffect. Scenarios 2, 4 and 5."
     },
     {
       "concept": "Death, run win and run loss",
-      "to": "zero-health-kills + lizard-tail links, win-any [win-final-level, win-conditions] (win), LifeState (vitals)",
-      "how": "Lizard Tail is \"when you would die\": a link on the AttributeChanged that takes health to 0 heals to half Max HP before zero-health-kills tests the health that is left. The model's attributes.zero-health reaction is turned off because it tests the event (from > 0, to <= 0), so it would kill anyway. win-final-level sends DeclareOutcome on the Heart's LevelCompleted; win-conditions keeps one lose condition with reason \"the Ironclad died\". Scenarios 4 and 5."
+      "to": "attributes.zero-health + lizard-tail link, win-any [win-final-level, win-conditions] (win), LifeState (vitals)",
+      "how": "v1.1: the model's zero-health reaction kills (Kill carries by), and win conditions are tested once the frame's commands have run, so Lizard Tail (\"when you would die\") is a link on Died that sends Revive and heals to half Max HP before the lose test. win-final-level sends DeclareOutcome on the Heart's LevelCompleted; win-conditions keeps one lose condition with reason \"the Ironclad died\". Scenarios 4 and 5."
     },
     {
       "concept": "Fight rewards",
@@ -1018,15 +1048,15 @@
         "ui"
       ],
       "purpose": "Draws the act map: nodes, paths, the visited trail and the reachable nodes, scrolling over 15 rows. Sends nothing; tapping a node is ChooseNode, which the model Menus sends.",
-      "why": "v1.0 still has no board-role presentation system: runmap owns the graph, but Menus would show it as a list. Presentation only, so it needs no effect."
+      "why": "v1.1 gives ChooseNode its edge test and GenerateRunMap an effect, but there is still no board-role presentation system: runmap owns the graph and Menus would show it as a list. Presentation only, so it needs no effect."
     },
     {
       "kind": "strategy",
       "id": "calc-spire-attack",
       "name": "Attack vs block",
       "implements": "effectcalc",
-      "line": "Damage = (base + source Strength) x 0.75 if source Weak, x 1.5 if target Vulnerable, rounded down; block absorbs first, the rest comes off HP.",
-      "why": "Still needed in v1.0: ApplyEffect now changes AttributeState, but by EffectDefs.attributeChange alone; it never calls the effectcalc rule, and an effectcalc strategy cannot carry effect steps. So block does not absorb damage first and Strength / Weak are not applied; Vulnerable's x1.5 is written into each attack card's trigger instead."
+      "line": "Damage = (base + source Strength) x 0.75 if source Weak, x 1.5 if target Vulnerable, rounded down; Block = (base + Dexterity) x 0.75 if Frail. Block soaking the rest is the model's (EffectDefs.absorbedBy).",
+      "why": "Still needed in v1.1, but smaller: absorbedBy now lets Block soak a hit before health, so the v1.0 hand-split of the Heart's blow is gone. ApplyEffect still never calls the effectcalc rule and resistedBy only cuts by a percent, so Strength and Dexterity (flat additions), Weak and Frail (x0.75 on the source's output) and Vulnerable (x1.5 taken) have no home; Vulnerable is still written into each attack card's trigger."
     }
   ],
   "engineLayout": [
@@ -1068,61 +1098,66 @@
     }
   ],
   "review": {
-    "score": 8,
-    "fitPercent": 91,
+    "score": 9,
+    "fitPercent": 94,
     "verdict": "fits with extensions",
-    "summary": "v1.0 makes the fight's numbers move. All five scenarios pass, four start from commands the player sends (StartScope, LoadLevel, PlayCard, PickOffer) and two show a refuse (a second Bash not in hand, a second pick from Neow). Every death now comes from damage: Strike and Bash change AttributeState, health at 0 sends Kill, the enemy despawns and its rows are forgotten, MarkDefeated clears the fight, and rewards, tallies, the room and the act follow; a 12-damage hit loses the run; Lizard Tail saves the Ironclad at 0 health and the Heart's death wins it, all with GenerateRunMap the only command left not modelled. Three things still keep it at 8: PlayCard neither spends nor checks energy, block does not absorb damage (the scenario splits the Heart's blow by hand), and spawned enemies get no starting health. Running real chains also found that the lose condition is tested before Died's links run, and that the model's zero-health reaction cannot be stopped by a \"would die\" save, so this layout turns it off and kills with its own link.",
+    "summary": "v1.1 takes away most of what kept Spire at 8. All five scenarios pass and every one is driven by commands: StartScope, ChooseNode, PlayCard, EndTurn, ApplyEffect (the AI's hit), UseItem and PickOffer, with seven refuses proved (a node off the map's edges, a card not in hand, a card dearer than the Energy left, EndTurn out of turn, a potion not carried, a pick that was not offered, a second pick). Block now soaks hits through EffectDefs.absorbedBy, spawned enemies get their own health and the Ironclad his Player tag, turns pass between the player and 'enemies' through StartTurns and EndTurn, and the lose condition waits for the frame, so Lizard Tail is a revive on Died and the model's own zero-health reaction is back on. Two extensions remain (the map view and the Strength / Weak / Vulnerable sum) and only ChooseLine and ExitLevel are still handed in as events. It is not a 10 because PlayCard checks Energy but does not spend it, GenerateRunMap makes an empty map, startLoadout is not handed out and the reshuffle is not shuffled.",
     "fixed": [
-      "Scenarios start from commands: StartScope (the run), LoadLevel (a room), PlayCard (every attack) and PickOffer (Neow, a card, a boss relic). PlayCard's refuse (a second Bash, no longer in hand) and PickOffer's refuse (a second pick from Neow) are proved.",
-      "Attributes: EffectDefs name an attribute and a change, so damage, heal, block, lose-block, set-energy, spend-energy and Neow's +8 Max HP move AttributeState and announce AttributeChanged. Instant effects no longer pile up as ActiveEffects rows. Calipers, Anchor, Burning Blood and the energy refill are checked by value.",
-      "Deaths come from the chain: health reaching 0 sends Kill, which runs Died, the despawn and MarkDefeated. No scenario hands in Died any more.",
-      "Offers work: Offers is keyed by offerId, PickOffer is no longer always refused, and OfferPicked carries the entry's kind, so the offers reactions grant cards and relics. pick-card and pick-relic-or-potion are gone. MakeOffer draws by weight and makes ids with nextId.",
-      "Encounters spawn their own first group (encounters.spawn-group), so the three slot links are gone; levels.start-encounter draws the encounter by weight with pick().",
-      "Holders and forgetting: player ActiveEffects clear with the room by their target (the v0.9 fault), and DespawnEntity forgets a dead enemy's attributes and effects (checked in scenarios 2, 3 and 5).",
-      "Win conditions send DeclareOutcome with their reason (\"the Ironclad died\"), so the loss is a command with exact counts.",
-      "Content triggers are checked like links (rule triggers), and v1.0 lets triggers send RemoveItem and SpendCurrency. Lizard Tail still needs a link, because a trigger cannot heal before the death test."
+      "PlayCard refuses a card dearer than GameRules.cardCost (Energy): scenario 2's Defend at 0 Energy is refused.",
+      "Block absorbs damage: EffectDefs.absorbedBy Block soaks a hit before health, so the Heart's 40 is one ApplyEffect (5 soaked, 35 off health, scenario 5), a louse bite is all soaked (scenario 2) and the Chosen's lethal 12 is part soaked (scenario 4). The v1.0 hand-split is gone.",
+      "Win conditions wait for the frame: Lizard Tail is a link on Died that sends Revive and the heal, and the run is not lost (scenario 5). The zero-health-kills link and reactionsOff are gone; attributes.zero-health kills, and Kill carries by (the Heart, the Chosen).",
+      "SpawnEntity writes startTags, startAttributes and maxAttributes: a louse has its own 12 health (scenario 2), the Ironclad his Player tag and a health maximum of 80 (scenario 1).",
+      "PickOffer refuses a choice that was not offered (scenario 2: Pommel Strike).",
+      "expectState reads declared keys: Offers['cards-normal#1'] and Offers['boss-relics#1'] replace where(Offers, ...).",
+      "Turns: fight-starts-turns sends StartTurns with participants [p1, 'enemies']; EndTurn passes the turn, raises the number when play comes round and is refused out of turn. TurnStarted and TurnEnded are no longer handed in, and the enemies' turn has its own TurnStarted.",
+      "ChooseNode refuses a node with no edge from the current one and announces NodeChosen with the kind; node-loads-room loads its level, so LoadLevel is no longer sent from the scenario and the floor tally runs.",
+      "UseItem refuses a potion not carried, spends one and applies ItemDefs.useEffect (scenario 5's Fire Potion).",
+      "Command effects use the scenario's random: MakeOffer's card offer changed, so scenario 2 picks an offered card. Tuning: GameRules.cardCost and tuning (gold ranges, potion chance, rarity odds, shop and Unknown-room numbers, relic counters), EntityDefs.maxAttributes and tuning (health ranges, ascension ranges, Heart and Time Eater numbers), EffectDefs.absorbedBy and amountMax (Louse Bite 5-7), and ShopDefs.currency and kind took eight tuning gaps; reward-gold, reward-potion and pick-rest read GameRules.tuning."
     ],
     "strengths": [
-      "Scopes plus holder-aware lifetimes match the game: run > act > room, with player data per run, combat data per room by holder, and enemy data forgotten when the enemy despawns.",
-      "A whole fight is now a chain from the player's input: PlayCard -> card trigger -> ApplyEffect -> AttributeState -> Kill -> Died -> MarkDefeated -> EncounterCleared -> rewards -> CompleteLevel -> EndScope. Few genre layouts get that far with two extensions.",
-      "Content triggers make relics, powers and cards data: hundreds of them are rows with one trigger each, checked like links and scoped to whoever carries them.",
-      "The encounters and offers reactions remove per-game glue: spawning, membership, clearing and granting picks are the model's, not this file's.",
-      "Card piles are real list operations, and PlayCard's refuse makes \"not in hand\" a tested rule.",
-      "The frame order still suits Spire: the first win rule decides, and the outcome is announced before the room's scope ends."
+      "A whole fight is now a chain from the player's input with only the enemy's choice of move sent from the scenario: ChooseNode -> LoadLevel -> encounter -> StartTurns -> PlayCard (refused by hand and Energy) -> card trigger -> ApplyEffect -> Block soaks -> health -> Kill -> Died -> MarkDefeated -> EncounterCleared -> rewards -> CompleteLevel -> EndScope -> PickOffer.",
+      "Scopes plus holder-aware lifetimes match the game: run > act > room, with player data per run, combat data per room by holder (TurnState goes with the room), and enemy data forgotten when the enemy despawns.",
+      "The frame order now suits 'when you would die' relics: links on Died run before the lose test, so a revive is a plain link.",
+      "Content triggers make relics, powers, cards and now potions data: one row each, checked like links and scoped to whoever carries them.",
+      "Seven refuse tests cover the rules a deck-builder lives by: what is in hand, what Energy allows, whose turn it is, which nodes connect, what is carried, what was offered."
+    ],
+    "scenariosProve": [
+      "1 (StartScope): run, act and playtime open; GenerateRunMap writes an empty RunMap; the Ironclad spawns with his start tag and attributes and a health maximum; Neow's +8 Max HP; a second pick refused; startLoadout not handed out.",
+      "2 (ChooseNode): a node off the edges refused; the room loads from the node; StartTurns; Bash, a second Bash refused, Strike kills by the chain; Defend refused for Energy; EndTurn, EndTurn out of turn refused; a bite all soaked by Block; turn 2 loses the rest of the block; rewards; an unoffered pick refused and an offered card added.",
+      "3 (PlayCard): the act 1 boss dies, a 104-gold reward from GameRules.tuning's boss range, the potion chance misses, boss relics, the act ends and act 2's map is generated (empty); Black Blood picked.",
+      "4 (EndTurn): the enemies' turn; a lethal hit part soaked by Block; Kill by the Chosen; the lose condition after Died; score 411 and XP.",
+      "5 (EndTurn): Calipers; Strike; the Heart's 40 soaked 5 by Block; Kill, then Lizard Tail's Revive before the lose test; a potion not carried refused; the Fire Potion kills the Heart; victory before the room closes; score 615 and XP."
     ],
     "gaps": [
-      "PlayCard ignores CardDefs.cost: it neither refuses a card the player cannot afford nor spends energy, so a card-spends-energy link does the spending and nothing enforces it. For a deck-builder this is the core rule. Repro: applyCommand PlayCard with Energy 0 and a cost-2 card in hand: not refused, CardPlayed.",
-      "Block does not absorb damage: ApplyEffect changes one attribute by attributeChange and never runs the effectcalc rule, and a strategy cannot carry effect steps, so calc-spire-attack stays an extension that does nothing in the dry run. Scenario 5 hands in the Heart's blow already split (5 into block, 35 into health). Strength and Weak are not applied; Vulnerable is written into each attack trigger.",
-      "Lose condition tested too early: win conditions are tested after every event, so after the AttributeChanged whose reaction sent Kill, LifeState is already false and DeclareOutcome goes out before Died's links (a revive) run. Repro: keep attributes.zero-health, add a link on Died that sends Revive, send a killing ApplyEffect: ApplyEffect > Kill > DeclareOutcome > Revive, and the run is lost with the player alive.",
-      "attributes.zero-health tests the event (attribute 'health', from > 0, to <= 0), not the health left, so a \"when you would die\" heal on the same AttributeChanged (Lizard Tail, Fairy in a Bottle) cannot stop the Kill. This layout turns it off (reactionsOff) and kills with zero-health-kills, which tests AttributeState after the links have run. The reaction also only knows an attribute called health.",
-      "SpawnEntity ignores EntityDefs.startAttributes, startTags and startLoadout: a spawned louse has no health row (AttributeDefs.health.default stands in), and the Ironclad's deck, relic and Player tag come from sample state. Repro: applyCommand SpawnEntity for a def with startAttributes { health: 12 }: no AttributeState row, no Tags row.",
-      "PickOffer does not refuse a choice that was not offered: it marks the pick and announces OfferPicked with kind ''. Repro: an offer with choices [anger], PickOffer choice demon-form: not refused, picked = demon-form.",
-      "expectState does not use the data's declared keys: Offers['cards-normal#1'] is found in links but not in expectState (matchOutcome evaluates without keys), so the scenarios use where(Offers, 'offerId', ...).",
-      "Heal cannot be capped at Max HP (AttributeDefs.max is one number for everyone), and DrawCards' reshuffle keeps the discard in order instead of shuffling.",
-      "Still not modelled: EndTurn and StartTurns (the scenarios hand in TurnStarted and TurnEnded), ChooseLine (the chosen DialogueLine is handed in), ChooseNode and GenerateRunMap (LoadLevel stands in for the room choice), UseItem (potions), Purchase (the shop), UpgradeCard and RemoveCard (smith, removal, Neow's remove), SetModifier (ascension) and ExitLevel. EndTurn matters most: the enemy turn has no hook, so enemy attacks are sent from the scenario as the AI would.",
-      "RewardPools.entries still documents kind \"grant | upgrade | remove\", while PickOffer and the offers reactions use item | card | currency | unlock | ability | effect; upgrade and remove offers grant nothing.",
-      "No encounter draw: levels.start-encounter picks by weight in a link, but nothing applies minDepth / maxDepth or noRepeat. GenerateRunMap has no act and StartScope's epoch is always 0.",
-      "ActiveEffects and AiState are server-only, so status icons and the enemy intent have no replicated, hud-tagged view.",
-      "Engine mapping for offline Unity is unchanged: rules-authority, match-state and player roles are NetworkBehaviour / NetworkVariable / Player NetworkObject with no online module; LevelState by location points at additive scenes, which is wrong for rooms that are screens."
+      "PlayCard checks the cost but does not spend it: the card-spends-energy link still pays, so a game that forgets it gets free cards. Scenario 2: every CardPlayed is followed by the link's spend-energy.",
+      "GenerateRunMap reads no RunMapDefs: it writes nodes [] and edges [] (scenarios 1 and 3), so ChooseNode's edge test only works on a map given in state (scenario 2).",
+      "SpawnEntity still hands out no startLoadout: the Ironclad spawns with no deck and no Burning Blood (scenario 1: no Inventories, no DeckList).",
+      "AttributeState.max is fixed at spawn: Neow's +8 Max HP raises MaxHP to 88 but health's maximum stays 80 (scenario 1), so heals are capped at the old Max HP.",
+      "Strength, Dexterity, Weak, Frail and Vulnerable have no home: resistedBy only cuts by the target's percent, so calc-spire-attack stays an extension and Vulnerable's x1.5 is written into each attack trigger (scenario 2: Strike hits the Vulnerable louse for 9 by its own trigger).",
+      "Kill's by is ApplyEffect's source, which names what hit (strike, fire-potion), not who (scenario 2: Died by 'strike'; scenario 5: by 'fire-potion'); only the AI's hits name an entity.",
+      "StartTurns on EncounterStarted is handled before the encounter's spawns and Anchor (links run before reactions and triggers, and late is for reactions only), so turn 1's TurnStarted precedes the lice spawning (scenario 2). Harmless here, wrong for 'at the start of your first turn' relics.",
+      "attributes.zero-health still tests the event, so a 'would die' save is Kill, Died and Revive: Died is announced and encounters.defeated sends MarkDefeated for the player (scenario 5); a relic that counts deaths would miscount.",
+      "DrawCards' reshuffle keeps the discard in order instead of shuffling (scenario 2's turn 2).",
+      "ShopDefs.kind has no removal and sells cannot name rolled stock, so Purchase can deliver a fixed item or card but not a Spire shop.",
+      "Still not modelled: ChooseLine (scenario 1 hands in the DialogueLine), ExitLevel (scenario 2 hands in LevelExited), UpgradeCard and RemoveCard (smith, removal, Neow's remove), SetModifier (ascension). The enemies' TurnStarted has nothing that picks and plays each enemy's move, so the AI's hit is sent from the scenario."
     ],
     "recommendations": [
-      "cards: give PlayCard a refuse on energy (an attribute named in CardDefs or GameRules, default Energy) and a step that spends CardDefs.cost; support X-cost.",
-      "attributes: let ApplyEffect run the picked effectcalc rule, and let an effectcalc strategy carry effect steps, so a pool attribute (Block) can absorb before health (calc-spire-attack) and Strength / Weak / Vulnerable apply once, not in every card.",
-      "frame: test win conditions only when the queue is empty at the end of a frame (or after the events a death causes), so links on Died can revive first.",
-      "attributes: let zero-health test the attribute's current value after the event's links, and name the attribute in GameRules instead of the fixed 'health'.",
-      "entities: SpawnEntity should write startAttributes into AttributeState, startTags into Tags and hand out startLoadout (AddItem / AddCard).",
-      "offers: PickOffer should refuse a choice that is not in Offers.choices; update the RewardPools.entries text to the v1.0 kinds and add upgrade / remove reactions (UpgradeCard, RemoveCard).",
-      "checker: evaluate expectState with the data's declared keys (and nextId), as links do.",
-      "turns: give EndTurn and StartTurns effects over TurnState that announce TurnStarted / TurnEnded for players and entities, so enemy turns have a hook; drop dead participants.",
-      "runmap: give GenerateRunMap and ChooseNode effects (nodes per act, LoadLevel on choose); let StartScope's epoch count up.",
-      "encounters: let StartEncounter draw from EncounterPools by depth, weight and noRepeat when given a poolId.",
-      "difficulty: give SetModifier an effect and a rule-override path (rest healing, potion slots, the starting deck).",
-      "Add a board-role presentation system that draws RunMap, so spire-map is not needed; make roles and homes depend on the online module."
+      "cards: let PlayCard spend CardDefs.cost from GameRules.cardCost after the refuse (and support X-cost), so card-spends-energy can go.",
+      "attributes: add a source-side modifier (an attribute added to the amount, and a multiplier attribute on the source and the target), or let ApplyEffect run the effectcalc rule, so Strength, Weak and Vulnerable need no extension.",
+      "attributes: let AttributeDefs or EntityDefs name an attribute as another's maximum (health max = MaxHP).",
+      "attributes: give ApplyEffect a 'by' (the entity) apart from 'source' (the card, potion or relic), and carry it to Kill.",
+      "entities: SpawnEntity should hand out startLoadout (AddItem, AddCard with counts) and roll startAttributes between a min and a max.",
+      "runmap: let GenerateRunMap build nodes and edges from RunMapDefs (rows, width, kinds and weights), and let ChooseNode or a runmap reaction load the node's level.",
+      "frame: allow late on links (or order reactions before a link), so StartTurns can run after the encounter has spawned.",
+      "attributes: let zero-health test the attribute after the event's links, so a 'would die' heal stops the Kill without a Died.",
+      "cards: shuffle the discard on reshuffle (with the scenario's random); give UpgradeCard and RemoveCard effects and offer kinds upgrade and remove; add a removal kind to ShopDefs.",
+      "turns: let a participant that is not a player (enemies) drive the AI: on its TurnStarted, each member's chosen ability is activated, then EndTurn.",
+      "Add a board-role presentation system that draws RunMap, so spire-map is not needed."
     ]
   },
   "scenarios": [
     {
-      "name": "A run starts from StartScope: the character pick opens, act 1 opens and its map is asked for, the playtime clock starts; the Ironclad's line spawns him as the controlled character and Neow makes his four-choice offer; PickOffer takes +8 Max HP, which the offers reaction applies as an effect that raises MaxHP; picking from the same offer again is refused",
+      "name": "A run starts from StartScope: the character pick opens, act 1 opens and GenerateRunMap makes an empty map (it reads no RunMapDefs), the playtime clock starts; the Ironclad's line spawns him as the controlled character with his EntityDefs start tags and attributes (health 80, capped by his own maximum of 80), and Neow makes his four-choice offer; PickOffer takes +8 Max HP, which the offers reaction applies as an effect that raises MaxHP to 88 but leaves health's own maximum at 80; picking from the same offer again is refused; his starting deck and relic (startLoadout) are not handed out",
       "state": {
         "Players": [
           {
@@ -1196,7 +1231,8 @@
             "effectId": "damage",
             "duration": "instant",
             "attribute": "health",
-            "attributeChange": "subtract"
+            "attributeChange": "subtract",
+            "absorbedBy": "Block"
           },
           {
             "effectId": "heal",
@@ -1258,11 +1294,17 @@
             },
             "startLoadout": [
               "burning-blood"
-            ]
+            ],
+            "maxAttributes": {
+              "health": 80
+            }
           },
           {
             "defId": "louse-red",
             "startAttributes": {
+              "health": 12
+            },
+            "maxAttributes": {
               "health": 12
             }
           },
@@ -1270,17 +1312,26 @@
             "defId": "louse-green",
             "startAttributes": {
               "health": 12
+            },
+            "maxAttributes": {
+              "health": 12
             }
           },
           {
             "defId": "slime-boss",
             "startAttributes": {
               "health": 140
+            },
+            "maxAttributes": {
+              "health": 140
             }
           },
           {
             "defId": "corrupt-heart",
             "startAttributes": {
+              "health": 750
+            },
+            "maxAttributes": {
               "health": 750
             }
           }
@@ -1919,16 +1970,19 @@
       ],
       "expectState": [
         "Players['p1'].entityId == 'ironclad#1'",
-        "EntityRegistry['ironclad#1'].owner == 'p1'",
-        "count(where(Offers, 'offerId', 'neow#1').choices) == 4 and where(Offers, 'offerId', 'neow#1').picked == 'neow-max-hp'",
+        "EntityRegistry['ironclad#1'].owner == 'p1' and hasTag('ironclad#1', 'Player')",
+        "count(Offers['neow#1'].choices) == 4 and Offers['neow#1'].picked == 'neow-max-hp'",
         "AttributeState['ironclad#1']['MaxHP'].current == 88",
+        "AttributeState['ironclad#1']['health'].current == 80 and AttributeState['ironclad#1']['health'].max == 80 and AttributeState['ironclad#1']['MaxEnergy'].current == 3",
+        "exists(RunMap) and count(RunMap.nodes) == 0 and RunMap.current == ''",
+        "not exists(Inventories) and not exists(DeckList)",
         "not exists(ActiveEffects)",
         "Tallies['game']['playtime'].timerStartedAt == 0",
         "has(Conversations['p1'].history, 'choose-character')"
       ]
     },
     {
-      "name": "A whole hallway fight from commands: LoadLevel (what ChooseNode would send) opens the room, its encounter is drawn by weight and spawns two lice who join it, Anchor gives 10 block; turn 1 refills energy and draws 5; PlayCard Bash spends 2 energy, hits for 8 and applies Vulnerable; a second Bash is refused (not in hand); Strike on the Vulnerable louse hits for 9, its health reaches 0, the attributes reaction kills it and it despawns; Proceed cannot leave yet; turn 2 loses the block and reshuffles the discard into the draw; two Strikes kill the last louse, the encounter clears, gold, a card offer and a potion offer are made, Burning Blood heals, the fight is tallied, the room completes and closes; PickOffer puts the picked card in the deck",
+      "name": "A whole hallway fight from commands: ChooseNode to a node with no edge from the current one is refused; ChooseNode along an edge counts the floor and loads the monster room, whose encounter is drawn by weight, StartTurns opens turn 1 (energy refilled, 5 drawn), two lice spawn with their own health and join, Anchor gives 10 block; PlayCard Bash spends 2 energy, hits for 8 and applies Vulnerable; a second Bash is refused (not in hand); Strike on the Vulnerable louse hits for 9, the attributes reaction kills it (by the strike) and it despawns; Defend is refused for want of energy; Proceed cannot leave yet; EndTurn passes to the enemies, a second EndTurn by the player is refused, the green louse bites for 6 and Block soaks all of it; the enemies' EndTurn starts turn 2, which loses the remaining 4 block and reshuffles; two Strikes kill the last louse, the encounter clears, gold, a card offer and a potion offer are made, Burning Blood heals, the fight is tallied, the room completes and closes; PickOffer for a card that was not offered is refused and an offered one goes into the deck",
       "random": 0.3,
       "state": {
         "Players": [
@@ -2038,7 +2092,8 @@
             "effectId": "damage",
             "duration": "instant",
             "attribute": "health",
-            "attributeChange": "subtract"
+            "attributeChange": "subtract",
+            "absorbedBy": "Block"
           },
           {
             "effectId": "heal",
@@ -2100,11 +2155,17 @@
             },
             "startLoadout": [
               "burning-blood"
-            ]
+            ],
+            "maxAttributes": {
+              "health": 80
+            }
           },
           {
             "defId": "louse-red",
             "startAttributes": {
+              "health": 12
+            },
+            "maxAttributes": {
               "health": 12
             }
           },
@@ -2112,17 +2173,26 @@
             "defId": "louse-green",
             "startAttributes": {
               "health": 12
+            },
+            "maxAttributes": {
+              "health": 12
             }
           },
           {
             "defId": "slime-boss",
             "startAttributes": {
               "health": 140
+            },
+            "maxAttributes": {
+              "health": 140
             }
           },
           {
             "defId": "corrupt-heart",
             "startAttributes": {
+              "health": 750
+            },
+            "maxAttributes": {
               "health": 750
             }
           }
@@ -2647,21 +2717,117 @@
             ],
             "exhaust": []
           }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "seed": "random per run",
+            "cardCost": "Energy",
+            "tuning": {
+              "drawPerTurn": 5,
+              "maxHandSize": 10,
+              "goldNormalMin": 10,
+              "goldNormalMax": 20,
+              "goldEliteMin": 25,
+              "goldEliteMax": 35,
+              "goldBossMin": 95,
+              "goldBossMax": 105,
+              "potionChance": 0.4,
+              "potionChanceStep": 0.1,
+              "cardRareNormalPercent": 3,
+              "cardUncommonNormalPercent": 37,
+              "cardRareElitePercent": 10,
+              "cardUncommonElitePercent": 40,
+              "cardRareBossPercent": 100,
+              "rareOffsetStart": -5,
+              "rareOffsetStep": 1,
+              "shopPriceJitter": 0.1,
+              "shopSaleDiscount": 0.5,
+              "removalBasePrice": 75,
+              "removalPriceStep": 25,
+              "potionSlots": 3,
+              "potionSlotsAscension11": 2,
+              "unknownFightChance": 0.1,
+              "unknownFightStep": 0.1,
+              "unknownShopChance": 0.03,
+              "unknownTreasureChance": 0.02,
+              "restHealPercent": 30,
+              "fairyHealPercent": 30,
+              "penNibEvery": 10,
+              "nunchakuEvery": 10,
+              "nunchakuEnergy": 1
+            }
+          }
+        ],
+        "RunMap": [
+          {
+            "nodes": [
+              {
+                "nodeId": "r1c3",
+                "kind": "monster",
+                "level": "monster",
+                "row": 1
+              },
+              {
+                "nodeId": "r2c3",
+                "kind": "unknown",
+                "level": "unknown",
+                "row": 2
+              },
+              {
+                "nodeId": "r3c2",
+                "kind": "monster",
+                "level": "monster",
+                "row": 3
+              },
+              {
+                "nodeId": "r3c4",
+                "kind": "shop",
+                "level": "shop",
+                "row": 3
+              },
+              {
+                "nodeId": "r3c6",
+                "kind": "monster",
+                "level": "monster",
+                "row": 3
+              }
+            ],
+            "edges": [
+              {
+                "from": "r1c3",
+                "to": "r2c3"
+              },
+              {
+                "from": "r2c3",
+                "to": "r3c2"
+              },
+              {
+                "from": "r2c3",
+                "to": "r3c4"
+              }
+            ],
+            "current": "r2c3",
+            "visited": [
+              "r1c3",
+              "r2c3"
+            ]
+          }
         ]
       },
       "events": [
         {
-          "send": "LoadLevel",
+          "send": "ChooseNode",
           "fields": {
-            "levelId": "monster",
-            "location": "spire"
+            "playerId": "p1",
+            "nodeId": "r3c6"
           }
         },
         {
-          "id": "TurnStarted",
-          "payload": {
+          "send": "ChooseNode",
+          "fields": {
             "playerId": "p1",
-            "turnNumber": 1
+            "nodeId": "r3c2"
           }
         },
         {
@@ -2689,6 +2855,14 @@
           }
         },
         {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "defend",
+            "target": "ironclad#1"
+          }
+        },
+        {
           "id": "LevelExited",
           "payload": {
             "playerId": "p1",
@@ -2697,16 +2871,30 @@
           }
         },
         {
-          "id": "TurnEnded",
-          "payload": {
+          "send": "EndTurn",
+          "fields": {
             "playerId": "p1"
           }
         },
         {
-          "id": "TurnStarted",
-          "payload": {
-            "playerId": "p1",
-            "turnNumber": 2
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "damage",
+            "target": "ironclad#1",
+            "source": "louse-green#1",
+            "magnitude": 6
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "enemies"
           }
         },
         {
@@ -2732,13 +2920,42 @@
             "offerId": "cards-normal#1",
             "choice": "pommel-strike"
           }
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "cards-normal#1",
+            "choice": "shrug-it-off"
+          }
         }
       ],
       "expect": [
         {
+          "send": "ChooseNode",
+          "fields": {
+            "nodeId": "r3c6"
+          },
+          "refused": true
+        },
+        {
+          "send": "ChooseNode",
+          "fields": {
+            "nodeId": "r3c2"
+          },
+          "refused": false
+        },
+        {
           "send": "LoadLevel",
           "fields": {
             "levelId": "monster"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "floors",
+            "amount": 1
           }
         },
         {
@@ -2752,14 +2969,16 @@
           "fields": {
             "encounterId": "louse-pair",
             "poolId": "monsters-act1-weak",
-            "depth": 2
+            "depth": 3
           }
         },
         {
-          "send": "SetTally",
+          "send": "StartTurns",
           "fields": {
-            "name": "hpAtStart",
-            "value": 64
+            "participants": [
+              "p1",
+              "enemies"
+            ]
           }
         },
         {
@@ -2786,20 +3005,6 @@
           }
         },
         {
-          "send": "JoinEncounter",
-          "fields": {
-            "encounterId": "louse-pair",
-            "entityId": "louse-red#1"
-          }
-        },
-        {
-          "send": "JoinEncounter",
-          "fields": {
-            "encounterId": "louse-pair",
-            "entityId": "louse-green#1"
-          }
-        },
-        {
           "send": "ApplyEffect",
           "fields": {
             "effectId": "set-energy",
@@ -2815,10 +3020,25 @@
           }
         },
         {
+          "send": "JoinEncounter",
+          "fields": {
+            "encounterId": "louse-pair",
+            "entityId": "louse-red#1"
+          }
+        },
+        {
+          "send": "JoinEncounter",
+          "fields": {
+            "encounterId": "louse-pair",
+            "entityId": "louse-green#1"
+          }
+        },
+        {
           "send": "PlayCard",
           "fields": {
             "cardId": "bash"
-          }
+          },
+          "refused": false
         },
         {
           "send": "ApplyEffect",
@@ -2848,13 +3068,15 @@
           "send": "PlayCard",
           "fields": {
             "cardId": "bash"
-          }
+          },
+          "refused": true
         },
         {
           "send": "PlayCard",
           "fields": {
             "cardId": "strike"
-          }
+          },
+          "refused": false
         },
         {
           "send": "ApplyEffect",
@@ -2874,7 +3096,9 @@
         {
           "send": "Kill",
           "fields": {
-            "entityId": "louse-red#1"
+            "entityId": "louse-red#1",
+            "cause": "health",
+            "by": "strike"
           }
         },
         {
@@ -2890,10 +3114,47 @@
           }
         },
         {
+          "send": "PlayCard",
+          "fields": {
+            "cardId": "defend"
+          },
+          "refused": true
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": false
+        },
+        {
           "send": "DiscardHand",
           "fields": {
             "playerId": "p1"
           }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": true
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "damage",
+            "target": "ironclad#1",
+            "source": "louse-green#1",
+            "magnitude": 6
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "enemies"
+          },
+          "refused": false
         },
         {
           "send": "ApplyEffect",
@@ -2901,7 +3162,7 @@
             "effectId": "lose-block",
             "target": "ironclad#1",
             "source": "turn",
-            "magnitude": 10
+            "magnitude": 4
           }
         },
         {
@@ -3021,21 +3282,44 @@
           "fields": {
             "offerId": "cards-normal#1",
             "choice": "pommel-strike"
-          }
+          },
+          "refused": true
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "offerId": "cards-normal#1",
+            "choice": "shrug-it-off"
+          },
+          "refused": false
         },
         {
           "send": "AddCard",
           "fields": {
             "playerId": "p1",
-            "cardId": "pommel-strike"
+            "cardId": "shrug-it-off"
           }
         }
       ],
       "expectEvents": [
         {
+          "id": "NodeChosen",
+          "payload": {
+            "nodeId": "r3c2",
+            "kind": "monster"
+          }
+        },
+        {
           "id": "LevelLoaded",
           "payload": {
             "levelId": "monster"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "floors",
+            "value": 3
           }
         },
         {
@@ -3048,6 +3332,13 @@
           "id": "EncounterStarted",
           "payload": {
             "encounterId": "louse-pair"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 1
           }
         },
         {
@@ -3072,9 +3363,6 @@
           }
         },
         {
-          "id": "TurnStarted"
-        },
-        {
           "id": "AttributeChanged",
           "payload": {
             "entityId": "ironclad#1",
@@ -3094,6 +3382,15 @@
           "payload": {
             "cardId": "bash",
             "target": "louse-red#1"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "ironclad#1",
+            "attribute": "Energy",
+            "from": 3,
+            "to": 1
           }
         },
         {
@@ -3125,13 +3422,15 @@
             "entityId": "louse-red#1",
             "attribute": "health",
             "from": 4,
-            "to": 0
+            "to": 0,
+            "source": "strike"
           }
         },
         {
           "id": "Died",
           "payload": {
             "entityId": "louse-red#1",
+            "by": "strike",
             "cause": "health"
           }
         },
@@ -3145,9 +3444,16 @@
           "id": "LevelExited"
         },
         {
+          "id": "TurnEnded",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
           "id": "TurnStarted",
           "payload": {
-            "turnNumber": 2
+            "playerId": "enemies",
+            "turnNumber": 1
           }
         },
         {
@@ -3156,6 +3462,29 @@
             "entityId": "ironclad#1",
             "attribute": "Block",
             "from": 10,
+            "to": 4,
+            "source": "louse-green#1"
+          }
+        },
+        {
+          "id": "TurnEnded",
+          "payload": {
+            "playerId": "enemies"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 2
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "ironclad#1",
+            "attribute": "Block",
+            "from": 4,
             "to": 0
           }
         },
@@ -3228,26 +3557,27 @@
         {
           "id": "OfferPicked",
           "payload": {
-            "reward": "pommel-strike",
+            "reward": "shrug-it-off",
             "kind": "card"
           }
         },
         {
           "id": "CardMoved",
           "payload": {
-            "cardId": "pommel-strike",
+            "cardId": "shrug-it-off",
             "to": "deck"
           }
         }
       ],
       "expectState": [
+        "RunMap.current == 'r3c2' and count(RunMap.visited) == 3",
+        "Tallies['game']['floors'].value == 3 and Tallies['game']['fights'].value == 2",
         "Wallets['p1']['gold'].amount == 112",
-        "Tallies['game']['fights'].value == 2",
         "LevelState.completed == true",
-        "count(Offers) == 2 and count(where(Offers, 'offerId', 'cards-normal#1').choices) == 3 and has(where(Offers, 'offerId', 'cards-normal#1').choices.reward, 'pommel-strike')",
-        "AttributeState['ironclad#1']['health'].current == 70 and AttributeState['ironclad#1']['Energy'].current == 1",
-        "countOf(DeckList['p1'].cards, 'pommel-strike') == 1 and count(DeckList['p1'].cards) == 11",
-        "not exists(Decks) and not exists(EncounterState)",
+        "count(Offers) == 2 and count(Offers['cards-normal#1'].choices) == 3 and Offers['cards-normal#1'].picked == 'shrug-it-off'",
+        "AttributeState['ironclad#1']['health'].current == 70 and AttributeState['ironclad#1']['Energy'].current == 1 and AttributeState['ironclad#1']['Block'].current == 0",
+        "countOf(DeckList['p1'].cards, 'shrug-it-off') == 1 and countOf(DeckList['p1'].cards, 'pommel-strike') == 0 and count(DeckList['p1'].cards) == 11",
+        "not exists(Decks) and not exists(EncounterState) and not exists(TurnState)",
         "not exists(EntityRegistry['louse-red#1']) and not exists(EntityRegistry['louse-green#1']) and exists(EntityRegistry['ironclad#1'])",
         "not exists(ActiveEffects) and count(where(AttributeState, 'entityId', 'louse-red#1')) == 0",
         "count(Outcome) == 0"
@@ -3363,7 +3693,8 @@
             "effectId": "damage",
             "duration": "instant",
             "attribute": "health",
-            "attributeChange": "subtract"
+            "attributeChange": "subtract",
+            "absorbedBy": "Block"
           },
           {
             "effectId": "heal",
@@ -3425,11 +3756,17 @@
             },
             "startLoadout": [
               "burning-blood"
-            ]
+            ],
+            "maxAttributes": {
+              "health": 80
+            }
           },
           {
             "defId": "louse-red",
             "startAttributes": {
+              "health": 12
+            },
+            "maxAttributes": {
               "health": 12
             }
           },
@@ -3437,17 +3774,26 @@
             "defId": "louse-green",
             "startAttributes": {
               "health": 12
+            },
+            "maxAttributes": {
+              "health": 12
             }
           },
           {
             "defId": "slime-boss",
             "startAttributes": {
               "health": 140
+            },
+            "maxAttributes": {
+              "health": 140
             }
           },
           {
             "defId": "corrupt-heart",
             "startAttributes": {
+              "health": 750
+            },
+            "maxAttributes": {
               "health": 750
             }
           }
@@ -3956,6 +4302,47 @@
             "completed": false,
             "offered": false
           }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "seed": "random per run",
+            "cardCost": "Energy",
+            "tuning": {
+              "drawPerTurn": 5,
+              "maxHandSize": 10,
+              "goldNormalMin": 10,
+              "goldNormalMax": 20,
+              "goldEliteMin": 25,
+              "goldEliteMax": 35,
+              "goldBossMin": 95,
+              "goldBossMax": 105,
+              "potionChance": 0.4,
+              "potionChanceStep": 0.1,
+              "cardRareNormalPercent": 3,
+              "cardUncommonNormalPercent": 37,
+              "cardRareElitePercent": 10,
+              "cardUncommonElitePercent": 40,
+              "cardRareBossPercent": 100,
+              "rareOffsetStart": -5,
+              "rareOffsetStep": 1,
+              "shopPriceJitter": 0.1,
+              "shopSaleDiscount": 0.5,
+              "removalBasePrice": 75,
+              "removalPriceStep": 25,
+              "potionSlots": 3,
+              "potionSlotsAscension11": 2,
+              "unknownFightChance": 0.1,
+              "unknownFightStep": 0.1,
+              "unknownShopChance": 0.03,
+              "unknownTreasureChance": 0.02,
+              "restHealPercent": 30,
+              "fairyHealPercent": 30,
+              "penNibEvery": 10,
+              "nunchakuEvery": 10,
+              "nunchakuEnergy": 1
+            }
+          }
         ]
       },
       "events": [
@@ -4198,17 +4585,18 @@
       "expectState": [
         "Tallies['game']['bosses'].value == 1",
         "not exists(Tallies['game']['perfect'])",
-        "count(where(Offers, 'offerId', 'boss-relics#1').choices) == 3",
+        "count(Offers['boss-relics#1'].choices) == 3 and Offers['boss-relics#1'].picked == 'black-blood'",
         "Wallets['p1']['gold'].amount == 344",
         "AttributeState['ironclad#1']['health'].current == 37",
         "has(Inventories['p1'].slots.itemId, 'black-blood')",
         "LevelState.completed == true",
         "not exists(EntityRegistry['slime-boss#1'])",
-        "count(Outcome) == 0"
+        "count(Outcome) == 0",
+        "exists(RunMap) and count(RunMap.nodes) == 0"
       ]
     },
     {
-      "name": "The run is lost on floor 30 at ascension 10 after 40 minutes: a Chosen's 12-damage hit (the AI's ApplyEffect, sent from the scenario) takes the Ironclad's last 8 health, the attributes reaction kills him, there is no Lizard Tail, the lose condition declares the outcome, the playtime tally stops at 2400 s, the score formula reads the tallies and the ascension bonus (411), and the score becomes unlock XP",
+      "name": "The run is lost on floor 30 at ascension 10 after 40 minutes: the player's EndTurn passes to the enemies; a Chosen's 12-damage hit (the AI's ApplyEffect, sent from the scenario) is soaked 4 by Block and takes the Ironclad's last 8 health; the attributes reaction kills him (by the Chosen); there is no Lizard Tail, so once the frame's commands have run the lose condition declares the outcome after Died; the playtime tally stops at 2400 s, the score formula reads the tallies and the ascension bonus (411), and the score becomes unlock XP",
       "state": {
         "Players": [
           {
@@ -4255,6 +4643,12 @@
             "attribute": "MaxHP",
             "base": 80,
             "current": 80
+          },
+          {
+            "entityId": "ironclad#1",
+            "attribute": "Block",
+            "base": 0,
+            "current": 4
           }
         ],
         "Inventories": [
@@ -4307,7 +4701,8 @@
             "effectId": "damage",
             "duration": "instant",
             "attribute": "health",
-            "attributeChange": "subtract"
+            "attributeChange": "subtract",
+            "absorbedBy": "Block"
           },
           {
             "effectId": "heal",
@@ -4487,11 +4882,31 @@
             "unlocks": [],
             "stats": {}
           }
+        ],
+        "TurnState": [
+          {
+            "participants": [
+              "p1",
+              "enemies"
+            ],
+            "order": [
+              "p1",
+              "enemies"
+            ],
+            "current": "p1",
+            "turnNumber": 9
+          }
         ]
       },
       "events": [
         {
           "wait": 2400
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          }
         },
         {
           "send": "ApplyEffect",
@@ -4505,6 +4920,19 @@
       ],
       "expect": [
         {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": false
+        },
+        {
+          "send": "DiscardHand",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
           "send": "ApplyEffect",
           "fields": {
             "effectId": "damage",
@@ -4516,7 +4944,8 @@
           "send": "Kill",
           "fields": {
             "entityId": "ironclad#1",
-            "cause": "health"
+            "cause": "health",
+            "by": "chosen#4"
           }
         },
         {
@@ -4554,18 +4983,42 @@
       "exact": true,
       "expectEvents": [
         {
+          "id": "TurnEnded",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "enemies",
+            "turnNumber": 9
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "ironclad#1",
+            "attribute": "Block",
+            "from": 4,
+            "to": 0
+          }
+        },
+        {
           "id": "AttributeChanged",
           "payload": {
             "entityId": "ironclad#1",
             "attribute": "health",
             "from": 8,
-            "to": 0
+            "to": 0,
+            "source": "chosen#4"
           }
         },
         {
           "id": "Died",
           "payload": {
-            "entityId": "ironclad#1"
+            "entityId": "ironclad#1",
+            "by": "chosen#4"
           }
         },
         {
@@ -4598,11 +5051,12 @@
         "LifeState['ironclad#1'].alive == false",
         "Outcome.loser == 'player'",
         "Scores['game'].points == 411",
-        "Profile['p1'].xp == 1411"
+        "Profile['p1'].xp == 1411",
+        "AttributeState['ironclad#1']['Block'].current == 0 and AttributeState['ironclad#1']['health'].current == 0"
       ]
     },
     {
-      "name": "The Corrupt Heart: turn 4 starts with Calipers keeping all but 15 of 20 block, energy refills and 5 cards are drawn; a Strike takes the Heart to 6; the hand is discarded; the Heart's 40-damage blow (5 into block, 35 into health, split by hand because block absorption is not modelled) takes his health to 0, but Lizard Tail ('when you would die') heals him to half Max HP on that same change and is spent, so he never dies and the lose condition does not fire; five minutes later turn 5 draws and a Strike kills the Heart: the encounter reaction clears it with no rewards, the boss is tallied, win-final-level declares the victory ahead of the room closing, playtime stops at 3300 s, and the run score (615) becomes unlock XP",
+      "name": "The Corrupt Heart: the enemies' EndTurn starts turn 4, Calipers keeps all but 15 of 20 block, energy refills and 5 cards are drawn; a Strike takes the Heart to 6; the player's EndTurn discards the hand and passes to the enemies; the Heart's 40-damage blow, one ApplyEffect, is soaked 5 by Block and takes the other 35 off health, to 0; the attributes reaction kills him (by the Heart), and Lizard Tail on Died revives him at half Max HP and is spent, all before the lose condition is tested, so the run is not lost; five minutes later the enemies' EndTurn starts turn 5; UseItem of a potion he does not carry is refused, and the Fire Potion (consumed) deals its 20 to the Heart, which dies: the encounter reaction clears it with no rewards, the boss is tallied, Burning Blood heals, win-final-level declares the victory ahead of the room closing, playtime stops at 3300 s, and the run score (615) becomes unlock XP",
       "state": {
         "Players": [
           {
@@ -4689,6 +5143,10 @@
               {
                 "itemId": "lizard-tail",
                 "count": 1
+              },
+              {
+                "itemId": "fire-potion",
+                "count": 1
               }
             ],
             "selected": null,
@@ -4732,7 +5190,8 @@
             "effectId": "damage",
             "duration": "instant",
             "attribute": "health",
-            "attributeChange": "subtract"
+            "attributeChange": "subtract",
+            "absorbedBy": "Block"
           },
           {
             "effectId": "heal",
@@ -4779,6 +5238,14 @@
             "attribute": "MaxHP",
             "attributeChange": "add",
             "amount": 8
+          },
+          {
+            "effectId": "damage-20",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 20,
+            "absorbedBy": "Block"
           }
         ],
         "EntityDefs": [
@@ -4794,11 +5261,17 @@
             },
             "startLoadout": [
               "burning-blood"
-            ]
+            ],
+            "maxAttributes": {
+              "health": 80
+            }
           },
           {
             "defId": "louse-red",
             "startAttributes": {
+              "health": 12
+            },
+            "maxAttributes": {
               "health": 12
             }
           },
@@ -4806,17 +5279,26 @@
             "defId": "louse-green",
             "startAttributes": {
               "health": 12
+            },
+            "maxAttributes": {
+              "health": 12
             }
           },
           {
             "defId": "slime-boss",
             "startAttributes": {
               "health": 140
+            },
+            "maxAttributes": {
+              "health": 140
             }
           },
           {
             "defId": "corrupt-heart",
             "startAttributes": {
+              "health": 750
+            },
+            "maxAttributes": {
               "health": 750
             }
           }
@@ -4985,10 +5467,6 @@
             "itemId": "lizard-tail-used"
           },
           {
-            "itemId": "fire-potion",
-            "consumedOnUse": true
-          },
-          {
             "itemId": "black-blood",
             "triggers": [
               {
@@ -5004,6 +5482,12 @@
                 }
               }
             ]
+          },
+          {
+            "itemId": "fire-potion",
+            "useEffect": "damage-20",
+            "consumedOnUse": true,
+            "stack": 1
           }
         ],
         "RewardPools": [
@@ -5375,14 +5859,68 @@
             "unlocks": [],
             "stats": {}
           }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "seed": "random per run",
+            "cardCost": "Energy",
+            "tuning": {
+              "drawPerTurn": 5,
+              "maxHandSize": 10,
+              "goldNormalMin": 10,
+              "goldNormalMax": 20,
+              "goldEliteMin": 25,
+              "goldEliteMax": 35,
+              "goldBossMin": 95,
+              "goldBossMax": 105,
+              "potionChance": 0.4,
+              "potionChanceStep": 0.1,
+              "cardRareNormalPercent": 3,
+              "cardUncommonNormalPercent": 37,
+              "cardRareElitePercent": 10,
+              "cardUncommonElitePercent": 40,
+              "cardRareBossPercent": 100,
+              "rareOffsetStart": -5,
+              "rareOffsetStep": 1,
+              "shopPriceJitter": 0.1,
+              "shopSaleDiscount": 0.5,
+              "removalBasePrice": 75,
+              "removalPriceStep": 25,
+              "potionSlots": 3,
+              "potionSlotsAscension11": 2,
+              "unknownFightChance": 0.1,
+              "unknownFightStep": 0.1,
+              "unknownShopChance": 0.03,
+              "unknownTreasureChance": 0.02,
+              "restHealPercent": 30,
+              "fairyHealPercent": 30,
+              "penNibEvery": 10,
+              "nunchakuEvery": 10,
+              "nunchakuEnergy": 1
+            }
+          }
+        ],
+        "TurnState": [
+          {
+            "participants": [
+              "p1",
+              "enemies"
+            ],
+            "order": [
+              "p1",
+              "enemies"
+            ],
+            "current": "enemies",
+            "turnNumber": 3
+          }
         ]
       },
       "events": [
         {
-          "id": "TurnStarted",
-          "payload": {
-            "playerId": "p1",
-            "turnNumber": 4
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "enemies"
           }
         },
         {
@@ -5394,18 +5932,9 @@
           }
         },
         {
-          "id": "TurnEnded",
-          "payload": {
-            "playerId": "p1"
-          }
-        },
-        {
-          "send": "ApplyEffect",
+          "send": "EndTurn",
           "fields": {
-            "effectId": "lose-block",
-            "target": "ironclad#1",
-            "source": "corrupt-heart#2",
-            "magnitude": 5
+            "playerId": "p1"
           }
         },
         {
@@ -5414,29 +5943,43 @@
             "effectId": "damage",
             "target": "ironclad#1",
             "source": "corrupt-heart#2",
-            "magnitude": 35
+            "magnitude": 40
           }
         },
         {
           "wait": 300
         },
         {
-          "id": "TurnStarted",
-          "payload": {
-            "playerId": "p1",
-            "turnNumber": 5
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "enemies"
           }
         },
         {
-          "send": "PlayCard",
+          "send": "UseItem",
           "fields": {
-            "playerId": "p1",
-            "cardId": "strike",
+            "containerId": "p1",
+            "itemId": "block-potion",
+            "target": "ironclad#1"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "fire-potion",
             "target": "corrupt-heart#2"
           }
         }
       ],
       "expect": [
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "enemies"
+          },
+          "refused": false
+        },
         {
           "send": "ApplyEffect",
           "fields": {
@@ -5465,7 +6008,8 @@
           "send": "PlayCard",
           "fields": {
             "cardId": "strike"
-          }
+          },
+          "refused": false
         },
         {
           "send": "ApplyEffect",
@@ -5483,6 +6027,13 @@
           }
         },
         {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": false
+        },
+        {
           "send": "DiscardHand",
           "fields": {
             "playerId": "p1"
@@ -5491,16 +6042,24 @@
         {
           "send": "ApplyEffect",
           "fields": {
-            "effectId": "lose-block",
-            "magnitude": 5
+            "effectId": "damage",
+            "target": "ironclad#1",
+            "source": "corrupt-heart#2",
+            "magnitude": 40
           }
         },
         {
-          "send": "ApplyEffect",
+          "send": "Kill",
           "fields": {
-            "effectId": "damage",
-            "target": "ironclad#1",
-            "magnitude": 35
+            "entityId": "ironclad#1",
+            "cause": "health",
+            "by": "corrupt-heart#2"
+          }
+        },
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "ironclad#1"
           }
         },
         {
@@ -5527,6 +6086,19 @@
           }
         },
         {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "ironclad#1"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "enemies"
+          },
+          "refused": false
+        },
+        {
           "send": "ApplyEffect",
           "fields": {
             "effectId": "set-energy",
@@ -5541,30 +6113,33 @@
           }
         },
         {
-          "send": "PlayCard",
+          "send": "UseItem",
           "fields": {
-            "cardId": "strike"
-          }
+            "itemId": "block-potion"
+          },
+          "refused": true
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "itemId": "fire-potion",
+            "target": "corrupt-heart#2"
+          },
+          "refused": false
         },
         {
           "send": "ApplyEffect",
           "fields": {
-            "effectId": "spend-energy",
-            "magnitude": 1
-          }
-        },
-        {
-          "send": "ApplyEffect",
-          "fields": {
-            "effectId": "damage",
+            "effectId": "damage-20",
             "target": "corrupt-heart#2",
-            "magnitude": 6
+            "source": "fire-potion"
           }
         },
         {
           "send": "Kill",
           "fields": {
-            "entityId": "corrupt-heart#2"
+            "entityId": "corrupt-heart#2",
+            "by": "fire-potion"
           }
         },
         {
@@ -5635,6 +6210,19 @@
       "exact": true,
       "expectEvents": [
         {
+          "id": "TurnEnded",
+          "payload": {
+            "playerId": "enemies"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 4
+          }
+        },
+        {
           "id": "AttributeChanged",
           "payload": {
             "entityId": "ironclad#1",
@@ -5659,12 +6247,26 @@
           }
         },
         {
+          "id": "TurnEnded",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "enemies",
+            "turnNumber": 4
+          }
+        },
+        {
           "id": "AttributeChanged",
           "payload": {
             "entityId": "ironclad#1",
             "attribute": "Block",
             "from": 5,
-            "to": 0
+            "to": 0,
+            "source": "corrupt-heart#2"
           }
         },
         {
@@ -5673,7 +6275,21 @@
             "entityId": "ironclad#1",
             "attribute": "health",
             "from": 35,
-            "to": 0
+            "to": 0,
+            "source": "corrupt-heart#2"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "ironclad#1",
+            "by": "corrupt-heart#2"
+          }
+        },
+        {
+          "id": "Revived",
+          "payload": {
+            "entityId": "ironclad#1"
           }
         },
         {
@@ -5689,6 +6305,30 @@
           "id": "ItemRemoved",
           "payload": {
             "itemId": "lizard-tail"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 5
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "itemId": "fire-potion",
+            "target": "corrupt-heart#2",
+            "consumed": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "corrupt-heart#2",
+            "attribute": "health",
+            "from": 6,
+            "to": 0
           }
         },
         {
@@ -5714,6 +6354,15 @@
           "id": "LevelCompleted",
           "payload": {
             "levelId": "heart"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "ironclad#1",
+            "attribute": "health",
+            "from": 40,
+            "to": 46
           }
         },
         {
@@ -5745,10 +6394,10 @@
         }
       ],
       "expectState": [
-        "LifeState['ironclad#1'].alive == true and AttributeState['ironclad#1']['health'].current == 46",
-        "has(Inventories['p1'].slots.itemId, 'lizard-tail-used') and not has(Inventories['p1'].slots.itemId, 'lizard-tail')",
+        "LifeState['ironclad#1'].alive == true and AttributeState['ironclad#1']['health'].current == 46 and AttributeState['ironclad#1']['Block'].current == 0",
+        "has(Inventories['p1'].slots.itemId, 'lizard-tail-used') and not has(Inventories['p1'].slots.itemId, 'lizard-tail') and not has(Inventories['p1'].slots.itemId, 'fire-potion')",
         "Outcome.winner == 'player' and Outcome.reason == 'final level'",
-        "count(Offers) == 0",
+        "count(Offers) == 0 and not exists(TurnState)",
         "not exists(EntityRegistry['corrupt-heart#2']) and count(where(AttributeState, 'entityId', 'corrupt-heart#2')) == 0",
         "Tallies['game']['playtime'].value == 3300 and Tallies['game']['perfect'].value == 2",
         "Scores['game'].points == 615",
@@ -5805,17 +6454,24 @@
       "fitPercent": 88,
       "verdict": "fits with extensions",
       "extensions": 2
+    },
+    {
+      "modelVersion": "0.9.0-draft",
+      "score": 8,
+      "fitPercent": 89,
+      "verdict": "fits with extensions",
+      "extensions": 2
     }
   ],
   "previous": {
-    "modelVersion": "0.9.0-draft",
+    "modelVersion": "1.0.0-draft",
     "score": 8,
-    "fitPercent": 89,
+    "fitPercent": 91,
     "verdict": "fits with extensions",
     "extensions": 2
   },
   "checker": {
-    "modelVersion": "1.0.0-draft",
+    "modelVersion": "1.1.0-draft",
     "errors": [],
     "warnings": [],
     "notes": [
@@ -5913,6 +6569,14 @@
         "ids": [
           "inventory",
           "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
         ]
       },
       {
@@ -6037,7 +6701,7 @@
     "extensionSystems": 1,
     "scenarios": [
       {
-        "name": "A run starts from StartScope: the character pick opens, act 1 opens and its map is asked for, the playtime clock starts; the Ironclad's line spawns him as the controlled character and Neow makes his four-choice offer; PickOffer takes +8 Max HP, which the offers reaction applies as an effect that raises MaxHP; picking from the same offer again is refused",
+        "name": "A run starts from StartScope: the character pick opens, act 1 opens and GenerateRunMap makes an empty map (it reads no RunMapDefs), the playtime clock starts; the Ironclad's line spawns him as the controlled character with his EntityDefs start tags and attributes (health 80, capped by his own maximum of 80), and Neow makes his four-choice offer; PickOffer takes +8 Max HP, which the offers reaction applies as an effect that raises MaxHP to 88 but leaves health's own maximum at 80; picking from the same offer again is refused; his starting deck and relic (startLoadout) are not handed out",
         "sent": [
           {
             "link": "scenario",
@@ -6148,6 +6812,7 @@
           "ScopeStarted",
           "DialogueLine",
           "ScopeStarted",
+          "RunMapGenerated",
           "DialogueLine",
           "FlagChanged",
           "EntitySpawned",
@@ -6156,23 +6821,51 @@
           "AttributeChanged",
           "EffectApplied"
         ],
-        "opaque": [
-          "GenerateRunMap"
-        ],
+        "opaque": [],
         "chain": true,
         "passed": true
       },
       {
-        "name": "A whole hallway fight from commands: LoadLevel (what ChooseNode would send) opens the room, its encounter is drawn by weight and spawns two lice who join it, Anchor gives 10 block; turn 1 refills energy and draws 5; PlayCard Bash spends 2 energy, hits for 8 and applies Vulnerable; a second Bash is refused (not in hand); Strike on the Vulnerable louse hits for 9, its health reaches 0, the attributes reaction kills it and it despawns; Proceed cannot leave yet; turn 2 loses the block and reshuffles the discard into the draw; two Strikes kill the last louse, the encounter clears, gold, a card offer and a potion offer are made, Burning Blood heals, the fight is tallied, the room completes and closes; PickOffer puts the picked card in the deck",
+        "name": "A whole hallway fight from commands: ChooseNode to a node with no edge from the current one is refused; ChooseNode along an edge counts the floor and loads the monster room, whose encounter is drawn by weight, StartTurns opens turn 1 (energy refilled, 5 drawn), two lice spawn with their own health and join, Anchor gives 10 block; PlayCard Bash spends 2 energy, hits for 8 and applies Vulnerable; a second Bash is refused (not in hand); Strike on the Vulnerable louse hits for 9, the attributes reaction kills it (by the strike) and it despawns; Defend is refused for want of energy; Proceed cannot leave yet; EndTurn passes to the enemies, a second EndTurn by the player is refused, the green louse bites for 6 and Block soaks all of it; the enemies' EndTurn starts turn 2, which loses the remaining 4 block and reshuffles; two Strikes kill the last louse, the encounter clears, gold, a card offer and a potion offer are made, Burning Blood heals, the fight is tallied, the room completes and closes; PickOffer for a card that was not offered is refused and an offered one goes into the deck",
         "sent": [
           {
             "link": "scenario",
-            "send": "LoadLevel",
+            "send": "ChooseNode",
             "fields": {
-              "levelId": "monster",
-              "location": "spire"
+              "playerId": "p1",
+              "nodeId": "r3c6"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseNode",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "r3c2"
             },
             "on": "(scenario)"
+          },
+          {
+            "link": "node-loads-room",
+            "send": "LoadLevel",
+            "fields": {
+              "location": "spire",
+              "levelId": "monster"
+            },
+            "on": "NodeChosen"
+          },
+          {
+            "link": "tally-floor",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "floors",
+              "amount": 1,
+              "key": ""
+            },
+            "on": "NodeChosen"
           },
           {
             "link": "levels.open-scope",
@@ -6188,7 +6881,7 @@
             "fields": {
               "poolId": "monsters-act1-weak",
               "encounterId": "louse-pair",
-              "depth": 2
+              "depth": 3
             },
             "on": "LevelLoaded"
           },
@@ -6200,6 +6893,17 @@
               "name": "hpAtStart",
               "key": "",
               "value": 64
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "fight-starts-turns",
+            "send": "StartTurns",
+            "fields": {
+              "participants": [
+                "p1",
+                "enemies"
+              ]
             },
             "on": "EncounterStarted"
           },
@@ -6233,24 +6937,6 @@
             "on": "EncounterStarted"
           },
           {
-            "link": "encounters.join",
-            "send": "JoinEncounter",
-            "fields": {
-              "encounterId": "louse-pair",
-              "entityId": "louse-red#1"
-            },
-            "on": "EntitySpawned"
-          },
-          {
-            "link": "encounters.join",
-            "send": "JoinEncounter",
-            "fields": {
-              "encounterId": "louse-pair",
-              "entityId": "louse-green#1"
-            },
-            "on": "EntitySpawned"
-          },
-          {
             "link": "turn-start-energy-and-draw",
             "send": "ApplyEffect",
             "fields": {
@@ -6269,6 +6955,24 @@
               "playerId": "p1"
             },
             "on": "TurnStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "louse-pair",
+              "entityId": "louse-red#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "louse-pair",
+              "entityId": "louse-green#1"
+            },
+            "on": "EntitySpawned"
           },
           {
             "link": "scenario",
@@ -6357,11 +7061,12 @@
             "on": "CardPlayed"
           },
           {
-            "link": "zero-health-kills",
+            "link": "attributes.zero-health",
             "send": "Kill",
             "fields": {
+              "entityId": "louse-red#1",
               "cause": "health",
-              "entityId": "louse-red#1"
+              "by": "strike"
             },
             "on": "AttributeChanged"
           },
@@ -6382,6 +7087,25 @@
             "on": "Died"
           },
           {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "defend",
+              "target": "ironclad#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
             "link": "turn-end-discard",
             "send": "DiscardHand",
             "fields": {
@@ -6390,13 +7114,41 @@
             "on": "TurnEnded"
           },
           {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "damage",
+              "target": "ironclad#1",
+              "source": "louse-green#1",
+              "magnitude": 6
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "enemies"
+            },
+            "on": "(scenario)"
+          },
+          {
             "link": "turn-start-block-loss",
             "send": "ApplyEffect",
             "fields": {
               "effectId": "lose-block",
               "target": "ironclad#1",
               "source": "turn",
-              "magnitude": 10
+              "magnitude": 4
             },
             "on": "TurnStarted"
           },
@@ -6485,11 +7237,12 @@
             "on": "CardPlayed"
           },
           {
-            "link": "zero-health-kills",
+            "link": "attributes.zero-health",
             "send": "Kill",
             "fields": {
+              "entityId": "louse-green#1",
               "cause": "health",
-              "entityId": "louse-green#1"
+              "by": "strike"
             },
             "on": "AttributeChanged"
           },
@@ -6586,6 +7339,17 @@
               "offerId": "cards-normal#1",
               "choice": "pommel-strike"
             },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PickOffer",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "cards-normal#1",
+              "choice": "shrug-it-off"
+            },
             "on": "(scenario)"
           },
           {
@@ -6593,21 +7357,23 @@
             "send": "AddCard",
             "fields": {
               "playerId": "p1",
-              "cardId": "pommel-strike"
+              "cardId": "shrug-it-off"
             },
             "on": "OfferPicked"
           }
         ],
         "events": [
+          "NodeChosen",
           "LevelLoaded",
+          "TallyChanged",
           "ScopeStarted",
           "EncounterStarted",
           "TallyChanged",
+          "TurnStarted",
           "EntitySpawned",
           "EntitySpawned",
           "AttributeChanged",
           "EffectApplied",
-          "TurnStarted",
           "AttributeChanged",
           "EffectApplied",
           "CardDrawn",
@@ -6629,6 +7395,10 @@
           "Died",
           "EntityDespawned",
           "LevelExited",
+          "TurnEnded",
+          "TurnStarted",
+          "AttributeChanged",
+          "EffectApplied",
           "TurnEnded",
           "TurnStarted",
           "AttributeChanged",
@@ -6704,11 +7474,12 @@
             "on": "CardPlayed"
           },
           {
-            "link": "zero-health-kills",
+            "link": "attributes.zero-health",
             "send": "Kill",
             "fields": {
+              "entityId": "slime-boss#1",
               "cause": "health",
-              "entityId": "slime-boss#1"
+              "by": "strike"
             },
             "on": "AttributeChanged"
           },
@@ -6862,18 +7633,33 @@
           "ScopeEnded",
           "ScopeEnded",
           "ScopeStarted",
+          "RunMapGenerated",
           "OfferPicked",
           "ItemAdded"
         ],
-        "opaque": [
-          "GenerateRunMap"
-        ],
+        "opaque": [],
         "chain": true,
         "passed": true
       },
       {
-        "name": "The run is lost on floor 30 at ascension 10 after 40 minutes: a Chosen's 12-damage hit (the AI's ApplyEffect, sent from the scenario) takes the Ironclad's last 8 health, the attributes reaction kills him, there is no Lizard Tail, the lose condition declares the outcome, the playtime tally stops at 2400 s, the score formula reads the tallies and the ascension bonus (411), and the score becomes unlock XP",
+        "name": "The run is lost on floor 30 at ascension 10 after 40 minutes: the player's EndTurn passes to the enemies; a Chosen's 12-damage hit (the AI's ApplyEffect, sent from the scenario) is soaked 4 by Block and takes the Ironclad's last 8 health; the attributes reaction kills him (by the Chosen); there is no Lizard Tail, so once the frame's commands have run the lose condition declares the outcome after Died; the playtime tally stops at 2400 s, the score formula reads the tallies and the ascension bonus (411), and the score becomes unlock XP",
         "sent": [
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "turn-end-discard",
+            "send": "DiscardHand",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "TurnEnded"
+          },
           {
             "link": "scenario",
             "send": "ApplyEffect",
@@ -6886,11 +7672,12 @@
             "on": "(scenario)"
           },
           {
-            "link": "zero-health-kills",
+            "link": "attributes.zero-health",
             "send": "Kill",
             "fields": {
+              "entityId": "ironclad#1",
               "cause": "health",
-              "entityId": "ironclad#1"
+              "by": "chosen#4"
             },
             "on": "AttributeChanged"
           },
@@ -6936,6 +7723,9 @@
           }
         ],
         "events": [
+          "TurnEnded",
+          "TurnStarted",
+          "AttributeChanged",
           "AttributeChanged",
           "EffectApplied",
           "Died",
@@ -6948,8 +7738,16 @@
         "passed": true
       },
       {
-        "name": "The Corrupt Heart: turn 4 starts with Calipers keeping all but 15 of 20 block, energy refills and 5 cards are drawn; a Strike takes the Heart to 6; the hand is discarded; the Heart's 40-damage blow (5 into block, 35 into health, split by hand because block absorption is not modelled) takes his health to 0, but Lizard Tail ('when you would die') heals him to half Max HP on that same change and is spent, so he never dies and the lose condition does not fire; five minutes later turn 5 draws and a Strike kills the Heart: the encounter reaction clears it with no rewards, the boss is tallied, win-final-level declares the victory ahead of the room closing, playtime stops at 3300 s, and the run score (615) becomes unlock XP",
+        "name": "The Corrupt Heart: the enemies' EndTurn starts turn 4, Calipers keeps all but 15 of 20 block, energy refills and 5 cards are drawn; a Strike takes the Heart to 6; the player's EndTurn discards the hand and passes to the enemies; the Heart's 40-damage blow, one ApplyEffect, is soaked 5 by Block and takes the other 35 off health, to 0; the attributes reaction kills him (by the Heart), and Lizard Tail on Died revives him at half Max HP and is spent, all before the lose condition is tested, so the run is not lost; five minutes later the enemies' EndTurn starts turn 5; UseItem of a potion he does not carry is refused, and the Fire Potion (consumed) deals its 20 to the Heart, which dies: the encounter reaction clears it with no rewards, the boss is tallied, Burning Blood heals, win-final-level declares the victory ahead of the room closing, playtime stops at 3300 s, and the run score (615) becomes unlock XP",
         "sent": [
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "enemies"
+            },
+            "on": "(scenario)"
+          },
           {
             "link": "turn-start-block-loss",
             "send": "ApplyEffect",
@@ -7014,6 +7812,14 @@
             "on": "CardPlayed"
           },
           {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
             "link": "turn-end-discard",
             "send": "DiscardHand",
             "fields": {
@@ -7025,23 +7831,30 @@
             "link": "scenario",
             "send": "ApplyEffect",
             "fields": {
-              "effectId": "lose-block",
+              "effectId": "damage",
               "target": "ironclad#1",
               "source": "corrupt-heart#2",
-              "magnitude": 5
+              "magnitude": 40
             },
             "on": "(scenario)"
           },
           {
-            "link": "scenario",
-            "send": "ApplyEffect",
+            "link": "attributes.zero-health",
+            "send": "Kill",
             "fields": {
-              "effectId": "damage",
-              "target": "ironclad#1",
-              "source": "corrupt-heart#2",
-              "magnitude": 35
+              "entityId": "ironclad#1",
+              "cause": "health",
+              "by": "corrupt-heart#2"
             },
-            "on": "(scenario)"
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "lizard-tail",
+            "send": "Revive",
+            "fields": {
+              "entityId": "ironclad#1"
+            },
+            "on": "Died"
           },
           {
             "link": "lizard-tail",
@@ -7052,7 +7865,7 @@
               "target": "ironclad#1",
               "magnitude": 40
             },
-            "on": "AttributeChanged"
+            "on": "Died"
           },
           {
             "link": "lizard-tail",
@@ -7062,7 +7875,7 @@
               "count": 1,
               "containerId": "p1"
             },
-            "on": "AttributeChanged"
+            "on": "Died"
           },
           {
             "link": "lizard-tail",
@@ -7072,7 +7885,23 @@
               "count": 1,
               "containerId": "p1"
             },
-            "on": "AttributeChanged"
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "ironclad#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "enemies"
+            },
+            "on": "(scenario)"
           },
           {
             "link": "turn-start-energy-and-draw",
@@ -7096,42 +7925,42 @@
           },
           {
             "link": "scenario",
-            "send": "PlayCard",
+            "send": "UseItem",
             "fields": {
-              "playerId": "p1",
-              "cardId": "strike",
+              "containerId": "p1",
+              "itemId": "block-potion",
+              "target": "ironclad#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "fire-potion",
               "target": "corrupt-heart#2"
             },
             "on": "(scenario)"
           },
           {
-            "link": "card-spends-energy",
+            "link": "inventory.use-effect",
             "send": "ApplyEffect",
             "fields": {
-              "effectId": "spend-energy",
-              "source": "card",
-              "target": "ironclad#1",
-              "magnitude": 1
-            },
-            "on": "CardPlayed"
-          },
-          {
-            "link": "trigger:CardDefs.strike",
-            "send": "ApplyEffect",
-            "fields": {
-              "effectId": "damage",
-              "source": "strike",
+              "effectId": "damage-20",
               "target": "corrupt-heart#2",
-              "magnitude": 6
+              "source": "fire-potion"
             },
-            "on": "CardPlayed"
+            "on": "ItemUsed"
           },
           {
-            "link": "zero-health-kills",
+            "link": "attributes.zero-health",
             "send": "Kill",
             "fields": {
+              "entityId": "corrupt-heart#2",
               "cause": "health",
-              "entityId": "corrupt-heart#2"
+              "by": "fire-potion"
             },
             "on": "AttributeChanged"
           },
@@ -7231,6 +8060,7 @@
           }
         ],
         "events": [
+          "TurnEnded",
           "TurnStarted",
           "AttributeChanged",
           "EffectApplied",
@@ -7247,14 +8077,17 @@
           "AttributeChanged",
           "EffectApplied",
           "TurnEnded",
+          "TurnStarted",
+          "AttributeChanged",
           "AttributeChanged",
           "EffectApplied",
-          "AttributeChanged",
-          "EffectApplied",
+          "Died",
+          "Revived",
           "AttributeChanged",
           "EffectApplied",
           "ItemAdded",
           "ItemRemoved",
+          "TurnEnded",
           "TurnStarted",
           "AttributeChanged",
           "EffectApplied",
@@ -7263,9 +8096,7 @@
           "CardDrawn",
           "CardDrawn",
           "CardDrawn",
-          "CardPlayed",
-          "AttributeChanged",
-          "EffectApplied",
+          "ItemUsed",
           "AttributeChanged",
           "EffectApplied",
           "Died",
@@ -7286,7 +8117,2858 @@
       }
     ]
   },
-  "reactionsOff": [
-    "attributes.zero-health"
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "runs",
+        "scopes": [
+          "run",
+          "round",
+          "encounter"
+        ],
+        "phases": [
+          "player-turn",
+          "enemy-turn"
+        ],
+        "roundsToPlay": 4
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "seed": "random per run",
+        "cardCost": "Energy",
+        "tuning": {
+          "drawPerTurn": 5,
+          "maxHandSize": 10,
+          "goldNormalMin": 10,
+          "goldNormalMax": 20,
+          "goldEliteMin": 25,
+          "goldEliteMax": 35,
+          "goldBossMin": 95,
+          "goldBossMax": 105,
+          "potionChance": 0.4,
+          "potionChanceStep": 0.1,
+          "cardRareNormalPercent": 3,
+          "cardUncommonNormalPercent": 37,
+          "cardRareElitePercent": 10,
+          "cardUncommonElitePercent": 40,
+          "cardRareBossPercent": 100,
+          "rareOffsetStart": -5,
+          "rareOffsetStep": 1,
+          "shopPriceJitter": 0.1,
+          "shopSaleDiscount": 0.5,
+          "removalBasePrice": 75,
+          "removalPriceStep": 25,
+          "potionSlots": 3,
+          "potionSlotsAscension11": 2,
+          "unknownFightChance": 0.1,
+          "unknownFightStep": 0.1,
+          "unknownShopChance": 0.03,
+          "unknownTreasureChance": 0.02,
+          "restHealPercent": 30,
+          "fairyHealPercent": 30,
+          "penNibEvery": 10,
+          "nunchakuEvery": 10,
+          "nunchakuEnergy": 1
+        }
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "ironclad",
+        "startTags": [
+          "Player"
+        ],
+        "startAttributes": {
+          "health": 80,
+          "MaxHP": 80,
+          "MaxEnergy": 3
+        },
+        "startLoadout": [
+          "burning-blood"
+        ],
+        "maxAttributes": {
+          "health": 80
+        },
+        "tuning": {
+          "startStrikes": 5,
+          "startDefends": 4,
+          "startBash": 1
+        }
+      },
+      {
+        "defId": "silent",
+        "startTags": [
+          "Player"
+        ],
+        "startAttributes": {
+          "health": 70,
+          "MaxHP": 70,
+          "MaxEnergy": 3
+        },
+        "startLoadout": [
+          "ring-of-the-snake"
+        ],
+        "maxAttributes": {
+          "health": 70
+        },
+        "tuning": {
+          "startStrikes": 5,
+          "startDefends": 5,
+          "startNeutralize": 1,
+          "startSurvivor": 1
+        }
+      },
+      {
+        "defId": "defect",
+        "startTags": [
+          "Player"
+        ],
+        "startAttributes": {
+          "health": 75,
+          "MaxHP": 75,
+          "MaxEnergy": 3
+        },
+        "startLoadout": [
+          "cracked-core"
+        ],
+        "maxAttributes": {
+          "health": 75
+        },
+        "tuning": {
+          "startStrikes": 4,
+          "startDefends": 4,
+          "startZap": 1,
+          "startDualcast": 1,
+          "orbSlots": 3
+        }
+      },
+      {
+        "defId": "watcher",
+        "startTags": [
+          "Player"
+        ],
+        "startAttributes": {
+          "health": 72,
+          "MaxHP": 72,
+          "MaxEnergy": 3
+        },
+        "startLoadout": [
+          "pure-water"
+        ],
+        "maxAttributes": {
+          "health": 72
+        },
+        "tuning": {
+          "startStrikes": 4,
+          "startDefends": 4,
+          "startEruption": 1,
+          "startVigilance": 1,
+          "wrathDamageMultiplier": 2,
+          "divinityDamageMultiplier": 3
+        }
+      },
+      {
+        "defId": "louse-red",
+        "startAttributes": {
+          "health": 12
+        },
+        "startTags": [
+          "Enemy"
+        ],
+        "startAbilities": [
+          "louse-bite",
+          "louse-grow"
+        ],
+        "dataLifetime": "encounter",
+        "maxAttributes": {
+          "health": 12
+        },
+        "tuning": {
+          "healthMin": 10,
+          "healthMax": 15,
+          "ascensionHealthMin": 11,
+          "ascensionHealthMax": 16,
+          "ascensionHealthFromRank": 7
+        }
+      },
+      {
+        "defId": "louse-green",
+        "startAttributes": {
+          "health": 12
+        },
+        "startTags": [
+          "Enemy"
+        ],
+        "startAbilities": [
+          "louse-bite",
+          "louse-spit-web"
+        ],
+        "dataLifetime": "encounter",
+        "maxAttributes": {
+          "health": 12
+        },
+        "tuning": {
+          "healthMin": 11,
+          "healthMax": 17,
+          "ascensionHealthMin": 12,
+          "ascensionHealthMax": 18,
+          "ascensionHealthFromRank": 7
+        }
+      },
+      {
+        "defId": "cultist",
+        "startTags": [
+          "Enemy"
+        ],
+        "startAttributes": {
+          "health": 48
+        },
+        "startAbilities": [
+          "cultist-incantation",
+          "cultist-dark-strike"
+        ],
+        "dataLifetime": "encounter",
+        "maxAttributes": {
+          "health": 48
+        },
+        "tuning": {
+          "healthMin": 48,
+          "healthMax": 54,
+          "ascensionHealthMin": 50,
+          "ascensionHealthMax": 56,
+          "ascensionHealthFromRank": 7
+        }
+      },
+      {
+        "defId": "jaw-worm",
+        "startTags": [
+          "Enemy"
+        ],
+        "startAttributes": {
+          "health": 40
+        },
+        "startAbilities": [
+          "jaw-worm-chomp",
+          "jaw-worm-thrash",
+          "jaw-worm-bellow"
+        ],
+        "dataLifetime": "encounter",
+        "maxAttributes": {
+          "health": 40
+        },
+        "tuning": {
+          "healthMin": 40,
+          "healthMax": 44,
+          "ascensionHealthMin": 42,
+          "ascensionHealthMax": 46,
+          "ascensionHealthFromRank": 7
+        }
+      },
+      {
+        "defId": "acid-slime-m",
+        "startTags": [
+          "Enemy"
+        ],
+        "startAttributes": {
+          "health": 28
+        },
+        "startAbilities": [
+          "acid-slime-corrosive-spit",
+          "acid-slime-tackle",
+          "acid-slime-lick"
+        ],
+        "dataLifetime": "encounter",
+        "maxAttributes": {
+          "health": 28
+        },
+        "tuning": {
+          "healthMin": 28,
+          "healthMax": 32,
+          "ascensionHealthMin": 29,
+          "ascensionHealthMax": 34,
+          "ascensionHealthFromRank": 7
+        }
+      },
+      {
+        "defId": "gremlin-nob",
+        "startTags": [
+          "Enemy"
+        ],
+        "startAttributes": {
+          "health": 82
+        },
+        "startAbilities": [
+          "nob-bellow",
+          "nob-rush",
+          "nob-skull-bash"
+        ],
+        "dataLifetime": "encounter",
+        "maxAttributes": {
+          "health": 82
+        },
+        "tuning": {
+          "healthMin": 82,
+          "healthMax": 86,
+          "ascensionHealthMin": 85,
+          "ascensionHealthMax": 90,
+          "ascensionHealthFromRank": 8
+        }
+      },
+      {
+        "defId": "lagavulin",
+        "startTags": [
+          "Enemy"
+        ],
+        "startAttributes": {
+          "health": 109
+        },
+        "startAbilities": [
+          "lagavulin-sleep",
+          "lagavulin-attack",
+          "lagavulin-siphon-soul"
+        ],
+        "dataLifetime": "encounter",
+        "maxAttributes": {
+          "health": 109
+        },
+        "tuning": {
+          "healthMin": 109,
+          "healthMax": 111,
+          "ascensionHealthMin": 112,
+          "ascensionHealthMax": 115,
+          "ascensionHealthFromRank": 8
+        }
+      },
+      {
+        "defId": "sentry",
+        "startTags": [
+          "Enemy"
+        ],
+        "startAttributes": {
+          "health": 38
+        },
+        "startAbilities": [
+          "sentry-beam",
+          "sentry-bolt"
+        ],
+        "dataLifetime": "encounter",
+        "maxAttributes": {
+          "health": 38
+        },
+        "tuning": {
+          "healthMin": 38,
+          "healthMax": 42,
+          "ascensionHealthMin": 39,
+          "ascensionHealthMax": 45,
+          "ascensionHealthFromRank": 8
+        }
+      },
+      {
+        "defId": "slime-boss",
+        "startAttributes": {
+          "health": 140
+        },
+        "startTags": [
+          "Enemy"
+        ],
+        "startAbilities": [
+          "slime-boss-goop-spray",
+          "slime-boss-preparing",
+          "slime-boss-slam"
+        ],
+        "dataLifetime": "encounter",
+        "maxAttributes": {
+          "health": 140
+        },
+        "tuning": {
+          "healthMin": 140,
+          "healthMax": 140,
+          "ascensionHealthMin": 150,
+          "ascensionHealthMax": 150,
+          "ascensionHealthFromRank": 9
+        }
+      },
+      {
+        "defId": "the-champ",
+        "startTags": [
+          "Enemy"
+        ],
+        "startAttributes": {
+          "health": 420
+        },
+        "startAbilities": [
+          "champ-heavy-slash",
+          "champ-face-slap",
+          "champ-execute"
+        ],
+        "dataLifetime": "encounter",
+        "maxAttributes": {
+          "health": 420
+        },
+        "tuning": {
+          "healthMin": 420,
+          "healthMax": 420,
+          "ascensionHealthMin": 440,
+          "ascensionHealthMax": 440,
+          "ascensionHealthFromRank": 9
+        }
+      },
+      {
+        "defId": "time-eater",
+        "startTags": [
+          "Enemy"
+        ],
+        "startAttributes": {
+          "health": 456
+        },
+        "startAbilities": [
+          "time-eater-reverberate",
+          "time-eater-head-slam",
+          "time-eater-ripple"
+        ],
+        "dataLifetime": "encounter",
+        "maxAttributes": {
+          "health": 456
+        },
+        "tuning": {
+          "healthMin": 456,
+          "healthMax": 456,
+          "ascensionHealthMin": 480,
+          "ascensionHealthMax": 480,
+          "ascensionHealthFromRank": 9,
+          "timeWarpCards": 12,
+          "timeWarpStrength": 2
+        }
+      },
+      {
+        "defId": "corrupt-heart",
+        "startAttributes": {
+          "health": 750
+        },
+        "startTags": [
+          "Enemy"
+        ],
+        "startAbilities": [
+          "heart-debilitate",
+          "heart-blood-shots",
+          "heart-echo",
+          "heart-buff",
+          "heart-beat-of-death"
+        ],
+        "dataLifetime": "encounter",
+        "maxAttributes": {
+          "health": 750
+        },
+        "tuning": {
+          "healthMin": 750,
+          "healthMax": 750,
+          "ascensionHealthMin": 800,
+          "ascensionHealthMax": 800,
+          "ascensionHealthFromRank": 9,
+          "invincibleCap": 300,
+          "beatOfDeath": 1
+        }
+      }
+    ],
+    "CardDefs": [
+      {
+        "cardId": "strike",
+        "cost": 1,
+        "type": "attack",
+        "target": "enemy",
+        "rarity": "basic",
+        "effects": [
+          "damage-6"
+        ],
+        "upgradesTo": "strike-plus"
+      },
+      {
+        "cardId": "strike-plus",
+        "cost": 1,
+        "type": "attack",
+        "target": "enemy",
+        "rarity": "basic",
+        "effects": [
+          "damage-9"
+        ]
+      },
+      {
+        "cardId": "defend",
+        "cost": 1,
+        "type": "skill",
+        "target": "self",
+        "rarity": "basic",
+        "effects": [
+          "block-5"
+        ],
+        "upgradesTo": "defend-plus"
+      },
+      {
+        "cardId": "defend-plus",
+        "cost": 1,
+        "type": "skill",
+        "target": "self",
+        "rarity": "basic",
+        "effects": [
+          "block-8"
+        ]
+      },
+      {
+        "cardId": "bash",
+        "cost": 2,
+        "type": "attack",
+        "target": "enemy",
+        "rarity": "basic",
+        "effects": [
+          "damage-8",
+          "vulnerable-2"
+        ],
+        "upgradesTo": "bash-plus"
+      },
+      {
+        "cardId": "bash-plus",
+        "cost": 2,
+        "type": "attack",
+        "target": "enemy",
+        "rarity": "basic",
+        "effects": [
+          "damage-10",
+          "vulnerable-3"
+        ]
+      },
+      {
+        "cardId": "anger",
+        "cost": 0,
+        "type": "attack",
+        "target": "enemy",
+        "rarity": "common",
+        "effects": [
+          "damage-6"
+        ]
+      },
+      {
+        "cardId": "pommel-strike",
+        "cost": 1,
+        "type": "attack",
+        "target": "enemy",
+        "rarity": "common",
+        "effects": [
+          "damage-9"
+        ],
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "DrawCards",
+            "set": {
+              "count": 1
+            },
+            "map": {
+              "playerId": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "twin-strike",
+        "cost": 1,
+        "type": "attack",
+        "target": "enemy",
+        "rarity": "common",
+        "effects": [
+          "damage-5",
+          "damage-5"
+        ]
+      },
+      {
+        "cardId": "shrug-it-off",
+        "cost": 1,
+        "type": "skill",
+        "target": "self",
+        "rarity": "common",
+        "effects": [
+          "block-8"
+        ],
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "DrawCards",
+            "set": {
+              "count": 1
+            },
+            "map": {
+              "playerId": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "inflame",
+        "cost": 1,
+        "type": "power",
+        "target": "self",
+        "rarity": "uncommon",
+        "effects": [
+          "strength-2"
+        ]
+      },
+      {
+        "cardId": "whirlwind",
+        "cost": "X",
+        "type": "attack",
+        "target": "all-enemies",
+        "rarity": "uncommon",
+        "effects": [
+          "damage-5"
+        ]
+      },
+      {
+        "cardId": "carnage",
+        "cost": 2,
+        "type": "attack",
+        "target": "enemy",
+        "rarity": "uncommon",
+        "effects": [
+          "damage-20"
+        ],
+        "flags": [
+          "ethereal"
+        ]
+      },
+      {
+        "cardId": "bludgeon",
+        "cost": 3,
+        "type": "attack",
+        "target": "enemy",
+        "rarity": "rare",
+        "effects": [
+          "damage-32"
+        ]
+      },
+      {
+        "cardId": "demon-form",
+        "cost": 3,
+        "type": "power",
+        "target": "self",
+        "rarity": "rare",
+        "effects": [
+          "demon-form-2"
+        ]
+      },
+      {
+        "cardId": "offering",
+        "cost": 0,
+        "type": "skill",
+        "target": "self",
+        "rarity": "rare",
+        "effects": [
+          "lose-hp-6",
+          "gain-energy-2"
+        ],
+        "exhausts": true,
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "DrawCards",
+            "set": {
+              "count": 3
+            },
+            "map": {
+              "playerId": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "barricade",
+        "cost": 3,
+        "type": "power",
+        "target": "self",
+        "rarity": "rare",
+        "effects": [
+          "barricade"
+        ]
+      },
+      {
+        "cardId": "neutralize",
+        "cost": 0,
+        "type": "attack",
+        "target": "enemy",
+        "rarity": "basic",
+        "effects": [
+          "damage-3",
+          "weak-1"
+        ]
+      },
+      {
+        "cardId": "survivor",
+        "cost": 1,
+        "type": "skill",
+        "target": "self",
+        "rarity": "basic",
+        "effects": [
+          "block-8"
+        ]
+      },
+      {
+        "cardId": "zap",
+        "cost": 1,
+        "type": "skill",
+        "target": "none",
+        "rarity": "basic",
+        "effects": []
+      },
+      {
+        "cardId": "eruption",
+        "cost": 2,
+        "type": "attack",
+        "target": "enemy",
+        "rarity": "basic",
+        "effects": [
+          "damage-9"
+        ]
+      },
+      {
+        "cardId": "swift-strike",
+        "cost": 0,
+        "type": "attack",
+        "target": "enemy",
+        "rarity": "uncommon",
+        "effects": [
+          "damage-7"
+        ]
+      },
+      {
+        "cardId": "slimed",
+        "cost": 1,
+        "type": "status",
+        "target": "none",
+        "rarity": "special",
+        "effects": [],
+        "exhausts": true
+      },
+      {
+        "cardId": "dazed",
+        "cost": "unplayable",
+        "type": "status",
+        "target": "none",
+        "rarity": "special",
+        "effects": [],
+        "flags": [
+          "unplayable",
+          "ethereal"
+        ]
+      },
+      {
+        "cardId": "ascenders-bane",
+        "cost": "unplayable",
+        "type": "curse",
+        "target": "none",
+        "rarity": "special",
+        "effects": [],
+        "flags": [
+          "unplayable",
+          "ethereal"
+        ]
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "damage",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "heal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add"
+      },
+      {
+        "effectId": "block",
+        "duration": "instant",
+        "attribute": "Block",
+        "attributeChange": "add"
+      },
+      {
+        "effectId": "lose-block",
+        "duration": "instant",
+        "attribute": "Block",
+        "attributeChange": "subtract"
+      },
+      {
+        "effectId": "set-energy",
+        "duration": "instant",
+        "attribute": "Energy",
+        "attributeChange": "set"
+      },
+      {
+        "effectId": "spend-energy",
+        "duration": "instant",
+        "attribute": "Energy",
+        "attributeChange": "subtract"
+      },
+      {
+        "effectId": "vulnerable",
+        "duration": "turns",
+        "stacking": "add"
+      },
+      {
+        "effectId": "barricade",
+        "duration": "forever"
+      },
+      {
+        "effectId": "neow-max-hp",
+        "duration": "instant",
+        "attribute": "MaxHP",
+        "attributeChange": "add",
+        "amount": 8
+      },
+      {
+        "effectId": "damage-2",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 2,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-3",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 3,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-5",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 5,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-6",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 6,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-5-7",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 5,
+        "amountMax": 7,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-7",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 7,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-8",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 8,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-9",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 9,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-10",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-11",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 11,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-12",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 12,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-14",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 14,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-16",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 16,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-18",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 18,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-20",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 20,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-26",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 26,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-32",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 32,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-35",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 35,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "damage-40",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 40,
+        "absorbedBy": "Block"
+      },
+      {
+        "effectId": "block-5",
+        "duration": "instant",
+        "attribute": "Block",
+        "attributeChange": "add",
+        "amount": 5
+      },
+      {
+        "effectId": "block-6",
+        "duration": "instant",
+        "attribute": "Block",
+        "attributeChange": "add",
+        "amount": 6
+      },
+      {
+        "effectId": "block-8",
+        "duration": "instant",
+        "attribute": "Block",
+        "attributeChange": "add",
+        "amount": 8
+      },
+      {
+        "effectId": "block-12",
+        "duration": "instant",
+        "attribute": "Block",
+        "attributeChange": "add",
+        "amount": 12
+      },
+      {
+        "effectId": "block-20",
+        "duration": "instant",
+        "attribute": "Block",
+        "attributeChange": "add",
+        "amount": 20
+      },
+      {
+        "effectId": "vulnerable-1",
+        "duration": "turns",
+        "stacking": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "vulnerable-2",
+        "duration": "turns",
+        "stacking": "add",
+        "amount": 2
+      },
+      {
+        "effectId": "vulnerable-3",
+        "duration": "turns",
+        "stacking": "add",
+        "amount": 3
+      },
+      {
+        "effectId": "weak-1",
+        "duration": "turns",
+        "stacking": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "weak-2",
+        "duration": "turns",
+        "stacking": "add",
+        "amount": 2
+      },
+      {
+        "effectId": "weak-3",
+        "duration": "turns",
+        "stacking": "add",
+        "amount": 3
+      },
+      {
+        "effectId": "frail-2",
+        "duration": "turns",
+        "stacking": "add",
+        "amount": 2
+      },
+      {
+        "effectId": "strength-2",
+        "duration": "forever",
+        "stacking": "add",
+        "attribute": "Strength",
+        "attributeChange": "add",
+        "amount": 2
+      },
+      {
+        "effectId": "strength-3",
+        "duration": "forever",
+        "stacking": "add",
+        "attribute": "Strength",
+        "attributeChange": "add",
+        "amount": 3
+      },
+      {
+        "effectId": "strength-minus-1",
+        "duration": "forever",
+        "stacking": "add",
+        "attribute": "Strength",
+        "attributeChange": "subtract",
+        "amount": 1
+      },
+      {
+        "effectId": "dexterity-minus-1",
+        "duration": "forever",
+        "stacking": "add",
+        "attribute": "Dexterity",
+        "attributeChange": "subtract",
+        "amount": 1
+      },
+      {
+        "effectId": "ritual-3",
+        "duration": "forever",
+        "stacking": "add",
+        "amount": 3,
+        "triggers": [
+          {
+            "on": "TurnEnded",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "strength-3",
+              "source": "ritual"
+            },
+            "map": {
+              "target": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "effectId": "enrage-2",
+        "duration": "forever",
+        "stacking": "add",
+        "amount": 2,
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "if": "event.type == 'skill'",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "strength-2",
+              "source": "enrage"
+            },
+            "map": {
+              "target": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "effectId": "metallicize-8",
+        "duration": "forever",
+        "stacking": "add",
+        "amount": 8,
+        "triggers": [
+          {
+            "on": "TurnEnded",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "block",
+              "source": "metallicize",
+              "magnitude": 8
+            },
+            "map": {
+              "target": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "effectId": "demon-form-2",
+        "duration": "forever",
+        "stacking": "add",
+        "amount": 2,
+        "triggers": [
+          {
+            "on": "TurnStarted",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "strength-2",
+              "source": "demon-form"
+            },
+            "map": {
+              "target": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "effectId": "beat-of-death-1",
+        "duration": "forever",
+        "stacking": "add",
+        "amount": 1,
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "damage",
+              "source": "beat-of-death",
+              "magnitude": 1
+            },
+            "map": {
+              "target": "Players[event.playerId].entityId"
+            }
+          }
+        ]
+      },
+      {
+        "effectId": "lose-hp-6",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 6,
+        "damageType": "hp-loss"
+      },
+      {
+        "effectId": "gain-energy",
+        "duration": "instant",
+        "attribute": "Energy",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "gain-energy-2",
+        "duration": "instant",
+        "attribute": "Energy",
+        "attributeChange": "add",
+        "amount": 2
+      },
+      {
+        "effectId": "max-hp-5",
+        "duration": "instant",
+        "attribute": "MaxHP",
+        "attributeChange": "add",
+        "amount": 5
+      },
+      {
+        "effectId": "rest-heal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 24
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 999,
+        "default": 12
+      },
+      {
+        "attribute": "MaxHP",
+        "min": 1,
+        "max": 999,
+        "default": 80
+      },
+      {
+        "attribute": "Block",
+        "min": 0,
+        "max": 999,
+        "default": 0
+      },
+      {
+        "attribute": "Energy",
+        "min": 0,
+        "max": 99,
+        "default": 0
+      },
+      {
+        "attribute": "MaxEnergy",
+        "min": 0,
+        "max": 99,
+        "default": 3
+      },
+      {
+        "attribute": "Strength",
+        "min": -99,
+        "max": 99,
+        "default": 0
+      },
+      {
+        "attribute": "Dexterity",
+        "min": -99,
+        "max": 99,
+        "default": 0
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "cultist-incantation",
+        "effects": [
+          "ritual-3"
+        ],
+        "tags": [
+          "buff"
+        ],
+        "targets": "self"
+      },
+      {
+        "abilityId": "cultist-dark-strike",
+        "effects": [
+          "damage-6"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "jaw-worm-chomp",
+        "effects": [
+          "damage-11"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "jaw-worm-thrash",
+        "effects": [
+          "damage-7",
+          "block-5"
+        ],
+        "tags": [
+          "attack-defend"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "jaw-worm-bellow",
+        "effects": [
+          "strength-3",
+          "block-6"
+        ],
+        "tags": [
+          "defend-buff"
+        ],
+        "targets": "self"
+      },
+      {
+        "abilityId": "louse-bite",
+        "effects": [
+          "damage-5-7"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "louse-grow",
+        "effects": [
+          "strength-3"
+        ],
+        "tags": [
+          "buff"
+        ],
+        "targets": "self"
+      },
+      {
+        "abilityId": "louse-spit-web",
+        "effects": [
+          "weak-2"
+        ],
+        "tags": [
+          "debuff"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "acid-slime-corrosive-spit",
+        "effects": [
+          "damage-7"
+        ],
+        "tags": [
+          "attack-debuff"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "acid-slime-tackle",
+        "effects": [
+          "damage-10"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "acid-slime-lick",
+        "effects": [
+          "weak-1"
+        ],
+        "tags": [
+          "debuff"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "nob-bellow",
+        "effects": [
+          "enrage-2"
+        ],
+        "tags": [
+          "buff"
+        ],
+        "targets": "self"
+      },
+      {
+        "abilityId": "nob-rush",
+        "effects": [
+          "damage-14"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "nob-skull-bash",
+        "effects": [
+          "damage-6",
+          "vulnerable-2"
+        ],
+        "tags": [
+          "attack-debuff"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "lagavulin-sleep",
+        "effects": [
+          "metallicize-8"
+        ],
+        "tags": [
+          "sleeping"
+        ],
+        "targets": "self"
+      },
+      {
+        "abilityId": "lagavulin-attack",
+        "effects": [
+          "damage-18"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "lagavulin-siphon-soul",
+        "effects": [
+          "strength-minus-1",
+          "dexterity-minus-1"
+        ],
+        "tags": [
+          "strong-debuff"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "sentry-beam",
+        "effects": [
+          "damage-9"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "sentry-bolt",
+        "effects": [],
+        "tags": [
+          "debuff"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "slime-boss-goop-spray",
+        "effects": [],
+        "tags": [
+          "debuff"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "slime-boss-preparing",
+        "effects": [],
+        "tags": [
+          "unknown"
+        ],
+        "targets": "self"
+      },
+      {
+        "abilityId": "slime-boss-slam",
+        "effects": [
+          "damage-35"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "champ-heavy-slash",
+        "effects": [
+          "damage-16"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "champ-face-slap",
+        "effects": [
+          "damage-12",
+          "frail-2",
+          "vulnerable-2"
+        ],
+        "tags": [
+          "attack-debuff"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "champ-execute",
+        "effects": [
+          "damage-10",
+          "damage-10"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "time-eater-reverberate",
+        "effects": [
+          "damage-7",
+          "damage-7",
+          "damage-7"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "time-eater-head-slam",
+        "effects": [
+          "damage-26"
+        ],
+        "tags": [
+          "attack-debuff"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "time-eater-ripple",
+        "effects": [
+          "block-20",
+          "vulnerable-1",
+          "weak-1"
+        ],
+        "tags": [
+          "defend-debuff"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "heart-debilitate",
+        "effects": [
+          "vulnerable-2",
+          "weak-2",
+          "frail-2"
+        ],
+        "tags": [
+          "strong-debuff"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "heart-blood-shots",
+        "effects": [
+          "damage-2",
+          "damage-2",
+          "damage-2",
+          "damage-2",
+          "damage-2",
+          "damage-2",
+          "damage-2",
+          "damage-2",
+          "damage-2",
+          "damage-2",
+          "damage-2",
+          "damage-2"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "heart-echo",
+        "effects": [
+          "damage-40"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "targets": "player"
+      },
+      {
+        "abilityId": "heart-buff",
+        "effects": [
+          "strength-2"
+        ],
+        "tags": [
+          "buff"
+        ],
+        "targets": "self"
+      },
+      {
+        "abilityId": "heart-beat-of-death",
+        "effects": [
+          "beat-of-death-1"
+        ],
+        "tags": [
+          "passive"
+        ],
+        "targets": "self"
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "cultist",
+        "behaviour": "fixed: Incantation on turn 1, then Dark Strike every turn",
+        "abilities": [
+          "cultist-incantation",
+          "cultist-dark-strike"
+        ]
+      },
+      {
+        "aiId": "jaw-worm",
+        "behaviour": "Chomp on turn 1; then weighted random Chomp 25 / Thrash 30 / Bellow 45; never Chomp or Bellow twice in a row, never Thrash three times in a row",
+        "abilities": [
+          "jaw-worm-chomp",
+          "jaw-worm-thrash",
+          "jaw-worm-bellow"
+        ]
+      },
+      {
+        "aiId": "louse-red",
+        "behaviour": "weighted random Bite 75 / Grow 25; no move three times in a row",
+        "abilities": [
+          "louse-bite",
+          "louse-grow"
+        ]
+      },
+      {
+        "aiId": "louse-green",
+        "behaviour": "weighted random Bite 75 / Spit Web 25; no move three times in a row",
+        "abilities": [
+          "louse-bite",
+          "louse-spit-web"
+        ]
+      },
+      {
+        "aiId": "acid-slime-m",
+        "behaviour": "weighted random Corrosive Spit 30 / Tackle 40 / Lick 30; no attack three times in a row, no Lick twice in a row",
+        "abilities": [
+          "acid-slime-corrosive-spit",
+          "acid-slime-tackle",
+          "acid-slime-lick"
+        ]
+      },
+      {
+        "aiId": "gremlin-nob",
+        "behaviour": "Bellow on turn 1; then weighted random Skull Bash 33 / Rush 67; never Rush three times in a row",
+        "abilities": [
+          "nob-bellow",
+          "nob-rush",
+          "nob-skull-bash"
+        ]
+      },
+      {
+        "aiId": "lagavulin",
+        "behaviour": "asleep for 3 turns or until it loses health; then cycle Attack, Attack, Siphon Soul",
+        "abilities": [
+          "lagavulin-sleep",
+          "lagavulin-attack",
+          "lagavulin-siphon-soul"
+        ]
+      },
+      {
+        "aiId": "sentry",
+        "behaviour": "fixed alternation of Bolt and Beam; the outer two start with Bolt, the middle one with Beam",
+        "abilities": [
+          "sentry-bolt",
+          "sentry-beam"
+        ]
+      },
+      {
+        "aiId": "slime-boss",
+        "behaviour": "fixed cycle Goop Spray, Preparing, Slam; splits into two large slimes at half health",
+        "abilities": [
+          "slime-boss-goop-spray",
+          "slime-boss-preparing",
+          "slime-boss-slam"
+        ]
+      },
+      {
+        "aiId": "the-champ",
+        "behaviour": "weighted random Heavy Slash / Face Slap / Execute and stance moves; below half health uses Anger once, then Execute every other turn",
+        "abilities": [
+          "champ-heavy-slash",
+          "champ-face-slap",
+          "champ-execute"
+        ]
+      },
+      {
+        "aiId": "time-eater",
+        "behaviour": "weighted random Reverberate / Head Slam / Ripple, no move three times in a row; Haste once below half health",
+        "abilities": [
+          "time-eater-reverberate",
+          "time-eater-head-slam",
+          "time-eater-ripple"
+        ]
+      },
+      {
+        "aiId": "corrupt-heart",
+        "behaviour": "Debilitate on turn 1; then a repeating 3-turn cycle: Blood Shots or Echo (random), the other one, Buff",
+        "abilities": [
+          "heart-debilitate",
+          "heart-blood-shots",
+          "heart-echo",
+          "heart-buff"
+        ]
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "burning-blood",
+        "triggers": [
+          {
+            "on": "EncounterCleared",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "heal",
+              "source": "burning-blood",
+              "magnitude": 6
+            },
+            "map": {
+              "target": "default(Players[holder].entityId, holder)"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "ring-of-the-snake",
+        "triggers": [
+          {
+            "on": "EncounterStarted",
+            "send": "DrawCards",
+            "set": {
+              "count": 2
+            },
+            "map": {
+              "playerId": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "cracked-core"
+      },
+      {
+        "itemId": "pure-water",
+        "triggers": [
+          {
+            "on": "EncounterStarted",
+            "send": "AddCard",
+            "set": {
+              "cardId": "miracle",
+              "pile": "hand"
+            },
+            "map": {
+              "playerId": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "anchor",
+        "triggers": [
+          {
+            "on": "EncounterStarted",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "block",
+              "source": "anchor",
+              "magnitude": 10
+            },
+            "map": {
+              "target": "default(Players[holder].entityId, holder)"
+            }
+          }
+        ],
+        "price": 150
+      },
+      {
+        "itemId": "bag-of-marbles",
+        "price": 150
+      },
+      {
+        "itemId": "lantern",
+        "price": 150,
+        "triggers": [
+          {
+            "on": "EncounterStarted",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "gain-energy",
+              "source": "lantern",
+              "magnitude": 1
+            },
+            "map": {
+              "target": "default(Players[holder].entityId, holder)"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "nunchaku",
+        "price": 150
+      },
+      {
+        "itemId": "maw-bank",
+        "price": 150
+      },
+      {
+        "itemId": "pen-nib",
+        "price": 250
+      },
+      {
+        "itemId": "calipers",
+        "price": 250
+      },
+      {
+        "itemId": "lizard-tail",
+        "price": 300
+      },
+      {
+        "itemId": "lizard-tail-used"
+      },
+      {
+        "itemId": "black-blood",
+        "triggers": [
+          {
+            "on": "EncounterCleared",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "heal",
+              "source": "black-blood",
+              "magnitude": 12
+            },
+            "map": {
+              "target": "default(Players[holder].entityId, holder)"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "snecko-eye"
+      },
+      {
+        "itemId": "runic-dome"
+      },
+      {
+        "itemId": "fire-potion",
+        "consumedOnUse": true,
+        "useEffect": "damage-20",
+        "price": 50
+      },
+      {
+        "itemId": "block-potion",
+        "useEffect": "block-12",
+        "consumedOnUse": true,
+        "price": 50
+      },
+      {
+        "itemId": "strength-potion",
+        "useEffect": "strength-2",
+        "consumedOnUse": true,
+        "price": 50
+      },
+      {
+        "itemId": "weak-potion",
+        "useEffect": "weak-3",
+        "consumedOnUse": true,
+        "price": 50
+      },
+      {
+        "itemId": "energy-potion",
+        "useEffect": "gain-energy-2",
+        "consumedOnUse": true,
+        "price": 50
+      },
+      {
+        "itemId": "fairy-in-a-bottle",
+        "consumedOnUse": true,
+        "price": 100
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "louse-pair",
+        "groups": [
+          [
+            "louse-red",
+            "louse-green"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "cards-normal"
+      },
+      {
+        "encounterId": "cultist",
+        "groups": [
+          [
+            "cultist"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "cards-normal"
+      },
+      {
+        "encounterId": "jaw-worm",
+        "groups": [
+          [
+            "jaw-worm"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "cards-normal"
+      },
+      {
+        "encounterId": "three-louse",
+        "groups": [
+          [
+            "louse-red",
+            "louse-green",
+            "louse-red"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "cards-normal"
+      },
+      {
+        "encounterId": "acid-slime-pair",
+        "groups": [
+          [
+            "acid-slime-m",
+            "acid-slime-m"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "cards-normal"
+      },
+      {
+        "encounterId": "gremlin-nob",
+        "groups": [
+          [
+            "gremlin-nob"
+          ]
+        ],
+        "kind": "elite",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "cards-elite"
+      },
+      {
+        "encounterId": "lagavulin",
+        "groups": [
+          [
+            "lagavulin"
+          ]
+        ],
+        "kind": "elite",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "cards-elite"
+      },
+      {
+        "encounterId": "three-sentries",
+        "groups": [
+          [
+            "sentry",
+            "sentry",
+            "sentry"
+          ]
+        ],
+        "kind": "elite",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "cards-elite"
+      },
+      {
+        "encounterId": "slime-boss",
+        "groups": [
+          [
+            "slime-boss"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "cards-boss"
+      },
+      {
+        "encounterId": "the-champ",
+        "groups": [
+          [
+            "the-champ"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "act2"
+        ],
+        "rewardPool": "cards-boss"
+      },
+      {
+        "encounterId": "time-eater",
+        "groups": [
+          [
+            "time-eater"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "act3"
+        ],
+        "rewardPool": "cards-boss"
+      },
+      {
+        "encounterId": "big-fish",
+        "groups": [],
+        "kind": "event",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "the-cleric",
+        "groups": [],
+        "kind": "event",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "golden-idol",
+        "groups": [],
+        "kind": "event",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "corrupt-heart",
+        "groups": [
+          [
+            "corrupt-heart"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "act4",
+          "final"
+        ],
+        "rewardPool": "cards-boss"
+      }
+    ],
+    "EncounterPools": [
+      {
+        "poolId": "monsters-act1-weak",
+        "entries": [
+          {
+            "encounterId": "louse-pair",
+            "weight": 1,
+            "minDepth": 1,
+            "maxDepth": 4
+          },
+          {
+            "encounterId": "cultist",
+            "weight": 1,
+            "minDepth": 1,
+            "maxDepth": 4
+          }
+        ],
+        "noRepeat": true
+      },
+      {
+        "poolId": "monsters-act1-strong",
+        "entries": [
+          {
+            "encounterId": "jaw-worm",
+            "weight": 2,
+            "minDepth": 4,
+            "maxDepth": 15
+          },
+          {
+            "encounterId": "three-louse",
+            "weight": 2,
+            "minDepth": 4,
+            "maxDepth": 15
+          },
+          {
+            "encounterId": "acid-slime-pair",
+            "weight": 2,
+            "minDepth": 4,
+            "maxDepth": 15
+          }
+        ],
+        "noRepeat": true
+      },
+      {
+        "poolId": "elites-act1",
+        "entries": [
+          {
+            "encounterId": "gremlin-nob",
+            "weight": 1
+          },
+          {
+            "encounterId": "lagavulin",
+            "weight": 1
+          },
+          {
+            "encounterId": "three-sentries",
+            "weight": 1
+          }
+        ],
+        "noRepeat": true
+      },
+      {
+        "poolId": "boss-act1",
+        "entries": [
+          {
+            "encounterId": "slime-boss",
+            "weight": 1
+          }
+        ],
+        "noRepeat": true
+      },
+      {
+        "poolId": "boss-act2",
+        "entries": [
+          {
+            "encounterId": "the-champ",
+            "weight": 1
+          }
+        ],
+        "noRepeat": true
+      },
+      {
+        "poolId": "boss-act3",
+        "entries": [
+          {
+            "encounterId": "time-eater",
+            "weight": 1
+          }
+        ],
+        "noRepeat": true
+      },
+      {
+        "poolId": "events-act1",
+        "entries": [
+          {
+            "encounterId": "big-fish",
+            "weight": 1
+          },
+          {
+            "encounterId": "the-cleric",
+            "weight": 1
+          },
+          {
+            "encounterId": "golden-idol",
+            "weight": 1
+          },
+          {
+            "encounterId": "cultist",
+            "weight": 0.1
+          }
+        ],
+        "noRepeat": true
+      },
+      {
+        "poolId": "heart",
+        "entries": [
+          {
+            "encounterId": "corrupt-heart",
+            "weight": 1
+          }
+        ],
+        "noRepeat": true
+      }
+    ],
+    "RunMapDefs": [
+      {
+        "rows": 15,
+        "width": 7,
+        "node": {
+          "paths": 6,
+          "monster": 53,
+          "unknown": 22,
+          "rest": 12,
+          "elite": 8,
+          "shop": 5,
+          "treasure": 0
+        },
+        "rules": [
+          "row 1 is all monster rooms",
+          "no elite or rest site before row 6",
+          "row 9 is all treasure",
+          "row 15 is all rest sites, then the boss",
+          "no rest site on row 14",
+          "no two elites, shops or rest sites in a row on a path",
+          "branches leaving one node lead to different room kinds"
+        ]
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "monster",
+        "encounter": "monsters-act1-weak",
+        "tags": [
+          "monster"
+        ],
+        "rewardPool": "cards-normal"
+      },
+      {
+        "levelId": "elite",
+        "encounter": "elites-act1",
+        "tags": [
+          "elite"
+        ],
+        "rewardPool": "cards-elite"
+      },
+      {
+        "levelId": "boss",
+        "encounter": "boss-act1",
+        "tags": [
+          "boss"
+        ],
+        "rewardPool": "cards-boss"
+      },
+      {
+        "levelId": "unknown",
+        "encounter": "events-act1",
+        "tags": [
+          "event"
+        ]
+      },
+      {
+        "levelId": "shop",
+        "tags": [
+          "shop"
+        ]
+      },
+      {
+        "levelId": "rest-site",
+        "tags": [
+          "rest"
+        ],
+        "rewardPool": "campfire"
+      },
+      {
+        "levelId": "treasure",
+        "rewardPool": "chest-relics",
+        "tags": [
+          "treasure"
+        ]
+      },
+      {
+        "levelId": "heart",
+        "encounter": "heart",
+        "tags": [
+          "boss"
+        ]
+      }
+    ],
+    "RewardPools": [
+      {
+        "poolId": "cards-normal",
+        "entries": [
+          {
+            "reward": "pommel-strike",
+            "kind": "card",
+            "rarity": "common"
+          },
+          {
+            "reward": "anger",
+            "kind": "card",
+            "rarity": "common"
+          },
+          {
+            "reward": "shrug-it-off",
+            "kind": "card",
+            "rarity": "common"
+          },
+          {
+            "reward": "carnage",
+            "kind": "card",
+            "rarity": "uncommon"
+          }
+        ],
+        "count": 3,
+        "unique": true
+      },
+      {
+        "poolId": "cards-elite",
+        "entries": [
+          {
+            "reward": "pommel-strike",
+            "kind": "card",
+            "rarity": "common",
+            "weight": 50
+          },
+          {
+            "reward": "carnage",
+            "kind": "card",
+            "rarity": "uncommon",
+            "weight": 40
+          },
+          {
+            "reward": "bludgeon",
+            "kind": "card",
+            "rarity": "rare",
+            "weight": 10
+          }
+        ],
+        "count": 3,
+        "unique": true
+      },
+      {
+        "poolId": "cards-boss",
+        "entries": [
+          {
+            "reward": "demon-form",
+            "kind": "card",
+            "rarity": "rare"
+          },
+          {
+            "reward": "offering",
+            "kind": "card",
+            "rarity": "rare"
+          },
+          {
+            "reward": "barricade",
+            "kind": "card",
+            "rarity": "rare"
+          }
+        ],
+        "count": 3,
+        "unique": true
+      },
+      {
+        "poolId": "chest-relics",
+        "entries": [
+          {
+            "reward": "anchor",
+            "kind": "item",
+            "rarity": "common",
+            "weight": 50
+          },
+          {
+            "reward": "pen-nib",
+            "kind": "item",
+            "rarity": "uncommon",
+            "weight": 33
+          },
+          {
+            "reward": "lizard-tail",
+            "kind": "item",
+            "rarity": "rare",
+            "weight": 17
+          }
+        ],
+        "count": 1
+      },
+      {
+        "poolId": "boss-relics",
+        "entries": [
+          {
+            "reward": "black-blood",
+            "kind": "item",
+            "rarity": "boss"
+          },
+          {
+            "reward": "snecko-eye",
+            "kind": "item",
+            "rarity": "boss"
+          },
+          {
+            "reward": "runic-dome",
+            "kind": "item",
+            "rarity": "boss"
+          }
+        ],
+        "count": 3,
+        "unique": true
+      },
+      {
+        "poolId": "potions",
+        "entries": [
+          {
+            "reward": "fire-potion",
+            "kind": "item",
+            "rarity": "common"
+          },
+          {
+            "reward": "block-potion",
+            "kind": "item",
+            "rarity": "common"
+          }
+        ],
+        "count": 1
+      },
+      {
+        "poolId": "neow",
+        "entries": [
+          {
+            "reward": "neow-max-hp",
+            "kind": "effect"
+          },
+          {
+            "reward": "neow-remove-card",
+            "kind": "remove"
+          },
+          {
+            "reward": "neow-random-rare",
+            "kind": "card"
+          },
+          {
+            "reward": "neow-swap-boss-relic",
+            "kind": "item"
+          }
+        ],
+        "count": 4
+      },
+      {
+        "poolId": "campfire",
+        "entries": [
+          {
+            "reward": "rest-heal",
+            "kind": "effect"
+          },
+          {
+            "reward": "smith-upgrade",
+            "kind": "upgrade"
+          }
+        ],
+        "count": 1
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "card-common",
+        "sells": "a common card of your colour",
+        "price": 50,
+        "stock": 2,
+        "restocks": "never",
+        "currency": "gold",
+        "kind": "card"
+      },
+      {
+        "offerId": "card-uncommon",
+        "sells": "an uncommon card of your colour",
+        "price": 75,
+        "stock": 2,
+        "restocks": "never",
+        "currency": "gold",
+        "kind": "card"
+      },
+      {
+        "offerId": "card-rare",
+        "sells": "a rare card of your colour",
+        "price": 150,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "gold",
+        "kind": "card"
+      },
+      {
+        "offerId": "colourless-uncommon",
+        "sells": "an uncommon colourless card",
+        "price": 90,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "gold",
+        "kind": "card"
+      },
+      {
+        "offerId": "colourless-rare",
+        "sells": "a rare colourless card",
+        "price": 180,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "gold",
+        "kind": "card"
+      },
+      {
+        "offerId": "relic-common",
+        "sells": "a common relic",
+        "price": 150,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "gold",
+        "kind": "item"
+      },
+      {
+        "offerId": "relic-uncommon",
+        "sells": "an uncommon relic",
+        "price": 250,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "gold",
+        "kind": "item"
+      },
+      {
+        "offerId": "relic-rare",
+        "sells": "a rare relic",
+        "price": 300,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "gold",
+        "kind": "item"
+      },
+      {
+        "offerId": "potion-common",
+        "sells": "a common potion",
+        "price": 50,
+        "stock": 2,
+        "restocks": "never",
+        "currency": "gold",
+        "kind": "item"
+      },
+      {
+        "offerId": "potion-uncommon",
+        "sells": "an uncommon potion",
+        "price": 75,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "gold",
+        "kind": "item"
+      },
+      {
+        "offerId": "potion-rare",
+        "sells": "a rare potion",
+        "price": 100,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "gold",
+        "kind": "item"
+      },
+      {
+        "offerId": "card-removal",
+        "sells": "a removal of one card from the deck",
+        "price": 75,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "gold"
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 99,
+        "keptAcross": "run"
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "choose-character",
+        "speaker": "menu",
+        "line": "Choose your character",
+        "choices": [
+          "ironclad-chosen",
+          "silent-chosen"
+        ]
+      },
+      {
+        "nodeId": "ironclad-chosen",
+        "speaker": "menu",
+        "line": "The Ironclad",
+        "sends": [
+          {
+            "send": "SetFlag",
+            "set": {
+              "key": "character",
+              "value": "ironclad"
+            }
+          }
+        ]
+      },
+      {
+        "nodeId": "silent-chosen",
+        "speaker": "menu",
+        "line": "The Silent",
+        "sends": [
+          {
+            "send": "SetFlag",
+            "set": {
+              "key": "character",
+              "value": "silent"
+            }
+          }
+        ]
+      },
+      {
+        "nodeId": "big-fish",
+        "speaker": "event",
+        "line": "A large fish offers a banana, a donut or a box",
+        "choices": [
+          "big-fish-banana",
+          "big-fish-donut",
+          "big-fish-box"
+        ]
+      },
+      {
+        "nodeId": "big-fish-banana",
+        "speaker": "event",
+        "line": "Banana: heal a third of max HP",
+        "sends": [
+          {
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "heal",
+              "magnitude": 26
+            }
+          }
+        ]
+      },
+      {
+        "nodeId": "big-fish-donut",
+        "speaker": "event",
+        "line": "Donut: +5 max HP",
+        "sends": [
+          {
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "max-hp-5",
+              "magnitude": 5
+            }
+          }
+        ]
+      },
+      {
+        "nodeId": "big-fish-box",
+        "speaker": "event",
+        "line": "Box: a relic and the Regret curse",
+        "sends": [
+          {
+            "send": "MakeOffer",
+            "set": {
+              "poolId": "chest-relics"
+            }
+          },
+          {
+            "send": "AddCard",
+            "set": {
+              "cardId": "regret",
+              "pile": "deck"
+            }
+          }
+        ]
+      },
+      {
+        "nodeId": "the-cleric",
+        "speaker": "event",
+        "line": "The Cleric offers healing or purification",
+        "choices": [
+          "the-cleric-heal",
+          "the-cleric-purify",
+          "the-cleric-leave"
+        ]
+      },
+      {
+        "nodeId": "the-cleric-heal",
+        "speaker": "event",
+        "line": "Heal: 35 gold, heal a quarter of max HP",
+        "sends": [
+          {
+            "send": "SpendCurrency",
+            "set": {
+              "currency": "gold",
+              "amount": 35
+            }
+          },
+          {
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "heal",
+              "magnitude": 20
+            }
+          }
+        ]
+      },
+      {
+        "nodeId": "the-cleric-purify",
+        "speaker": "event",
+        "line": "Purify: 50 gold, remove a card",
+        "sends": [
+          {
+            "send": "SpendCurrency",
+            "set": {
+              "currency": "gold",
+              "amount": 50
+            }
+          }
+        ]
+      },
+      {
+        "nodeId": "the-cleric-leave",
+        "speaker": "event",
+        "line": "Leave"
+      },
+      {
+        "nodeId": "golden-idol",
+        "speaker": "event",
+        "line": "A golden idol sits on a pedestal",
+        "choices": [
+          "golden-idol-take",
+          "golden-idol-leave"
+        ]
+      },
+      {
+        "nodeId": "golden-idol-take",
+        "speaker": "event",
+        "line": "Take the idol and run from the boulder",
+        "sends": [
+          {
+            "send": "AddItem",
+            "set": {
+              "itemId": "golden-idol",
+              "count": 1
+            }
+          }
+        ]
+      },
+      {
+        "nodeId": "golden-idol-leave",
+        "speaker": "event",
+        "line": "Leave"
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "silent",
+        "requires": "finish one run as the Ironclad",
+        "grants": [
+          "silent"
+        ]
+      },
+      {
+        "unlockId": "defect",
+        "requires": "finish one run as the Silent",
+        "grants": [
+          "defect"
+        ]
+      },
+      {
+        "unlockId": "watcher",
+        "requires": "finish one run as the Defect",
+        "grants": [
+          "watcher"
+        ]
+      },
+      {
+        "unlockId": "ironclad-bundle-1",
+        "requires": "Ironclad run XP 500",
+        "grants": [
+          "heavy-blade",
+          "spot-weakness",
+          "limit-break"
+        ]
+      },
+      {
+        "unlockId": "ironclad-bundle-2",
+        "requires": "Ironclad run XP 1500",
+        "grants": [
+          "omamori",
+          "prayer-wheel",
+          "shovel"
+        ]
+      },
+      {
+        "unlockId": "act-4",
+        "requires": "win a run holding the red, green and blue keys",
+        "grants": [
+          "heart"
+        ]
+      },
+      {
+        "unlockId": "ascension-1",
+        "requires": "win a run with the character",
+        "grants": [
+          "ascension rank 1"
+        ]
+      },
+      {
+        "unlockId": "ascension-20",
+        "requires": "win at ascension 19 with the character",
+        "grants": [
+          "ascension rank 20"
+        ]
+      }
+    ],
+    "DifficultyDefs": [
+      {
+        "modifierId": "ascension",
+        "ranks": 20,
+        "costPerRank": 0,
+        "effect": [
+          "1: more elite rooms on the map",
+          "2: normal enemies hit harder",
+          "3: elites hit harder",
+          "4: bosses hit harder",
+          "5: heal only 75% of missing HP after a boss",
+          "6: start each run missing 10% HP",
+          "7: normal enemies have more HP",
+          "8: elites have more HP",
+          "9: bosses have more HP",
+          "10: Ascender's Bane curse in the starting deck",
+          "11: one fewer potion slot",
+          "12: upgraded cards appear less in rewards",
+          "13: less gold from bosses",
+          "14: lower max HP",
+          "15: events are less favourable",
+          "16: shop prices are higher",
+          "17: normal enemies use harder move sets",
+          "18: elites use harder move sets",
+          "19: bosses use harder move sets",
+          "20: two bosses at the end of act 3"
+        ]
+      }
+    ]
+  },
+  "tuningNote": "Base-game (Ascension 0) values from Slay the Spire where well known: character HP and energy, starting gold 99, card costs and damage/block, enemy health (low end of each published range in startAttributes, the whole range and the ascension range in EntityDefs.tuning) and move damage, combat gold ranges and the 40% potion chance, card rarity odds, relic and potion effects, shop base prices in gold, map size and ascension ranks. Designed to fit: AI move weights the game does not show, encounter pool weights and depths, unlock XP thresholds, map room weights, event heal amounts (worked out for an 80 HP Ironclad) and shop stock counts; rows a scenario already holds keep its values. Turn-based, so no speeds or cooldowns: damage and block per hit, energy per card, statuses in turns or stacks, prices in gold, chances 0-1, odds in percent.",
+  "tuningGaps": [
+    "enemy health rolled per spawn: the ranges are in EntityDefs.tuning (healthMin / healthMax), but startAttributes is one number and SpawnEntity does not roll it",
+    "multi-hit counts as a setting (Blood Shots 2 x 12, Reverberate 7 x 3): written as the same effect repeated",
+    "per-effect targets inside one ability (Thrash hits the player and blocks itself): AbilityDefs.targets is one filter",
+    "Strength / Dexterity added to each hit or block, Weak x0.75, Frail x0.75 block, Vulnerable x1.5 taken: resistedBy only cuts by a percent of the target's attribute, and nothing adds the source's",
+    "effects sized as a share of Max HP (Fairy in a Bottle 30%, Big Fish Banana a third, Cleric a quarter): EffectDefs.amount is a number; only the rest site's 30% is read, by a link, from GameRules.tuning",
+    "health's maximum following Max HP: AttributeState.max is fixed at spawn, so Neow's +8 Max HP (scenario 1) leaves the heal cap at 80",
+    "starting deck counts handed out (Ironclad 5 Strike, 4 Defend, Bash): the counts are in EntityDefs.tuning, but startLoadout has no counts and SpawnEntity hands none of it out",
+    "status cards an attack adds to the player's piles (Slimed from Goop Spray and Corrosive Spit, 2 Dazed from Sentry Bolt)",
+    "per-act encounter pools: LevelDefs.encounter names one pool, so boss-act2, boss-act3 and later acts' monster pools have no field that picks them by act",
+    "orbs and Focus (Defect) and stances (Watcher's Wrath doubles damage): the numbers are in EntityDefs.tuning, but no attribute or effect models them",
+    "a shop removal: ShopDefs.kind has item | card | unlock | ability | currency, none of them a removal, and sells cannot name a stock rolled per visit",
+    "all-enemy relic and card targets (Bag of Marbles, Cleave): ApplyEffect has one target and EffectDefs.radius is a distance, which a card fight has none of"
   ]
 }

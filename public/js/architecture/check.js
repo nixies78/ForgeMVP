@@ -474,7 +474,7 @@ export function envFor(a, state) {
     state.$ids[p] = n;
     return `${p}#${n}`;
   };
-  return { state, dataIds: base.dataIds, keys: base.keys, nextId };
+  return { state, dataIds: base.dataIds, keys: base.keys, nextId, random: state.$random }; // v1.1: the scenario's random reaches command effects
 }
 
 /** v0.8: what is wrong with one command's effect and refuse. */
@@ -577,7 +577,9 @@ export function ruleLinks(a, inst) {
       return v.replace(/\$(\w+)/g, (m, key) => {
         const x = valueOf(key);
         if (x == null || x === '') { missing = true; return 'null'; }
-        if ((params.get(key) || {}).kind === 'expression' || typeof x === 'number' || typeof x === 'boolean') return `(${x})`;
+        // v1.1: an expression setting may itself name another setting (one level: $tied can read $winner).
+        if ((params.get(key) || {}).kind === 'expression') return `(${typeof x === 'string' && x.includes('$') && !x.includes(`$${key}`) ? fill(x) : x})`;
+        if (typeof x === 'number' || typeof x === 'boolean') return `(${x})`;
         return `'${String(x).split("'").join('')}'`;
       });
     };
@@ -699,7 +701,7 @@ export function applyCommand(a, state, name, fields) {
       // v1.0: remove every row this one holds, from all data kept per st.keyedBy (not content, not saved).
       const who = run(st.value, stepBase);
       if (who == null || who === '') return;
-      a.data.filter((d) => d.keyedBy === st.keyedBy && d.lifetime !== 'content' && d.lifetime !== 'saved' && d.id in state).forEach((d) => {
+      a.data.filter((d) => d.keyedBy === st.keyedBy && d.lifetime !== 'content' && d.id in state) /* v1.1: saved data too */.forEach((d) => {
         const h = holderOf(d);
         const keep = [].concat(state[d.id] || []).filter((r) => !r || r[h] !== who);
         if (keep.length) state[d.id] = keep; else delete state[d.id];
@@ -793,7 +795,10 @@ export function contentTriggersFor(a, inst, state, e) {
       if (!def) return;
       [].concat(def[t.field] || []).forEach((tr, i) => {
         if (!tr || typeof tr !== 'object' || (tr.on || t.on) !== e.id) return;
+        // v1.1: a trigger may narrow what fires it with match (an expression over event, row, holder and def).
+        if (tr.match) { try { if (!run(tr.match, { ...env, event: e.payload, row: hr, vars: { holder: hr[t.holder], def } })) return; } catch (err) { return; } }
         const link = { ...tr, id: `trigger:${t.data}.${def[t.key]}${[].concat(def[t.field]).length > 1 ? `#${i + 1}` : ''}`, on: e.id, copy: tr.copy ?? false };
+        delete link.match;
         if (typeof link.if === 'string') link.if = { reads: [], test: link.if };
         out.push({ link, row: hr, vars: { holder: hr[t.holder], def }, system: sys.id });
       });
@@ -840,6 +845,7 @@ export function dryRun(arch, inst, scenario) {
   const reactions = chain ? reactionsOf(a, inst) : [];
   const state = JSON.parse(JSON.stringify(scenario.state || {}));
   const env = envFor(a, state);
+  Object.defineProperty(state, '$random', { value: scenario.random, enumerable: false, writable: true }); // v1.1: command effects (shuffle, pick, roll, chance) use the scenario's random too
   const { dataIds } = env;
   const failedConds = new Set();
   const sent = [];
@@ -907,6 +913,7 @@ export function dryRun(arch, inst, scenario) {
   // its own "scope" lives as long as that scope; data with keptBy keeps the rows its definition keeps across scopes.
   const pending = [];
   const clearScope = ({ scope, for: who }) => {
+    const before = rowsOf('EntityRegistry').map((r) => r.entityId);
     const players = new Set(rowsOf('Players').flatMap((p) => [p.playerId, p.entityId]).filter((x) => x != null && x !== ''));
     const teams = new Set(rowsOf('Teams').map((t) => t.teamId).filter(Boolean));
     a.data.forEach((d) => {
@@ -931,7 +938,15 @@ export function dryRun(arch, inst, scenario) {
       });
       if (keep.length) state[d.id] = keep; else delete state[d.id];
     });
+    // v1.1: an entity a scope reset removed takes its rows with it, as DespawnEntity does.
+    const gone = before.filter((x) => !rowsOf('EntityRegistry').some((r) => r.entityId === x));
+    gone.forEach((who) => forgetEntity(who));
   };
+  const forgetEntity = (who) => a.data.filter((d) => d.keyedBy === 'entity' && d.lifetime !== 'content' && d.id in state && d.id !== 'EntityRegistry').forEach((d) => {
+    const h = holderOf(d);
+    const keep = rowsOf(d.id).filter((r) => !r || r[h] !== who);
+    if (keep.length) state[d.id] = keep; else delete state[d.id];
+  });
   const testConditions = (e) => {
     if (!chain || decided || !conds.length) return;
     const hit = conds.find((c, ci) => { try { return c.when && run(c.when, { ...env, event: e.payload }); } catch (err) { if (!failedConds.has(ci)) problems.push(`The win condition for ${c.side} failed: ${err.message}.`); failedConds.add(ci); return false; } });
@@ -941,22 +956,28 @@ export function dryRun(arch, inst, scenario) {
     handle({ link: `rule:${hit.rule}`, send: 'DeclareOutcome', fields: { winner: lose ? '' : hit.side, loser: lose ? hit.side : '', reason: hit.reason || `${hit.side} ${lose ? 'lose' : 'win'} condition` }, on: e.id });
     decided = true;
   };
+  const toTest = [];
   const runQueue = () => {
     while (queue.length && !looped) {
       steps += 1;
       if (steps > 300) { problems.push('The chain ran past 300 events, so it is probably a loop.'); looped = true; break; }
+      // v1.1: the waiting win tests run before a scope ends, so the outcome is still announced first.
+      if (queue[0].id === 'ScopeEnded' && toTest.length) { while (toTest.length && !decided) testConditions(toTest.shift()); toTest.length = 0; if (queue[0].id !== 'ScopeEnded') continue; }
       const e = queue.shift();
       if (chain && e.id === 'ScopeStarted') { const i = pending.findIndex((p) => p.scope === e.payload.scope); if (i >= 0) clearScope(pending.splice(i, 1)[0]); }
       events.push({ id: e.id, payload: e.payload });
       const mine = links.map((l, i) => ({ l, i })).filter(({ l }) => l.on === e.id).sort((x, y) => (x.l.order ?? 1e9) - (y.l.order ?? 1e9) || x.i - y.i).map(({ l }) => l);
       mine.forEach((l) => runLink(l, e));
       if (chain) {
-        reactions.filter((l) => l.on === e.id).forEach((l) => runLink(l, e));
+        reactions.filter((l) => l.on === e.id && !l.late).forEach((l) => runLink(l, e));
         contentTriggersFor(a, inst, state, e).forEach((t) => runLink(t.link, e, t));
         rules.filter((l) => l.on === e.id).forEach((l) => runLink(l, e));
+        reactions.filter((l) => l.on === e.id && l.late).forEach((l) => runLink(l, e)); // v1.1: late reactions run after the rules
         if (e.id === 'ScopeEnded' && e.payload.scope) pending.push({ scope: e.payload.scope, for: e.payload.for });
       }
-      testConditions(e);
+      // v1.1: win conditions are tested once the frame's commands have run (so a revive comes first), in event order.
+      if (chain && !decided && conds.length) toTest.push(e);
+      if (!queue.length) { while (toTest.length && !decided) testConditions(toTest.shift()); toTest.length = 0; }
     }
     while (pending.length) clearScope(pending.shift());
   };
@@ -1002,7 +1023,7 @@ export function dryRun(arch, inst, scenario) {
     } else queue.push({ id: g.id, payload: g.payload || {} });
     runQueue();
   }
-  return { sent, events, opaque: [...opaque], problems, state, dataIds };
+  return { sent, events, opaque: [...opaque], problems, state, dataIds, env: envFor(a, state) };
 }
 
 /** v0.8: do the events handled and the final state match what a scenario expects? */
@@ -1016,7 +1037,7 @@ export function matchOutcome(result, scenario) {
     else at = found + 1;
   });
   (scenario.expectState || []).forEach((src) => {
-    try { if (!run(src, { state: result.state, dataIds: result.dataIds })) out.push(`expected "${src}" at the end, but it is false`); } catch (err) { out.push(`could not test "${src}": ${err.message}`); }
+    try { if (!run(src, result.env || { state: result.state, dataIds: result.dataIds })) /* v1.1: declared keys too */ out.push(`expected "${src}" at the end, but it is false`); } catch (err) { out.push(`could not test "${src}": ${err.message}`); }
   });
   return out;
 }
@@ -1026,9 +1047,9 @@ export function matchExpected(sent, scenario) {
   const out = [];
   let at = 0;
   (scenario.expect || []).forEach((want) => {
-    const same = (s) => s.send === want.send && Object.entries(want.fields || {}).every(([k, v]) => JSON.stringify(s.fields[k]) === JSON.stringify(v));
+    const same = (s) => s.send === want.send && (want.refused == null || Boolean(s.refused) === Boolean(want.refused)) && Object.entries(want.fields || {}).every(([k, v]) => JSON.stringify(s.fields[k]) === JSON.stringify(v));
     const found = sent.findIndex((s, i) => i >= at && same(s));
-    if (found < 0) out.push(`expected ${want.send}${want.fields ? ` with ${JSON.stringify(want.fields)}` : ''}, but the links did not send it${sent.length ? ` (they sent: ${sent.map((s) => `${s.send} ${JSON.stringify(s.fields)}`).join('; ')})` : ' anything'}`);
+    if (found < 0) out.push(`expected ${want.send}${want.fields ? ` with ${JSON.stringify(want.fields)}` : ''}${want.refused ? ' (refused)' : want.refused === false ? ' (not refused)' : ''}, but the links did not send it${sent.length ? ` (they sent: ${sent.map((s) => `${s.send} ${JSON.stringify(s.fields)}`).join('; ')})` : ' anything'}`);
     else at = found + 1;
   });
   if (scenario.exact && sent.length !== (scenario.expect || []).length) out.push(`expected exactly ${(scenario.expect || []).length} commands, but the links sent ${sent.length}`);

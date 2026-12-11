@@ -1,5 +1,5 @@
 /**
- * architecture/view.js - the clickable map of Forge's engine-neutral game architecture (public/architecture.html), v1.0.
+ * architecture/view.js - the clickable map of Forge's engine-neutral game architecture (public/architecture.html), v1.1.
  *
  * At the top, the instances table: every part a game with the chosen modules would have, how many of it there are,
  * the data it holds (lifetime and authority), and where it would sit in Unreal Engine, Unity, Godot and UEFN.
@@ -279,7 +279,7 @@ function panelFor(sel) {
       <div class="ar-row"><h4>Sends commands</h4>${sendRows}</div>
       <div class="ar-row"><h4>Announces</h4>${evRows(s.emits, emitTo, 'heard by')}</div>
       <div class="ar-row"><h4>Reacts to</h4>${evRows(s.listens, hearFrom, 'from')}</div>
-      ${(s.reacts || []).length ? row('Always does (reactions)', s.reacts.map((l) => `<p class="ar-line">On <code>${esc(l.on)}</code>${l.if && l.if.test ? ` if <code>${esc(l.if.test)}</code>` : ''}${l.forEach ? `, for each of <code>${esc(l.forEach)}</code>` : ''}, sends ${(l.sends || [{ send: l.send, map: l.map, set: l.set }]).map((x) => `<code>${esc(x.send)}</code>${Object.keys({ ...(x.map || {}), ...(x.set || {}) }).length ? ` with ${Object.entries({ ...(x.map || {}), ...(x.set || {}) }).map(([k, v]) => `<code>${esc(k)} = ${esc(String(v))}</code>`).join(' ')}` : ''}`).join(', then ')} <span class="ar-meta">(${esc(s.id)}.${esc(l.id)})</span></p>`).join('')) : ''}
+      ${(s.reacts || []).length ? row('Always does (reactions)', s.reacts.map((l) => `<p class="ar-line">On <code>${esc(l.on)}</code>${l.if && l.if.test ? ` if <code>${esc(l.if.test)}</code>` : ''}${l.forEach ? `, for each of <code>${esc(l.forEach)}</code>` : ''}, sends ${(l.sends || [{ send: l.send, map: l.map, set: l.set }]).map((x) => `<code>${esc(x.send)}</code>${Object.keys({ ...(x.map || {}), ...(x.set || {}) }).length ? ` with ${Object.entries({ ...(x.map || {}), ...(x.set || {}) }).map(([k, v]) => `<code>${esc(k)} = ${esc(String(v))}</code>`).join(' ')}` : ''}`).join(', then ')}${l.late ? ' <em>(after the picked rules, v1.1)</em>' : ''} <span class="ar-meta">(${esc(s.id)}.${esc(l.id)})</span></p>`).join('')) : ''}
       ${(s.contentTriggers || []).length ? row('Triggers it finds in content', s.contentTriggers.map((t) => `<p class="ar-line"><code>${esc(t.data)}.${esc(t.field)}</code>: ${esc(t.line)}${t.scope ? ` <span class="ar-meta">only when the event names the same ${esc(Object.keys(t.scope).join(' and '))}</span>` : ''}${t.when ? ` <span class="ar-meta">only while <code>${esc(t.when)}</code></span>` : ''}</p>`).join('')) : ''}
       ${row('Uses directly', uses.length ? uses.map((u) => chip(kindOf(u.id), u.id, nameOf(u.id) + (u.optional ? ' (if any)' : ''))).join('') : '<span class="ar-none">None</span>')}
       ${row('Keeps the contracts', chips('interface', s.implements))}

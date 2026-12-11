@@ -1,6 +1,133 @@
 # Game test brief: does Forge's architecture generate this game?
 
-## Re-run on v1.0 (read this first)
+## Re-run on v1.1 (read this first)
+The model is now **v1.1**. It answers the v1.0 findings in `public/data/architecture/tests/summary.json` and the gaps
+the tuning pass found (`tuningGaps` in your file). The v1.0 results are kept in `support/architecture-review/v1.0-results/`.
+The sections below still apply unless this one changes them.
+
+**What changed:**
+
+- **Inputs that had no effect now have one.** Most of these used to stop a scenario:
+  - **Interact:** pressed completes at once, or after InteractionDefs.holdSeconds. A timer named `interact` runs for the player, released cancels it, and CompleteInteraction announces InteractionCompleted.
+  - **UseItem:** refused without the item; spends one when consumedOnUse; the inventory applies ItemDefs.useEffect to the target, or to the player's character.
+  - **Purchase:** refused without the price (ShopDefs.currency, default gold) or ShopDefs.materials; the shop delivers ShopDefs.sells by ShopDefs.kind (item, card, unlock, ability).
+  - **StartTurns and EndTurn:** EndTurn is refused unless it is your turn; it passes to the next player, and the turn number rises when play comes round.
+  - **ActOnCell** announces CellActed with the tile and its state; **ApplyArea** sets every cell of the shape.
+  - **Craft:** RecipeDefs.inputs and outputs as `[{ itemId, count }]`; refused without the inputs.
+  - **TransferItems:** `moves: [{ from, to, itemId, count }]`.
+  - **UpgradeSkill** adds a rank to Structures.skillRanks.
+  - **PickUpItem** puts the world item in the container and despawns it; with holdUntil it is held instead.
+  - **SetItemState**, **ApplyForce** (records lastForce), **SetWeather**, **DisconnectNetwork**.
+  - **ChooseNext:** only an offered choice; it loads that level.
+  - **GenerateRunMap and ChooseNode:** ChooseNode is refused unless an edge `{ from, to }` leads from the current node.
+- **Triggers:**
+  - **Ability triggers** are scoped by the holder entity only. A passive now reacts to any action its holder makes (an attack it modifies). To fire only for its own ability, give the trigger `"match": "event.abilityId == def.abilityId"`. `match` is an expression over event, row, holder and def.
+  - **Item triggers:** an event that names a container (ItemUsed) fires only the items in that container.
+  - The triggers system may now also send AddTag, RemoveTag, Teleport, SetFixture, SetZoneProperty, SetLives, GrantCurrency, SpendCurrency, StartTimer, SpawnEntity, DespawnEntity, Kill and Revive.
+- **Order:**
+  - **Win conditions are tested once a frame's commands have run** (and before a ScopeEnded is handled), so a revive on Died comes before the lose test. An outcome can therefore come after events it used to precede. Re-check `expectEvents` order.
+  - **Late reactions:** a reaction with `late: true` runs after the picked rules' links. The grid spawns the next piece after a clear's score and win rules (`grid.next-after-clear`).
+- **Health and damage:**
+  - **zero-health** sends Kill with `by` (AttributeChanged now carries `source`). AttributeDefs.atZero decides which attributes kill (default: health).
+  - **ApplyEffect** works through these steps, in order:
+    1. `chance`: an effect that fails its chance is refused.
+    2. A rolled amount, from `amount` to `amountMax` (the scenario's `random` decides).
+    3. `critChance` and `critMultiplier`.
+    4. `resistedBy`: an attribute on the target that cuts the change by that many percent.
+    5. `absorbedBy`: an attribute that soaks the hit first (Block).
+    6. The result is clamped by the entity's own maximum (AttributeState.max).
+  - An effect with `seconds` ends when they run out (attributes.effect-ends sends RemoveEffect).
+  - AttributeState is keyed by entityId then attribute: `AttributeState[e]['health'].current`.
+- **Spawned entities** get EntityDefs.startTags, startAttributes and startAbilities, with **maxAttributes** as their own maximum.
+- **Refuses:**
+  - PickOffer refuses a choice that was not offered.
+  - PlayCard refuses a card dearer than GameRules.cardCost: an attribute such as Energy on the player's character, or a currency.
+  - ActivateAbility refuses while the entity has a tag in AbilityDefs.blockedBy.
+  - UpgradeStructure refuses a `to` off the upgradesTo list.
+  - PlaceStructure checks every cell of StructureDefs.footprint (cells, or a size such as '3x3') and StructureDefs.materials.
+  - MoveOnGrid refuses input while paused or after the outcome.
+  - MoveAction is refused while the entity is tagged Frozen or Stunned.
+  - A scenario's `expect` entry may say `"refused": true`.
+- **Keys and entities:**
+  - expectState uses declared keys.
+  - CancelTimer and PauseTimer take `for`.
+  - forget reaches saved data too, and a scope reset that removes an entity takes its rows with it.
+  - Command effects use the scenario's `random` (AssignRoles, MakeOffer, rolls).
+- **Genre cores:**
+  - **Tetris:**
+    - MoveOnGrid `hold` swaps the piece once per lock.
+    - PieceDefs.rotates false (O) does not turn.
+    - A rotation that does not fit tries a step left, right and up.
+    - GridDefs.lockDelayMs starts a `lock` timer instead of locking at once.
+    - PieceLocked carries the hard drop's distance and `spin: 'T'` (a rotation last, and 3 of the centre's corners filled).
+    - The next queue refills with a shuffled bag.
+  - **Held actions:** MovementDefs.actions[action] names its `resource` and `drainPerSecond`. A held MoveAction with `seconds` drains it.
+  - **Machines:** a timer named `machines` (data: seconds) sends RunMachines. Each machine moves on by seconds / RecipeDefs.seconds, times StructureDefs.tuning.craftSpeed.
+  - **Crops:** on DayStarted, watered crop tiles grow a day (Tiles.age), are ready at TileDefs.growth, and dry out.
+  - **Weather:** rolls each day from WeatherDefs kinds by weight.
+  - **Squads:** a dead member leaves the squad and is replaced after SquadDefs.respawnSeconds. DisbandSquad despawns the members.
+  - **Encounters:** a cleared group spawns the next one, and the last group clears the encounter.
+  - **The farm day** ends when every player is in bed.
+  - **win-timer:** 0-0 is a tie, a side that wins by lasting is never tied, and the overtime timer lives for the match.
+  - **StartWave** uses the wave for the loaded level (WaveDefs.levelId).
+- **New fields for the tuning gaps:**
+  - EntityDefs.maxAttributes and tuning; GameRules.tuning and cardCost.
+  - StructureDefs.materials and tuning; ShopDefs.currency, kind and materials.
+  - EffectDefs: seconds, amountMax, critChance, critMultiplier, absorbedBy, resistedBy, chance and radius.
+  - WaveDefs.levelId and PathDefs.levelId; ItemDefs.qualities; LootTables entries with chance, min and max.
+  - Use `tuning` maps for the long tail of named numbers (meeting timers, DAS and ARR, machine speeds) rather than listing them as gaps.
+
+**What to do:** the same as every round, plus:
+
+1. Re-lay out your game on v1.1.
+2. Fix every scenario the new behaviour changed. Your file currently has dry-run errors where it does; run `node tools/arch-check.mjs public/data/architecture/tests/<id>.json` to see them. Where a scenario recorded a v1.0 fault that v1.1 fixes, make it prove the fix.
+3. Move inputs your scenarios handed in as events to the real command, where it now has an effect.
+4. Move your `tuningGaps` into the new fields and `tuning` maps where they fit. Keep `tuning` complete: `node tools/arch-tuning.mjs <id>` must report 0 problems, with every content table tuned. Remove the gaps the new fields answer.
+5. Before changing `review`: append the current `previous` (the v0.9 result) to the end of `history`, then set `"previous"` to the current review as `{ modelVersion: "1.0.0-draft", score, fitPercent, verdict, extensions }`. Then update `review` for v1.1: score, fitPercent, verdict, summary, `fixed` (what v1.1 fixed for your game), strengths, scenariosProve, gaps (faults in v1.1 itself, naming the scenario that shows each) and recommendations (for v1.2).
+
+## Add real numbers: the tuning pass on v1.0 (still applies: keep `tuning` complete and checked)
+This pass does not change the model and does not re-score the game. It adds the **real numbers** a designer would set,
+so the owner can check each plan on the game plans explorer (`public/architecture-explorer.html`): every enemy's
+health, damage and speed, every item's price, every card's cost, every wave's make-up, and so on. The sections below
+still describe the model; read them for what each table means.
+
+**What to add to your game's file** (`public/data/architecture/tests/<id>.json`), and nothing else:
+
+- `tuning`: `{ "<TableId>": [rows], ... }`. One list of rows per content table.
+  - **Every table in your `content` list gets rows.** Give the game's whole roster as its `content` text names it:
+    every enemy, unit, tower tier, item, card, relic, crop, wave, level, role, piece... For a big roster, at least
+    the rows the content text names, and enough to show the range (weakest to strongest, cheap to expensive).
+  - **A row uses only its table's settings** (the field names in core.json `data`, without the bracketed notes),
+    and gives the table's key (its `key`, or its first field) once per row.
+  - Tables your rows point to are tuned too, so every reference resolves:
+    - **health and other stats:** `EntityDefs.startAttributes` `{ "health": 20 }`; every attribute named there has
+      an `AttributeDefs` row (attribute, min, max, default).
+    - **speed:** `EntityDefs.movementProfile` names a `MovementDefs` row with `speed` (say the unit in `tuningNote`).
+    - **damage:** `EntityDefs.startAbilities` names `AbilityDefs` rows (with `cooldown` in seconds, or `cost` for
+      cards); their `effects` name `EffectDefs` rows. A hit is `{ "attribute": "health", "attributeChange":
+      "subtract", "amount": 10, "duration": "instant" }`; damage over time uses `"duration": "seconds"` with the amount
+      per second. Heals use `"add"`.
+    - towers and buildings: `StructureDefs.entityDef` names the EntityDefs row that is its body (its attack is that
+      body's startAbilities); squads: `SquadDefs.member` names an EntityDefs row.
+  - Where a scenario's `state` already has a row with the same key (for example the orc's bounty), use the same values.
+    **Do not change scenarios, links, modules, the review, the score or anything else in the file.**
+- `tuningNote`: one or two sentences: where the numbers come from (the real game's values where you know them well,
+  otherwise designed to fit it; say which) and the units (seconds, metres or tiles per second, gold).
+  Do not present a guess as the real game's published value.
+- `tuningGaps`: a list of strings: settings the game needs that no table has a field for (for example "enemy armour
+  that reduces physical damage only"). Do not invent fields to hold them; list them here instead. An empty list if
+  none.
+
+**Check it:**
+
+- `node tools/arch-tuning.mjs <id>` must say 0 problems and every content table tuned. Read its "at a glance" lines:
+  each enemy, unit and tower should show the health, speed and damage you meant.
+- `node tools/arch-check.mjs public/data/architecture/tests/<id>.json` must still report 0 errors.
+- **Do not run `--all` with either tool** (other agents are editing the other games at the same time), and do not
+  edit any other file.
+
+
+## Re-run on v1.0 (earlier round)
 The model is now **v1.0**. It answers the v0.9 findings in `public/data/architecture/tests/summary.json`. The v0.9 results are kept in `support/architecture-review/v0.9-results/`. The v0.9 section below still applies unless this one changes it. Read `linkFormat.frame`, `linkFormat.effects`, `linkFormat.reactions` and `linkFormat.scenarios` in core.json.
 
 **The big change: scenarios can start from a command, and each genre's core verb now has an effect.**
