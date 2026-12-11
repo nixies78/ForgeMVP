@@ -108,6 +108,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
       ...(depth ? [{ label: 'Document depth', value: `${depth.label}: ${depth.short.toLowerCase()}` }] : [])
     ] },
     para('pro_exec_overview', 'What the game is', clip(overview, 620), { ai: aiOn('overview') }),
+    String(record.desc || '').trim() ? para('pro_exec_words', 'In the creator\'s own words', clip(String(record.desc).trim(), 1200)) : null,
     { type: 'titled', title: 'At a glance', items: [
       { title: 'The pitch', line: clip(biz.pitch || biz.description || strapline, 230) },
       { title: 'Who it is for', line: clip(`${audLabels.length ? audLabels.join(', ') : facts.ageLabel}. ${biz.audienceWhy || ''}`, 230) },

@@ -73,7 +73,7 @@ test('the route is one screen with a step in the address, and it counts in the p
   assert.deepEqual(parseHash('#/route'), { screen: 'route', step: null });
   const state = createState(dataset);
   state.screen = 'route';
-  assert.deepEqual(routeSteps(dataset, state), ['verb', 'players', 'age', 'type'], 'four steps until a setup is picked');
+  assert.deepEqual(routeSteps(dataset, state), ['verb', 'describe', 'players', 'age', 'type'], 'five steps until a setup is picked (the description is the second)');
   assert.equal(routeStepOf(dataset, state), 'verb');
   const p1 = progressFor(dataset, state);
   state.design.route = walk('Arena 4v4');

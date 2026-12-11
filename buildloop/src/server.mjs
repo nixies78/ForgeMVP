@@ -1,0 +1,35 @@
+/**
+ * server.mjs - starts the build feedback loop service. Everything comes from the environment:
+ *   PORT                      (default 8811 locally, see Hub/ports.md; Cloud Run sets it)
+ *   BUILDLOOP_STORE           pg (default when DATABASE_URL is set) or memory (nothing kept; for trying it out)
+ *   DATABASE_URL              a PostgreSQL connection string
+ *   BUILDLOOP_TEAM_CODES      one or more team codes, comma separated, at least 8 characters each
+ *   PGHOST, PGUSER, PGPASSWORD, PGDATABASE   the usual libpq variables, used instead of DATABASE_URL (Cloud Run: PGHOST is the /cloudsql/ socket)
+ *   BUILDLOOP_AUTO_MIGRATE    1 = apply any new migrations when the service starts (safe to repeat)
+ *   BUILDLOOP_PUBLIC_URL      the address people reach it at (for the feedback link and the kit); else taken from the request
+ */
+import http from 'node:http';
+import { createApp } from './app.mjs';
+import { createMemoryStore } from './memory-store.mjs';
+
+const useMemory = process.env.BUILDLOOP_STORE === 'memory' || (!process.env.DATABASE_URL && process.env.BUILDLOOP_STORE !== 'pg');
+let store;
+if (useMemory) {
+  store = createMemoryStore();
+  console.log('Build loop: using the in-memory store (nothing is kept). Set DATABASE_URL for Postgres.');
+} else {
+  const { createPgStore } = await import('./pg-store.mjs');
+  store = await createPgStore();
+  if (process.env.BUILDLOOP_AUTO_MIGRATE === '1') {
+    const { migrate } = await import('./migrate.mjs');
+    const applied = await migrate(store);
+    console.log(`Build loop: migrations applied: ${applied.join(', ') || 'none new'}`);
+  }
+}
+const app = createApp({
+  store,
+  teamCodes: String(process.env.BUILDLOOP_TEAM_CODES || '').split(',').map((s) => s.trim()).filter(Boolean),
+  publicUrl: process.env.BUILDLOOP_PUBLIC_URL || ''
+});
+const port = Number(process.env.PORT) || 8811;
+http.createServer((req, res) => { app.handle(req, res); }).listen(port, process.env.HOST || '127.0.0.1', () => console.log(`Build loop listening on port ${port}`));

@@ -18,6 +18,7 @@ import { RouteEngine as E, RouteData as D, connectRoute } from '../../route/appl
 import { routeSteps, routeStepOf } from '../state.js';
 import { answerIcon, gameTypeIcon, routeIcon } from '../choice-icon.js';
 import { RATINGS, CATEGORIES, RATING_GUESS, ratingOf } from '../../age-rating.js';
+import { MAX_WORDS, cleanWords } from '../described.js';
 
 /** The route's answers, created on first use. */
 function ensure(state) {
@@ -39,7 +40,7 @@ export function renderRoute(ctx) {
   const last = at === steps.length - 1;
   const complete = E.stepComplete(a, step);
   const missing = complete ? [] : E.missing(a, step);
-  const needsButton = !AUTO_ADVANCE.has(step) || complete;
+  const needsButton = step === 'describe' ? false : !AUTO_ADVANCE.has(step) || complete;
 
   return frag(
     eyebrow(`Part 1 · How it plays · Question ${at + 1}`),
@@ -67,7 +68,7 @@ export function renderRoute(ctx) {
 }
 
 /** Steps whose single choice moves on by itself; the others have a list, two questions, or a pick that can be left alone. */
-const AUTO_ADVANCE = new Set(['verb', 'players', 'type', 'structure', 'phases']);
+const AUTO_ADVANCE = new Set(['verb', 'describe', 'players', 'type', 'structure', 'phases']);
 
 /** What has been picked so far, each part a link back to its page. */
 function pathLine(a, actions) {
@@ -176,11 +177,69 @@ const STEPS = {
     };
   },
 
+  /* Describe your game (2026-12-11, Edward): a text box, optional. One small AI call tidies the words (the page shows the result,
+   * editable); with no AI the words stay as typed. Using them saves them as the game's description and asks the AI once for a
+   * best guess at later questions (never over anything chosen). Skipping is one click and costs nothing. */
+  describe({ a, actions }) {
+    const box = h('textarea', { id: 'describe-text', class: 'g-textarea g-describe-box', rows: '6', maxlength: String(MAX_WORDS), placeholder: 'For example: you run a tiny pizza shop with friends, the oven keeps breaking, and customers get angrier every minute.', 'aria-describedby': 'describe-hint' });
+    box.value = a.desc || '';
+    const status = h('p', { class: 'g-meta-line', role: 'status', 'aria-live': 'polite' });
+    const out = h('div', { class: 'g-describe-out' });
+    const tidyBtn = button({ label: 'Tidy it up', variant: 'primary', iconName: 'arrow', onClick: () => tidy() });
+    const skipBtn = button({ label: 'Skip this question', variant: 'quiet', onClick: () => actions.describeUse('', { skip: true }) });
+    const bar = h('div', { class: 'g-btnrow-inner' }, tidyBtn, skipBtn);
+    const setBusy = (on, text) => {
+      for (const el of [tidyBtn, skipBtn, box]) el.disabled = on;
+      status.textContent = text || '';
+    };
+    const sync = () => { tidyBtn.disabled = !cleanWords(box.value); };
+    box.addEventListener('input', sync);
+    sync();
+    async function tidy() {
+      const words = cleanWords(box.value);
+      if (!words) return;
+      setBusy(true, 'Tidying your words...');
+      const result = await actions.describeTidy(words);
+      setBusy(false, '');
+      sync();
+      showResult(result.text || words, result.tidied);
+    }
+    function showResult(text, tidied) {
+      const edit = h('textarea', { id: 'describe-result', class: 'g-textarea g-describe-box', rows: '5', maxlength: String(MAX_WORDS), 'aria-label': 'Your description, tidied' });
+      edit.value = text;
+      const use = button({ label: 'Use this', variant: 'primary', iconName: 'arrow', onClick: async () => {
+        use.disabled = true;
+        status.textContent = 'Reading your description to help with the next questions...';
+        await actions.describeUse(edit.value);
+      } });
+      const again = button({ label: 'Edit my own words', variant: 'secondary', onClick: () => { out.replaceChildren(); bar.hidden = false; box.focus(); } });
+      bar.hidden = true;
+      out.replaceChildren(
+        h('p', { class: 'g-meta-line' }, tidied ? 'Here it is, tidied. Change anything you like.' : 'Here are your words as you wrote them. Change anything you like.'),
+        edit,
+        h('div', { class: 'g-btnrow-inner' }, use, again)
+      );
+      edit.focus();
+    }
+    return {
+      title: 'Describe your game',
+      help: 'A few lines is plenty: what you do, where, and what makes it fun. It helps with the questions that follow, and nothing you pick later is changed by it.',
+      nodes: [
+        h('label', { class: 'g-sr-only', for: 'describe-text' }, 'Describe your game'),
+        box,
+        h('p', { id: 'describe-hint', class: 'g-meta-line' }, 'Optional. You can skip it and answer the questions instead.'),
+        bar,
+        out,
+        status
+      ]
+    };
+  },
+
   players({ a, actions }) {
     const v = E.verbObj(a);
     return {
       title: 'How many players take part at once?',
-      help: `This trims the setups, tick-list and questions that follow. You picked: ${v.label}.`,
+      help: `This trims the setups, tick-list and questions that follow. You picked: ${v.label}.${a.bandGuess ? ' The one ticked is a guess from your description: change it if it is wrong.' : ''}`,
       nodes: [
         cards({
           name: 'How many players',
@@ -196,6 +255,7 @@ const STEPS = {
               onPick: (_c, go) =>
                 actions.routeChange(
                   (r) => {
+                    r.bandGuess = false;
                     if (r.band !== b.id) {
                       r.band = b.id;
                       r.showAll = false;

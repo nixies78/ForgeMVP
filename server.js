@@ -27,6 +27,7 @@ import { FEEDBACK_PATH, createFeedbackHandler } from './server/feedback.mjs';
 import { BUSINESS_PATH, createBusinessHandler } from './server/business-fill.mjs';
 import { GDD_WRITE_PATH, createGddWriteHandler } from './server/gdd-write.mjs';
 import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
+import { DESCRIBE_TIDY_PATH, createDescribeTidyHandler } from './server/describe-tidy.mjs';
 import { createPinGate } from './server/pin-gate.mjs';
 import { createVersioner } from './server/versioning.mjs';
 import { shouldCompress, pickEncoding, compressed, cacheControlFor } from './server/compress.mjs';
@@ -38,6 +39,7 @@ let chatHandler = null;
 let businessHandler = null;
 let gddWriteHandler = null;
 let gddEditHandler = null;
+let describeTidyHandler = null;
 /** The feedback list's handler (server/feedback.mjs), made on first use. */
 let feedbackHandler = null;
 
@@ -331,6 +333,11 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     if (pathname === GDD_EDIT_PATH) {
       gddEditHandler = gddEditHandler || createGddEditHandler();
       gddEditHandler(req, res);
+      return;
+    }
+    if (pathname === DESCRIBE_TIDY_PATH) {
+      describeTidyHandler = describeTidyHandler || createDescribeTidyHandler();
+      describeTidyHandler(req, res);
       return;
     }
     if (pathname === GDD_WRITE_PATH) {

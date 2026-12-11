@@ -68,7 +68,7 @@ const RouteEngine = (function () {
   function derivedProgress(a) { const d = {}; const tk = new Set(ticks(a)); for (const p of D.PROGRESS) { if (!p.from || !tk.has(p.from)) continue; if (p.id === 'stronger' && a.structure === 'matches') continue; d[p.id] = true; } return d; }
   function progressAll(a) { return Object.assign({}, a.progress || {}, derivedProgress(a)); }
 
-  function newState() { return { pitch: '', band: null, showAll: false, phases: null, verb: null, type: null, also: {}, structure: null, progress: {}, mode: null, numTeams: null, teamSize: null, size: null, age: null, visit: null, roundLen: null, q: {} }; }
+  function newState() { return { pitch: '', desc: '', descDone: false, bandGuess: false, band: null, showAll: false, phases: null, verb: null, type: null, also: {}, structure: null, progress: {}, mode: null, numTeams: null, teamSize: null, size: null, age: null, visit: null, roundLen: null, q: {} }; }
 
   function selectType(a, verb, typeId) {
     const changed = a.type !== typeId || a.verb !== verb;
@@ -331,7 +331,7 @@ const RouteEngine = (function () {
 
   // ---------- steps ----------
   function stepsFor(a) {
-    const s = ['verb', 'players', 'age'];
+    const s = ['verb', 'describe', 'players', 'age'];
     if (!isAuto(a)) s.push('type');
     if (a.type) {
       if (alsoNeeded(a)) s.push('also');
@@ -357,11 +357,13 @@ const RouteEngine = (function () {
     if (eb === 'solo' || a.mode === 'solo') return 'One player, from the player-count screen.';
     return 'Players: ' + whoShort(a).toLowerCase() + ', ' + byId(D.BANDS, eb).short.toLowerCase() + ' (the only way this setup is played).';
   }
-  const STEP_TITLE = { verb: 'What players do', players: 'How many players', age: 'Age rating', type: 'Closest setup', also: 'What else is in it', structure: 'How it is structured', progress: 'How players progress', who: 'Playing together', phases: 'Big match flow', session: 'Session length', rules: 'Rules and winning', summary: 'Game design summary' };
+  const STEP_TITLE = { verb: 'What players do', describe: 'Describe your game', players: 'How many players', age: 'Age rating', type: 'Closest setup', also: 'What else is in it', structure: 'How it is structured', progress: 'How players progress', who: 'Playing together', phases: 'Big match flow', session: 'Session length', rules: 'Rules and winning', summary: 'Game design summary' };
 
   function stepComplete(a, step) {
     switch (step) {
       case 'verb': return !!a.verb;
+      /* The description is optional: used, or skipped. A game already past the player count (saved before this step) counts as done. */
+      case 'describe': return !!a.descDone || !!a.band;
       case 'players': return !!a.band;
       case 'age': return !!a.age;
       case 'type': return !!a.type;
@@ -381,6 +383,7 @@ const RouteEngine = (function () {
     }
   }
   function missing(a, step) {
+    if (step === 'describe') return stepComplete(a, 'describe') ? [] : ['a description (or skip it)'];
     if (step === 'who') return stepComplete(a, 'who') ? [] : ['how players play together'];
     if (step === 'phases') return stepComplete(a, 'phases') ? [] : ['how a big match plays out'];
     if (step === 'session') {

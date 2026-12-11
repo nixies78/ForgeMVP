@@ -24,6 +24,7 @@ import { measureHeader, measureHeight } from './chrome.js';
 import { parseShare, shareUrl } from './share.js';
 import { saveSession, restoreSession, sessionStore } from './session-keep.js';
 import { bestGuessAnswers, completeRecord, mergeAiRecord, settleAsGuesses } from './quick-fill.js';
+import { applyDescribedGuesses, cleanWords } from './described.js';
 import { suggestionsFor } from '../name-banks.js';
 import { UI, WALKTHROUGH_STEPS } from './content.js';
 import { noticeBox } from './render/ui.js';
@@ -640,6 +641,48 @@ function createActions(ctx) {
 
     routeGo: (step) => navigate(ctx, { screen: 'route', step }),
 
+    /** Describe your game: one small AI call tidies the words. Never throws; with no AI the words come back as typed. */
+    async describeTidy(text) {
+      const words = cleanWords(text);
+      try {
+        const result = await Promise.race([postJson('/api/describe-tidy', { text: words }), new Promise((resolve) => setTimeout(() => resolve(null), 30000))]);
+        if (result && result.ok && result.text) return { text: cleanWords(result.text), tidied: Boolean(result.tidied) };
+      } catch {
+        /* the words stay as typed */
+      }
+      return { text: words, tidied: false };
+    },
+
+    /**
+     * Describe your game: keep the words (or skip), then use them once to guess at the later questions. Nothing the creator
+     * chose is replaced (described.js); the words go to the design record's `desc`, so the document and the chat carry them.
+     */
+    async describeUse(text, { skip = false } = {}) {
+      const a = routeAnswers(data, state) || (state.design.route = Object.assign(RouteEngine.newState(), state.design.route || {}));
+      const words = skip ? '' : cleanWords(text);
+      a.descDone = true;
+      if (words) {
+        a.desc = words;
+        state.design.desc = words;
+        invalidateSignoff(ctx);
+        let ai = null;
+        try {
+          const result = await Promise.race([
+            postJson('/api/design-chat', {
+              messages: [{ role: 'user', content: `This is how the creator describes their game, in their own words: "${words}". Fill in only what these words support, each as a guess; leave everything else empty. Do not change anything the creator already chose.` }],
+              record: recordFromState(state)
+            }),
+            new Promise((resolve) => setTimeout(() => resolve(null), 25000))
+          ]);
+          ai = result && result.record;
+        } catch {
+          ai = null;
+        }
+        applyDescribedGuesses(state.design, ai, a);
+      }
+      actions.routeNext();
+    },
+
     routeNext() {
       const steps = routeSteps(data, state);
       const at = steps.indexOf(routeStepOf(data, state));
@@ -1064,6 +1107,21 @@ function createActions(ctx) {
       const record = recordFromState(state);
       const name = String(state.gameName || 'game').normalize('NFKD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'game';
       saveBlob(new Blob([JSON.stringify(record, null, 2)], { type: 'application/json' }), `${name}-design-record.json`);
+    },
+
+    /** The build kit (AGENTS.md) from the build loop service, with this game's name and the service address filled in. No team code. */
+    async downloadBuildKit() {
+      try {
+        const cfg = await (await fetch('buildloop.json', { cache: 'no-store' })).json();
+        if (!cfg || !cfg.url) throw new Error('the build loop address is not set');
+        const q = new URLSearchParams({ name: String(state.gameName || '').trim(), engine: 'uefn' });
+        const res = await fetch(`${String(cfg.url).replace(/\/+$/, '')}/kit/AGENTS.md?${q}`);
+        if (!res.ok) throw new Error(`the build loop answered ${res.status}`);
+        saveBlob(new Blob([await res.text()], { type: 'text/markdown' }), 'AGENTS.md');
+      } catch (error) {
+        state.notice = { tone: 'warn', text: `The build kit could not be fetched: ${error && error.message ? error.message : error}` };
+        renderScreen(ctx);
+      }
     },
 
     goToScreen(screen) {
