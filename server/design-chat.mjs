@@ -158,7 +158,7 @@ export function buildSystemPrompt(context, record, { devMode = false } = {}) {
     'Reply with one JSON object and nothing else:',
     '{ "reply": "what you say", "set": { every field this message lets you fill or change, e.g. "gameTypeKey": "...", "tone": "...", "ageBand": "pegi7", "desc": "their idea in a sentence or two", "name": "...", "business": { "usp": "...", "audience": ["..."] }, "answers": [{ "qId": "...", "optionValue": "..." }] }, "confidence": { "tone": "likely", "gameTypeKey": "sure" }, "next": "the field id you are asking about next, or null", "quickReplies": ["short", "answers"], "offTopic": false }',
     'Fill EVERY field you can reasonably infer from what they said, including from a game they name, not only the one you asked about. "confidence" has one entry per field in set: "sure" = they said it in so many words; "likely" = it follows from a reference game or a strong hint; "guess" = you chose it to fill a gap. Anything not "sure" is shown to them as a guess.',
-    'THE PAGE ASKS THE REST ITSELF. Once the game type, the setting (or brand) and the tone are known, the page reads your decisions back and asks, one question at a time, who it is for, its name, its description, the look (art style and colours, with pictures), who is making it and their experience. So NEVER ask about those, and never about art style or colours in words. Set a best guess for them where you can (marked guess), but do not set name or business. Also presume, marked guess, what the design needs: players, playerCount, world, session, camera, controls, win, progress, ageBand, scare, violence, flashing, hudContents, minimap, menus, timeAvailable, logicBy, assetsBy.',
+    'THE PAGE ASKS THE REST ITSELF. Once the game type, the setting (or brand) and the tone are known, the page reads your decisions back and asks, one question at a time, who it is for, its name, its description, the look (art style and colours, with pictures), who is making it and their experience. Why the game is being made (purpose), how long there is (timeline) and how deep the design goes (depth) were asked before you, so never set or change those, and keep your questions as few as the depth needs: a sketch wants only the essentials. So NEVER ask about those, and never about art style or colours in words. Set a best guess for them where you can (marked guess), but do not set name or business. Also presume, marked guess, what the design needs: players, playerCount, world, session, camera, controls, win, progress, ageBand, scare, violence, flashing, hudContents, minimap, menus, timeAvailable, logicBy, assetsBy.',
     'If a game type is set, ANSWER its own questions too ("answers"), from the description and the game it resembles, marked likely or guess; ask about them only if you cannot tell.',
     'Ask only about what really shapes the game and is still unknown: what it is, where it is set, how it should feel, how many play. ONE short question, in "next". When those are all known, ask NOTHING: say in one short sentence that you have the main decisions, and leave "next" null. Leave "set" empty ({}) when nothing new is settled. To clear a value, set it to null.',
     'Keep "reply" to two short sentences at most: what you decided, in plain words about THEIR game (never "record", "field" or ids), then the one question if there is one. Never a long summary.',
@@ -188,7 +188,7 @@ export function referenceHints(context, offered) {
 /** The record fields the model needs to see (no source, no confirmation flags). */
 function publicRecord(record) {
   const out = {};
-  for (const key of ['gameTypeKey', 'brandKey', 'setting', 'tone', 'answers', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name']) out[key] = record[key] ?? null;
+  for (const key of ['gameTypeKey', 'brandKey', 'setting', 'tone', 'answers', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name']) out[key] = record[key] ?? null;
   if (record.business) out.business = Object.fromEntries(['audience', 'usp', 'description', 'pitch', 'similar', 'money', 'risks', 'names'].filter((k) => record.business[k] && record.business[k].length).map((k) => [k, record.business[k]]));
   return out;
 }
@@ -248,6 +248,10 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
     violence: (v) => Object.hasOwn(VALUE_LABELS.violence, v),
     flashing: (v) => Object.hasOwn(VALUE_LABELS.flashing, v),
     progress: (v) => v.split(',').map((x) => x.trim()).filter(Boolean).every((id) => Object.hasOwn(VALUE_LABELS.progress, id)),
+    /* The project scope (project-scope.js): asked by the page first, kept as the page sent it. */
+    purpose: (v) => Object.hasOwn(VALUE_LABELS.purpose, v),
+    timeline: (v) => Object.hasOwn(VALUE_LABELS.timeline, v),
+    depth: (v) => Object.hasOwn(VALUE_LABELS.depth, v),
     team: (v) => Object.hasOwn(VALUE_LABELS.team, v),
     timeAvailable: (v) => Object.hasOwn(VALUE_LABELS.timeAvailable, v),
     logicBy: (v) => Object.hasOwn(VALUE_LABELS.logicBy, v),
@@ -352,7 +356,7 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
  * in front of a model or into a document. Used by every AI route.
  */
 export function sanitizeRecord(context, record, { devMode = false } = {}) {
-  const keys = ['gameTypeKey', 'brandKey', 'setting', 'tone', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name'];
+  const keys = ['gameTypeKey', 'brandKey', 'setting', 'tone', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name'];
   const source = record && typeof record === 'object' ? record : {};
   const checked = applyModelSet(context, emptyRecord(), {
     ...Object.fromEntries(keys.filter((k) => source[k]).map((k) => [k, source[k]])),

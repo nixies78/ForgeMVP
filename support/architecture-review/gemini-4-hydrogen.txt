@@ -1,0 +1,80 @@
+1. Verdict in 3 lines: is the backbone sound?
+The layered separation (Ports, Data, Core, Gameplay, Presentation) and data-table orientation are sound for small, round-based arcade islands (combat, party_minigames).
+As a universal architecture for "any game", the backbone breaks down because it hardcodes a round-resetting match loop, lacks an entity/component and simulation-tick model, and ignores multiplayer authority/prediction.
+Without replacing bespoke system silos with generic composition (entities, attributes, tags, abilities) and ordered execution phases, AI coding agents will bypass Rule 2 and leak game logic into Ports.
+
+2. The 5 most serious structural problems, ranked.
+
+Problem 1: Missing spatial simulation loop, entity identity, and hitbox/overlap bridge.
+What breaks: Any real-time action game (combat, platforming, strategy_defense). combat owns no state (no cooldowns, ammo, or reload timers despite ItemDef having rate) and cannot trace hitboxes or spawn projectiles. hazards and pickups have no spatial overlap contract with the world port to know when a player touches lava or a coin. EntityDestroyed and Damaged pass an undefined "thing" with no entity registry. Turrets in strategy_defense cannot target enemies because combat reads Inventory and ai only targets PlayerSession.
+Change to the model: Add an Entity/EntityId registry in Data, add CombatState owned by combat, add a Tick(dt) contract driven by clock/director, and add explicit Port-to-Core spatial events (OverlapEntered, HitDetected) so combat, hazards, and pickups stay engine-neutral. Generalize ai and combat targeting from PlayerSession to faction/team tags.
+
+Problem 2: Rule 2 contradictions via direct interface backdoors (damageable, resettable, interactable).
+What breaks: adventure_rpg or hero shooters. Rule 2 states systems never call each other, yet combat, hazards, and ai call damageable directly on health. If a game adds armor, shields, damage types, or invulnerability frames (from inventory or progression), nothing can intercept or modify damage between attacker and health without breaking Rule 2 or coupling health to inventory.
+Change to the model: Remove the damageable interface call. Replace it with a two-step pipeline on bus (or an Attribute/Effect processor): DamageRequested -> modifier systems adjust payload -> health (or AttributeSet) applies final delta -> emits Damaged. Similarly, formalize Resettable as a lifecycle phase managed by flow rather than ad-hoc calls.
+
+Problem 3: Hardcoded round-based flow and match-scoped state lifetimes.
+What breaks: adventure_rpg, sim_tycoon, and persistent social_roleplay. flow forces lobby/intro/playing/roundOver/results, and RoundStarted resets Inventory, ObjectiveState, InteractableState, HealthState, and Timers. Save only runs when progression is enabled (when: progression) and SaveProfile only stores Progress and a single-currency Wallet—completely dropping Inventory and LevelState. An RPG loses all gear and quest progress between levels or sessions.
+Change to the model: Split flow into pluggable SessionMode strategies (RoundMatch vs ContinuousWorld). Move state lifetime (round, match, persistent) from hardcoded tables into module metadata. Decouple save from progression (gate by a persistence feature) and let systems register snapshots with save.
+
+Problem 4: Unordered event bus causing race conditions and double-evaluation.
+What breaks: combat and party_minigames. When a final blow occurs, EntityDestroyed, PlayerEliminated, ScoreChanged, ObjectiveCompleted, and TimerExpired can fire in arbitrary order. Because win listens to all of them while scoring and objectives also listen to them, win can run Check(state) before Score or ObjectiveState updates, declaring the wrong winner or emitting WinReached twice. Similarly, save listening to GameEnded can write stale Progress before progression processes final objectives.
+Change to the model: Partition bus dispatch into strict deterministic frame phases: 1) Input/Commands, 2) Simulation/Mutations, 3) Derived Evaluators (scoring, objectives, progression), 4) Lifecycle/Win (win, flow), 5) Persistence/Presentation (save, hud, audio, feedback). Flush each phase before starting the next.
+
+Problem 5: Monolithic, player-centric content schemas (ItemDef, PickupDef, EnemyDef).
+What breaks: adventure_rpg, puzzle_mystery, and sim_tycoon. ItemDef mashes weapon, tool, consumable, and cosmetic into one row (damage, range, rate, stack) with no fields for healing, buffs, equipment slots, or recipes. InteractableState has lockedBy: ItemDef, yet interaction neither reads Inventory nor consumes keys. PickupDef maps 1:1 with no weighted loot tables.
+Change to the model: Split ItemDef into base metadata plus optional typed sub-records (WeaponSpec, ConsumableSpec, EquipSpec). Add a LootTableDef in content. Give interaction read/consume access via an InventoryConsumeRequested command so puzzle_mystery locks and RPG consumables actually work.
+
+3. Missing pieces needed to cover any game.
+Genres unexpressible today:
+- sports_racing: Needs checkpoints, lap tracking, placement rankings, time-trial winrule/scorerule (lowest time), and vehicle movement/physics.
+- sim_tycoon / survival-crafting: Needs grid/world placement, crafting/production recipes, passive tick upkeep/income, multi-currency wallets, and neutral/customer NPCs.
+- adventure_rpg / narrative: Needs dialogue trees, character stats/XP leveling, status effects/buffs, and active skills/cooldowns.
+- Turn-based strategy / card games: Needs turn/action-point scheduling and grid/board topology.
+- Stealth / battle royale: Needs AI perception (vision/hearing), dynamic shrinking zones, and weighted loot tables.
+
+Placement:
+- Core: Entity/Component registry, fixed+variable Tick scheduler, Generic Attributes + Modifiers + GameplayTags, Spatial/Overlap port bridge, Weighted Random/Loot tables, Persistence service, and SessionMode support in flow.
+- Optional modules: Abilities/Combat, AI/Perception, Checkpoints/Racing, Crafting/Production, Building/Placement, Dialogue/Quests, TurnScheduler, Vehicles.
+
+4. Set in stone vs expandable.
+Fixed core (never changes per game):
+- director (bootstrap and phase orchestration)
+- bus (phased Command/Event pipeline)
+- clock (fixed-step simulation tick and timers)
+- random (named, per-system seeded RNG streams)
+- flow (lifecycle state machine with pluggable SessionMode)
+- players (session identity registry)
+- content (schema-validated table loader)
+- Entity/Attribute/Tag store (unified runtime state backbone)
+- ports interfaces (Input, World/Spatial, Character, Nav, Storage, UI, Audio, Effects, Network)
+
+Extension points:
+All gameplay systems (combat, ai, economy, objectives, racing, crafting, etc.), content table schemas, Strategy implementations (scorerule, winrule, teamrule), and Presentation adapters.
+
+Extension mechanism:
+Declarative Feature Modules. Each module declares: 1) Content schemas and runtime state components (with round/match/persistent lifetime), 2) GameplayTags and Attributes it defines or mutates, 3) Command/Event handlers pinned to an explicit Execution Phase, and 4) Required Port capabilities. Forge's automated checks validate dependency closure and single-writer ownership (Rule 1) across selected modules at design time.
+
+5. Fit with established patterns (GAS and ECS).
+GAS mapping:
+- Entity root -> AbilitySystemComponent (ASC) owning runtime attributes, tags, and abilities.
+- combat attacks / interactions -> GameplayAbility (handles activation, costs, cooldowns, and async AbilityTasks like wait-for-target or cast-time).
+- HealthState, Wallet, AgentState stats -> AttributeSet.
+- damageable, hazards, pickups, buffs -> GameplayEffect (instant/duration/infinite modifiers with clamping and stacking).
+- ItemDef.kind, MatchState.phase, lockedBy, AgentState.state -> hierarchical GameplayTags.
+- audio and feedback listening to discrete events -> GameplayCues (maps cleanly; keep this).
+
+Conflicts with GAS:
+Pure event-bus isolation (Rule 2) conflicts with GAS's synchronous cost checks, PreAttributeChange clamping, and ability-to-ASC queries. Furthermore, GAS is UE-specific C++, so UEFN/Verse ports cannot run UE GAS directly.
+Verdict on adopting GAS concepts: Yes—replace bespoke health, hazards, and Wallet numeric logic with engine-neutral Attribute + Effect + Tag concepts (implemented via real GAS in the UE port and a lightweight Verse attribute runner in UEFN). Keep inventory and objectives as separate structural systems.
+
+ECS/Mass vs this model:
+Currently the model is neither OOP nor true ECS; it is Manager-per-Feature with parallel maps keyed by player or thing. For small player counts (combat, party_minigames) this is adequate. For hundreds of entities (strategy_defense creeps, bullets, Mass/ECS), per-entity bus events collapse; systems like ai, combat, and hazards must iterate contiguous (EntityId, ComponentSlice) arrays directly rather than bouncing through bus.
+
+6. Efficiency and runtime risks.
+- Event bus misuse: Routing high-frequency work (movement, DoTs, projectile ticks, AI updates) through bus causes heavy allocation/GC churn (especially in Verse) and opaque call graphs. Limit bus to discrete state transitions.
+- Per-frame work: Systems lack an explicit Update(dt) contract. Re-evaluating win.Check or scanning ObjectiveState on every event without dirty flags wastes CPU.
+- Ordering: Unordered listeners cause frame-delayed win checks and infinite feedback loops (e.g., damage-reflect triggers Damaged recursively). Needs phased execution and recursion depth guards.
+- Multiplayer authority, replication, and prediction: Completely unspecified. Server must own economy, win, spawning, save, and authoritative health/inventory; clients need replicated view snapshots for hud (clients cannot read server-only tables directly) and client-side prediction keys (like GAS) for combat, input, audio, and feedback to avoid input lag.
+- Determinism: Sharing one global random instance across systems breaks determinism whenever async AI or network jitter reorders calls. Give each system/entity a deterministic sub-seed and enforce fixed-step simulation ticks rather than platform Sleep timers.
+- Save versioning: SaveProfile has a version number, but storing raw UnlockDef references and single-number Wallets without migration rules or tombstones means renaming or deleting content rows in content silently corrupts player saves. Add explicit schema migrators and string-ID fallback handling.

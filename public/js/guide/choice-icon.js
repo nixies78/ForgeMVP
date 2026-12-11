@@ -98,6 +98,12 @@ export function nameToneIcon(tone, className = 'g-name-icon') {
 }
 
 /** The "About you" tiles (screens/profile.js): p-<field>-<value>, field team, logicBy or assetsBy (design-record.js VALUE_LABELS). */
+/** The scope page's purposes (screens/scope.js, 2026-12-10): one picture each in choice-icons/scope/. */
+export const scopeIconPath = (purpose) => `${CHOICE_ICON_DIR}/scope/s-${purpose}.webp`;
+export function scopeIcon(purpose) {
+  return purpose && SAFE.test(purpose) ? cornerIcon(scopeIconPath(purpose), 'g-scope-icon') : null;
+}
+
 export const profileIconPath = (field, value) => `${CHOICE_ICON_DIR}/profile/p-${field}-${value}.webp`;
 
 export function profileIcon(field, value) {

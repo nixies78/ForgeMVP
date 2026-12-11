@@ -1,0 +1,3223 @@
+{
+  "id": "stardew-valley",
+  "name": "Stardew Valley",
+  "type": "Life sim: 2D farming, villagers, mining and fishing",
+  "preset": "sim_tycoon",
+  "engine": "godot",
+  "players": "1-4 (optional online co-op)",
+  "summary": "A top-down 2D farm on a tile map: till, plant and water crops that grow over days, are harvested by hand and die at the season's end, sprinklers and rain that water them, tools that cost energy, a bag, chests and worn rings, goods shipped overnight, villagers who walk daily schedules, take gifts and hand over items in dialogue, monsters on generated mine floors, a reel minigame for fish, hand crafting and machines, skill levels with profession picks, a 2am pass-out, and a save only when everyone sleeps.",
+  "modules": [
+    "calendar",
+    "weather",
+    "inventory",
+    "economy",
+    "shop",
+    "relationships",
+    "dialogue",
+    "space",
+    "motion",
+    "interaction",
+    "zones",
+    "tilemap",
+    "levels",
+    "procgen",
+    "building",
+    "production",
+    "combat",
+    "ai",
+    "pathfinding",
+    "pickups",
+    "objectives",
+    "progression",
+    "tallies",
+    "offers",
+    "spawning",
+    "online",
+    "triggers"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "spawn-fixed",
+    "move-character",
+    "net-authoritative"
+  ],
+  "lifetimes": {
+    "Tiles": "saved",
+    "Inventories": "saved",
+    "Wallets": "saved",
+    "Calendar": "saved",
+    "Weather": "saved",
+    "Flags": "saved",
+    "Structures": "saved",
+    "Machines": "saved",
+    "ObjectiveState": "saved",
+    "LevelState": "saved",
+    "EntityRegistry": "saved",
+    "ShopStock": "day",
+    "AttributeState": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "LifeState": "entity",
+    "Tallies": "saved"
+  },
+  "settleOrder": {
+    "day": [
+      "tilemap",
+      "shippingBin"
+    ]
+  },
+  "needs": [
+    "two-d"
+  ],
+  "tags": {
+    "commands": {
+      "TransferItems": [
+        "choice"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "tilemap.use-tool",
+      "if": {
+        "reads": [
+          "ItemDefs"
+        ],
+        "test": "exists(ItemDefs[event.itemId].tileAction)"
+      },
+      "map": {
+        "map": "EntityRegistry[Players[event.containerId].entityId].location",
+        "cell": "event.target",
+        "state": "ItemDefs[event.itemId].tileAction"
+      },
+      "copy": false
+    },
+    {
+      "use": "tilemap.harvest",
+      "order": 1,
+      "if": {
+        "reads": [
+          "TileDefs"
+        ],
+        "test": "exists(TileDefs[event.tileId].harvest) and event.state == 'ripe'"
+      }
+    },
+    {
+      "id": "xp-farming",
+      "on": "CellActed",
+      "send": "AddTally",
+      "order": 2,
+      "if": {
+        "reads": [
+          "TileDefs"
+        ],
+        "test": "exists(TileDefs[event.tileId].harvest) and event.state == 'ripe'"
+      },
+      "map": {
+        "for": "event.playerId",
+        "amount": "TileDefs[event.tileId].harvest.xp"
+      },
+      "set": {
+        "name": "farmingXp"
+      },
+      "copy": false
+    },
+    {
+      "id": "rain-waters-crops",
+      "on": "DayStarted",
+      "send": "SetTileState",
+      "order": 1,
+      "forEach": "Tiles",
+      "if": {
+        "reads": [
+          "Weather",
+          "Tiles",
+          "ZoneDefs"
+        ],
+        "test": "Weather.today == 'rain' and row.layer == 'ground' and row.tileId == 'tilled' and ZoneDefs[row.map].properties.indoors != true"
+      },
+      "map": {
+        "map": "row.map",
+        "cell": "row.cell",
+        "layer": "row.layer"
+      },
+      "set": {
+        "state": "watered"
+      }
+    },
+    {
+      "id": "sprinklers-water",
+      "on": "DayStarted",
+      "send": "ApplyArea",
+      "order": 2,
+      "forEach": "Tiles",
+      "if": {
+        "reads": [
+          "Tiles",
+          "TileDefs"
+        ],
+        "test": "row.layer == 'objects' and exists(TileDefs[row.tileId].area)"
+      },
+      "map": {
+        "map": "row.map",
+        "center": "row.cell",
+        "shape": "TileDefs[row.tileId].area"
+      },
+      "set": {
+        "state": "watered"
+      }
+    },
+    {
+      "id": "wake-refill",
+      "on": "DayStarted",
+      "send": "ApplyEffect",
+      "order": 3,
+      "forEach": "player",
+      "map": {
+        "target": "row.playerId"
+      },
+      "set": {
+        "effectId": "wake-refill",
+        "source": "bed"
+      }
+    },
+    {
+      "id": "forage-respawn",
+      "on": "DayStarted",
+      "send": "SpawnPickup",
+      "order": 4,
+      "forEach": "ZoneDefs",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "exists(row.properties.forageTable)"
+      },
+      "map": {
+        "tableId": "row.properties.forageTable + '-' + Calendar.season",
+        "at": "row.properties.forageSpots[floor(random() * count(row.properties.forageSpots))]"
+      }
+    },
+    {
+      "id": "two-am",
+      "on": "DayStarted",
+      "send": "StartTimer",
+      "order": 5,
+      "set": {
+        "name": "two-am",
+        "seconds": 840
+      },
+      "copy": false
+    },
+    {
+      "id": "pass-out-fee",
+      "on": "TimerExpired",
+      "send": "SpendCurrency",
+      "order": 1,
+      "forEach": "player",
+      "if": {
+        "reads": [
+          "Calendar",
+          "EntityRegistry",
+          "Wallets"
+        ],
+        "test": "event.name == 'two-am' and not has(default(Calendar.asleep, []), row.playerId) and EntityRegistry[row.entityId].location != 'farmhouse'"
+      },
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "expr": {
+        "amount": "min(1000, floor(default(Wallets[row.playerId]['gold'].amount, 0) / 10))"
+      },
+      "set": {
+        "currency": "gold"
+      },
+      "copy": false
+    },
+    {
+      "id": "pass-out-sleep",
+      "on": "TimerExpired",
+      "send": "RequestSleep",
+      "order": 2,
+      "forEach": "player",
+      "if": {
+        "reads": [
+          "Calendar"
+        ],
+        "test": "event.name == 'two-am' and not has(default(Calendar.asleep, []), row.playerId)"
+      },
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "copy": false
+    },
+    {
+      "id": "season-kills-crops",
+      "on": "SeasonChanged",
+      "send": "SetTile",
+      "forEach": "Tiles",
+      "if": {
+        "reads": [
+          "Tiles",
+          "TileDefs"
+        ],
+        "test": "row.layer == 'crops' and row.tileId != 'dead-crop' and not has(TileDefs[row.tileId].growth.seasons, event.season)"
+      },
+      "map": {
+        "map": "row.map",
+        "cell": "row.cell",
+        "layer": "row.layer"
+      },
+      "set": {
+        "tileId": "dead-crop"
+      }
+    },
+    {
+      "id": "warp",
+      "on": "ZoneEntered",
+      "send": "MoveToLocation",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "exists(ZoneDefs[event.zoneId].properties.warpTo)"
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "location": "ZoneDefs[event.zoneId].properties.warpTo",
+        "at": "ZoneDefs[event.zoneId].properties.arrival"
+      }
+    },
+    {
+      "id": "talk-starts-dialogue",
+      "on": "Interacted",
+      "send": "StartDialogue",
+      "order": 1,
+      "let": {
+        "who": "EntityRegistry[event.entityId].defId",
+        "item": "Inventories[event.playerId].slots[Inventories[event.playerId].selected].itemId"
+      },
+      "if": {
+        "reads": [
+          "RelationshipDefs",
+          "EntityRegistry",
+          "Inventories",
+          "ItemDefs",
+          "Affinity"
+        ],
+        "test": "exists(RelationshipDefs[who]) and (not exists(item) or exists(ItemDefs[item].tileAction))"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "nodeId": "who"
+      }
+    },
+    {
+      "id": "talk-raises-affinity",
+      "on": "Interacted",
+      "send": "AdjustAffinity",
+      "order": 2,
+      "let": {
+        "who": "EntityRegistry[event.entityId].defId",
+        "item": "Inventories[event.playerId].slots[Inventories[event.playerId].selected].itemId"
+      },
+      "if": {
+        "reads": [
+          "RelationshipDefs",
+          "EntityRegistry",
+          "Inventories",
+          "ItemDefs",
+          "Affinity"
+        ],
+        "test": "exists(RelationshipDefs[who]) and (not exists(item) or exists(ItemDefs[item].tileAction)) and default(Affinity[event.playerId][who].todayCount, 0) == 0"
+      },
+      "map": {
+        "a": "event.playerId",
+        "b": "who"
+      },
+      "set": {
+        "amount": 20,
+        "reason": "talk"
+      },
+      "copy": false
+    },
+    {
+      "id": "gift",
+      "on": "Interacted",
+      "order": 3,
+      "let": {
+        "who": "EntityRegistry[event.entityId].defId",
+        "item": "Inventories[event.playerId].slots[Inventories[event.playerId].selected].itemId",
+        "taste": "if(has(RelationshipDefs[who].gifts.loved, item), 80, if(has(RelationshipDefs[who].gifts.liked, item), 45, if(has(RelationshipDefs[who].gifts.disliked, item), -20, 20)))",
+        "birthday": "if(RelationshipDefs[who].birthday == Calendar.season + '-' + Calendar.day, 8, 1)"
+      },
+      "if": {
+        "reads": [
+          "RelationshipDefs",
+          "EntityRegistry",
+          "Inventories",
+          "ItemDefs",
+          "Affinity"
+        ],
+        "test": "exists(RelationshipDefs[who]) and exists(item) and not exists(ItemDefs[item].tileAction) and Affinity[event.playerId][who].todayCount < RelationshipDefs[who].dailyLimit"
+      },
+      "sends": [
+        {
+          "send": "RemoveItem",
+          "map": {
+            "containerId": "event.playerId",
+            "itemId": "item"
+          },
+          "set": {
+            "count": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "AdjustAffinity",
+          "map": {
+            "a": "event.playerId",
+            "b": "who"
+          },
+          "expr": {
+            "amount": "taste * birthday"
+          },
+          "set": {
+            "reason": "gift"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "mine-ladder",
+      "on": "Interacted",
+      "send": "ExitLevel",
+      "order": 5,
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "EntityRegistry[event.entityId].defId == 'mine-ladder'"
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "set": {
+        "by": "ladder"
+      }
+    },
+    {
+      "id": "generate-mine-floor",
+      "on": "LevelLoaded",
+      "send": "Generate",
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "LevelDefs[event.levelId].map == 'generated'"
+      },
+      "expr": {
+        "seed": "Calendar.day * 1000"
+      }
+    },
+    {
+      "id": "faint-mine-losses",
+      "on": "Died",
+      "order": 1,
+      "let": {
+        "pid": "EntityRegistry[event.entityId].owner",
+        "slot": "Inventories[pid].slots[floor(random() * count(Inventories[pid].slots))]"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "EntityRegistry",
+          "Wallets",
+          "Inventories"
+        ],
+        "test": "count(where(Players, 'entityId', event.entityId)) > 0 and startsWith(EntityRegistry[event.entityId].location, 'mine')"
+      },
+      "sends": [
+        {
+          "send": "SpendCurrency",
+          "map": {
+            "playerId": "pid"
+          },
+          "expr": {
+            "amount": "min(default(Wallets[pid]['gold'].amount, 0), floor(random() * 5000))"
+          },
+          "set": {
+            "currency": "gold"
+          },
+          "copy": false
+        },
+        {
+          "send": "RemoveItem",
+          "map": {
+            "containerId": "pid",
+            "itemId": "slot.itemId",
+            "count": "slot.count"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "faint-wake-at-clinic",
+      "on": "Died",
+      "order": 3,
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "count(where(Players, 'entityId', event.entityId)) > 0"
+      },
+      "sends": [
+        {
+          "send": "Revive",
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "copy": false
+        },
+        {
+          "send": "MoveToLocation",
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "set": {
+            "location": "town",
+            "at": "clinic-bed"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "xp-mining",
+      "on": "Died",
+      "send": "AddTally",
+      "order": 5,
+      "if": {
+        "reads": [
+          "Tags",
+          "EntityRegistry"
+        ],
+        "test": "hasTag(event.entityId, 'rock') and exists(EntityRegistry[event.by].owner)"
+      },
+      "map": {
+        "for": "EntityRegistry[event.by].owner"
+      },
+      "set": {
+        "name": "miningXp",
+        "amount": 1
+      },
+      "copy": false
+    },
+    {
+      "id": "xp-combat",
+      "on": "Died",
+      "send": "AddTally",
+      "order": 6,
+      "if": {
+        "reads": [
+          "Tags",
+          "EntityRegistry"
+        ],
+        "test": "hasTag(event.entityId, 'monster') and exists(EntityRegistry[event.by].owner)"
+      },
+      "map": {
+        "for": "EntityRegistry[event.by].owner"
+      },
+      "set": {
+        "name": "combatXp",
+        "amount": 5
+      },
+      "copy": false
+    },
+    {
+      "id": "fish-to-bag",
+      "on": "FishCaught",
+      "send": "AddItem",
+      "order": 1,
+      "map": {
+        "containerId": "event.playerId",
+        "itemId": "event.fishId"
+      },
+      "set": {
+        "count": 1
+      },
+      "copy": false
+    },
+    {
+      "id": "xp-fishing",
+      "on": "FishCaught",
+      "send": "AddTally",
+      "order": 2,
+      "map": {
+        "for": "event.playerId",
+        "amount": "event.xp"
+      },
+      "set": {
+        "name": "fishingXp"
+      },
+      "copy": false
+    },
+    {
+      "id": "xp-foraging",
+      "on": "PickedUp",
+      "send": "AddTally",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'forage')"
+      },
+      "map": {
+        "for": "event.playerId"
+      },
+      "set": {
+        "name": "foragingXp",
+        "amount": 7
+      },
+      "copy": false
+    },
+    {
+      "id": "bin-pays",
+      "on": "ItemsShipped",
+      "send": "GrantCurrency",
+      "map": {
+        "playerId": "event.playerId",
+        "amount": "event.total"
+      },
+      "set": {
+        "currency": "gold"
+      },
+      "copy": false
+    },
+    {
+      "id": "skill-level-unlocks",
+      "on": "TallyChanged",
+      "send": "GrantUnlock",
+      "forEach": "UnlockDefs",
+      "if": {
+        "reads": [
+          "UnlockDefs"
+        ],
+        "test": "row.requires.tally == event.name and event.previous < row.requires.value and event.value >= row.requires.value"
+      },
+      "map": {
+        "playerId": "event.for",
+        "unlockId": "row.unlockId"
+      },
+      "copy": false
+    },
+    {
+      "id": "profession-choice",
+      "on": "Unlocked",
+      "send": "MakeOffer",
+      "if": {
+        "reads": [
+          "UnlockDefs"
+        ],
+        "test": "UnlockDefs[event.unlockId].grants == 'profession-choice'"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "poolId": "event.unlockId"
+      },
+      "set": {
+        "count": 2
+      }
+    },
+    {
+      "id": "profession-pick",
+      "on": "OfferPicked",
+      "send": "GrantUnlock",
+      "map": {
+        "playerId": "event.playerId",
+        "unlockId": "event.reward"
+      },
+      "copy": false
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "A whole summer day: out-of-season crops die, rain waters the soil under a living crop and only outdoors, both farmers wake refilled, forage spawns, and at 2am (two waits on the day timer) the farmer still in the mine passes out and pays 10% while the one at home pays nothing",
+      "random": 0.5,
+      "state": {
+        "Weather": [
+          {
+            "today": "rain",
+            "tomorrow": "sun"
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "summer",
+            "timeOfDay": 600,
+            "asleep": []
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Host",
+            "entityId": "farmer-1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Farmhand",
+            "entityId": "farmer-2"
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "farm",
+            "layer": "crops",
+            "cell": "12,7",
+            "tileId": "parsnip",
+            "state": "stage-3"
+          },
+          {
+            "map": "farm",
+            "layer": "ground",
+            "cell": "12,7",
+            "tileId": "tilled",
+            "state": "dry"
+          },
+          {
+            "map": "farm",
+            "layer": "crops",
+            "cell": "13,7",
+            "tileId": "corn",
+            "state": "stage-1"
+          },
+          {
+            "map": "farm",
+            "layer": "ground",
+            "cell": "13,7",
+            "tileId": "tilled",
+            "state": "dry"
+          },
+          {
+            "map": "farm",
+            "layer": "ground",
+            "cell": "11,4",
+            "tileId": "grass",
+            "state": null
+          },
+          {
+            "map": "greenhouse",
+            "layer": "ground",
+            "cell": "3,3",
+            "tileId": "tilled",
+            "state": "dry"
+          },
+          {
+            "map": "farm",
+            "layer": "objects",
+            "cell": "14,6",
+            "tileId": "quality-sprinkler",
+            "state": null
+          }
+        ],
+        "TileDefs": [
+          {
+            "tileId": "parsnip",
+            "layer": "crops",
+            "growth": {
+              "days": [
+                1,
+                1,
+                1,
+                1
+              ],
+              "seasons": [
+                "spring"
+              ]
+            },
+            "harvest": {
+              "itemId": "parsnip",
+              "xp": 8,
+              "after": "empty"
+            }
+          },
+          {
+            "tileId": "corn",
+            "layer": "crops",
+            "growth": {
+              "days": [
+                2,
+                3,
+                3,
+                3,
+                3
+              ],
+              "seasons": [
+                "summer",
+                "fall"
+              ]
+            },
+            "harvest": {
+              "itemId": "corn",
+              "xp": 10,
+              "after": "corn-regrow"
+            }
+          },
+          {
+            "tileId": "tilled",
+            "layer": "ground"
+          },
+          {
+            "tileId": "grass",
+            "layer": "ground"
+          },
+          {
+            "tileId": "quality-sprinkler",
+            "layer": "objects",
+            "area": "square-1"
+          }
+        ],
+        "ZoneDefs": [
+          {
+            "zoneId": "greenhouse",
+            "properties": {
+              "indoors": true
+            }
+          },
+          {
+            "zoneId": "forest",
+            "properties": {
+              "forageTable": "forest-forage",
+              "forageSpots": [
+                "20,30",
+                "22,31"
+              ]
+            }
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "farmer-1",
+            "defId": "player",
+            "owner": "p1",
+            "location": "mine-12"
+          },
+          {
+            "entityId": "farmer-2",
+            "defId": "player",
+            "owner": "p2",
+            "location": "farmhouse"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 3000
+          },
+          {
+            "playerId": "p2",
+            "currency": "gold",
+            "amount": 500
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "forest-forage-summer",
+            "entries": [
+              {
+                "itemId": "spice-berry",
+                "weight": 1
+              },
+              {
+                "itemId": "grape",
+                "weight": 1
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "SeasonChanged",
+          "payload": {
+            "season": "summer"
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 1
+          }
+        },
+        {
+          "wait": 600
+        },
+        {
+          "wait": 240
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TileChanged",
+          "payload": {
+            "map": "farm",
+            "cell": "12,7",
+            "tileId": "dead-crop"
+          }
+        },
+        {
+          "id": "TileChanged",
+          "payload": {
+            "map": "farm",
+            "cell": "12,7",
+            "tileId": "tilled",
+            "state": "watered"
+          }
+        },
+        {
+          "id": "TileChanged",
+          "payload": {
+            "map": "farm",
+            "cell": "13,7",
+            "tileId": "tilled",
+            "state": "watered"
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "wake-refill",
+            "target": "p1"
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "wake-refill",
+            "target": "p2"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "two-am"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 2700,
+            "previous": 3000
+          }
+        }
+      ],
+      "expectState": [
+        "count(where(where(where(where(Tiles, 'map', 'farm'), 'cell', '12,7'), 'layer', 'crops'), 'tileId', 'dead-crop')) == 1",
+        "count(where(where(where(where(Tiles, 'map', 'farm'), 'cell', '13,7'), 'layer', 'crops'), 'state', 'stage-1')) == 1",
+        "count(where(where(where(where(Tiles, 'map', 'farm'), 'cell', '13,7'), 'layer', 'ground'), 'state', 'watered')) == 1",
+        "count(where(where(where(where(Tiles, 'map', 'farm'), 'cell', '12,7'), 'layer', 'ground'), 'state', 'watered')) == 1",
+        "count(where(where(where(where(Tiles, 'map', 'greenhouse'), 'cell', '3,3'), 'layer', 'ground'), 'state', 'dry')) == 1",
+        "count(where(Tiles, 'state', 'watered')) == 2",
+        "count(where(ActiveEffects, 'effectId', 'wake-refill')) == 2",
+        "count(PickupState) == 1 and PickupState.itemId == 'spice-berry'",
+        "ClockState.now == 840",
+        "count(Timers) == 0",
+        "Wallets['p1']['gold'].amount == 2700",
+        "Wallets['p2']['gold'].amount == 500"
+      ],
+      "expect": [
+        {
+          "send": "ApplyArea",
+          "fields": {
+            "map": "farm",
+            "center": "14,6",
+            "shape": "square-1",
+            "state": "watered"
+          }
+        },
+        {
+          "send": "SpawnPickup",
+          "fields": {
+            "tableId": "forest-forage-summer",
+            "at": "22,31"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "two-am",
+            "seconds": 840
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 300
+          }
+        },
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Scoring chain: harvesting a ripe parsnip bags it, adds 8 farming XP, crosses level 5 (not level 1 again), offers the two level-5 professions from the pool, and the pick (Tiller) becomes an unlock",
+      "state": {
+        "TileDefs": [
+          {
+            "tileId": "parsnip",
+            "layer": "crops",
+            "growth": {
+              "days": [
+                1,
+                1,
+                1,
+                1
+              ],
+              "seasons": [
+                "spring"
+              ]
+            },
+            "harvest": {
+              "itemId": "parsnip",
+              "xp": 8,
+              "after": "empty"
+            }
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "hoe",
+                "count": 1
+              }
+            ],
+            "selected": 0
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "farmingXp",
+            "key": null,
+            "value": 2142,
+            "previous": 2130
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 0,
+            "unlocks": [
+              "farming-1",
+              "farming-2",
+              "farming-3",
+              "farming-4"
+            ],
+            "stats": {}
+          }
+        ],
+        "UnlockDefs": [
+          {
+            "unlockId": "farming-1",
+            "requires": {
+              "tally": "farmingXp",
+              "value": 100
+            },
+            "grants": "recipe:scarecrow"
+          },
+          {
+            "unlockId": "farming-5",
+            "requires": {
+              "tally": "farmingXp",
+              "value": 2150
+            },
+            "grants": "profession-choice"
+          },
+          {
+            "unlockId": "combat-1",
+            "requires": {
+              "tally": "combatXp",
+              "value": 100
+            },
+            "grants": "recipe:sturdy-ring"
+          },
+          {
+            "unlockId": "fishing-1",
+            "requires": {
+              "tally": "fishingXp",
+              "value": 100
+            },
+            "grants": "recipe:crab-pot"
+          },
+          {
+            "unlockId": "mining-5",
+            "requires": {
+              "tally": "miningXp",
+              "value": 2150
+            },
+            "grants": "profession-choice"
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "farming-5",
+            "entries": [
+              {
+                "reward": "rancher",
+                "kind": "grant"
+              },
+              {
+                "reward": "tiller",
+                "kind": "grant"
+              }
+            ],
+            "count": 2
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "CellActed",
+          "payload": {
+            "playerId": "p1",
+            "map": "farm",
+            "cell": "12,8",
+            "tileId": "parsnip",
+            "state": "stage-2"
+          }
+        },
+        {
+          "id": "CellActed",
+          "payload": {
+            "playerId": "p1",
+            "map": "farm",
+            "cell": "12,7",
+            "tileId": "parsnip",
+            "state": "ripe"
+          }
+        },
+        {
+          "id": "OfferPicked",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "farming-5#1",
+            "reward": "tiller"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "parsnip",
+            "count": 1
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "farmingXp",
+            "value": 2150,
+            "previous": 2142
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "farming-5"
+          }
+        },
+        {
+          "id": "OfferMade",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "farming-5#1",
+            "choices": [
+              {
+                "reward": "rancher",
+                "kind": "grant"
+              },
+              {
+                "reward": "tiller",
+                "kind": "grant"
+              }
+            ]
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "tiller"
+          }
+        }
+      ],
+      "expectState": [
+        "sum(where(Inventories['p1'].slots, 'itemId', 'parsnip').count) == 1",
+        "Tallies['p1']['farmingXp'].value == 2150",
+        "has(Profile['p1'].unlocks, 'farming-5')",
+        "has(Profile['p1'].unlocks, 'tiller')",
+        "count(Profile['p1'].unlocks) == 6",
+        "count(Offers['p1'].choices) == 2"
+      ],
+      "expect": [
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "parsnip"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "farmingXp",
+            "amount": 8
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "farming-5"
+          }
+        },
+        {
+          "send": "MakeOffer",
+          "fields": {
+            "playerId": "p1",
+            "poolId": "farming-5",
+            "count": 2
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "tiller"
+          }
+        }
+      ],
+      "exact": true
+    },
+    {
+      "name": "One gift link, two commands: the last loved amethyst on Abigail's birthday is +640 even though clay slides into the selected slot when the stack empties; a second gift that day is turned away; a farmer holding a hoe talks to Willy for +20, and Willy's line (a content trigger) hands over the bamboo pole once, not on the second talk",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "e-abigail",
+            "defId": "abigail",
+            "owner": null,
+            "location": "town"
+          },
+          {
+            "entityId": "e-willy",
+            "defId": "willy",
+            "owner": null,
+            "location": "beach"
+          }
+        ],
+        "RelationshipDefs": [
+          {
+            "with": "abigail",
+            "levels": 250,
+            "gifts": {
+              "loved": [
+                "amethyst",
+                "pumpkin"
+              ],
+              "liked": [
+                "quartz"
+              ],
+              "disliked": [
+                "clay"
+              ]
+            },
+            "dailyLimit": 1,
+            "weeklyLimit": 2,
+            "decay": 2,
+            "birthday": "fall-13"
+          },
+          {
+            "with": "willy",
+            "levels": 250,
+            "gifts": {
+              "loved": [
+                "catfish"
+              ],
+              "liked": [],
+              "disliked": [
+                "clay"
+              ]
+            },
+            "dailyLimit": 1,
+            "weeklyLimit": 2,
+            "decay": 2,
+            "birthday": "summer-24"
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 13,
+            "season": "fall"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "hoe",
+            "tileAction": "till"
+          },
+          {
+            "itemId": "amethyst",
+            "price": 100
+          },
+          {
+            "itemId": "clay",
+            "price": 20
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "hoe",
+                "count": 1
+              },
+              {
+                "itemId": "amethyst",
+                "count": 1
+              },
+              {
+                "itemId": "clay",
+                "count": 5
+              }
+            ],
+            "selected": 1
+          },
+          {
+            "containerId": "p2",
+            "slots": [
+              {
+                "itemId": "hoe",
+                "count": 1
+              }
+            ],
+            "selected": 0
+          }
+        ],
+        "Affinity": [
+          {
+            "a": "p1",
+            "b": "abigail",
+            "value": 500,
+            "level": 2,
+            "todayCount": 0
+          },
+          {
+            "a": "p2",
+            "b": "abigail",
+            "value": 0,
+            "level": 0,
+            "todayCount": 0
+          },
+          {
+            "a": "p2",
+            "b": "willy",
+            "value": 0,
+            "level": 0,
+            "todayCount": 0
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "willy",
+            "speaker": "willy",
+            "line": "Here, take this old rod. I've got a feeling you'll make good use of it.",
+            "priority": 10,
+            "sends": [
+              {
+                "if": {
+                  "reads": [
+                    "Flags"
+                  ],
+                  "test": "not exists(Flags['willy-rod'])"
+                },
+                "sends": [
+                  {
+                    "send": "AddItem",
+                    "map": {
+                      "containerId": "holder"
+                    },
+                    "set": {
+                      "itemId": "bamboo-pole",
+                      "count": 1
+                    },
+                    "copy": false
+                  },
+                  {
+                    "send": "SetFlag",
+                    "set": {
+                      "key": "willy-rod",
+                      "value": true
+                    },
+                    "copy": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Interacted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "e-abigail",
+            "state": null
+          }
+        },
+        {
+          "id": "Interacted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "e-abigail",
+            "state": null
+          }
+        },
+        {
+          "id": "Interacted",
+          "payload": {
+            "playerId": "p2",
+            "entityId": "e-willy",
+            "state": null
+          }
+        },
+        {
+          "id": "Interacted",
+          "payload": {
+            "playerId": "p2",
+            "entityId": "e-willy",
+            "state": null
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemRemoved",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "amethyst",
+            "count": 1
+          }
+        },
+        {
+          "id": "AffinityChanged",
+          "payload": {
+            "a": "p1",
+            "b": "abigail",
+            "value": 1140
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p2",
+            "nodeId": "willy"
+          }
+        },
+        {
+          "id": "AffinityChanged",
+          "payload": {
+            "a": "p2",
+            "b": "willy",
+            "value": 20
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p2",
+            "itemId": "bamboo-pole",
+            "count": 1
+          }
+        },
+        {
+          "id": "FlagChanged",
+          "payload": {
+            "key": "willy-rod",
+            "value": true
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p2",
+            "nodeId": "willy"
+          }
+        }
+      ],
+      "expectState": [
+        "Affinity['p1']['abigail'].value == 1140",
+        "count(where(Inventories['p1'].slots, 'itemId', 'amethyst')) == 0",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'clay').count) == 5",
+        "Affinity['p1']['abigail'].todayCount == 1",
+        "Affinity['p2']['willy'].value == 20",
+        "Affinity['p2']['willy'].todayCount == 1",
+        "sum(where(Inventories['p2'].slots, 'itemId', 'bamboo-pole').count) == 1",
+        "sum(where(Inventories['p2'].slots, 'itemId', 'hoe').count) == 1",
+        "Flags['willy-rod'].value == true",
+        "count(Conversations['p2'].history) == 2"
+      ],
+      "expect": [
+        {
+          "send": "RemoveItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "amethyst",
+            "count": 1
+          }
+        },
+        {
+          "send": "AdjustAffinity",
+          "fields": {
+            "a": "p1",
+            "b": "abigail",
+            "amount": 640,
+            "reason": "gift"
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p2",
+            "nodeId": "willy"
+          }
+        },
+        {
+          "send": "AdjustAffinity",
+          "fields": {
+            "a": "p2",
+            "b": "willy",
+            "amount": 20,
+            "reason": "talk"
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p2",
+            "itemId": "bamboo-pole",
+            "count": 1
+          }
+        },
+        {
+          "send": "SetFlag",
+          "fields": {
+            "key": "willy-rod",
+            "value": true
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p2",
+            "nodeId": "willy"
+          }
+        }
+      ],
+      "exact": true
+    },
+    {
+      "name": "In the mine: a slime kill crosses combat level 1 and the worn Vampire Ring (an item trigger) heals the killer; then the farmer faints, loses gold and a stack, is revived and wakes at the clinic",
+      "random": 0.5,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Host",
+            "entityId": "farmer-1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "farmer-1",
+            "defId": "player",
+            "owner": "p1",
+            "location": "mine-37"
+          },
+          {
+            "entityId": "slime-9",
+            "defId": "green-slime",
+            "owner": null,
+            "location": "mine-37"
+          },
+          {
+            "entityId": "slime-4",
+            "defId": "green-slime",
+            "owner": null,
+            "location": "mine-37"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "farmer-1",
+            "alive": false,
+            "downed": false,
+            "lives": null
+          },
+          {
+            "entityId": "slime-9",
+            "alive": false,
+            "downed": false,
+            "lives": null
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 3000
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "pickaxe",
+                "count": 1
+              },
+              {
+                "itemId": "copper-ore",
+                "count": 24
+              },
+              {
+                "itemId": "quartz",
+                "count": 2
+              },
+              {
+                "itemId": "torch",
+                "count": 10
+              }
+            ],
+            "selected": 0
+          },
+          {
+            "containerId": "p1:rings",
+            "slots": [
+              {
+                "itemId": "vampire-ring",
+                "count": 1
+              }
+            ],
+            "selected": 0
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "slime-9",
+            "tags": [
+              "monster"
+            ]
+          },
+          {
+            "entityId": "slime-4",
+            "tags": [
+              "monster"
+            ]
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "combatXp",
+            "key": null,
+            "value": 97,
+            "previous": 92
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 0,
+            "unlocks": [],
+            "stats": {}
+          }
+        ],
+        "UnlockDefs": [
+          {
+            "unlockId": "farming-1",
+            "requires": {
+              "tally": "farmingXp",
+              "value": 100
+            },
+            "grants": "recipe:scarecrow"
+          },
+          {
+            "unlockId": "farming-5",
+            "requires": {
+              "tally": "farmingXp",
+              "value": 2150
+            },
+            "grants": "profession-choice"
+          },
+          {
+            "unlockId": "combat-1",
+            "requires": {
+              "tally": "combatXp",
+              "value": 100
+            },
+            "grants": "recipe:sturdy-ring"
+          },
+          {
+            "unlockId": "fishing-1",
+            "requires": {
+              "tally": "fishingXp",
+              "value": 100
+            },
+            "grants": "recipe:crab-pot"
+          },
+          {
+            "unlockId": "mining-5",
+            "requires": {
+              "tally": "miningXp",
+              "value": 2150
+            },
+            "grants": "profession-choice"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "vampire-ring",
+            "price": 1000,
+            "triggers": [
+              {
+                "on": "Died",
+                "if": {
+                  "reads": [
+                    "Tags",
+                    "EntityRegistry"
+                  ],
+                  "test": "hasTag(event.entityId, 'monster') and holder == EntityRegistry[event.by].owner + ':rings'"
+                },
+                "send": "ApplyEffect",
+                "map": {
+                  "target": "event.by"
+                },
+                "set": {
+                  "effectId": "vampire-heal",
+                  "source": "vampire-ring"
+                },
+                "copy": false
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "slime-9",
+            "by": "farmer-1",
+            "defId": "green-slime",
+            "cause": "sword"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "farmer-1",
+            "by": "slime-4",
+            "defId": "player",
+            "cause": "monster"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "combatXp",
+            "value": 102,
+            "previous": 97
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "vampire-heal",
+            "target": "farmer-1"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "combat-1"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 500,
+            "previous": 3000
+          }
+        },
+        {
+          "id": "ItemRemoved",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "quartz",
+            "count": 2
+          }
+        },
+        {
+          "id": "Revived",
+          "payload": {
+            "entityId": "farmer-1"
+          }
+        },
+        {
+          "id": "LocationChanged",
+          "payload": {
+            "entityId": "farmer-1",
+            "location": "town"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 500",
+        "count(where(Inventories['p1'].slots, 'itemId', 'quartz')) == 0",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'copper-ore').count) == 24",
+        "LifeState['farmer-1'].alive == true",
+        "EntityRegistry['farmer-1'].location == 'town'",
+        "has(Profile['p1'].unlocks, 'combat-1')",
+        "count(where(ActiveEffects, 'effectId', 'vampire-heal')) == 1",
+        "count(ActiveEffects) == 1"
+      ]
+    },
+    {
+      "name": "Extension outputs feed the chain: a caught catfish lands in the bag and crosses fishing level 1; the bin's night total pays 1,250 gold",
+      "state": {
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "bamboo-pole",
+                "count": 1
+              }
+            ],
+            "selected": 0
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "fishingXp",
+            "key": null,
+            "value": 80,
+            "previous": 70
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 200
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 0,
+            "unlocks": [],
+            "stats": {}
+          }
+        ],
+        "UnlockDefs": [
+          {
+            "unlockId": "farming-1",
+            "requires": {
+              "tally": "farmingXp",
+              "value": 100
+            },
+            "grants": "recipe:scarecrow"
+          },
+          {
+            "unlockId": "farming-5",
+            "requires": {
+              "tally": "farmingXp",
+              "value": 2150
+            },
+            "grants": "profession-choice"
+          },
+          {
+            "unlockId": "combat-1",
+            "requires": {
+              "tally": "combatXp",
+              "value": 100
+            },
+            "grants": "recipe:sturdy-ring"
+          },
+          {
+            "unlockId": "fishing-1",
+            "requires": {
+              "tally": "fishingXp",
+              "value": 100
+            },
+            "grants": "recipe:crab-pot"
+          },
+          {
+            "unlockId": "mining-5",
+            "requires": {
+              "tally": "miningXp",
+              "value": 2150
+            },
+            "grants": "profession-choice"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "FishCaught",
+          "payload": {
+            "playerId": "p1",
+            "fishId": "catfish",
+            "size": 30,
+            "quality": "silver",
+            "xp": 28
+          }
+        },
+        {
+          "id": "ItemsShipped",
+          "payload": {
+            "playerId": "p1",
+            "total": 1250
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "catfish",
+            "count": 1
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "fishingXp",
+            "value": 108,
+            "previous": 80
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "fishing-1"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 1450,
+            "previous": 200
+          }
+        }
+      ],
+      "expectState": [
+        "sum(where(Inventories['p1'].slots, 'itemId', 'catfish').count) == 1",
+        "Tallies['p1']['fishingXp'].value == 108",
+        "Wallets['p1']['gold'].amount == 1450",
+        "has(Profile['p1'].unlocks, 'fishing-1')"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode continuous; scopes in use: day (closed by Calendar's day loop) and encounter per player (a fishing catch); settleOrder day: tilemap grows crops, then shippingBin sells the bin, then the day reset (relationships clears todayCount on ScopeEnded), then save"
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Every item: seeds (tileAction plant <crop>, consumedOnUse true), tools (hoe tileAction till, watering can tileAction water, pickaxe/axe tileAction clear debris; useEffect costs Energy; upgrade tiers as separate rows), crops, artisan goods, fish, minerals, food (useEffect restores Energy/Health, consumedOnUse), price and sellPrice, stack 999, worldEntity for placeables; sprinklers place a tile on the objects layer; rings carry triggers (Vampire Ring: on Died of a monster killed by the wearer, ApplyEffect vampire-heal), held in the wearer's ring container"
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Sword and club swings, pickaxe on mine rocks and ore nodes (entities with Health); cost = Energy"
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "Energy (270 max), Health, Speed, Luck; buff effects from food; the wake-refill effect"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "Player walk/run speed, horse speed; villager and animal walk speeds (no jump)"
+    },
+    {
+      "table": "RecipeDefs",
+      "rows": "Machine recipes (keg, preserves jar, furnace: inputs, outputs, seconds, where machine) and hand recipes (where hand, requires the skill unlock), crafted with production's Craft"
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "Placeable objects: chests, fences, machines, scarecrows; buildings (coop, barn, silo) with footprints checked on the tile map, costs in gold and items (wood, stone), and upgradesTo (coop -> big coop -> deluxe coop)"
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Pierre's, Clint's, Willy's, Robin's, Marnie's offers with daily stock (ShopStock moved to the day scope), seasonal seed lists, requires for stock opened by the Community Center"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold, keptAcross saved"
+    },
+    {
+      "table": "LootTables",
+      "rows": "Rock, ore node, monster drops per mine depth band; forage tables per area and season (forest-forage-spring ...)"
+    },
+    {
+      "table": "GenDefs",
+      "rows": "Mine floor templates per depth band (1-40, 41-80, 81-120), ladder chance, monster spawn rules, ore resources per band"
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "Villager lines with priority and conditions (heart level from Affinity, day, season, weather, flags); lines whose sends hand over items and set flags once (Willy's bamboo pole: AddItem + SetFlag, guarded by the flag), heart events whose sends give a recipe or change affinity; festival scripts"
+    },
+    {
+      "table": "RelationshipDefs",
+      "rows": "Per villager: heart levels (250 points each, 10 or 14 with marriage), gifts (loved, liked, disliked lists; neutral is the default, hated has no list), dailyLimit 1, weeklyLimit 2, decay per day untouched, birthday as 'season-day'"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Villager schedules (stops by time of day, day of week, season and weather, in any location, reached with FindPath or MoveToLocation); farm animal wander; monster chase/attack behaviours"
+    },
+    {
+      "table": "WeatherDefs",
+      "rows": "Per season: kinds and weights (sun, rain, storm, wind, snow in winter), forcedDays (festivals sunny, first of season sunny)"
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Community Center bundles (count ItemsTransferred into each bundle container), help-wanted quests, story quests"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Locations: Farm, Farmhouse, Town, Beach, Forest, Mountain, Greenhouse, Mines 1-120 (map generated, next = the floor below, used by ExitLevel from a ladder), Skull Cavern; warps between maps are small zones in ZoneDefs"
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Skill levels 1-10 per skill (requires { tally: farmingXp/miningXp/..., value: 100, 380, 770, 1300, 2150 ... }; grants recipes), and at levels 5 and 10 a profession-choice unlock"
+    },
+    {
+      "table": "RewardPools",
+      "rows": "One pool per skill and branch, named after the level unlock (farming-5, farming-10-tiller ...): level 5 offers two professions (grant unlock), level 10 offers the two under the level-5 pick (requires); v0.9 MakeOffer takes the first count entries in order, which suits a fixed two-profession choice"
+    },
+    {
+      "table": "FishDefs (extension, owned by content)",
+      "rows": "Per fish: locations, seasons, hours, weather, difficulty, bar motion type, size range"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Player (startLoadout: hoe, axe, pickaxe, watering can, scythe, 15 parsnip seeds), villagers, farm animals, monsters (tag monster), mine rocks/ore nodes (tag rock; breakable entities with Health), forage (tag forage), mine ladders, chests, shipping bin, bundle slots (container entities); dataLifetime entity for monsters and rocks"
+    },
+    {
+      "table": "TileDefs",
+      "rows": "Layers per location map: ground (grass, dirt, tilled soil), crops (one row per crop: states = stages; growth { days per stage, seasons, regrow }; harvest { itemId, xp, after }), debris (weeds, twigs, stones), objects (sprinklers with area square-1 / cross / square-2)"
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "Each location and building interior (Farm, Farmhouse, Greenhouse, Town, Saloon, Pierre's, Beach, Forest, Mines floor N) with properties: indoors, water type for fishing, shopId, forageTable and forageSpots; plus one small warp zone per map edge and door with properties warpTo (location) and arrival (cell)"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Day clock, seasons, sleeping, saving",
+      "to": "Calendar (calendar) + day scope (flow) + settleOrder + save hears savepoint",
+      "how": "Calendar ticks 6am-2am; Controls send RequestSleep at the bed; when every player sleeps (or 2am passes) calendar emits DayEnded and closes the day scope; flow runs tilemap then shippingBin (settleOrder day), resets day data, then save writes WorldSave. In the dry run 2am is a game-time timer: the two-am link starts an 840-second timer on DayStarted (20 game hours at 7 real seconds per 10 minutes), and when it ends the pass-out links charge 10% (at most 1,000) to each farmer still awake away from the farmhouse and send RequestSleep for every farmer still awake"
+    },
+    {
+      "concept": "Weather",
+      "to": "Weather + WeatherDefs (weather module)",
+      "how": "weather rolls today and tomorrow from WeatherDefs by season on DayStarted (festivals forced sunny) and emits WeatherChanged; the rain link, fishing, dialogue conditions and ai schedules (readsIf Weather) read it"
+    },
+    {
+      "concept": "Farm tiles: till, water, plant",
+      "to": "Tiles (tilemap) + tilemap.use-tool (adjusted) + ItemDefs.tileAction/consumedOnUse",
+      "how": "Controls send UseItem with target = the faced cell; inventory applies the Energy cost, spends a seed and emits ItemUsed; the use-tool link maps the map from Players[event.containerId].location, the cell from event.target and the state from ItemDefs[event.itemId].tileAction"
+    },
+    {
+      "concept": "Harvest",
+      "to": "ActOnCell / CellActed (tilemap) + tilemap.harvest (adjusted) + xp-farming",
+      "how": "The action button or scythe sends ActOnCell; tilemap applies TileDefs.harvest's after-state and emits CellActed; tilemap.harvest (tested for a ripe stage) sends AddItem of TileDefs[tileId].harvest.itemId, and xp-farming adds harvest.xp to the farmingXp tally"
+    },
+    {
+      "concept": "Crop growth, rain, sprinklers, season death",
+      "to": "tilemap settles the day scope + rain-waters-crops, sprinklers-water, season-kills-crops links",
+      "how": "At the day turn tilemap's settle(day) advances watered crops a stage; on DayStarted a forEach Tiles link waters outdoor tilled soil when Weather.today is rain, and a second sends ApplyArea for every objects-layer tile with a TileDefs area (sprinklers); on SeasonChanged out-of-season crops turn dead"
+    },
+    {
+      "concept": "Energy, health, fainting, waking",
+      "to": "AttributeState (attributes) + vitals + faint and wake links",
+      "how": "Tools cost Energy through ItemDefs.useEffect; eating is UseItem -> ApplyEffect; Health 0 is Died. Two links on Died find the player through Players.entityId and EntityRegistry.owner: in the mines (EntityRegistry.location) faint-mine-losses sends SpendCurrency (a random amount capped by the wallet) and RemoveItem (one random stack) together, and faint-wake-at-clinic sends Revive and MoveToLocation to the clinic together; on DayStarted wake-refill applies a refill effect to every player. Worn rings are ItemDefs triggers on a per-player ring container (the Vampire Ring heals its wearer on a monster kill)"
+    },
+    {
+      "concept": "Bag, chests, bundles, machines' slots",
+      "to": "Inventories (Inventory and containers), keyed by entity; TransferItems tagged choice",
+      "how": "Player, chests, shipping bin, bundle slots and machines are container entities; chest, bin and bundle screens send TransferItems (a batch)"
+    },
+    {
+      "concept": "Buying and selling",
+      "to": "ShopStock + Purchase + Sell (shop); the bin is shippingBin + ItemsShipped + the bin-pays link",
+      "how": "Menus send Purchase (choice); ShopStock is moved to the day scope. Selling to a shopkeeper is Sell. Selling by the bin is TransferItems into it; shippingBin settles the day scope, prices each slot by sellPrice and quality, empties it with RemoveItem and announces ItemsShipped, and the bin-pays link sends GrantCurrency for the total"
+    },
+    {
+      "concept": "Community Center bundles",
+      "to": "bundle containers + ObjectiveState (objectives hears progress)",
+      "how": "TransferItems into the bundle's container; ItemsTransferred carries progress, so objectives counts it; ShopDefs.requires opens stock behind finished bundles"
+    },
+    {
+      "concept": "Friendship, talking and gifts",
+      "to": "Affinity (relationships) + dialogue + DialogueDefs.sends (triggers) + three links on Interacted",
+      "how": "The links on Interacted share let steps (who = the villager's defId, item = the selected item). Empty hand or a tool: StartDialogue, and +20 if todayCount is 0. A giftable item: one gift link with sends: RemoveItem of one and AdjustAffinity by taste (80/45/-20/20 from RelationshipDefs gifts) times birthday (x8), both worked out before either runs, if todayCount < dailyLimit. A dialogue line's side effects (Willy's rod, a heart event's recipe) are DialogueDefs.sends, run by the triggers system on DialogueLine. relationships clears todayCount when the day scope ends and applies decay"
+    },
+    {
+      "concept": "Villager schedules",
+      "to": "ai (AiDefs.schedule, readsIf Calendar and Weather) -> FindPath (pathfinding) / MoveToLocation (levels)",
+      "how": "ai reads each villager's timetable against Calendar and Weather (rainy-day routes), sends FindPath to the next stop, and MoveToLocation when the stop is in another location"
+    },
+    {
+      "concept": "Locations, warps and co-op apart",
+      "to": "LevelState keyed by location (levels) + MoveToLocation + ExitLevel + warp and mine-ladder links",
+      "how": "Map edges and doors are warp zones: ZoneEntered fires the warp link, which moves any entity with MoveToLocation to ZoneDefs[zoneId].properties.warpTo; a ladder sends ExitLevel (by ladder) and levels follows LevelDefs.next; each loaded location has its own LevelState"
+    },
+    {
+      "concept": "Mine floors, rocks and monsters",
+      "to": "procgen + combat + vitals + pickups + ai + pathfinding",
+      "how": "The generate-mine-floor link sends Generate when a generated level loads; procgen spawns rocks and monsters; sword and pickaxe-on-rock are attack abilities; Died rolls LootTables into pickups; xp-mining and xp-combat add fixed XP"
+    },
+    {
+      "concept": "Fishing minigame",
+      "to": "FishingState (fishing extension), encounter scope for one player",
+      "how": "Using the rod emits ItemUsed with the cast cell; fishing picks a fish from FishDefs by water, season, hour and Weather, sends StartScope(encounter, for = player), ticks the bar from ReelInput, announces FishCaught and sends EndScope; the fish-to-bag and xp-fishing links add the fish and the XP, so that half is played by the chain"
+    },
+    {
+      "concept": "Crafting, machines, buildings",
+      "to": "production (Craft for hand recipes, machines) + building",
+      "how": "The crafting tab sends Craft (choice) for a hand recipe; kegs and jars pull from their input container and push to their output; buildings are placed with a footprint check on the tile map and upgraded with UpgradeStructure"
+    },
+    {
+      "concept": "Skills and professions",
+      "to": "Tallies (tallies, saved) + xp links + skill-level-unlocks + offers",
+      "how": "Five per-player tallies are raised by links on CellActed, FishCaught, PickedUp and Died (combat and mining XP credit EntityRegistry[by].owner); a forEach UnlockDefs link grants a level when TallyChanged crosses its threshold (previous < value <= new); GrantUnlock writes Profile.unlocks and announces Unlocked, a profession-choice unlock fires MakeOffer (choices from RewardPools, played in v0.9), the player picks with PickOffer, and the profession-pick link turns OfferPicked into GrantUnlock of the profession. Stardew has no win or score: this XP chain and the bin payout are its scoring"
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "shippingBin",
+      "name": "Shipping bin",
+      "layer": "systems",
+      "pattern": "Deferred sale",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "outcome",
+      "owns": [],
+      "reads": [
+        "Inventories",
+        "ItemDefs",
+        "EntityRegistry"
+      ],
+      "handles": [],
+      "listens": [],
+      "sends": [
+        "RemoveItem"
+      ],
+      "emits": [
+        "ItemsShipped"
+      ],
+      "implements": [
+        "settles"
+      ],
+      "purpose": "At the day turn settles the bin: prices every slot (ItemDefs.sellPrice times count, raised by the slot's quality state), empties it with RemoveItem, and announces the day's total in ItemsShipped; the bin-pays link turns that into GrantCurrency.",
+      "why": "The deferral is still missing in v0.9: shop's Sell is immediate, takes one slot, has no effect in the dry run and does not price by quality; TransferItems (putting things in the bin) has no effect either; and a link runs once per data row (a container), not once per slot, and cannot settle a scope. So the bin prices its own slots, while the payment and the emptying are model commands with effects."
+    },
+    {
+      "kind": "event",
+      "id": "ItemsShipped",
+      "payload": [
+        "playerId",
+        "total"
+      ],
+      "tags": [
+        "menu",
+        "progress"
+      ],
+      "why": "End-of-day shipping summary; shipping quests."
+    },
+    {
+      "kind": "system",
+      "id": "fishing",
+      "name": "Fishing minigame",
+      "layer": "systems",
+      "pattern": "Minigame state machine",
+      "instance": "player",
+      "role": "component",
+      "phase": "simulation",
+      "ticks": true,
+      "owns": [
+        "FishingState"
+      ],
+      "reads": [
+        "FishDefs",
+        "Calendar",
+        "Weather",
+        "ZoneState",
+        "Tiles"
+      ],
+      "handles": [
+        "ReelInput"
+      ],
+      "listens": [
+        "ItemUsed"
+      ],
+      "sends": [
+        "StartScope",
+        "EndScope"
+      ],
+      "emits": [
+        "FishHooked",
+        "FishCaught"
+      ],
+      "uses": [
+        "random",
+        "clock"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "After a cast, picks a fish by water, season, hour and weather, opens an encounter scope for that player, runs the bar-versus-fish motion, announces FishCaught on success (the fish-to-bag and xp-fishing links add the fish and the XP) and ends the scope.",
+      "why": "Still no minigame in v0.9: encounters are fights drawn from EncounterPools, not a timed skill check, and LootTables cannot filter by season, hour, weather or water. The catch hands over to links, so the bag and XP are played by the chain and only the minigame itself is custom."
+    },
+    {
+      "kind": "data",
+      "id": "FishingState",
+      "lifetime": "encounter",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "fishId",
+        "barPos",
+        "barVel",
+        "fishPos",
+        "progress",
+        "treasure"
+      ],
+      "why": "Live minigame state per player; encounter scope opened for one player.",
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "kind": "command",
+      "id": "ReelInput",
+      "payload": [
+        "playerId",
+        "holding",
+        "frame"
+      ],
+      "tags": [
+        "input"
+      ],
+      "why": "Hold/release; Controls send it through sendsAny input."
+    },
+    {
+      "kind": "data",
+      "id": "FishDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "fishId",
+        "locations",
+        "seasons",
+        "hours",
+        "weather",
+        "difficulty",
+        "motion",
+        "sizes"
+      ],
+      "why": "Fish table, owned by the content system automatically. LootTables have only itemId and weight, no season, hour, weather or difficulty."
+    },
+    {
+      "kind": "event",
+      "id": "FishHooked",
+      "payload": [
+        "playerId",
+        "fishId"
+      ],
+      "tags": [
+        "menu",
+        "cue"
+      ],
+      "why": "Open the fishing bar."
+    },
+    {
+      "kind": "event",
+      "id": "FishCaught",
+      "payload": [
+        "playerId",
+        "fishId",
+        "size",
+        "quality",
+        "xp"
+      ],
+      "tags": [
+        "progress",
+        "menu",
+        "cue"
+      ],
+      "why": "Fishing XP through the xp-fishing link, collection, fish quests."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Tiles (tilemap) and crop sprites",
+      "home": "One TileMapLayer per location and layer (ground, crops, debris, objects) with tile state in a Dictionary keyed by Vector2i on a Tilemap autoload; synced by TileChanged diffs, not as a whole synchronized match node as the keyedBy-game home says"
+    },
+    {
+      "thing": "Calendar, Weather, shippingBin, links",
+      "home": "Autoloads on the multiplayer authority; Calendar/Weather synced through a MultiplayerSynchronizer on a World node; links is a table of signal connections on the authority, with forEach Tiles links iterating the tile Dictionary (tens of thousands of cells on a big farm, twice each morning) unless the adapter indexes rows by layer"
+    },
+    {
+      "thing": "Locations (LevelState keyed by location, zones)",
+      "home": "One PackedScene per location (Farm.tscn, Town.tscn, Mine.tscn) with Area2D zones and warps; the host keeps every occupied location loaded, each in its own SubViewport/World2D, as the model's location home says"
+    },
+    {
+      "thing": "Player and farmhands (Motion, Inventories, Tallies, AttributeState)",
+      "home": "Player.tscn: CharacterBody2D + AnimatedSprite2D + Camera2D owned by the peer id; bag, skill tallies and stats as properties synchronized to the owner"
+    },
+    {
+      "thing": "Affinity (pair key)",
+      "home": "A synchronized Dictionary keyed by (player, villager) on a Relationships autoload, as the model's pair home says"
+    },
+    {
+      "thing": "Villagers, animals, monsters (ai with schedules, pathfinding)",
+      "home": "CharacterBody2D scenes with NavigationAgent2D (the pathfinding component); AI script nodes on the authority. MoveToLocation between locations is a despawn in one SubViewport and a spawn in the next, done by the adapter"
+    },
+    {
+      "thing": "Chests, bin, bundle slots, machines (container entities, Structures, Machines)",
+      "home": "Node2D/StaticBody2D scenes per location with an Inventory child node; debris and sprinklers live on tilemap layers, not one node each"
+    },
+    {
+      "thing": "Attributes and abilities (Energy, Health, sword swings)",
+      "home": "A Stats child Node and Ability Resources (.tres); Godot has no GAS so the adapter builds this"
+    },
+    {
+      "thing": "Save (WorldSave + Profile)",
+      "home": "One JSON world save per farm under user://saves/, written by the host after the day settles; farmhands' bags, skills and unlocks belong in the host's world save, not a per-player Profile on each client"
+    },
+    {
+      "thing": "HUD, menus, fishing bar",
+      "home": "CanvasLayer with Control scenes reading data by tag (readsAny); the fishing bar animates locally in _process while the authority ticks FishingState"
+    }
+  ],
+  "review": {
+    "score": 8,
+    "fitPercent": 87,
+    "verdict": "fits with extensions",
+    "summary": "v0.9 fixes the worst bug the v0.8 chain found in this game and plays more of it, but the commands a farm day turns on are still not modelled, so the score stays at 8. One gift link with sends works out RemoveItem and AdjustAffinity from the state as it was, so the last amethyst of a stack now scores +640 instead of the -160 the clay that slid into the selected slot gave (checked by laying the old two links back in: the scenario fails). MakeOffer, StartDialogue and SpawnPickup have effects, so the level-5 offer writes Offers with the pool's two professions, talking writes Conversations and a DialogueLine, and forage lands in PickupState. Content triggers run Willy's rod gift (DialogueDefs.sends, once, guarded by a flag) and a worn Vampire Ring (ItemDefs.triggers) with no game link, and a 2am pass-out is played with two waits on a game-time timer. All five scenarios pass with expectEvents and expectState; only ApplyArea and RequestSleep are recorded as not modelled in them, against four in v0.8. Still: every scenario starts downstream of a player command (ActOnCell, UseItem, PickOffer, TransferItems) because a scenario can only give events; RequestSleep and the day turn are not modelled, so DayEnded, the settle order and the save are never played; the offers system never carries out a pick by itself; and the gift still shares one daily count with talk. Extensions stay at 8 (fishing and the shipping bin).",
+    "fixed": [
+      "Several commands from one link (sends): the gift is one link whose RemoveItem and AdjustAffinity are both worked out before either runs, so giving the last item of a stack is scored for that item, and the order trap of v0.8 (AdjustAffinity raising todayCount before RemoveItem's limit test) is gone. The four faint links are now two (losses; revive and clinic).",
+      "Content triggers run: DialogueDefs.sends hands Willy's bamboo pole over on DialogueLine and sets a flag that stops a second gift; a Vampire Ring's ItemDefs trigger heals the wearer on a monster kill. Neither needs a game link that tests the item or node id.",
+      "MakeOffer has an effect: the profession offer writes Offers with the first two entries of RewardPools[farming-5] (rancher, tiller) and announces OfferMade; PickOffer is modelled too, though a scenario cannot send it (see gaps).",
+      "StartDialogue has an effect (Conversations, history, DialogueLine), so the talk chain reaches the dialogue table.",
+      "SpawnPickup has an effect: the morning's forage lands in PickupState.",
+      "Game time and waits: a 2am timer started on DayStarted ends after two waits (600 s, then 240 s), announces TimerExpired, and the pass-out links charge the farmer still in the mine 10% (3,000 -> 2,700) and leave the farmer at home untouched. ClockState.now and the emptied Timers are asserted.",
+      "exact counts include trigger sends, and the results page labels them (trigger:DialogueDefs.willy), so the gift scenario's seven commands are all accounted for."
+    ],
+    "strengths": [
+      "The whole summer day plays as one scenario: out-of-season parsnips die and corn lives, rain waters only the outdoor tilled soil (the corn's stage untouched, the greenhouse dry, exactly two tiles watered), both farmers get the refill, forage spawns, and at 2am only the farmer away from home pays.",
+      "The scoring chain runs from harvest to a picked profession: parsnip in the bag, 2142 -> 2150 crosses level 5 and only level 5, the offer carries the pool's two professions, and the pick becomes the sixth unlock.",
+      "Gifts are now safe by construction: one link, one condition, two commands computed together. The scenario holds the case that broke v0.8 (last amethyst, clay next in the bag).",
+      "Content triggers carry Stardew's one-off side effects (a villager handing over an item once, a ring's passive) in content, as the brief intends.",
+      "The mine chain is ordered and complete: combat XP crosses level 1, the ring heals, and the faint takes gold and a stack, revives and moves to the clinic.",
+      "Pair-keyed Affinity, LevelState per location, saved per-player tallies with UnlockDefs thresholds and offers express friendship, co-op apart and five skills with no extension."
+    ],
+    "gaps": [
+      "A scenario can only give events, never commands. So every chain here starts below a player's input: CellActed instead of ActOnCell, Interacted instead of Interact, OfferPicked instead of PickOffer (Offers.picked stays empty, because PickOffer never ran). The pick half of the profession chain is fed by hand.",
+      "Still not modelled, and these matter most for Stardew: ActOnCell (harvest after-state), UseItem (till, plant, water, tool energy, eating), ApplyArea (sprinklers: sent every morning, changes nothing), RequestSleep and SkipTo (the day turn), TransferItems (bin, chests, bundles), Sell and Purchase, Craft, Generate and ExitLevel (mine floors), SetWeather. So DayEnded, the day settle order (tilemap growth, then the bin), relationships' daily reset and the savepoint are never played.",
+      "The calendar has no reaction for time running out, and Calendar.timeOfDay is not driven by ClockState.now. 2am is therefore a timer this file starts on DayStarted (two-am, 840 s), a stand-in for the calendar's own clock.",
+      "The offers system's purpose says it carries out the pick (it may send GrantUnlock), but it has no reaction to do so, so the profession-pick link (OfferPicked -> GrantUnlock) stands in. MakeOffer takes the first entries in order, with no weighting or random draw.",
+      "Content triggers are not checked. A trigger in sample content that sends a command from a module that is off (StartVote) or reads an event field that does not exist passes the checker; only the scenario's expectations caught it. Triggers also do not run through the triggers system's sends list (it lacks SetFlag, which Willy's line needs; the dialogue system has it).",
+      "ItemDefs triggers run for any container that holds the item, so a Vampire Ring in a chest or in the bag would heal too. Worn rings need a ring container per player and a trigger that tests holder == owner + ':rings', a naming trick. There is no notion of an equipped slot.",
+      "DialogueDefs.sends only run when the triggers module is on, although they belong to the dialogue system; a game with dialogue but no triggers module silently loses its line side effects.",
+      "SpawnPickup's effect ignores `at` and the table's weights (it takes the first entry) and spawns no entity, so forage cannot be picked up in a chain and PickedUp -> xp-foraging is untested.",
+      "AdjustAffinity still counts talk and gifts in one todayCount (talking first blocks the day's gift, unlike Stardew), keeps no weekly count and never recomputes level, so AffinityChanged reports a stale level.",
+      "Fishing is still a full extension system (no timed skill-check pattern; LootTables cannot filter by season, hour, weather or water). The shipping bin's deferral stays an extension: Sell is immediate, per slot, unpriced by quality and has no effect.",
+      "Quality: AddItem has no state, so harvest quality and a fish's silver star are dropped on the way into the bag.",
+      "TileChanged carries no layer; SetTile to dead-crop keeps the old growth stage (no state field).",
+      "Many links and triggers read sub-fields the checker cannot see (TileDefs.harvest.itemId/xp, growth.seasons, RelationshipDefs.gifts.loved, ZoneDefs.properties.warpTo, UnlockDefs.requires.tally). The scenarios prove the ones they touch with real values.",
+      "Two location fields remain: Players.location and EntityRegistry.location; MoveToLocation updates only EntityRegistry, so this file reads EntityRegistry everywhere.",
+      "Approximations: forage drops one item per area per day; xp-mining and xp-combat are fixed (EntityDefs has no xp field); a mine shaft needs a numeric depth no data holds; Generate's seed has no floor number; the vampire heal's Health modifier is not applied in the dry run.",
+      "Engine: Tiles is keyedBy game, so its Godot home is 'Synchronized match node'; a farm-sized map needs TileMapLayer plus diff sync, and the forEach Tiles links walk every cell each morning unless the adapter indexes by layer."
+    ],
+    "recommendations": [
+      "Let a scenario give commands as well as events ({ \"send\": \"PickOffer\", \"fields\": {...} }), handled in their own frame, so chains can start at the player's input.",
+      "Give effects to the farm-day commands: ActOnCell (apply TileDefs.harvest.after, emit CellActed), UseItem (useEffect, consumedOnUse, emit ItemUsed), ApplyArea (SetTileState over the shape's cells, by layer), TransferItems and Sell. Give RequestSleep an effect (add to Calendar.asleep) and the calendar a reaction that ends the day when everyone is asleep or Calendar.timeOfDay passes the end of day, with timeOfDay driven by ClockState.now, so DayEnded, the settle order and the save are played.",
+      "Give the offers system a reaction on PickOffer/OfferPicked that grants the chosen entry by its kind (grant unlock, item, ability, effect), and let MakeOffer draw by weight with the seeded random.",
+      "Check content triggers like links: when a game's content (or a scenario's sample content) carries triggers, parse their expressions, check event fields and that the holder system may send the command. Run DialogueDefs.sends from the dialogue system, not only under the triggers module.",
+      "Add equipment to inventory (an equipped slot list or a container kind) and let ItemDefs triggers say whether they run when carried or only when equipped.",
+      "Add a GiveGift command to relationships (playerId, with, itemId) whose effect refuses past dailyLimit/weeklyLimit, removes one item and adjusts affinity by taste and birthday, with gift and talk counted apart; recompute level in AdjustAffinity's effect.",
+      "Let SpawnPickup honour `at` and the table's weights and spawn the pickup entity, so PickedUp can follow in a chain.",
+      "Add a minigame or skill-check pattern and conditions on LootTables entries (season, hour, weather, zone property); give shop a deferred-sale container settled by the day scope.",
+      "Add state (quality) to AddItem and ItemAdded and to TileDefs.harvest; let SetTile carry state; add layer to TileChanged; keep one location field."
+    ]
+  },
+  "history": [
+    {
+      "modelVersion": "0.2.0-draft",
+      "score": 5,
+      "fitPercent": 55,
+      "verdict": "strains",
+      "extensions": 34
+    },
+    {
+      "modelVersion": "0.3.0-draft",
+      "score": 6,
+      "fitPercent": 63,
+      "verdict": "fits with extensions",
+      "extensions": 33
+    },
+    {
+      "modelVersion": "0.4.0-draft",
+      "score": 7,
+      "fitPercent": 70,
+      "verdict": "fits with extensions",
+      "extensions": 29
+    },
+    {
+      "modelVersion": "0.5.0-draft",
+      "score": 7,
+      "fitPercent": 77,
+      "verdict": "fits with extensions",
+      "extensions": 21
+    },
+    {
+      "modelVersion": "0.6.0-draft",
+      "score": 7,
+      "fitPercent": 80,
+      "verdict": "fits with extensions",
+      "extensions": 18
+    },
+    {
+      "modelVersion": "0.7.0-draft",
+      "score": 8,
+      "fitPercent": 86,
+      "verdict": "fits with extensions",
+      "extensions": 8
+    }
+  ],
+  "previous": {
+    "modelVersion": "0.8.0-draft",
+    "score": 8,
+    "fitPercent": 86,
+    "verdict": "fits with extensions",
+    "extensions": 8
+  },
+  "checker": {
+    "modelVersion": "0.9.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Abilities is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "abilities"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Stats and effects is switched on because Abilities needs it.",
+        "ids": [
+          "attributes"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Health and death is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "vitals"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerLeft (from Players).",
+        "ids": [
+          "players",
+          "PlayerLeft"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkGenerated (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkGenerated"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LivesOut (from Health and death).",
+        "ids": [
+          "vitals",
+          "LivesOut"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ObjectiveCompleted (from Objectives).",
+        "ids": [
+          "objectives",
+          "ObjectiveCompleted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "spawning",
+      "relationships",
+      "dialogue",
+      "space",
+      "interaction",
+      "zones",
+      "tilemap",
+      "levels",
+      "procgen",
+      "building",
+      "weather",
+      "calendar",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "pathfinding",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "production",
+      "offers",
+      "triggers",
+      "objectives",
+      "tallies",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "spawning",
+      "dialogue",
+      "space",
+      "interaction",
+      "levels",
+      "procgen",
+      "building",
+      "calendar",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "production",
+      "objectives",
+      "progression",
+      "motion",
+      "offers",
+      "pathfinding",
+      "zones",
+      "tilemap",
+      "triggers",
+      "relationships",
+      "tallies",
+      "weather",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "shippingBin",
+      "fishing"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 43,
+    "totalSystems": 69,
+    "usedPercent": 62,
+    "usedModules": 30,
+    "totalModules": 56,
+    "extensionCount": 8,
+    "extensionSystems": 2,
+    "scenarios": [
+      {
+        "name": "A whole summer day: out-of-season crops die, rain waters the soil under a living crop and only outdoors, both farmers wake refilled, forage spawns, and at 2am (two waits on the day timer) the farmer still in the mine passes out and pays 10% while the one at home pays nothing",
+        "sent": [
+          {
+            "link": "season-kills-crops",
+            "send": "SetTile",
+            "fields": {
+              "tileId": "dead-crop",
+              "map": "farm",
+              "cell": "12,7",
+              "layer": "crops"
+            },
+            "on": "SeasonChanged"
+          },
+          {
+            "link": "rain-waters-crops",
+            "send": "SetTileState",
+            "fields": {
+              "state": "watered",
+              "map": "farm",
+              "cell": "12,7",
+              "layer": "ground"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "rain-waters-crops",
+            "send": "SetTileState",
+            "fields": {
+              "state": "watered",
+              "map": "farm",
+              "cell": "13,7",
+              "layer": "ground"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "sprinklers-water",
+            "send": "ApplyArea",
+            "fields": {
+              "state": "watered",
+              "map": "farm",
+              "center": "14,6",
+              "shape": "square-1"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "wake-refill",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "wake-refill",
+              "source": "bed",
+              "target": "p1"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "wake-refill",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "wake-refill",
+              "source": "bed",
+              "target": "p2"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "forage-respawn",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "forest-forage-summer",
+              "at": "22,31"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "two-am",
+            "send": "StartTimer",
+            "fields": {
+              "name": "two-am",
+              "seconds": 840
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "pass-out-fee",
+            "send": "SpendCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 300
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pass-out-sleep",
+            "send": "RequestSleep",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pass-out-sleep",
+            "send": "RequestSleep",
+            "fields": {
+              "playerId": "p2"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "SeasonChanged",
+          "TileChanged",
+          "DayStarted",
+          "TileChanged",
+          "TileChanged",
+          "EffectApplied",
+          "EffectApplied",
+          "TimerExpired",
+          "CurrencyChanged"
+        ],
+        "opaque": [
+          "ApplyArea",
+          "RequestSleep"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Scoring chain: harvesting a ripe parsnip bags it, adds 8 farming XP, crosses level 5 (not level 1 again), offers the two level-5 professions from the pool, and the pick (Tiller) becomes an unlock",
+        "sent": [
+          {
+            "link": "tilemap.harvest",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "parsnip",
+              "count": 1
+            },
+            "on": "CellActed"
+          },
+          {
+            "link": "xp-farming",
+            "send": "AddTally",
+            "fields": {
+              "name": "farmingXp",
+              "for": "p1",
+              "amount": 8
+            },
+            "on": "CellActed"
+          },
+          {
+            "link": "skill-level-unlocks",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "farming-5"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "profession-choice",
+            "send": "MakeOffer",
+            "fields": {
+              "count": 2,
+              "playerId": "p1",
+              "poolId": "farming-5"
+            },
+            "on": "Unlocked"
+          },
+          {
+            "link": "profession-pick",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "tiller"
+            },
+            "on": "OfferPicked"
+          }
+        ],
+        "events": [
+          "CellActed",
+          "CellActed",
+          "ItemAdded",
+          "TallyChanged",
+          "Unlocked",
+          "OfferMade",
+          "OfferPicked",
+          "Unlocked"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "One gift link, two commands: the last loved amethyst on Abigail's birthday is +640 even though clay slides into the selected slot when the stack empties; a second gift that day is turned away; a farmer holding a hoe talks to Willy for +20, and Willy's line (a content trigger) hands over the bamboo pole once, not on the second talk",
+        "sent": [
+          {
+            "link": "gift",
+            "send": "RemoveItem",
+            "fields": {
+              "count": 1,
+              "containerId": "p1",
+              "itemId": "amethyst"
+            },
+            "on": "Interacted"
+          },
+          {
+            "link": "gift",
+            "send": "AdjustAffinity",
+            "fields": {
+              "reason": "gift",
+              "a": "p1",
+              "b": "abigail",
+              "amount": 640
+            },
+            "on": "Interacted"
+          },
+          {
+            "link": "talk-starts-dialogue",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p2",
+              "nodeId": "willy"
+            },
+            "on": "Interacted"
+          },
+          {
+            "link": "talk-raises-affinity",
+            "send": "AdjustAffinity",
+            "fields": {
+              "amount": 20,
+              "reason": "talk",
+              "a": "p2",
+              "b": "willy"
+            },
+            "on": "Interacted"
+          },
+          {
+            "link": "trigger:DialogueDefs.willy",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "bamboo-pole",
+              "count": 1,
+              "containerId": "p2"
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "trigger:DialogueDefs.willy",
+            "send": "SetFlag",
+            "fields": {
+              "key": "willy-rod",
+              "value": true
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "talk-starts-dialogue",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p2",
+              "nodeId": "willy"
+            },
+            "on": "Interacted"
+          }
+        ],
+        "events": [
+          "Interacted",
+          "ItemRemoved",
+          "AffinityChanged",
+          "Interacted",
+          "Interacted",
+          "DialogueLine",
+          "AffinityChanged",
+          "ItemAdded",
+          "FlagChanged",
+          "Interacted",
+          "DialogueLine"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "In the mine: a slime kill crosses combat level 1 and the worn Vampire Ring (an item trigger) heals the killer; then the farmer faints, loses gold and a stack, is revived and wakes at the clinic",
+        "sent": [
+          {
+            "link": "xp-combat",
+            "send": "AddTally",
+            "fields": {
+              "name": "combatXp",
+              "amount": 5,
+              "for": "p1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "trigger:ItemDefs.vampire-ring",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "vampire-heal",
+              "source": "vampire-ring",
+              "target": "farmer-1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "skill-level-unlocks",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "combat-1"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "faint-mine-losses",
+            "send": "SpendCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 2500
+            },
+            "on": "Died"
+          },
+          {
+            "link": "faint-mine-losses",
+            "send": "RemoveItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "quartz",
+              "count": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "faint-wake-at-clinic",
+            "send": "Revive",
+            "fields": {
+              "entityId": "farmer-1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "faint-wake-at-clinic",
+            "send": "MoveToLocation",
+            "fields": {
+              "location": "town",
+              "at": "clinic-bed",
+              "entityId": "farmer-1"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "Died",
+          "TallyChanged",
+          "EffectApplied",
+          "Unlocked",
+          "Died",
+          "CurrencyChanged",
+          "ItemRemoved",
+          "Revived",
+          "LocationChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Extension outputs feed the chain: a caught catfish lands in the bag and crosses fishing level 1; the bin's night total pays 1,250 gold",
+        "sent": [
+          {
+            "link": "fish-to-bag",
+            "send": "AddItem",
+            "fields": {
+              "count": 1,
+              "containerId": "p1",
+              "itemId": "catfish"
+            },
+            "on": "FishCaught"
+          },
+          {
+            "link": "xp-fishing",
+            "send": "AddTally",
+            "fields": {
+              "name": "fishingXp",
+              "for": "p1",
+              "amount": 28
+            },
+            "on": "FishCaught"
+          },
+          {
+            "link": "skill-level-unlocks",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "fishing-1"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "bin-pays",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 1250
+            },
+            "on": "ItemsShipped"
+          }
+        ],
+        "events": [
+          "FishCaught",
+          "ItemAdded",
+          "TallyChanged",
+          "Unlocked",
+          "ItemsShipped",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

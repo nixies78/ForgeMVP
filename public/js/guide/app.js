@@ -33,6 +33,8 @@ import { crumbs } from './render/ui.js';
 import { renderHome } from './screens/home.js';
 import { renderCategory } from './screens/category.js';
 import { renderRoute } from './screens/route.js';
+import { renderScope } from './screens/scope.js';
+import { applyScope, purposeOf, skipsScreen } from '../project-scope.js';
 import { renderGameType } from './screens/gametype.js';
 import { renderQuestion } from './screens/question.js';
 import { renderBrand } from './screens/brand.js';
@@ -57,6 +59,7 @@ import { renderWin, renderArtFamily, renderArtStyle, renderLook, renderLightPage
 
 const SCREENS = {
   home: renderHome,
+  scope: renderScope,
   route: renderRoute,
   category: renderCategory,
   gametype: renderGameType,
@@ -97,6 +100,7 @@ const SCREENS = {
 
 const SCREEN_TITLES = {
   home: 'Design a game',
+  scope: 'Why you are making it',
   route: 'What players do',
   category: 'Game category',
   gametype: 'Game type',
@@ -312,7 +316,10 @@ async function boot() {
   } else if (handover.record && state.gameTypeKey && goTo === 'quick') {
     /* The Randomiser's go: fill every answer, then ask only how much the creator does themselves. */
     await quickFill(ctx);
-    navigate(ctx, { screen: 'logic' }, { replace: true });
+    /* No purpose picked on the randomiser: the scope page first. A sketch skips the logic page, so the next step decides. */
+    if (!state.design.purpose) navigate(ctx, { screen: 'scope' }, { replace: true });
+    else if (skipsScreen(recordFromState(state), 'logic')) goNext(ctx, { replace: true });
+    else navigate(ctx, { screen: 'logic' }, { replace: true });
   } else if (handover.record || parseHash(window.location.hash).screen === 'next') {
     goNext(ctx, { replace: true });
   } else if (!window.location.hash) {
@@ -950,7 +957,7 @@ function createActions(ctx) {
       state.design[field] = value || null;
       /* A pick is the creator's, "Not given" included: it is never guessed over again. The other field, if still a
        * guess, follows (a bigger team needs less time). */
-      state.design.confirmed = { ...state.design.confirmed, [field]: true };
+      state.design.confirmed = { ...state.design.confirmed, [field]: true, ...(field === 'team' ? { teamFromPurpose: false } : {}) };
       guessProfile(ctx);
       invalidateSignoff(ctx);
       renderScreen(ctx);
@@ -960,7 +967,7 @@ function createActions(ctx) {
     chooseProfile(field, value) {
       if (!['team', 'logicBy', 'assetsBy'].includes(field)) return;
       state.design[field] = value;
-      state.design.confirmed = { ...state.design.confirmed, [field]: true };
+      state.design.confirmed = { ...state.design.confirmed, [field]: true, ...(field === 'team' ? { teamFromPurpose: false } : {}) };
       guessProfile(ctx);
       invalidateSignoff(ctx);
       goNext(ctx);
@@ -1435,6 +1442,38 @@ function createActions(ctx) {
         state.gameName = '';
       }
       renderScreen(ctx);
+    },
+
+    /**
+     * The scope page (screens/scope.js): why it is being made, how long there is, who is making it, and the depth. Each pick
+     * is the creator's; applyScope fills best guesses for the rest, and for learning or a production the experience too.
+     */
+    chooseScope(field, value) {
+      if (!['purpose', 'timeline', 'team', 'depth'].includes(field)) return;
+      const d = state.design;
+      d[field] = value;
+      const c = (d.confirmed = { ...d.confirmed });
+      if (field === 'timeline') c.timeline = true;
+      if (field === 'depth') c.depth = true;
+      if (field === 'team') { c.team = true; c.teamFromPurpose = false; }
+      applyScope(d);
+      const p = purposeOf(d.purpose);
+      if (field === 'purpose' && p && p.experienceLevel && !state.experienceChosen) {
+        state.experienceLevel = p.experienceLevel;
+        state.experienceChosen = true;
+      }
+      guessProfile(ctx);
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    /**
+     * Continue from the scope page: always the first question (2026-12-10). A game already in the session keeps its answers,
+     * ticked, but is walked through again: resuming it skipped every question and landed on its finished document.
+     */
+    scopeContinue() {
+      if (!state.design.purpose) return;
+      navigate(ctx, { screen: 'route', step: 'verb' });
     },
 
     chooseExperience(levelId) {

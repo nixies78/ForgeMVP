@@ -1,0 +1,489 @@
+{
+  "id": "tetris",
+  "name": "Tetris",
+  "type": "Puzzle: falling blocks",
+  "preset": "puzzle_mystery",
+  "engine": "godot",
+  "players": "1",
+  "summary": "Single-player marathon Tetris on a 10x20 board (plus hidden spawn rows): 7-bag randomiser, next queue, hold, soft and hard drop, SRS rotation, lock delay, level-by-lines speed-up read from a tally, NES-style line scores times level through points-formula, game over on block-out, pause from the menu, and a saved local top-10 on the model HUD. T-spins, back-to-back and drop points are still left out: no event says how a piece was locked.",
+  "history": [
+    {
+      "modelVersion": "0.2.0-draft",
+      "score": 5,
+      "fitPercent": 45,
+      "verdict": "fits with extensions",
+      "extensions": 12
+    },
+    {
+      "modelVersion": "0.3.0-draft",
+      "score": 7,
+      "fitPercent": 70,
+      "verdict": "fits with extensions",
+      "extensions": 6
+    }
+  ],
+  "previous": {
+    "modelVersion": "0.4.0-draft",
+    "score": 7,
+    "fitPercent": 75,
+    "verdict": "fits with extensions",
+    "extensions": 7
+  },
+  "modules": [
+    "grid",
+    "scoring",
+    "win"
+  ],
+  "strategies": [
+    "grid-lines",
+    "points-formula",
+    "win-board-full"
+  ],
+  "ruleSettings": {
+    "points-formula": {
+      "formula": "On CellsCleared: [0, 40, 100, 300, 1200][count / GridDefs.width] * (level + 1), where level is the game tally \"level\" in Tallies before this clear. Any other progress event (PieceLocked, ScoreChanged, TallyChanged): 0.",
+      "reads": [
+        "Tallies",
+        "GridDefs"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "lines-tally",
+      "on": "CellsCleared",
+      "send": "AddTally",
+      "reads": [
+        "GridDefs"
+      ],
+      "line": "Each clear adds its rows to the game tally \"lines\": AddTally { for: game, name: lines, amount: count / GridDefs.width }. The amount is a sum over the event and a table; a link has no field for that, so it is written here in words."
+    },
+    {
+      "id": "level-up",
+      "on": "TallyChanged",
+      "send": "SetTally",
+      "if": "name == \"lines\" and TetrisTuning.startLevel + floor(value / TetrisTuning.linesPerLevel) > the \"level\" tally",
+      "reads": [
+        "Tallies",
+        "TetrisTuning"
+      ],
+      "line": "When the lines tally crosses the next multiple of linesPerLevel, set the game tally \"level\" to startLevel + floor(lines / linesPerLevel). Grid reads that tally for its speed (GridDefs.speedFrom)."
+    },
+    {
+      "id": "first-piece",
+      "on": "RoundStarted",
+      "send": "SpawnPiece",
+      "line": "A new round spawns the first piece. pieceId is left empty, meaning \"take it from GridState.next\"; grid fills next from GridDefs.sequence at reset(round). After that, grid spawns on its own after each lock."
+    }
+  ],
+  "eventOrder": {
+    "CellsCleared": [
+      "scoring",
+      "links"
+    ]
+  },
+  "tags": {
+    "commands": {
+      "SetTimeScale": [
+        "choice"
+      ]
+    },
+    "events": {
+      "TallyChanged": [
+        "cue"
+      ]
+    }
+  },
+  "lifetimes": {
+    "Scores": "round",
+    "Tallies": "round",
+    "Outcome": "round"
+  },
+  "needs": [
+    "two-d",
+    "saved-per-player"
+  ],
+  "content": [
+    {
+      "table": "GridDefs",
+      "rows": "One board row: width 10, height 20 visible + 20 hidden buffer rows; stepMs by level for levels 0-29 (classic frames-per-row converted at 60 Hz); speedFrom: the game tally \"level\"; lockDelayMs 500; rotation: SRS, with one kick table for I, one shared by J L S T Z, none for O; sequence: 7-bag. pieces: the 7 tetrominoes (I, O, T, S, Z, J, L), each with its 4 rotation states, spawn cell and colour."
+    },
+    {
+      "table": "GameRules",
+      "rows": "seed (0 = random each run). Nothing else: line points are in the points-formula settings and the level tuning has its own table."
+    },
+    {
+      "table": "TetrisTuning",
+      "rows": "linesPerLevel 10, startLevel 0 (menu pick 0-19), maxLockResets 15. An open content table owned by content; read by the level-up link (and by grid for the lock-reset cap, undeclared)."
+    },
+    {
+      "table": "FlowDef",
+      "rows": "mode: runs; scopes: round. phases: title, playing, paused, results. eventOrder: CellsCleared -> scoring, then links. One run = one round; Retry starts a new round, which resets GridState, Tallies, Scores and Outcome."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Playfield (10x20 plus hidden rows)",
+      "to": "GridDefs.width/height; GridState.cells (grid)",
+      "how": "Grid owns the cell array; round lifetime, so a new run clears it through reset(round)."
+    },
+    {
+      "concept": "Player moves, soft/hard drop, rotate, hold",
+      "to": "MoveOnGrid from Controls (sendsAny input); grid handles it",
+      "how": "Every Tetris input is a value of MoveOnGrid.move, and v0.5 adds frame, so DAS/ARR (done in Controls) and replays can be frame-exact."
+    },
+    {
+      "concept": "SRS rotation and wall kicks",
+      "to": "GridDefs.rotation (data); logic inside grid's MoveOnGrid handler",
+      "how": "v0.5 gives the rotation system and kick tables a declared home in GridDefs. Running them is still grid code: the grid rule contract is only settle(grid), so there is no swappable rotate or canMove."
+    },
+    {
+      "concept": "7-bag randomiser, spawn and next queue",
+      "to": "GridDefs.sequence = bag; GridState.next; grid uses random; link first-piece (RoundStarted -> SpawnPiece)",
+      "how": "The randomiser is now a named setting, and the first-piece link gives SpawnPiece a sender, so the first spawn is no longer implied. The bag itself is grid code, with no piece-sequence contract."
+    },
+    {
+      "concept": "Gravity (auto fall) and speed by level",
+      "to": "grid ticks; GridDefs.stepMs by level + speedFrom; grid readsIf Tallies",
+      "how": "Grid steps the piece down every stepMs for the current \"level\" tally, and declares that read. Fixed in v0.5: v0.4 read an extension undeclared."
+    },
+    {
+      "concept": "Lock delay",
+      "to": "grid ticks; GridState.lockAt; GridDefs.lockDelayMs",
+      "how": "When grounded grid sets lockAt; at expiry (or on hard drop) it locks and emits PieceLocked. The 15-move reset cap is in TetrisTuning, which grid cannot declare reading (GridDefs has no maxLockResets field)."
+    },
+    {
+      "concept": "Hold piece",
+      "to": "MoveOnGrid(hold); GridState.hold (grid)",
+      "how": "Swaps the active piece with the held one, once per piece."
+    },
+    {
+      "concept": "Line clear",
+      "to": "grid with the grid-lines rule (settle)",
+      "how": "After a lock, settle clears full rows and drops the rows above; grid emits CellsCleared(count) (tags progress, cue) and CellsChanged."
+    },
+    {
+      "concept": "Lines and level",
+      "to": "scoring Tallies \"lines\" and \"level\" (game); links lines-tally and level-up",
+      "how": "No extension any more: the lines-tally link turns CellsCleared into AddTally, and the level-up link turns a TallyChanged past the threshold into SetTally(level). Tallies are tagged hud and menu, so both show on the HUD and the results screen."
+    },
+    {
+      "concept": "Score for line clears",
+      "to": "scoring with points-formula (reads Tallies, GridDefs); eventOrder CellsCleared: scoring, links",
+      "how": "The formula gives NES line scores times (level + 1). eventOrder puts scoring before the links on CellsCleared, so the score uses the level from before the clear. The links system sits in the triggers phase, before rules, and the model does not say whether eventOrder or phase order wins."
+    },
+    {
+      "concept": "Game over (block out)",
+      "to": "grid emits BoardFull (tag outcome); win with win-board-full; flow moves to results",
+      "how": "Win hears outcome, writes Outcome and emits OutcomeReached once; flow listens for it. Model end to end."
+    },
+    {
+      "concept": "Pause",
+      "to": "SetTimeScale tagged choice (top-level tags); Menus send it; clock",
+      "how": "New: tagging SetTimeScale choice lets the pause menu send it with no extension. Whether the board stops is unclear: grid does not use the clock, and GridState.stepAt and lockAt are its own end times."
+    },
+    {
+      "concept": "Retry",
+      "to": "flow (core), mode runs; Menus sends SetReady, flow hears PlayerReady",
+      "how": "A new round resets grid, scoring (Scores and Tallies made round-lived) and win; the first-piece link starts the board."
+    },
+    {
+      "concept": "High-score table",
+      "to": "highscores (extension) + HighScores (saved); save (core)",
+      "how": "On OutcomeReached compares Scores and the tallies with the table, inserts, then sends SaveNow; loads on ProfileLoaded. Tagged hud and menu. Still an extension: Scores is not serializable and Profile has no ranked list."
+    },
+    {
+      "concept": "Board, next, hold on screen; sounds",
+      "to": "boardView (extension, role board); model HUD; model audio hears cue",
+      "how": "boardView now takes the v0.5 board role, so it no longer collides with the HUD. Audio plays PieceLocked, CellsCleared and TallyChanged (tagged cue by the game; the level change picks the level-up sound)."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "data",
+      "id": "TetrisTuning",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "linesPerLevel",
+        "startLevel",
+        "maxLockResets"
+      ],
+      "why": "Lines per level, the start level and the lock-reset cap have no field in GridDefs or GameRules. An open content table, owned by content. The level-up link declares its read; grid cannot declare reading maxLockResets."
+    },
+    {
+      "kind": "system",
+      "id": "highscores",
+      "name": "High scores",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "saved",
+      "phase": "persistence",
+      "owns": [
+        "HighScores"
+      ],
+      "reads": [
+        "Scores",
+        "Tallies"
+      ],
+      "listens": [
+        "OutcomeReached",
+        "ProfileLoaded"
+      ],
+      "sends": [
+        "SaveNow"
+      ],
+      "emits": [],
+      "uses": [],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Keeps the local top-10 and asks Save to write it when a run ends with a new entry.",
+      "why": "Unchanged since v0.3: scoring is not serializable and Profile is xp, unlocks and loose stats, not a ranked table. No v0.5 link can insert into a sorted, capped list."
+    },
+    {
+      "kind": "data",
+      "id": "HighScores",
+      "lifetime": "saved",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "entries (name, score, lines, level, date)"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ],
+      "why": "The classic arcade top-10. Tagged hud and menu so the model HUD and the results menu read it."
+    },
+    {
+      "kind": "system",
+      "id": "boardView",
+      "name": "Board view",
+      "layer": "presentation",
+      "pattern": "View (observer)",
+      "instance": "player",
+      "role": "board",
+      "phase": "presentation",
+      "reads": [
+        "GridState",
+        "GridDefs"
+      ],
+      "listens": [
+        "CellsChanged",
+        "PieceLocked"
+      ],
+      "sends": [],
+      "emits": [],
+      "uses": [
+        "ui"
+      ],
+      "purpose": "Draws the board, the active piece and its ghost, the next queue and the hold slot.",
+      "why": "v0.5 added the board role (TileMapLayer or Node2D on Godot), so this no longer collides with the HUD, but the model still has no system that draws a grid: the role exists, the view does not."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Grid system + GridState",
+      "home": "Board.tscn root (Node2D) with board.gd; cells as a PackedByteArray of 10x40 piece ids, activePiece/next/hold as small Dictionaries, stepAt/lockAt as tick counts. The match-state role (Node with a MultiplayerSynchronizer) is still wrong for a single-player game: a plain Node is enough."
+    },
+    {
+      "thing": "scoring (Scores, Tallies), win, links",
+      "home": "Child Nodes of Board.tscn, not autoloads. rules-authority still maps to an autoload on the multiplayer authority, but these hold per-run state that should die with the board scene. The formula and the link conditions are parsed once into Godot Expression objects."
+    },
+    {
+      "thing": "Message bus, command queue, event order",
+      "home": "EventBus autoload with signals for events, plus a command queue drained in _physics_process in phase order; eventOrder becomes a per-event listener list sorted at start, since Godot signals fire in connection order."
+    },
+    {
+      "thing": "Clock, grid step and lock timers",
+      "home": "Fixed 60 Hz _physics_process counting ticks, not Timer nodes; classic gravity is frames per row. The model still stores end times, so the Godot adapter converts. Pause sets Engine.time_scale or a paused flag the board checks."
+    },
+    {
+      "thing": "GridDefs, GameRules, TetrisTuning, FlowDef",
+      "home": "Custom Resource classes saved as .tres (TetrominoDef with rotations; a kick-table Resource; a speed curve array). Matches the content home."
+    },
+    {
+      "thing": "Random pieces stream",
+      "home": "A RandomNumberGenerator held by the random autoload, one named stream \"pieces\", seeded from GameRules.seed at reset(round); grid draws from it to refill the bag."
+    },
+    {
+      "thing": "Controls (DAS/ARR)",
+      "home": "InputMap actions read in the player input node; delayed auto-shift and auto-repeat by hand in _physics_process, sending MoveOnGrid with the frame number."
+    },
+    {
+      "thing": "boardView",
+      "home": "TileMapLayer (or _draw) on the Board.tscn Node2D, which is exactly what the v0.5 board role says for Godot."
+    },
+    {
+      "thing": "HUD and Menus",
+      "home": "Control scenes on a CanvasLayer: score, lines, level, top-10 on the HUD; pause and game-over menus. Static Camera2D, so the model camera does nothing."
+    },
+    {
+      "thing": "Save + HighScores",
+      "home": "Save autoload writing user://highscores.cfg with ConfigFile, with a version key."
+    }
+  ],
+  "review": {
+    "score": 8,
+    "fitPercent": 82,
+    "verdict": "fits with extensions",
+    "summary": "v0.5 answered Tetris's biggest finding: the level is now a scoring tally, grid declares reading it for its speed (speedFrom), and two links (CellsCleared -> AddTally, TallyChanged -> SetTally) replace the levelling system, its data and its event. eventOrder makes scoring see the level from before the clear, GridDefs names the rotation system and the randomiser, a link gives SpawnPiece a sender, the board role ends the false HUD clash, and tagging SetTimeScale choice gives a pause button. Extensions fall from 7 to 4 (2 systems). The one checker error is a checker bug: eventOrder ignores systems that listen by tag. What is left: rotation and the bag are data with no rule behind them, PieceLocked still cannot express T-spins or drops, a link cannot compute its payload, and best scores still need their own saved system.",
+    "fixed": [
+      "The level is a tally: scoring owns Tallies, so \"lines\" and \"level\" are model data, tagged hud and menu. levelling, SpeedLevel and LevelUp are gone.",
+      "Grid reads the level: grid readsIf Tallies and GridDefs.speedFrom names the tally, so the fall speed is a declared read, not a hidden one.",
+      "Links replace the glue system: CellsCleared -> AddTally(lines) and TallyChanged -> SetTally(level) are links, not an extension.",
+      "Same-phase order can be declared: eventOrder { CellsCleared: [scoring, links] } says the score is taken before the lines and level move. (The checker wrongly refuses it; see gaps.)",
+      "GridDefs has rotation and sequence fields, so SRS kicks and the 7-bag have a declared home.",
+      "SpawnPiece has a sender: a RoundStarted -> SpawnPiece link starts the board.",
+      "The board view takes the new board role, so the checker no longer warns that it shadows the HUD.",
+      "Pause: tagging SetTimeScale choice lets the pause menu send it without an extension."
+    ],
+    "strengths": [
+      "Grid is a real falling-block module: one owner for the board, moves, gravity, lock, hold and spawn, and now a declared speed source.",
+      "Tallies plus links is exactly how classic Tetris's lines/level loop should look: counters in the model, the rule in two lines of the game file, checked by the checker.",
+      "points-formula with reads keeps the scoring table and level multiplier as data.",
+      "eventOrder turns a hidden race into a declared fact in the game file.",
+      "Top-level tags let the game put existing model commands (SetTimeScale) and events (TallyChanged) on menus and audio without copies.",
+      "grid-lines, win-board-full and the outcome tag still end the game end to end with no extension; FlowDef runs plus reset(round) gives retry."
+    ],
+    "gaps": [
+      "Checker bug, the one error: the eventOrder check reads a system's plain listens before expand(), so scoring, which reacts to CellsCleared through hears: [progress], is refused with \"does not react to CellsCleared\". Every system that listens by tag (scoring, win, save, HUD, audio) is affected. The order is right; the check is wrong.",
+      "A link cannot compute its payload. lines-tally needs amount = count / GridDefs.width and level-up needs value = startLevel + floor(lines / linesPerLevel); the link schema has on, send, if and reads but no field mapping, so both are written in words and the checker cannot see them.",
+      "eventOrder and phases disagree: links runs in the triggers phase, which comes before rules, yet eventOrder puts scoring (rules) before links on CellsCleared. The model does not say which wins, and the checker accepts both.",
+      "The grid rule is still only settle(grid). GridDefs.rotation and GridDefs.sequence are data fields with no contract behind them, so SRS vs classic rotation, wall kicks, legal-move tests and bag vs random stay hard-coded in grid.",
+      "PieceLocked carries only cells: no piece, last move, kick or drop distance, so T-spins, back-to-back and soft/hard drop points are out even with points-formula.",
+      "scoring hears every progress event, now including TallyChanged from its own tallies, so the formula must return 0 for PieceLocked, ScoreChanged and TallyChanged. A rule cannot say which events it scores.",
+      "GridDefs has no lock-reset cap, entry delay (ARE) or line-clear delay; maxLockResets sits in an extension table grid cannot declare reading, and settle runs in one step.",
+      "No model view for a grid: the board role exists but no system has it, so every grid game writes the same board view.",
+      "Best scores still need their own saved extension: scoring is not serializable and Profile has no ranked table.",
+      "Pause is half there: SetTimeScale can be sent from a menu, but grid does not use the clock, so whether GridState.stepAt and lockAt stop is undefined.",
+      "Tagging TallyChanged cue makes every tally change a cue (lines and level); audio cannot filter by name declaratively, so the level-up sound is picked in audio code.",
+      "Godot mapping for single-player is unchanged: rules-authority maps to an autoload on the multiplayer authority and match-state to a MultiplayerSynchronizer node, both wrong for per-run state in an offline game.",
+      "Clock and GridState still store end times; a frame-counted game wants tick counts. Input commands now carry frame, grid timers do not."
+    ],
+    "recommendations": [
+      "check.js: in checkInstance, test eventOrder (and link warnings) against expand(a).systems, so systems that react through hears count as listening.",
+      "links: add a \"with\" map from command fields to expressions over the event and the read data (amount: count / GridDefs.width), checked like points-formula reads.",
+      "Say whether eventOrder overrides phase order, or have the checker refuse an eventOrder that runs a later-phase system first.",
+      "gridrule: add canMove(grid, piece, move), rotate(grid, piece, dir) and a piecerule contract (bag, random, NES re-roll) that GridDefs.rotation and GridDefs.sequence pick.",
+      "PieceLocked: add piece, lastMove, kicked and dropDistance, so points-formula can score T-spins and drops.",
+      "GridDefs: add maxLockResets, entryDelayMs and clearDelayMs; split the clear into CellsClearing (rows) and CellsCleared after the delay.",
+      "Presentation: a model boardView system with the board role, on whenever grid is on, reading GridState.",
+      "points-formula: an \"on\" setting listing the events it scores.",
+      "scoring: a saved best-scores table keyed by player (top N, sorted), tagged hud and menu, so arcade games need no extension.",
+      "grid uses clock: GridState timers pause with PauseTimer/SetTimeScale; add a Pause command tagged choice to flow.",
+      "roles for Godot: when online is off, map rules-authority and match-state to a plain Node in the gameplay scene.",
+      "clock: a fixed-tick time mode alongside end times."
+    ]
+  },
+  "checker": {
+    "modelVersion": "0.5.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      }
+    ],
+    "modules": [
+      "grid",
+      "scoring",
+      "win"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "grid",
+      "scoring",
+      "win",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "highscores",
+      "boardView"
+    ],
+    "capabilities": [
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 16,
+    "totalSystems": 60,
+    "usedPercent": 27,
+    "usedModules": 3,
+    "totalModules": 47,
+    "extensionCount": 4,
+    "extensionSystems": 2
+  }
+}

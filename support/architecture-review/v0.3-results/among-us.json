@@ -1,0 +1,1131 @@
+{
+  "id": "among-us",
+  "name": "Among Us",
+  "type": "Social deduction: hidden impostors, tasks and meetings",
+  "preset": "social_roleplay",
+  "engine": "uefn",
+  "players": "4-15",
+  "summary": "Crewmates walk a top-down ship doing tasks while 1-3 hidden impostors kill, vent and sabotage; any body report or the emergency button calls a meeting with chat and a vote that ejects one player, and the crew wins on tasks or by ejecting every impostor while the impostors win on numbers or an unfixed critical sabotage.",
+  "modules": [
+    "online",
+    "roles",
+    "voting",
+    "communication",
+    "space",
+    "motion",
+    "vision",
+    "spawning",
+    "interaction",
+    "combat",
+    "objectives",
+    "win"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "move-character",
+    "calc-add-multiply",
+    "spawn-fixed",
+    "win-roles"
+  ],
+  "lifetimes": {
+    "Votes": "encounter"
+  },
+  "needs": [
+    "custom-ui",
+    "runtime-spawn"
+  ],
+  "content": [
+    {
+      "table": "RoleDefs",
+      "rows": "crewmate (count = players - impostors, winsWith crewmate) and impostor (count 1-3 from the lobby setting, winsWith impostor); impostor abilities kill, vent and the sabotages. There is no field for each side's win condition."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "Health 0-1 (default 1)"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "crewmate: speed from the lobby setting, no jump, no dash"
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "killed (instant, Health to 0), ejected (instant, Health to 0, cue: ejection cutscene)"
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "kill (cooldown = kill cooldown setting, blockedBy dead, in-vent, frozen), vent (blockedBy dead, frozen), sabotage-lights, sabotage-comms, sabotage-reactor, sabotage-o2, sabotage-doors (shared cooldown, blockedBy dead, frozen)"
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "knife: ability kill, damageEffect killed, range short / medium / long from the lobby setting"
+    },
+    {
+      "table": "TagDefs",
+      "rows": "dead, in-vent (hidden to vision), frozen (motion stops), impostor"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "crewmate character, corpse (spawned on a kill), emergency button, task consoles, sabotage fix panels, vents, doors"
+    },
+    {
+      "table": "FlowDef",
+      "rows": "mode rounds, roundsToPlay 1; scopes round, encounter (one encounter per meeting); phases lobby, intro (role reveal), playing, meeting (discussion), voting, ejection, results"
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "crew-tasks: required, completed once by the tasks system when the crew task bar reaches 100%"
+    },
+    {
+      "table": "GameRules",
+      "rows": "seed, plus (no field exists yet) impostor count, kill cooldown, crew and impostor vision, discussion and voting seconds, emergency meetings per player, button cooldown, common/long/short task counts, confirm ejects, anonymous votes"
+    },
+    {
+      "table": "TaskDefs (extension)",
+      "rows": "About 30 tasks on The Skeld: taskId, kind (common, short, long, visual), steps with the console and room for each (Fix Wiring x3, Download/Upload, Swipe Card, Submit Scan...)"
+    },
+    {
+      "table": "VentDefs (extension)",
+      "rows": "14 vents with the room and the vents each links to (Electrical-MedBay-Security, Admin-Cafeteria-Corridor...)"
+    },
+    {
+      "table": "SabotageDefs (extension)",
+      "rows": "lights (fix: 1 panel, 5 switches; crew sight radius cut), comms (1 panel, hides tasks), reactor (2 panels held at once, 30 s critical), o2 (2 panels with codes, 45 s critical), doors per room (10 s)"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Hidden impostor role",
+      "to": "Roles (roles, authority group), RoleDefs; role-loadout extension",
+      "how": "Roles deals roles on RoundStarted with the seeded stream. Roles is now 'group' data, so impostors see each other and crewmates see only themselves. role-loadout hears RoleAssigned and grants kill, vent and sabotage abilities, equips the knife, tags the impostor and sets each role's sight radius."
+    },
+    {
+      "concept": "Walking the ship",
+      "to": "Motion (motion) with move-character; Volumes (space) per room",
+      "how": "Walking is the engine's character under move-character. Motion reads Tags, so the frozen tag stops everyone at a meeting. Vents and the meeting-table gather use MoveEntity, which motion now handles. Room volumes raise TriggerEntered for the admin map."
+    },
+    {
+      "concept": "Crew vision and lights",
+      "to": "Visibility (vision), SetSightRadius",
+      "how": "vision works out what each player sees from their radius, walls and the in-vent tag. role-loadout sets crew and impostor radius; the lights sabotage sends SetSightRadius to every crewmate and restores it on the fix. On UEFN the checker refuses this module (per-player-vision: no)."
+    },
+    {
+      "concept": "Tasks and the task bar",
+      "to": "TaskAssignments + TaskProgress (tasks extension), objectives",
+      "how": "Using a console raises Interacted; the task screen runs the minigame locally and sends SubmitTask; tasks checks it is that player's step, counts it, and sends CompleteObjective(crew-tasks) when the crew total is done. Impostors get a fake list that never counts."
+    },
+    {
+      "concept": "Kill",
+      "to": "abilities + combat + attributes + vitals",
+      "how": "ActivateAbility(kill, target) passes the cooldown and blocking tags; combat checks knife range and sends ApplyEffect(killed); Health drops to 0, vitals emits Died and adds the dead tag. A refused kill comes back as CommandRefused, which the HUD hears."
+    },
+    {
+      "concept": "Body and report",
+      "to": "Bodies (bodies extension), ReportBody (meetings extension)",
+      "how": "bodies hears Died (not by vote) and spawns a corpse at the victim's Motion position; Controls send ReportBody (tagged input) near a corpse, which opens a meeting; bodies despawns every corpse when the phase becomes meeting."
+    },
+    {
+      "concept": "Emergency meeting as an encounter",
+      "to": "MeetingState (meetings extension), flow StartScope/EndScope",
+      "how": "Interacted on the emergency button, if the caller is alive, has uses left, the button cooldown is over and no critical sabotage is on, starts a meeting: StartScope(encounter), AdvancePhase(meeting), frozen tag on everyone, teleport to the table, StartTimer(discussion). EndScope after the ejection clears only the meeting's data (the Votes), not the round."
+    },
+    {
+      "concept": "Meeting chat and dead chat",
+      "to": "Channels (communication), ChatInbox (chat extension)",
+      "how": "communication switches channels on PhaseChanged and Died (meeting, dead); SendChat is copied by chat into the owner-only inbox of every player allowed to read that channel, so ghosts' chat never reaches the living."
+    },
+    {
+      "concept": "Voting",
+      "to": "Votes (voting, lifetime encounter), menus",
+      "how": "When the discussion timer runs out meetings sends CallVote; menus send CastVote (tagged choice); ballots are sealed until VoteResolved; voting resolves when all have voted or its timer expires. Skip, tie = no ejection and dead players not voting are not in the model."
+    },
+    {
+      "concept": "Ejection",
+      "to": "meetings extension, attributes, vitals",
+      "how": "meetings hears VoteResolved; on a clear majority it sends ApplyEffect(ejected) to the player (Died by vote, so no corpse), emits PlayerEjected (tagged menu and cue, so menus show the cutscene without a copy of the screen), then EndScope and AdvancePhase back to playing."
+    },
+    {
+      "concept": "Sabotage",
+      "to": "SabotageState (sabotage extension), Flags, Timers, Visibility",
+      "how": "AbilityActivated(sabotage-x) is heard by sabotage, which sets the comms/door flags, cuts crew sight for lights, or starts the critical timer; Interacted on the fix panels (two at once for reactor) clears it and cancels the timer. SabotageStarted is tagged hud and cue, so the HUD and alarm hear it."
+    },
+    {
+      "concept": "Vents",
+      "to": "VentState (venting extension), VentDefs",
+      "how": "AbilityActivated(vent) next to a vent adds the in-vent tag, which vision treats as hidden; VentMove (tagged input) teleports along a VentDefs link with MoveEntity; VentExit removes the tag."
+    },
+    {
+      "concept": "Ghosts",
+      "to": "LifeState (vitals), Tags, Channels, Visibility",
+      "how": "The dead tag blocks abilities, puts the player on the dead channel and lets them keep doing tasks; crew ghosts' tasks still count. Ghosts hidden from the living would be vision's job (refused on UEFN)."
+    },
+    {
+      "concept": "Who wins",
+      "to": "Outcome (win) with the win-roles rule",
+      "how": "win now reads Roles. Crew: ObjectiveCompleted(crew-tasks) or no living impostor. Impostors: living impostors >= living crew after a Died, or TimerExpired on the critical sabotage timer. All four are outcome-tagged events win hears; the conditions themselves live in the rule's code, not in data."
+    },
+    {
+      "concept": "Lobby and start",
+      "to": "Players, flow, spawning",
+      "how": "Players SetReady in the lobby; flow starts the round; spawning (fixed points) puts everyone round the cafeteria table."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "amongus-content",
+      "name": "Among Us content tables",
+      "layer": "data",
+      "pattern": "Data tables",
+      "instance": "game",
+      "role": "definition",
+      "owns": [
+        "TaskDefs",
+        "VentDefs",
+        "SabotageDefs"
+      ],
+      "handles": [],
+      "listens": [],
+      "sends": [],
+      "emits": [],
+      "reads": [],
+      "uses": [],
+      "implements": [],
+      "purpose": "Holds the three tables this game needs that the content system does not have.",
+      "why": "Still in v0.3: the core content system's table list is closed; a game cannot add a table to it, so a second content owner is the only way to add one without breaking content-is-data."
+    },
+    {
+      "kind": "system",
+      "id": "role-loadout",
+      "name": "Role loadout",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [],
+      "handles": [],
+      "listens": [
+        "RoleAssigned"
+      ],
+      "sends": [
+        "GrantAbility",
+        "EquipWeapon",
+        "AddTag",
+        "SetSightRadius"
+      ],
+      "emits": [],
+      "reads": [
+        "RoleDefs",
+        "GameRules"
+      ],
+      "uses": [],
+      "implements": [],
+      "purpose": "Gives each role what it can do: impostors get kill, vent and sabotage abilities, the knife and the impostor tag; each role gets its sight radius.",
+      "why": "Still in v0.3: RoleDefs lists abilities per role but the roles system never grants them."
+    },
+    {
+      "kind": "system",
+      "id": "tasks",
+      "name": "Crew tasks",
+      "layer": "systems",
+      "pattern": "Per-player checklist",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [
+        "TaskAssignments",
+        "TaskProgress"
+      ],
+      "handles": [
+        "SubmitTask"
+      ],
+      "listens": [
+        "RoleAssigned",
+        "PlayerLeft"
+      ],
+      "sends": [
+        "CompleteObjective"
+      ],
+      "emits": [
+        "TaskCompleted"
+      ],
+      "reads": [
+        "TaskDefs",
+        "Roles",
+        "LifeState",
+        "Flags"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Deals each crewmate their common, long and short tasks (impostors a fake list), accepts each step from the task screen, keeps the crew total, and completes the crew-tasks objective at 100%.",
+      "why": "v0.3 objectives can be per player (ObjectiveDefs.perPlayer), but they still give every player the same list: no random subset per player, no fake list for impostors, no ordered steps at named consoles, and a fixed target that cannot be 'players x tasks each'."
+    },
+    {
+      "kind": "system",
+      "id": "bodies",
+      "name": "Bodies",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [
+        "Bodies"
+      ],
+      "handles": [],
+      "listens": [
+        "Died",
+        "PhaseChanged"
+      ],
+      "sends": [
+        "SpawnEntity",
+        "DespawnEntity"
+      ],
+      "emits": [],
+      "reads": [
+        "EntityRegistry",
+        "Motion"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Leaves a corpse where a player was killed (not ejected), and clears all corpses when a meeting starts.",
+      "why": "Still in v0.3: vitals reports a death but nothing leaves anything in the world; pickups' Died drop is a loot roll, not a reportable body. (Motion now gives the victim's position, which v0.2 lacked.)"
+    },
+    {
+      "kind": "system",
+      "id": "meetings",
+      "name": "Meetings",
+      "layer": "systems",
+      "pattern": "State machine",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [
+        "MeetingState"
+      ],
+      "handles": [
+        "ReportBody"
+      ],
+      "listens": [
+        "Interacted",
+        "TimerExpired",
+        "VoteResolved"
+      ],
+      "sends": [
+        "StartScope",
+        "EndScope",
+        "AdvancePhase",
+        "StartTimer",
+        "CallVote",
+        "ApplyEffect",
+        "AddTag",
+        "RemoveTag",
+        "MoveEntity"
+      ],
+      "emits": [
+        "MeetingCalled",
+        "PlayerEjected"
+      ],
+      "reads": [
+        "Bodies",
+        "LifeState",
+        "Roles",
+        "SabotageState",
+        "GameRules"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Body reports and the emergency button: who called it and why, button uses and cooldown, opening an encounter scope, freezing and gathering everyone, discussion then vote, ejecting the result (with the optional role reveal) and closing the scope.",
+      "why": "Thinner than v0.2 (scopes now keep a meeting from resetting the round), but voting still knows nothing of why it was called, who may call it, a discussion before it, or what the result does."
+    },
+    {
+      "kind": "system",
+      "id": "sabotage",
+      "name": "Sabotage",
+      "layer": "systems",
+      "pattern": "State machine",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [
+        "SabotageState"
+      ],
+      "handles": [],
+      "listens": [
+        "AbilityActivated",
+        "Interacted",
+        "PhaseChanged"
+      ],
+      "sends": [
+        "SetFlag",
+        "StartTimer",
+        "CancelTimer",
+        "SetSightRadius"
+      ],
+      "emits": [
+        "SabotageStarted",
+        "SabotageFixed"
+      ],
+      "reads": [
+        "SabotageDefs",
+        "InteractState",
+        "Roles"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Starts lights, comms, door and critical sabotages from impostor abilities, tracks which fix panels are being held, and ends them (cancelling the critical timer, restoring crew sight) when fixed.",
+      "why": "Still in v0.3: no module has a world state that one side breaks and anyone repairs, with a lose-timer and a multi-player fix."
+    },
+    {
+      "kind": "system",
+      "id": "venting",
+      "name": "Vents",
+      "layer": "systems",
+      "pattern": "State per player",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "commands",
+      "owns": [
+        "VentState"
+      ],
+      "handles": [
+        "VentMove",
+        "VentExit"
+      ],
+      "listens": [
+        "AbilityActivated",
+        "PhaseChanged"
+      ],
+      "sends": [
+        "MoveEntity",
+        "AddTag",
+        "RemoveTag"
+      ],
+      "emits": [],
+      "reads": [
+        "VentDefs"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Impostors enter a vent, move along the vent network and climb out; forced out when a meeting starts.",
+      "why": "Still in v0.3: interaction has no linked-teleport network and no 'inside' state."
+    },
+    {
+      "kind": "system",
+      "id": "chat",
+      "name": "Meeting chat",
+      "layer": "systems",
+      "pattern": "Mediator",
+      "instance": "game",
+      "role": "service",
+      "phase": "commands",
+      "owns": [
+        "ChatInbox"
+      ],
+      "handles": [
+        "SendChat"
+      ],
+      "listens": [
+        "PhaseChanged"
+      ],
+      "sends": [],
+      "emits": [
+        "ChatSent"
+      ],
+      "reads": [
+        "Channels",
+        "LifeState",
+        "Players"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Text messages: checks the sender may speak on their channel now, then copies the line into the inbox of every player allowed to read it.",
+      "why": "Still in v0.3: communication has channels and pings but no messages, and it still requires voice-chat. The new speech module is recognised voice phrases, not chat."
+    },
+    {
+      "kind": "system",
+      "id": "crew-screens",
+      "name": "Task and chat screens",
+      "layer": "presentation",
+      "pattern": "View + intents",
+      "instance": "player",
+      "role": "widget",
+      "phase": "presentation",
+      "owns": [],
+      "handles": [],
+      "emits": [],
+      "listens": [
+        "Interacted",
+        "TaskCompleted",
+        "ChatSent",
+        "MeetingCalled"
+      ],
+      "sends": [
+        "SubmitTask",
+        "SendChat"
+      ],
+      "reads": [
+        "TaskAssignments",
+        "TaskProgress",
+        "ChatInbox",
+        "VentState",
+        "LifeState"
+      ],
+      "uses": [
+        "ui"
+      ],
+      "implements": [],
+      "purpose": "Task minigames, the task list and bar, the meeting chat box and vent arrows. The role reveal, sabotage alarm, meeting splash and ejection screen now come from the model's HUD and menus through tags.",
+      "why": "Smaller than v0.2: tags let the HUD and menus hear this game's events and let Controls send ReportBody and the vent moves. But HUD and menus have fixed reads, so they cannot show TaskAssignments, ChatInbox or VentState; this screen runs beside them (not replacing them)."
+    },
+    {
+      "kind": "data",
+      "id": "TaskDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "taskId",
+        "kind (common | short | long | visual)",
+        "steps (console, room)"
+      ],
+      "why": "Tasks are their own table."
+    },
+    {
+      "kind": "data",
+      "id": "VentDefs",
+      "lifetime": "content",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "ventId",
+        "room",
+        "links"
+      ],
+      "why": "The vent network; server-only so crewmates' clients do not learn the links."
+    },
+    {
+      "kind": "data",
+      "id": "SabotageDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "sabotageId",
+        "kind (lights | comms | critical | doors)",
+        "seconds",
+        "fixPanels",
+        "fixersAtOnce",
+        "crewSightRadius",
+        "cooldown"
+      ],
+      "why": "Sabotage types."
+    },
+    {
+      "kind": "data",
+      "id": "TaskAssignments",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "tasks (taskId, step, done)",
+        "fake"
+      ],
+      "why": "Each player sees only their own list; an impostor's list is fake."
+    },
+    {
+      "kind": "data",
+      "id": "TaskProgress",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "done",
+        "total"
+      ],
+      "why": "The crew task bar (hidden while comms is sabotaged)."
+    },
+    {
+      "kind": "data",
+      "id": "Bodies",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "victim",
+        "at"
+      ],
+      "why": "Reportable corpses."
+    },
+    {
+      "kind": "data",
+      "id": "MeetingState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "active",
+        "caller",
+        "reason (body | button)",
+        "body",
+        "buttonUsesLeft (per player)",
+        "buttonReadyAt",
+        "lastEjected"
+      ],
+      "why": "Meeting bookkeeping that lasts the round (button uses, cooldown); the per-meeting ballots live in Votes, now encounter-scoped."
+    },
+    {
+      "kind": "data",
+      "id": "SabotageState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "active",
+        "kind",
+        "panelsHeld",
+        "cooldownEndsAt"
+      ],
+      "why": "Everyone sees the alarm; panel holds matter for two-person fixes."
+    },
+    {
+      "kind": "data",
+      "id": "VentState",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "ventId"
+      ],
+      "why": "Only the venting impostor knows where they are. (Fellow impostors could see it in the real game, which would be 'group'; owner is kept for simplicity.)"
+    },
+    {
+      "kind": "data",
+      "id": "ChatInbox",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "lines (from, channel, text, at)"
+      ],
+      "why": "Per-player copies, so dead chat stays with the dead. A single 'group' log cannot serve two groups (living and dead) at once."
+    },
+    {
+      "kind": "command",
+      "id": "SubmitTask",
+      "payload": [
+        "playerId",
+        "taskId",
+        "step"
+      ],
+      "why": "Task screen reports a finished minigame step."
+    },
+    {
+      "kind": "command",
+      "id": "ReportBody",
+      "payload": [
+        "playerId",
+        "bodyId"
+      ],
+      "tags": [
+        "input"
+      ],
+      "why": "Report button near a corpse; tagged input so Controls send it."
+    },
+    {
+      "kind": "command",
+      "id": "VentMove",
+      "payload": [
+        "playerId",
+        "toVent"
+      ],
+      "tags": [
+        "input"
+      ],
+      "why": "Move inside the vent network; tagged input so Controls send it."
+    },
+    {
+      "kind": "command",
+      "id": "VentExit",
+      "payload": [
+        "playerId"
+      ],
+      "tags": [
+        "input"
+      ],
+      "why": "Climb out; tagged input."
+    },
+    {
+      "kind": "command",
+      "id": "SendChat",
+      "payload": [
+        "playerId",
+        "text"
+      ],
+      "why": "Meeting or ghost chat line."
+    },
+    {
+      "kind": "event",
+      "id": "TaskCompleted",
+      "payload": [
+        "playerId",
+        "taskId"
+      ],
+      "tags": [
+        "hud",
+        "cue"
+      ],
+      "why": "Task bar refresh and visual-task cues (MedBay scan, asteroids)."
+    },
+    {
+      "kind": "event",
+      "id": "MeetingCalled",
+      "payload": [
+        "caller",
+        "reason",
+        "body"
+      ],
+      "tags": [
+        "menu",
+        "cue"
+      ],
+      "why": "Meeting splash screen and alarm, shown by the model's menus and audio."
+    },
+    {
+      "kind": "event",
+      "id": "PlayerEjected",
+      "payload": [
+        "playerId",
+        "wasImpostor"
+      ],
+      "tags": [
+        "menu",
+        "cue"
+      ],
+      "why": "Ejection cutscene, shown by the model's menus."
+    },
+    {
+      "kind": "event",
+      "id": "SabotageStarted",
+      "payload": [
+        "sabotageId"
+      ],
+      "tags": [
+        "hud",
+        "cue"
+      ],
+      "why": "Alarm and map arrows; the HUD shows the critical timer from Timers."
+    },
+    {
+      "kind": "event",
+      "id": "SabotageFixed",
+      "payload": [
+        "sabotageId"
+      ],
+      "tags": [
+        "hud",
+        "cue"
+      ],
+      "why": "Clear the alarm."
+    },
+    {
+      "kind": "event",
+      "id": "ChatSent",
+      "payload": [
+        "playerId",
+        "channel"
+      ],
+      "why": "Chat box refresh."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Rules systems (roles, role-loadout, tasks, meetings, sabotage, venting, bodies, chat, win, flow)",
+      "home": "One game_manager creative_device in Verse rather than one device per system: Verse runs on the server, and separate devices would need editable references to each other to share the bus. Game-keyed data (MeetingState, SabotageState, TaskProgress) are fields on it."
+    },
+    {
+      "thing": "Group and per-player data (Roles as group, TaskAssignments, VentState, ChatInbox, Visibility)",
+      "home": "weak_map(player, t) on the game device. v0.3's 'group' home (server-side map shown only through each player's UI) is right for UEFN: everything is server-side, and group or owner visibility is enforced only by which players' UI the device writes to. Votes stay a server map until VoteResolved."
+    },
+    {
+      "thing": "Crewmate bodies (entities, Motion, AttributeState Health, LifeState)",
+      "home": "fort_character, not a Scene Graph entity. Motion under move-character is the engine's own movement; MoveEntity is fort_character.TeleportTo and the frozen tag is a stasis effect. Kill = the device setting its own dead state, not a Fortnite elimination, which would send the player to spectate/respawn and fight the ghost mechanic."
+    },
+    {
+      "thing": "Line of sight (vision, Visibility)",
+      "home": "Nothing: UEFN has no per-player fog of war or per-player lighting, and the model rates per-player-vision 'no', so the checker refuses the game. A UEFN build would have to drop vision (everyone sees the whole lit ship, lights sabotage dims it for all through a global post-process device), which changes the game."
+    },
+    {
+      "thing": "Corpses (Bodies)",
+      "home": "creative_prop spawned with SpawnProp from a corpse asset at the victim's transform; disposed when a meeting starts. Counts against the island's prop budget (runtime-spawn: partial)."
+    },
+    {
+      "thing": "Task consoles, emergency button, fix panels (Interaction)",
+      "home": "button_device per console (InteractedWithEvent gives the agent); hold-to-fix for reactor needs a conditional button or trigger plus a Verse timer per panel. The 'Interact' command is the engine's, not Forge's controller."
+    },
+    {
+      "thing": "Vents",
+      "home": "Verse: TeleportTo the linked vent's transform, Hide()/Show() while inside; vent arrows in Verse UI. Hide() is global, which is right here because nobody should see a venting impostor."
+    },
+    {
+      "thing": "Task minigames, voting screen, chat box (crew-screens, hud, menus)",
+      "home": "Verse UI canvas added per player_ui. Minigames are buttons and images only. No free-text input widget is known in Verse UI, so chat becomes preset quick-chat phrases or Fortnite's own voice."
+    },
+    {
+      "thing": "Content tables (TaskDefs, VentDefs, SabotageDefs, RoleDefs, AbilityDefs)",
+      "home": "Verse constants and editable arrays on the game device; vents and consoles as @editable device references so positions come from the placed devices."
+    },
+    {
+      "thing": "Timers and scopes (discussion, voting, kill cooldown, critical sabotage, the meeting encounter)",
+      "home": "End times on the device plus spawn{} tasks using Sleep(); the encounter scope is a field on the device that clears Votes on EndScope. The kill cooldown must still be paused during meetings by hand."
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 55,
+    "verdict": "strains",
+    "summary": "v0.3 fixes most of the plumbing problems v0.2 found: group authority lets impostors see each other, ballots are sealed, meetings become encounter scopes that no longer reset the round, motion owns teleports and honours the frozen tag, win reads Roles and has a side-condition rule, and tags let the model's HUD, menus and Controls carry this game's events and commands. But everything that makes the game Among Us (per-player tasks, bodies, meetings, sabotage, vents, text chat) is still an extension system, and the new vision module, which the game truly needs, is refused on UEFN, so on this engine the honest result is 'not buildable as designed'.",
+    "fixed": [
+      "Roles is now 'group' authority: impostors see each other's role and crewmates see only their own, with no extension.",
+      "Votes ballots are sealed until VoteResolved, so live votes no longer leak (anonymous votes as a setting is still missing).",
+      "Scopes: a meeting is StartScope/EndScope(encounter) and Votes is moved to the encounter lifetime, so a meeting clears only its own data instead of the round.",
+      "The motion module handles MoveEntity (vent and meeting teleports) and reads Tags, so the frozen tag stops movement inside the model; bodies can read the victim's position from Motion.",
+      "A Line of sight module (vision) exists with SetSightRadius and Visibility per player: crew vs impostor radius, the in-vent tag as hidden, and the lights sabotage are now model concepts, not presentation hacks.",
+      "win reads Roles (readsIf) and offers win-roles, so the custom win-among-us strategy is dropped; Died, VoteResolved, TimerExpired and ObjectiveCompleted all carry the outcome tag win hears.",
+      "Tags plug this game into the model's screens: role reveal, sabotage alarm, meeting splash and ejection come from HUD and menus; Controls send ReportBody, VentMove and VentExit. The crew-screens extension shrank to task minigames and chat.",
+      "CommandRefused gives a failed kill or vent a reply the HUD hears.",
+      "The v0.2 checker blind spot on communication reading Teams is gone (it is now readsIf)."
+    ],
+    "strengths": [
+      "Roles as group data with RoleAssigned is exactly the deal-secret-roles step, and the seeded random stream makes the deal replayable.",
+      "Kill maps without bending: ActivateAbility(kill) checks the cooldown and blocking tags (dead, in-vent, frozen), combat checks range, ApplyEffect(killed) drops Health, vitals emits Died and adds the dead tag, and every listener (bodies, channels, win) reacts in phase order.",
+      "Meetings as encounter scopes inside a round is the right shape for social deduction's interludes, and the reset-only-that-scope rule makes it safe.",
+      "The checker now refuses this design on UEFN for a real reason (per-player vision), instead of the clean v0.2 pass that overstated the fit.",
+      "Commands from presentation only, plus server authority, keeps task completion and kills from being trusted to the client (except the minigame itself)."
+    ],
+    "gaps": [
+      "Refused on UEFN: vision needs per-player-vision, rated 'no'. That rating looks right (no per-player fog or lighting in UEFN), but the checker can only refuse the whole game; there is no way to declare vision as 'wanted, degrade if missing', so a designer who accepts a lit ship has to delete the module and lose the lights sabotage from the model.",
+      "Win conditions are not data: win-roles says each side wins on its own condition, but RoleDefs has no condition field, so 'living impostors >= living crew' and 'the critical sabotage timer expired' are hard-coded in the rule. Strategies still declare no reads, and PlayerLeft carries no outcome tag, so a disconnect that hands impostors parity never re-checks the win.",
+      "Objectives are per player now but still the same list for everyone: no random task subset per player, no fake list for impostors, no ordered steps at named consoles, and a fixed target that cannot be 'players x tasks each'. The tasks extension does the real work.",
+      "Voting still reads only Players and has no vote rule: no eligibility (dead players vote), no skip option, no tie rule (Among Us: tie = no ejection), no anonymous-votes setting. Nothing ties a vote to a reason (body or button) or a discussion phase, hence the meetings extension.",
+      "Communication still requires voice-chat (partial on UEFN) and has no messages; Among Us uses text chat, so the chat extension and per-player inboxes remain. Fortnite's built-in voice would leak information unless the island turns it off, which the model cannot express. 'group' cannot help chat because one log is read by two groups.",
+      "Interaction is still a single press: no hold, no release, no 'two players at once' (reactor, O2), and no per-player use limits (emergency button).",
+      "A game still cannot add a content table: TaskDefs, VentDefs and SabotageDefs need a second data-layer owner. GameRules' fields are still fixed and 'content', while Among Us lives on about 15 host lobby settings.",
+      "Abilities has RevokeAbility but no PauseCooldowns or ResetCooldown, so the kill cooldown cannot be paused during a meeting or reset after one; Timers has a 'paused' field but no command to pause.",
+      "Spawning still listens for Died and would respawn the dead; Among Us ghosts stay where they died. There is no 'none' spawn rule.",
+      "Combat still has no target filter: an impostor's knife would kill another impostor. The effect rule now sees source and target, but zeroing the effect there would be stretching effectcalc into a targeting rule.",
+      "HUD and menus hear tagged events but have fixed reads, so they cannot show extension data (TaskAssignments, ChatInbox, VentState); crew-screens must run beside them, and the checker warns about it as if it were a duplicate.",
+      "No sabotage or bodies concept: no 'breakable world state with a repair and a lose-timer', and no 'something left in the world when an entity dies', both common to social and co-op games.",
+      "UEFN mapping: role 'tags' (Verse gameplay tags) are static tags on placed actors, not runtime state on characters; runtime tags need a Verse set per agent. Roles 'entity' and 'component' point at Scene Graph, but players are fort_characters. Elimination is engine-owned and fights ghosts. custom-ui 'partial' does not say that Verse UI has no free-text input, so text chat is not buildable as written."
+    ],
+    "recommendations": [
+      "Let a module be marked optional-with-fallback in a game (\"modules\": [{\"id\": \"vision\", \"ifMissing\": \"global-light\"}]) so the checker can downgrade a 'no' to a warning with a stated cost instead of refusing the game.",
+      "Give RoleDefs a winCondition per role (or let win-roles name a winrule per side, composed with win-any), add a 'parity' win rule (living of a side >= the rest), let strategies declare reads, and tag PlayerLeft with outcome.",
+      "Add ObjectiveDefs.assign (all | role | random N from a pool), a 'decoy' flag for players who see but do not count, ordered steps with an entity filter on counts, and a target computed from GameRules and player count.",
+      "Give voting a 'voterule' contract (majority with skip and tie = none, plurality, unanimous), an eligibility read (LifeState or a can-vote tag), a reason field on CallVote, and an anonymous option.",
+      "Split communication into text chat (messages, per-channel delivery, needs custom-ui text input) and voice (needs voice-chat), with a way to declare engine voice off.",
+      "Add InteractStart/InteractEnd, a fixersNeeded field and per-player use limits to interaction.",
+      "Let a game register extra content tables with the content system, and add a 'lobby' lifetime for GameRules overrides the host sets before the round.",
+      "Add PauseCooldowns/ResetCooldown to abilities (or let cooldowns follow a scope), and a PauseTimer command to the clock.",
+      "Add a 'none' spawn rule or a respawn flag so spawning ignores Died; add a target filter (tag or role) to AbilityDefs or WeaponDefs.",
+      "Let HUD and menus read data by a tag too (data tagged 'hud'), so a game's own data shows without a screen beside them.",
+      "Correct the uefn mappings: role 'tags' should be 'Verse set per agent (gameplay tags are static)', role 'entity' for players should be fort_character, and add a 'text-input' capability rated 'no' for uefn until checked."
+    ]
+  },
+  "previous": {
+    "modelVersion": "0.2.0-draft",
+    "score": 5,
+    "fitPercent": 45,
+    "verdict": "strains",
+    "extensions": 31
+  },
+  "checker": {
+    "modelVersion": "0.3.0-draft",
+    "errors": [
+      {
+        "rule": "ports",
+        "text": "UEFN cannot do different view of the world per player (fog of war), which Line of sight needs. Refused for this engine.",
+        "ids": [
+          "per-player-vision"
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do data only one player may see (needed by Hidden roles). Check the limits before building.",
+        "ids": [
+          "hidden-info"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do voice and proximity chat you control (needed by Chat and pings). Check the limits before building.",
+        "ids": [
+          "voice-chat"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do fully custom screens (needed by this game). Check the limits before building.",
+        "ids": [
+          "custom-ui"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do spawning things while playing (needed by this game). Check the limits before building.",
+        "ids": [
+          "runtime-spawn"
+        ]
+      },
+      {
+        "rule": "complete",
+        "text": "Task and chat screens runs beside the model's HUD with the same role. Use \"replaces\": \"hud\" if it takes its place.",
+        "ids": [
+          "crew-screens"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Abilities is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "abilities"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Stats and effects is switched on because Abilities needs it.",
+        "ids": [
+          "attributes"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Health and death is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "vitals"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectApplied (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectApplied"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "spawning",
+      "roles",
+      "voting",
+      "communication",
+      "space",
+      "interaction",
+      "motion",
+      "vision",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "objectives",
+      "win"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "save",
+      "content",
+      "sync",
+      "spawning",
+      "roles",
+      "voting",
+      "communication",
+      "space",
+      "interaction",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "objectives",
+      "win",
+      "motion",
+      "vision",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "amongus-content",
+      "role-loadout",
+      "tasks",
+      "bodies",
+      "meetings",
+      "sabotage",
+      "venting",
+      "chat",
+      "crew-screens"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "Hidden roles",
+        "support": "partial"
+      },
+      {
+        "id": "voice-chat",
+        "name": "Voice and proximity chat you control",
+        "by": "Chat and pings",
+        "support": "partial"
+      },
+      {
+        "id": "per-player-vision",
+        "name": "Different view of the world per player (fog of war)",
+        "by": "Line of sight",
+        "support": "no"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "this game",
+        "support": "partial"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "this game",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 27,
+    "totalSystems": 50,
+    "usedPercent": 54,
+    "usedModules": 15,
+    "totalModules": 38,
+    "extensionCount": 30,
+    "extensionSystems": 9
+  }
+}

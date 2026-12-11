@@ -1,0 +1,905 @@
+{
+  "id": "celeste",
+  "name": "Celeste",
+  "type": "Platformer: precision 2D, screen-by-screen",
+  "preset": "platforming",
+  "engine": "unity",
+  "players": "1",
+  "summary": "A single-player pixel-art precision platformer: run, jump, eight-way air dash, wall-climb on stamina and wall-jump through fixed one-screen rooms, die in one touch and respawn instantly at the room's entrance, carry strawberries until you land safely, with an assist mode that slows the game and relaxes the rules.",
+  "modules": [
+    "space",
+    "levels",
+    "dialogue",
+    "progression",
+    "win"
+  ],
+  "strategies": [
+    "win-final-level"
+  ],
+  "lifetimes": {
+    "Flags": "match"
+  },
+  "needs": [
+    "two-d"
+  ],
+  "content": [
+    {
+      "table": "LevelDefs",
+      "rows": "Chapters 1-8 plus Prologue and Epilogue, each with A-side, B-side and C-side variants; map = the chapter's tile layout file; next = the following chapter"
+    },
+    {
+      "table": "RoomDefs (extension)",
+      "rows": "Every room of every chapter: bounds in pixels (usually 320x180, some taller or wider), respawn points, which edges lead to which room, cutscene trigger rectangles, the dialogue node each trigger starts"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Player, strawberry (normal, winged, golden, moon), dash crystal (one and two dash), spring, crumble block, dash block, falling block, Kevin block, feather, bubble, key, door, crystal heart, cassette, spike (four directions)"
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "Every textbox line: speaker (Madeline, Theo, Granny, Badeline, Oshiro), portrait, line, rare choices; set flag so a cutscene plays once"
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Chapter N+1 unlocked by finishing chapter N; B-side of a chapter unlocked by its cassette; C-side by all B-side hearts"
+    },
+    {
+      "table": "GameRules",
+      "rows": "Movement tuning in one place: max run 90 px/s, jump speed 105, gravity 900, dash speed 240, dash time 0.15 s, climb stamina 110, coyote time 0.1 s, jump buffer 0.08 s, wall-jump lock 0.16 s"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Run, jump, variable jump height, coyote time, jump buffering",
+      "to": "PlayerMotion (motor extension)",
+      "how": "celeste-controls sends PlatformerInput every frame (stick, jump pressed/held, dash pressed, grab held); the motor's state machine (normal, climb, dash, boost) integrates velocity at a fixed 60 Hz and keeps coyote and buffer timers in PlayerMotion"
+    },
+    {
+      "concept": "Eight-way air dash, refilled on landing",
+      "to": "PlayerMotion.dashesLeft (motor extension)",
+      "how": "Not an ability: the dash is a motor state with a freeze frame, set speed and direction snap; dashesLeft refills when the motor sees ground. Abilities/attributes would add a command round-trip and the ability-system build for a frame-exact rule"
+    },
+    {
+      "concept": "Wall-climb with stamina, wall-jump, climb-jump",
+      "to": "PlayerMotion.stamina (motor extension)",
+      "how": "The motor drains stamina while grab is held on a wall and refills it on ground; a wall-jump locks horizontal input for 0.16 s. All tuning read from GameRules"
+    },
+    {
+      "concept": "Tile collision and solids",
+      "to": "motor extension using the world port",
+      "how": "Integer-pixel AABB moves against the room's solid tiles and moving solids (GadgetState), with corner correction; not the engine's physics and not space.MoveEntity"
+    },
+    {
+      "concept": "Spikes, falling off-screen, crushing: one-touch death",
+      "to": "motor extension emits Died",
+      "how": "Lethality is decided in the motor's collision sweep (spikes kill only when moving into them). No health, so vitals/hazards are not used: they require attributes"
+    },
+    {
+      "concept": "Instant respawn at the room entrance",
+      "to": "RoomState (rooms extension) + flow + entities",
+      "how": "rooms hears Died, sends AdvancePhase(retry) so flow starts a new round (every resettable resets), then on RoundStarted spawns the player at RoomState.respawnPoint and the room's gadgets via SpawnEntity"
+    },
+    {
+      "concept": "Screen-by-screen rooms and transitions",
+      "to": "RoomState + RoomDefs (rooms extension), room-camera",
+      "how": "rooms ticks, compares the player's position with the current room's bounds from RoomDefs, sets the next room and its respawn point, emits RoomEntered; room-camera clamps to the new room and slides"
+    },
+    {
+      "concept": "Chapters",
+      "to": "LevelState (levels)",
+      "how": "celeste-ui sends LoadLevel from chapter select; reaching the chapter's end trigger, rooms sends CompleteLevel; levels emits LevelCompleted"
+    },
+    {
+      "concept": "Strawberries follow you and count only when you land; lost on death",
+      "to": "BerryFollow + Collection (berries extension)",
+      "how": "berries hears TriggerEntered on a berry volume and adds it to BerryFollow; on Landed (safe ground) it moves the berry to the saved Collection and emits BerryCollected; on Died the followers return. Golden berry: any death in the chapter loses it"
+    },
+    {
+      "concept": "Dash crystals, springs, crumble blocks, moving blocks",
+      "to": "GadgetState (gadgets extension)",
+      "how": "gadgets hears TriggerEntered and reads PlayerMotion, sends ImpulsePlayer (refill dash, spring launch) to the motor, and ticks respawn and crumble timers stored as end times"
+    },
+    {
+      "concept": "Cutscenes and dialogue",
+      "to": "dialogue + Flags (blackboard)",
+      "how": "rooms hears TriggerEntered on a cutscene volume and sends StartDialogue; dialogue sets a flag so it plays once; Flags is made match-long so a death does not replay it"
+    },
+    {
+      "concept": "Chapter unlocks, B-sides and C-sides",
+      "to": "Profile (progression)",
+      "how": "progression hears LevelCompleted and grants the next chapter; berries sends GrantUnlock when a cassette is collected"
+    },
+    {
+      "concept": "Death counter and chapter timer",
+      "to": "ChapterStats (chapter-stats extension)",
+      "how": "Counts Died, ticks the chapter time in frames, keeps best time and fewest deaths per chapter, saved"
+    },
+    {
+      "concept": "Assist mode",
+      "to": "AssistSettings (assist extension)",
+      "how": "celeste-ui sends SetAssist; the motor reads infinite stamina, air dashes (1, 2, infinite) and invincibility from AssistSettings. Game speed 50-100% needs a global time scale the model does not have"
+    },
+    {
+      "concept": "Reaching the Summit / credits",
+      "to": "Outcome (win) by win-final-level",
+      "how": "win hears LevelCompleted for the final chapter; there is no losing"
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "celeste-tables",
+      "name": "Celeste tables",
+      "layer": "data",
+      "pattern": "Data tables",
+      "instance": "game",
+      "role": "definition",
+      "owns": [
+        "RoomDefs"
+      ],
+      "handles": [],
+      "listens": [],
+      "sends": [],
+      "emits": [],
+      "reads": [],
+      "uses": [],
+      "implements": [],
+      "purpose": "The room table: bounds, exits, respawn points and cutscene triggers for every room.",
+      "why": "The content system owns a fixed list of tables and has nothing for rooms inside a level; a new content table needs an owner in the data layer."
+    },
+    {
+      "kind": "system",
+      "id": "celeste-controls",
+      "name": "Platformer controls",
+      "layer": "presentation",
+      "pattern": "Input mapping + buffer",
+      "instance": "player",
+      "role": "controller",
+      "phase": "input",
+      "owns": [],
+      "handles": [],
+      "listens": [],
+      "sends": [
+        "PlatformerInput"
+      ],
+      "emits": [],
+      "reads": [
+        "Players"
+      ],
+      "uses": [
+        "input"
+      ],
+      "implements": [],
+      "purpose": "Reads the stick and the jump, dash and grab buttons every frame and sends one PlatformerInput with pressed and held state.",
+      "why": "The model's Controls sends a fixed list of commands; MoveEntity (handled by space) has no held-button, pressed-this-frame or grab state, and its list cannot be extended per game."
+    },
+    {
+      "kind": "system",
+      "id": "motor",
+      "name": "Player motor",
+      "layer": "systems",
+      "pattern": "State machine",
+      "instance": "player",
+      "role": "component",
+      "phase": "simulation",
+      "ticks": true,
+      "owns": [
+        "PlayerMotion"
+      ],
+      "handles": [
+        "PlatformerInput",
+        "ImpulsePlayer"
+      ],
+      "listens": [
+        "RoundStarted"
+      ],
+      "sends": [],
+      "emits": [
+        "Died",
+        "Landed",
+        "Dashed"
+      ],
+      "reads": [
+        "GameRules",
+        "AssistSettings",
+        "GadgetState",
+        "RoomState"
+      ],
+      "uses": [
+        "world",
+        "character",
+        "clock"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "The whole feel of the game: normal, climb, dash and boost states, sub-pixel movement against solid tiles, coyote time, jump buffer, dashes left and climb stamina, and death on lethal contact.",
+      "why": "The model has no character movement module: space only passes MoveEntity to the engine. A precision platformer's controller is game logic, not engine physics."
+    },
+    {
+      "kind": "system",
+      "id": "gadgets",
+      "name": "Room gadgets",
+      "layer": "systems",
+      "pattern": "Data-driven trigger",
+      "instance": "game",
+      "role": "component",
+      "phase": "triggers",
+      "ticks": true,
+      "owns": [
+        "GadgetState"
+      ],
+      "handles": [],
+      "listens": [
+        "TriggerEntered",
+        "RoundStarted",
+        "EntitySpawned"
+      ],
+      "sends": [
+        "ImpulsePlayer"
+      ],
+      "emits": [],
+      "reads": [
+        "EntityDefs",
+        "PlayerMotion"
+      ],
+      "uses": [
+        "clock",
+        "world"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Dash crystals that refill and come back after 2.5 s, springs, crumble and falling blocks, dash blocks that break when dashed into, moving blocks that carry the player.",
+      "why": "Hazards and pickups both apply effects or add items; these objects change the player's movement, which only the motor owns, so they need a command to it."
+    },
+    {
+      "kind": "system",
+      "id": "rooms",
+      "name": "Rooms",
+      "layer": "systems",
+      "pattern": "Sequence",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "outcome",
+      "ticks": true,
+      "owns": [
+        "RoomState"
+      ],
+      "handles": [],
+      "listens": [
+        "Died",
+        "RoundStarted",
+        "LevelLoaded",
+        "TriggerEntered"
+      ],
+      "sends": [
+        "AdvancePhase",
+        "SpawnEntity",
+        "DespawnEntity",
+        "CompleteLevel",
+        {
+          "id": "StartDialogue",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "RoomEntered"
+      ],
+      "reads": [
+        "RoomDefs",
+        "LevelState",
+        "PlayerMotion"
+      ],
+      "uses": [
+        "world"
+      ],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Which room the player is in, its respawn point, room transitions at the screen edge, restarting the room on death, the chapter-end trigger and cutscene triggers.",
+      "why": "levels knows whole levels only; spawning's checkpoint rule hears no checkpoint event and its SpawnPoints are round data, so a room restart would wipe the respawn point."
+    },
+    {
+      "kind": "system",
+      "id": "berries",
+      "name": "Strawberries",
+      "layer": "systems",
+      "pattern": "Follower + confirm",
+      "instance": "player",
+      "role": "player",
+      "phase": "rules",
+      "owns": [
+        "BerryFollow",
+        "Collection"
+      ],
+      "handles": [],
+      "listens": [
+        "TriggerEntered",
+        "Landed",
+        "Died",
+        "LevelCompleted"
+      ],
+      "sends": [
+        {
+          "id": "DespawnEntity",
+          "optional": false
+        },
+        {
+          "id": "GrantUnlock",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "BerryCollected"
+      ],
+      "reads": [
+        "EntityDefs"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Berries follow the player after a touch and are collected only on safe ground; a death returns them; the golden berry is lost by any death in the chapter. Collected berries, hearts and cassettes are saved per chapter.",
+      "why": "pickups goes straight into the inventory on touch and has no pending state, and Inventories is round data that a room restart would wipe."
+    },
+    {
+      "kind": "system",
+      "id": "chapter-stats",
+      "name": "Chapter stats",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "player",
+      "role": "player",
+      "phase": "rules",
+      "ticks": true,
+      "owns": [
+        "ChapterStats"
+      ],
+      "handles": [],
+      "listens": [
+        "Died",
+        "LevelLoaded",
+        "LevelCompleted"
+      ],
+      "sends": [],
+      "emits": [],
+      "reads": [
+        "LevelState"
+      ],
+      "uses": [
+        "clock"
+      ],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Deaths and time per chapter, best time and fewest deaths, saved.",
+      "why": "progression keeps xp and unlocks and hears no Died; scoring is the wrong idea (there are no points)."
+    },
+    {
+      "kind": "system",
+      "id": "assist",
+      "name": "Assist mode",
+      "layer": "systems",
+      "pattern": "Configuration",
+      "instance": "player",
+      "role": "player",
+      "phase": "commands",
+      "owns": [
+        "AssistSettings"
+      ],
+      "handles": [
+        "SetAssist"
+      ],
+      "listens": [],
+      "sends": [],
+      "emits": [
+        "AssistChanged"
+      ],
+      "reads": [],
+      "uses": [],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "The player's assist and variant choices: game speed, infinite stamina, air dashes, invincibility, dash assist.",
+      "why": "GameRules is content and cannot change while playing; there is no per-player rule override."
+    },
+    {
+      "kind": "system",
+      "id": "room-camera",
+      "name": "Room camera",
+      "layer": "presentation",
+      "pattern": "Clamp to room",
+      "instance": "player",
+      "role": "camera",
+      "phase": "presentation",
+      "owns": [],
+      "handles": [],
+      "listens": [
+        "RoomEntered",
+        "Died",
+        "LevelLoaded"
+      ],
+      "sends": [],
+      "emits": [],
+      "reads": [
+        "RoomState",
+        "RoomDefs",
+        "PlayerMotion"
+      ],
+      "uses": [
+        "character"
+      ],
+      "implements": [],
+      "purpose": "Follows the player inside the room's bounds and slides to the next room on a transition; a small shake on death.",
+      "why": "The model camera listens to a fixed list and has no camera rule (follow, room-locked, fixed)."
+    },
+    {
+      "kind": "system",
+      "id": "celeste-ui",
+      "name": "Chapter select, assist menu and berry counter",
+      "layer": "presentation",
+      "pattern": "View + intents",
+      "instance": "player",
+      "role": "widget",
+      "phase": "presentation",
+      "owns": [],
+      "handles": [],
+      "listens": [
+        "BerryCollected",
+        "RoomEntered",
+        "AssistChanged",
+        "LevelCompleted"
+      ],
+      "sends": [
+        "LoadLevel",
+        "SetAssist"
+      ],
+      "emits": [],
+      "reads": [
+        "LevelState",
+        "Collection",
+        "ChapterStats",
+        "AssistSettings",
+        "Profile"
+      ],
+      "uses": [
+        "ui"
+      ],
+      "implements": [],
+      "purpose": "Chapter select with berries and deaths per chapter, the assist menu, and the berry counter that pops up on collection.",
+      "why": "Menus cannot send LoadLevel or any game-specific command, and the HUD cannot hear extension events."
+    },
+    {
+      "kind": "data",
+      "id": "RoomDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "roomId",
+        "levelId",
+        "bounds",
+        "exits",
+        "respawnPoints",
+        "triggers (rect, kind, dialogueNode)"
+      ],
+      "why": "Rooms inside a level are the unit of play in Celeste; LevelDefs has one map per level."
+    },
+    {
+      "kind": "data",
+      "id": "PlayerMotion",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "position",
+        "subpixel",
+        "velocity",
+        "state (normal | climb | dash | boost | dead)",
+        "facing",
+        "dashesLeft",
+        "stamina",
+        "coyoteEndsAt",
+        "jumpBufferEndsAt",
+        "wallJumpLockEndsAt",
+        "dashDir"
+      ],
+      "why": "Movement state for one body; nothing in the model holds velocity or movement state."
+    },
+    {
+      "kind": "data",
+      "id": "GadgetState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "timed": true,
+      "fields": [
+        "entityId",
+        "kind",
+        "state",
+        "position",
+        "respawnAt"
+      ],
+      "why": "Per-object state for room gadgets."
+    },
+    {
+      "kind": "data",
+      "id": "RoomState",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "roomId",
+        "respawnPoint",
+        "visited"
+      ],
+      "why": "Survives a room restart, unlike round data."
+    },
+    {
+      "kind": "data",
+      "id": "BerryFollow",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "following (entityId, berryId)",
+        "goldenHeld"
+      ],
+      "why": "Berries touched but not yet collected."
+    },
+    {
+      "kind": "data",
+      "id": "Collection",
+      "lifetime": "saved",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "chapter",
+        "side",
+        "berries",
+        "golden",
+        "heart",
+        "cassette"
+      ],
+      "why": "What has been collected, per chapter and side."
+    },
+    {
+      "kind": "data",
+      "id": "ChapterStats",
+      "lifetime": "saved",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "chapter",
+        "side",
+        "deaths",
+        "timeFrames",
+        "bestTime",
+        "fewestDeaths"
+      ],
+      "why": "Death count and timer per chapter."
+    },
+    {
+      "kind": "data",
+      "id": "AssistSettings",
+      "lifetime": "saved",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "gameSpeed",
+        "infiniteStamina",
+        "airDashes (default | two | infinite)",
+        "invincible",
+        "dashAssist"
+      ],
+      "why": "Per-player rule overrides that change during play."
+    },
+    {
+      "kind": "command",
+      "id": "PlatformerInput",
+      "payload": [
+        "playerId",
+        "stick",
+        "jumpPressed",
+        "jumpHeld",
+        "dashPressed",
+        "grabHeld"
+      ],
+      "why": "Held and pressed-this-frame button state for the motor."
+    },
+    {
+      "kind": "command",
+      "id": "ImpulsePlayer",
+      "payload": [
+        "playerId",
+        "kind (refill-dash | refill-two | spring | bumper)",
+        "direction"
+      ],
+      "why": "Gadgets change the player's movement through its one owner."
+    },
+    {
+      "kind": "command",
+      "id": "SetAssist",
+      "payload": [
+        "playerId",
+        "setting",
+        "value"
+      ],
+      "why": "Change an assist setting."
+    },
+    {
+      "kind": "event",
+      "id": "Landed",
+      "payload": [
+        "playerId",
+        "safe"
+      ],
+      "why": "Berries confirm on safe ground."
+    },
+    {
+      "kind": "event",
+      "id": "Dashed",
+      "payload": [
+        "playerId",
+        "direction"
+      ],
+      "why": "For dash sound, trail and hair colour; the model's audio and feedback cannot listen to it."
+    },
+    {
+      "kind": "event",
+      "id": "RoomEntered",
+      "payload": [
+        "roomId",
+        "from"
+      ],
+      "why": "Camera slide and room transition."
+    },
+    {
+      "kind": "event",
+      "id": "BerryCollected",
+      "payload": [
+        "playerId",
+        "berryId",
+        "golden"
+      ],
+      "why": "Counter pop-up and sound."
+    },
+    {
+      "kind": "event",
+      "id": "AssistChanged",
+      "payload": [
+        "playerId",
+        "setting",
+        "value"
+      ],
+      "why": "Menus show the new value."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "motor + PlayerMotion",
+      "home": "Player prefab with a custom PlayerMotor MonoBehaviour stepped from a fixed 60 Hz loop (Time.fixedDeltaTime = 1/60); kinematic Rigidbody2D only for trigger callbacks; collision by integer-pixel box casts against the Tilemap, not CharacterController (3D-only) or a dynamic Rigidbody2D as the character port suggests"
+    },
+    {
+      "thing": "RoomDefs, LevelDefs, EntityDefs, DialogueDefs",
+      "home": "ScriptableObjects, but in practice imported from a level editor (LDtk or Tiled) per chapter: one Tilemap per room plus entity markers; RoomDefs generated from the import"
+    },
+    {
+      "thing": "rooms + RoomState",
+      "home": "A ChapterManager MonoBehaviour in the chapter scene (no Netcode: the match-state role's NetworkBehaviour is wrong for a single-player game); RoomState as plain fields"
+    },
+    {
+      "thing": "gadgets + GadgetState",
+      "home": "One MonoBehaviour per gadget prefab (Spring, DashCrystal, CrumbleBlock) holding its own state and a respawn end time, registered with a Gadgets manager for room resets"
+    },
+    {
+      "thing": "room-camera",
+      "home": "URP Pixel Perfect Camera at 320x180 with a Cinemachine Camera and Confiner2D whose bounding shape is swapped to the current room's PolygonCollider2D; transitions by a scripted slide, not Cinemachine blending"
+    },
+    {
+      "thing": "celeste-controls",
+      "home": "Input System actions (Move, Jump, Dash, Grab) read with WasPressedThisFrame / IsPressed, buffered into a struct consumed by the fixed step"
+    },
+    {
+      "thing": "Collection, ChapterStats, AssistSettings, Profile, Flags",
+      "home": "One JSON save file per slot under Application.persistentDataPath, written by the save system at room transitions and chapter end"
+    },
+    {
+      "thing": "flow, entities, blackboard, clock",
+      "home": "Plain C# services owned by a bootstrap MonoBehaviour (DontDestroyOnLoad); entity spawning is Instantiate from object pools per room"
+    },
+    {
+      "thing": "Assist game speed",
+      "home": "Time.timeScale for the whole game; the fixed step must scale with it, which the model's clock/time port does not express"
+    }
+  ],
+  "review": {
+    "score": 4,
+    "fitPercent": 35,
+    "verdict": "strains",
+    "summary": "The backbone holds: one owner per datum, commands and events, content tables, the fixed phase order and round resets map well onto Celeste's die-and-reload loop. But the thing Celeste is, a hand-tuned 60 Hz character controller, has no home in the model, and around it rooms, berries, gadgets, stats and assist all become extensions, so ten extension systems carry most of the game. The model reads like a round-based arena framework with a platforming preset that does not fit a precision platformer.",
+    "strengths": [
+      "Death as 'start a new round' is close to Celeste's real Level.Reload: flow resets everything resettable, then room contents and the player are spawned again from tables.",
+      "Strict phase order (input, commands, simulation, triggers, rules) gives same-frame response from button to movement, which a precision game needs.",
+      "One owner for PlayerMotion forces springs, crystals and moving blocks to go through ImpulsePlayer, which is a clean, testable seam.",
+      "Content as data fits: rooms, gadgets, dialogue and unlocks are all tables; levels, dialogue, progression and win are used as they are.",
+      "Unity supports two-d natively, so the capability check is clean apart from saved-per-player."
+    ],
+    "gaps": [
+      "No character movement module. space only forwards MoveEntity to the engine; a precision platformer needs its own controller (states, sub-pixel movement, coyote time, buffering, corner correction) owning velocity and movement state. That is the motor extension and it is most of the game.",
+      "The platforming preset does not fit: hazards and vitals both require attributes (and the ability-system capability, 'build' on Unity) for a game with no health, and spawning's spawn-checkpoint rule hears no checkpoint event and keeps SpawnPoints as round data that a death-restart would wipe.",
+      "Reset is per system, not per datum: flow resets every resettable system on RoundStarted. A Celeste round is one room attempt, so anything that must outlive a death (respawn point, collected berries, seen cutscenes) has to be moved to a non-resettable owner or have its lifetime changed (Flags set to match here, but the blackboard still implements resettable, so the model's own semantics would wipe it).",
+      "No restart-attempt command. rooms sends AdvancePhase(retry) to flow to restart the round, which stretches a lobby/round-over phase machine into a retry loop.",
+      "pickups cannot express pending collection: it adds to the inventory on touch, with no follow-then-confirm-on-landing and no loss on death.",
+      "Presentation lists are closed: Controls, Camera, HUD, Menus, Audio and Feedback each have a fixed sends/listens list, so new input commands, LoadLevel from chapter select, and sounds for Dashed or BerryCollected all need extension presentation systems running beside the model ones.",
+      "Menus cannot send LoadLevel, and nothing in the model sends StartDialogue: levels and dialogue have no entry point without an extension.",
+      "No time scale or hit-stop: assist game speed (50-100%), the dash freeze frame and screen-transition freezes need a global scale and a pause on the simulation phase; clock and the time port model neither.",
+      "No fixed-step simulation: phases run 'each frame' but Celeste's feel depends on a fixed 60 Hz step; the time port does not say fixed or variable.",
+      "GameRules is content-only, so per-player rule overrides (assist mode, variants) need their own owner.",
+      "Engine mapping: the character port says 'CharacterController or Rigidbody + Cinemachine' for Unity; CharacterController is 3D-only and a dynamic Rigidbody2D is wrong for pixel-precise movement. The roles map match-state, player and rules-authority to Netcode NetworkBehaviours, which a single-player game should not pay for.",
+      "The checker passes this file with no errors, but it cannot see the real problems: that a resettable owner of match or saved data is wiped on every death, or that the model's Controls and Camera still run beside the extension ones (two controllers, two cameras).",
+      "saved-per-player is 'partial' on Unity only because of cloud saves; a local single-player JSON save is full support, so the warning is noise for this game."
+    ],
+    "recommendations": [
+      "Add a 'movement' module (requires space) with a Motor system owning MotionState (velocity, movement state, timers) and a swappable 'moverule' contract: engine-character, kinematic-platformer (coyote, buffer, corner correction), top-down, grid-step. Let Controls send a generic MoveIntent with held and pressed button state that the Motor handles.",
+      "Add an ImpulseEntity command to that Motor so springs, launchers, knockback and refills go through the movement owner rather than space.",
+      "Give hazards an 'instant-kill' path that does not require attributes (or move the attributes requirement to vitals only) and let vitals work without a health attribute for one-hit games.",
+      "Make reset scoped: flow should reset data by lifetime (round data only) and a game should be able to set an 'attempt' scope under round, so a death restarts a room without wiping match data in the same system.",
+      "Add a RestartAttempt command to flow and a 'runs with retries' flow mode, instead of overloading AdvancePhase.",
+      "Give spawning a SetCheckpoint command (or listen to a CheckpointReached event) and make SpawnPoints match data, so spawn-checkpoint works.",
+      "Add a pending state to pickups: 'collect on touch' vs 'carry until confirmed' with a confirm event and loss on Died.",
+      "Add a 'rooms' sub-level to levels (RoomDefs, RoomEntered, room bounds read by the camera) and a camera rule contract (follow, room-locked, fixed) on the Camera system.",
+      "Let presentation systems' sends and listens be extended per game (Menus sends LoadLevel when levels is on; Audio and Feedback listen to any event marked 'cue' in an event table), instead of hard-coded lists.",
+      "Add timeScale and pause-simulation to clock (and fixed vs variable step to the time port), and a per-player rules override data owned by rules for assist modes and accessibility.",
+      "Engine mapping for Unity: character port -> 'custom kinematic controller with Physics2D casts (2D) or CharacterController (3D)'; offer non-networked roles (plain MonoBehaviour / ScriptableObject) when online is off; mark saved-per-player as 'yes' for local saves and 'partial' only for cloud."
+    ]
+  },
+  "checker": {
+    "modelVersion": "0.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do saved data per player (needed by Progression). Check the limits before building.",
+        "ids": [
+          "saved-per-player"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerLeft (from Players).",
+        "ids": [
+          "players",
+          "PlayerLeft"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Dashed (from Player motor).",
+        "ids": [
+          "motor",
+          "Dashed"
+        ]
+      }
+    ],
+    "modules": [
+      "dialogue",
+      "space",
+      "levels",
+      "win",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "save",
+      "content",
+      "dialogue",
+      "space",
+      "levels",
+      "win",
+      "progression",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "celeste-tables",
+      "celeste-controls",
+      "motor",
+      "gadgets",
+      "rooms",
+      "berries",
+      "chapter-stats",
+      "assist",
+      "room-camera",
+      "celeste-ui"
+    ],
+    "capabilities": [
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player",
+        "by": "Progression",
+        "support": "partial"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 17,
+    "totalSystems": 47,
+    "usedPercent": 36,
+    "usedModules": 5,
+    "totalModules": 35,
+    "extensionCount": 26,
+    "extensionSystems": 10
+  }
+}

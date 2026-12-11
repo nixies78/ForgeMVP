@@ -1,0 +1,2183 @@
+{
+  "id": "tetris",
+  "name": "Tetris",
+  "type": "Puzzle: falling blocks",
+  "preset": "puzzle_mystery",
+  "engine": "godot",
+  "players": "1",
+  "summary": "Single-player guideline-style marathon Tetris on a 10x20 board (plus hidden spawn rows): 7-bag randomiser, next queue, hold, soft and hard drop, SRS rotation, lock delay, lines, level, combo, spin and back-to-back kept as game tallies by links, guideline line and T-spin scores times the pre-clear level with back-to-back 1.5x and combo through points-formula on CellsCleared, drop and no-line spin points by a link on PieceLocked, a run clock on game time that stops while paused, a 150-line marathon finish or a block-out game over (both through DeclareOutcome), and a saved local top-10. On v0.9 the dry run follows start, spawn, lock, clear, score, level-up, both endings, the run clock across waits and a pause, bests and the top-10; the board itself (moves, lock, settle, spawn-blocked) is still fed by hand.",
+  "history": [
+    {
+      "modelVersion": "0.2.0-draft",
+      "score": 5,
+      "fitPercent": 45,
+      "verdict": "fits with extensions",
+      "extensions": 12
+    },
+    {
+      "modelVersion": "0.3.0-draft",
+      "score": 7,
+      "fitPercent": 70,
+      "verdict": "fits with extensions",
+      "extensions": 6
+    },
+    {
+      "modelVersion": "0.4.0-draft",
+      "score": 7,
+      "fitPercent": 75,
+      "verdict": "fits with extensions",
+      "extensions": 7
+    },
+    {
+      "modelVersion": "0.5.0-draft",
+      "score": 8,
+      "fitPercent": 82,
+      "verdict": "fits with extensions",
+      "extensions": 4
+    },
+    {
+      "modelVersion": "0.6.0-draft",
+      "score": 8,
+      "fitPercent": 85,
+      "verdict": "fits with extensions",
+      "extensions": 4
+    },
+    {
+      "modelVersion": "0.7.0-draft",
+      "score": 8,
+      "fitPercent": 88,
+      "verdict": "fits with extensions",
+      "extensions": 4
+    }
+  ],
+  "previous": {
+    "modelVersion": "0.8.0-draft",
+    "score": 8,
+    "fitPercent": 90,
+    "verdict": "fits with extensions",
+    "extensions": 5
+  },
+  "modules": [
+    "grid",
+    "scoring",
+    "tallies",
+    "win"
+  ],
+  "strategies": [
+    "grid-lines",
+    "points-formula",
+    "win-board-full"
+  ],
+  "ruleSettings": {
+    "points-formula": {
+      "on": "CellsCleared",
+      "who": "'game'",
+      "let": {
+        "n": "event.count / GridDefs.width",
+        "L": "default(Tallies['game']['level'].value, 1)",
+        "s": "default(Tallies['game']['spin'].value, 0)",
+        "base": "if(s == 2, if(n == 1, 800, if(n == 2, 1200, 1600)), if(s == 1, if(n == 1, 200, 400), if(n == 1, 100, if(n == 2, 300, if(n == 3, 500, 800)))))",
+        "paid": "if(s == 2, 400, if(s == 1, 100, 0))",
+        "b2b": "if(default(Tallies['game']['b2b'].value, 0) >= 2, 1.5, 1)",
+        "combo": "50 * (default(Tallies['game']['combo'].value, 1) - 1)"
+      },
+      "points": "(base * b2b - paid + combo) * L",
+      "reads": [
+        "Tallies",
+        "GridDefs"
+      ],
+      "if": "n > 0"
+    },
+    "win-board-full": {
+      "side": "player"
+    }
+  },
+  "links": [
+    {
+      "id": "start-run",
+      "on": "RoundStarted",
+      "reads": [
+        "TetrisTuning"
+      ],
+      "sends": [
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "level"
+          },
+          "map": {
+            "value": "TetrisTuning.startLevel"
+          }
+        },
+        {
+          "send": "StartTallyTimer",
+          "set": {
+            "for": "game",
+            "name": "time"
+          },
+          "copy": false
+        },
+        {
+          "send": "SpawnPiece",
+          "copy": false
+        }
+      ],
+      "line": "A new run sets the level tally to the chosen start level, starts the run clock (a tally timer on game time) and spawns the first piece. SpawnPiece has an effect in v0.9: with pieceId empty it takes the head of GridState.next. Grid spawns on its own after each lock."
+    },
+    {
+      "id": "lock",
+      "on": "PieceLocked",
+      "order": 1,
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "locks",
+            "amount": 1
+          }
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "spin"
+          },
+          "expr": {
+            "value": "if(event.spin == 'full', 2, if(event.spin == 'mini', 1, 0))"
+          }
+        }
+      ],
+      "line": "One link, two commands: count locks since the last clear (for the combo) and keep this lock's spin as a number that the clear link and points-formula read."
+    },
+    {
+      "id": "lock-points",
+      "on": "PieceLocked",
+      "send": "AwardPoints",
+      "order": 2,
+      "let": {
+        "L": "default(Tallies['game']['level'].value, 1)",
+        "drop": "if(event.how == 'soft drop', event.dropDistance, if(event.how == 'hard drop', 2 * event.dropDistance, 0))",
+        "spinBonus": "if(event.spin == 'full', 400, if(event.spin == 'mini', 100, 0)) * L"
+      },
+      "if": {
+        "reads": [
+          "Tallies"
+        ],
+        "test": "drop + spinBonus > 0"
+      },
+      "set": {
+        "who": "game",
+        "reason": "drop and spin"
+      },
+      "expr": {
+        "points": "drop + spinBonus"
+      },
+      "reads": [
+        "Tallies"
+      ],
+      "line": "Soft drop 1 and hard drop 2 per row, plus the no-line spin bonus (400 or 100 times level). Whether the lock will clear lines is not known yet (CellsCleared comes next in the queue), so the spin bonus is always paid here and points-formula subtracts it from the spin-clear table (\"paid\")."
+    },
+    {
+      "id": "clear",
+      "on": "CellsCleared",
+      "order": 1,
+      "reads": [
+        "Tallies",
+        "GridDefs"
+      ],
+      "let": {
+        "n": "event.count / GridDefs.width",
+        "locks": "default(Tallies['game']['locks'].value, 0)",
+        "spin": "default(Tallies['game']['spin'].value, 0)"
+      },
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "lines"
+          },
+          "expr": {
+            "amount": "n"
+          }
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "combo"
+          },
+          "expr": {
+            "value": "if(locks == 1, default(Tallies['game']['combo'].value, 0) + 1, 1)"
+          }
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "b2b"
+          },
+          "expr": {
+            "value": "if(n == 4 or spin > 0, default(Tallies['game']['b2b'].value, 0) + 1, 0)"
+          }
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "locks",
+            "value": 0
+          }
+        }
+      ],
+      "line": "v0.9 sends: lines, combo, back-to-back and the lock reset are one link, and every field is worked out from the state when the clear arrived. In v0.8 these were four links whose order mattered (combo had to read locks before reset-locks zeroed it); now the order cannot break it. Assumes CellsCleared.count is cells."
+    },
+    {
+      "id": "level-up",
+      "on": "TallyChanged",
+      "order": 1,
+      "send": "SetTally",
+      "reads": [
+        "TetrisTuning"
+      ],
+      "if": {
+        "reads": [
+          "TetrisTuning"
+        ],
+        "test": "event.for == 'game' and event.name == 'lines' and floor(event.value / TetrisTuning.linesPerLevel) > floor(event.previous / TetrisTuning.linesPerLevel)"
+      },
+      "set": {
+        "for": "game",
+        "name": "level"
+      },
+      "expr": {
+        "value": "TetrisTuning.startLevel + floor(event.value / TetrisTuning.linesPerLevel)"
+      },
+      "copy": false,
+      "line": "When lines crosses a multiple of linesPerLevel, level = startLevel + floor(lines / linesPerLevel). TallyChanged joins the end of the queue, so points-formula on CellsCleared has already scored at the old level."
+    },
+    {
+      "id": "marathon",
+      "on": "TallyChanged",
+      "order": 2,
+      "send": "DeclareOutcome",
+      "reads": [
+        "TetrisTuning"
+      ],
+      "if": {
+        "reads": [
+          "TetrisTuning"
+        ],
+        "test": "event.for == 'game' and event.name == 'lines' and default(TetrisTuning.marathonLines, 0) > 0 and event.value >= TetrisTuning.marathonLines and event.previous < TetrisTuning.marathonLines"
+      },
+      "set": {
+        "winner": "player",
+        "reason": "marathon complete"
+      },
+      "copy": false,
+      "line": "The 150-line marathon finish. A game link, because v0.9 has no win rule for \"a tally reaches a target\" and win-conditions does not go through DeclareOutcome (it writes Outcome itself and its reason is the condition's expression text). DeclareOutcome is refused once the board-full rule has decided, and the other way round."
+    },
+    {
+      "id": "run-over",
+      "on": "OutcomeReached",
+      "order": 1,
+      "sends": [
+        {
+          "send": "StopTallyTimer",
+          "set": {
+            "for": "game",
+            "name": "time"
+          },
+          "copy": false
+        },
+        {
+          "send": "RecordBest",
+          "set": {
+            "for": "game",
+            "name": "lines"
+          },
+          "copy": false
+        },
+        {
+          "send": "RecordBest",
+          "set": {
+            "for": "game",
+            "name": "level"
+          },
+          "copy": false
+        }
+      ],
+      "line": "When the run ends: stop the run clock, then settle the best lines and best level (NewBest only on a new best). Each command's own effect reads the live tallies, so one link is enough."
+    },
+    {
+      "id": "record-run",
+      "on": "OutcomeReached",
+      "order": 2,
+      "send": "RecordRun",
+      "set": {
+        "who": "game"
+      },
+      "reads": [
+        "Scores",
+        "Tallies"
+      ],
+      "map": {
+        "score": "default(Scores['game'].points, 0)",
+        "lines": "default(Tallies['game']['lines'].value, 0)",
+        "level": "default(Tallies['game']['level'].value, 1)",
+        "time": "default(Tallies['game']['time'].value, 0)"
+      },
+      "copy": [
+        "reason"
+      ],
+      "line": "The run goes to the top-10 with its score, lines, level, time and reason. A separate link after run-over, not one more entry in its sends: sends work every field out from the state when the link fired, which is before StopTallyTimer has written the time."
+    },
+    {
+      "id": "pause-clock",
+      "on": "PhaseChanged",
+      "send": "SetTimeScale",
+      "if": {
+        "reads": [],
+        "test": "event.to == 'paused' or event.from == 'paused'"
+      },
+      "set": {
+        "layer": "pause"
+      },
+      "expr": {
+        "scale": "if(event.to == 'paused', 0, 1)"
+      },
+      "copy": false,
+      "line": "Pausing (flow moves to the paused phase, from the menu's AdvancePhase) sets the clock's pause layer to 0, so game time and the run clock stop; resuming sets it back to 1. Grid does not use the clock, so gravity and lock delay are not stopped by this in the model."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Scoring chain: a back-to-back T-spin double at level 3 pays 400 x 3 at the lock and (1200 x 1.5 - 400 + 50) x 3 at the clear, extends the combo and back-to-back through one sends link, and does not level up or finish",
+      "state": {
+        "GridDefs": {
+          "width": 10
+        },
+        "TetrisTuning": {
+          "linesPerLevel": 10,
+          "startLevel": 1,
+          "maxLockResets": 15,
+          "marathonLines": 150
+        },
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "level",
+            "value": 3
+          },
+          {
+            "for": "game",
+            "name": "lines",
+            "value": 25
+          },
+          {
+            "for": "game",
+            "name": "locks",
+            "value": 0
+          },
+          {
+            "for": "game",
+            "name": "combo",
+            "value": 1
+          },
+          {
+            "for": "game",
+            "name": "b2b",
+            "value": 1
+          },
+          {
+            "for": "game",
+            "name": "spin",
+            "value": 0
+          }
+        ],
+        "Scores": [
+          {
+            "who": "game",
+            "points": 1000
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "PieceLocked",
+          "payload": {
+            "cells": [],
+            "how": "spin",
+            "dropDistance": 0,
+            "spin": "full"
+          }
+        },
+        {
+          "id": "CellsCleared",
+          "payload": {
+            "count": 20,
+            "by": "grid-lines"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "PieceLocked"
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "spin",
+            "value": 2
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 2200
+          }
+        },
+        {
+          "id": "CellsCleared"
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "lines",
+            "value": 27,
+            "previous": 25
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "combo",
+            "value": 2
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "b2b",
+            "value": 2
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 6550,
+            "previous": 2200
+          }
+        }
+      ],
+      "expectState": [
+        "Scores['game'].points == 6550",
+        "Tallies['game']['lines'].value == 27",
+        "Tallies['game']['level'].value == 3",
+        "Tallies['game']['combo'].value == 2",
+        "Tallies['game']['b2b'].value == 2",
+        "Tallies['game']['locks'].value == 0",
+        "Tallies['game']['spin'].value == 2",
+        "not exists(Outcome.winner)"
+      ]
+    },
+    {
+      "name": "Finish chain: a hard-dropped Tetris from 148 lines at level 15 after 10 minutes scores 24 + 800 x 15 at the old level, levels up to 16, wins the marathon through DeclareOutcome, stops the run clock at 600 s, records a new best level (not a new best lines) and writes the run to the top-10",
+      "state": {
+        "GridDefs": {
+          "width": 10
+        },
+        "TetrisTuning": {
+          "linesPerLevel": 10,
+          "startLevel": 1,
+          "maxLockResets": 15,
+          "marathonLines": 150
+        },
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "level",
+            "value": 15
+          },
+          {
+            "for": "game",
+            "name": "lines",
+            "value": 148
+          },
+          {
+            "for": "game",
+            "name": "locks",
+            "value": 2
+          },
+          {
+            "for": "game",
+            "name": "combo",
+            "value": 3
+          },
+          {
+            "for": "game",
+            "name": "b2b",
+            "value": 0
+          },
+          {
+            "for": "game",
+            "name": "spin",
+            "value": 0
+          },
+          {
+            "for": "game",
+            "name": "time",
+            "timerStartedAt": 0
+          }
+        ],
+        "Scores": [
+          {
+            "who": "game",
+            "points": 50000
+          }
+        ],
+        "TallyBests": [
+          {
+            "for": "game",
+            "name": "lines",
+            "best": 160
+          },
+          {
+            "for": "game",
+            "name": "level",
+            "best": 12
+          }
+        ],
+        "ClockState": {
+          "now": 600
+        }
+      },
+      "events": [
+        {
+          "id": "PieceLocked",
+          "payload": {
+            "cells": [],
+            "how": "hard drop",
+            "dropDistance": 12,
+            "spin": "none"
+          }
+        },
+        {
+          "id": "CellsCleared",
+          "payload": {
+            "count": 40,
+            "by": "grid-lines"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "PieceLocked"
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "points": 50024
+          }
+        },
+        {
+          "id": "CellsCleared"
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "lines",
+            "value": 152,
+            "previous": 148
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "points": 62024
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "level",
+            "value": 16,
+            "previous": 15
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "loser": "",
+            "reason": "marathon complete"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "time",
+            "value": 600
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "name": "level",
+            "best": 16,
+            "previousBest": 12
+          }
+        }
+      ],
+      "expectState": [
+        "Scores['game'].points == 62024",
+        "Tallies['game']['level'].value == 16",
+        "Tallies['game']['combo'].value == 1",
+        "Tallies['game']['b2b'].value == 1",
+        "Tallies['game']['time'].value == 600",
+        "Outcome.winner == 'player'",
+        "Outcome.reason == 'marathon complete'",
+        "count(HighScores) == 1",
+        "HighScores['game'].score == 62024",
+        "HighScores['game'].lines == 152",
+        "HighScores['game'].level == 16",
+        "HighScores['game'].time == 600",
+        "HighScores['game'].reason == 'marathon complete'",
+        "TallyBests['game']['lines'].best == 160",
+        "TallyBests['game']['level'].best == 16"
+      ]
+    },
+    {
+      "name": "Start chain: a new run sets level 5, starts the run clock and spawns the first piece from the next queue (SpawnPiece is modelled now); a gravity-locked opening single pays nothing at the lock and 100 x 5 at the clear, and starts the combo at 1. Exactly 10 commands.",
+      "state": {
+        "GridDefs": {
+          "width": 10
+        },
+        "TetrisTuning": {
+          "linesPerLevel": 10,
+          "startLevel": 5,
+          "maxLockResets": 15,
+          "marathonLines": 150
+        },
+        "ClockState": {
+          "now": 0
+        },
+        "GridState": {
+          "cells": [],
+          "next": [
+            "T",
+            "I",
+            "O",
+            "L",
+            "J"
+          ],
+          "hold": ""
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "id": "PieceLocked",
+          "payload": {
+            "cells": [],
+            "how": "gravity",
+            "dropDistance": 0,
+            "spin": "none"
+          }
+        },
+        {
+          "id": "CellsCleared",
+          "payload": {
+            "count": 10,
+            "by": "grid-lines"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetTally",
+          "fields": {
+            "name": "level",
+            "value": 5
+          }
+        },
+        {
+          "send": "StartTallyTimer",
+          "fields": {
+            "name": "time"
+          }
+        },
+        {
+          "send": "SpawnPiece"
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "locks",
+            "amount": 1
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "name": "spin",
+            "value": 0
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "lines",
+            "amount": 1
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "name": "combo",
+            "value": 1
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "name": "b2b",
+            "value": 0
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "name": "locks",
+            "value": 0
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 500,
+            "reason": "formula"
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "RoundStarted"
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "level",
+            "value": 5
+          }
+        },
+        {
+          "id": "PieceLocked"
+        },
+        {
+          "id": "CellsCleared"
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "lines",
+            "value": 1
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "points": 500,
+            "previous": 0
+          }
+        }
+      ],
+      "expectState": [
+        "GridState.activePiece == 'T'",
+        "count(GridState.next) == 4",
+        "first(GridState.next) == 'I'",
+        "Tallies['game']['time'].timerStartedAt == 0",
+        "Scores['game'].points == 500",
+        "Tallies['game']['level'].value == 5",
+        "Tallies['game']['lines'].value == 1",
+        "Tallies['game']['combo'].value == 1",
+        "Tallies['game']['locks'].value == 0",
+        "not exists(Outcome.winner)"
+      ]
+    },
+    {
+      "name": "Break chain: a no-line mini T-spin pays 100 x 2 alone, the next piece soft-drops 5 rows into a plain single, which restarts the combo, breaks back-to-back and scores 100 x 2",
+      "state": {
+        "GridDefs": {
+          "width": 10
+        },
+        "TetrisTuning": {
+          "linesPerLevel": 10,
+          "startLevel": 1,
+          "maxLockResets": 15,
+          "marathonLines": 150
+        },
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "level",
+            "value": 2
+          },
+          {
+            "for": "game",
+            "name": "lines",
+            "value": 14
+          },
+          {
+            "for": "game",
+            "name": "locks",
+            "value": 0
+          },
+          {
+            "for": "game",
+            "name": "combo",
+            "value": 1
+          },
+          {
+            "for": "game",
+            "name": "b2b",
+            "value": 2
+          },
+          {
+            "for": "game",
+            "name": "spin",
+            "value": 0
+          }
+        ],
+        "Scores": [
+          {
+            "who": "game",
+            "points": 3000
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "PieceLocked",
+          "payload": {
+            "cells": [],
+            "how": "spin",
+            "dropDistance": 0,
+            "spin": "mini"
+          }
+        },
+        {
+          "id": "PieceLocked",
+          "payload": {
+            "cells": [],
+            "how": "soft drop",
+            "dropDistance": 5,
+            "spin": "none"
+          }
+        },
+        {
+          "id": "CellsCleared",
+          "payload": {
+            "count": 10,
+            "by": "grid-lines"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "spin",
+            "value": 1
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "points": 3200
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "spin",
+            "value": 0
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "points": 3205
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "b2b",
+            "value": 0,
+            "previous": 2
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "points": 3405
+          }
+        }
+      ],
+      "expectState": [
+        "Scores['game'].points == 3405",
+        "Tallies['game']['combo'].value == 1",
+        "Tallies['game']['b2b'].value == 0",
+        "Tallies['game']['lines'].value == 15",
+        "Tallies['game']['level'].value == 2",
+        "Tallies['game']['locks'].value == 0"
+      ]
+    },
+    {
+      "name": "Game-over chain with waits: a run starts at game time 0, plays 60 s, pauses for 300 s (no game time passes), plays 35 s more and blocks out. win-board-full sends DeclareOutcome (loser player, reason board full), the run clock stops at 95 s, no best is beaten, the run goes to the top-10, and a second BoardFull is refused",
+      "state": {
+        "GridDefs": {
+          "width": 10
+        },
+        "TetrisTuning": {
+          "linesPerLevel": 10,
+          "startLevel": 1,
+          "maxLockResets": 15,
+          "marathonLines": 150
+        },
+        "ClockState": {
+          "now": 0
+        },
+        "GridState": {
+          "cells": [],
+          "next": [
+            "S",
+            "Z",
+            "T",
+            "I"
+          ],
+          "hold": ""
+        },
+        "TallyBests": [
+          {
+            "for": "game",
+            "name": "lines",
+            "best": 40
+          },
+          {
+            "for": "game",
+            "name": "level",
+            "best": 3
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "wait": 60
+        },
+        {
+          "id": "PhaseChanged",
+          "payload": {
+            "from": "playing",
+            "to": "paused"
+          }
+        },
+        {
+          "wait": 300
+        },
+        {
+          "id": "PhaseChanged",
+          "payload": {
+            "from": "paused",
+            "to": "playing"
+          }
+        },
+        {
+          "wait": 35
+        },
+        {
+          "id": "BoardFull",
+          "payload": {}
+        },
+        {
+          "id": "BoardFull",
+          "payload": {}
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "RoundStarted"
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "level",
+            "value": 1
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "pause",
+            "scale": 0
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "pause",
+            "scale": 1
+          }
+        },
+        {
+          "id": "BoardFull"
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "player",
+            "reason": "board full"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "time",
+            "value": 95
+          }
+        },
+        {
+          "id": "BoardFull"
+        }
+      ],
+      "expectState": [
+        "ClockState.now == 95",
+        "Tallies['game']['time'].value == 95",
+        "Outcome.loser == 'player'",
+        "Outcome.reason == 'board full'",
+        "GridState.activePiece == 'S'",
+        "count(HighScores) == 1",
+        "HighScores['game'].reason == 'board full'",
+        "HighScores['game'].time == 95",
+        "HighScores['game'].level == 1",
+        "HighScores['game'].score == 0",
+        "TallyBests['game']['lines'].best == 40",
+        "TallyBests['game']['level'].best == 3"
+      ]
+    }
+  ],
+  "tags": {
+    "commands": {
+      "AdvancePhase": [
+        "choice"
+      ]
+    },
+    "events": {
+      "TallyChanged": [
+        "cue"
+      ]
+    }
+  },
+  "lifetimes": {
+    "Scores": "round",
+    "Tallies": "round",
+    "Outcome": "round"
+  },
+  "needs": [
+    "two-d",
+    "saved-per-player"
+  ],
+  "content": [
+    {
+      "table": "GridDefs",
+      "rows": "One board row: width 10, height 20 visible + 20 hidden buffer rows; stepMs by level for levels 1-20 (the guideline gravity curve); speedFrom: the game tally \"level\"; lockDelayMs 500; rotation: SRS, with one kick table for I, one shared by J L S T Z, none for O, and 3-corner T-spin detection; sequence: 7-bag. pieces: the 7 tetrominoes (I, O, T, S, Z, J, L), each with its 4 rotation states, spawn cell and colour."
+    },
+    {
+      "table": "GameRules",
+      "rows": "seed (0 = random each run). Nothing else: line points are in the points-formula settings and the level tuning has its own table."
+    },
+    {
+      "table": "TetrisTuning",
+      "rows": "linesPerLevel 10, startLevel 1 (menu pick 1-15), maxLockResets 15, marathonLines 150 (0 = endless). An open content table owned by content; read by the start-run, level-up and marathon links and points-formula (and by grid for the lock-reset cap, undeclared)."
+    },
+    {
+      "table": "FlowDef",
+      "rows": "mode: runs; scopes: round. phases: title, playing, paused, results. One run = one round; Retry starts a new round, which resets GridState, Tallies, Scores and Outcome. No eventOrder: grid emits PieceLocked before CellsCleared, links handle both in the triggers phase, and scoring sees the result in the rules phase."
+    },
+    {
+      "table": "PhaseDefs",
+      "rows": "title -> playing -> results. paused has no next: the pause menu sends AdvancePhase with to = paused, and Resume sends it with to = playing. The pause-clock link turns those PhaseChanged events into the clock's pause layer."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Playfield (10x20 plus hidden rows)",
+      "to": "GridDefs.width/height; GridState.cells (grid)",
+      "how": "Grid owns the cell array; round lifetime, so a new run clears it through reset(round). PlaceOnGrid, MoveOnGrid, LockPiece and ClearCells still have no effect in v0.9, so the dry run never sees the cells: PieceLocked, CellsCleared and BoardFull are fed to scenarios by hand."
+    },
+    {
+      "concept": "Player moves, soft/hard drop, rotate, hold",
+      "to": "MoveOnGrid from Controls (sendsAny input); grid handles it; GridState.hold",
+      "how": "Every Tetris input is a value of MoveOnGrid.move, with frame, so DAS/ARR (done in Controls) and replays can be frame-exact. Hold swaps the active piece with GridState.hold, once per piece. MoveOnGrid still has no effect in v0.9, and a scenario cannot hand in a command, so input is never in a chain."
+    },
+    {
+      "concept": "SRS rotation, wall kicks and T-spin detection",
+      "to": "GridDefs.rotation (data); logic inside grid's MoveOnGrid handler; PieceLocked.spin",
+      "how": "Unchanged in v0.9: the grid rule contract is still only settle(grid), so rotate, canMove and the 3-corner spin test are grid code, not a swappable rule, and no effect describes them."
+    },
+    {
+      "concept": "7-bag randomiser, spawn and next queue",
+      "to": "GridDefs.sequence = bag; GridState.next; grid uses random; link start-run (RoundStarted -> SpawnPiece)",
+      "how": "SpawnPiece has an effect in v0.9: with pieceId empty it moves the head of GridState.next into activePiece, and the start and game-over scenarios check it. It does not refill the bag (the queue just shrinks), does not test whether the spawn cells are free (so it never announces BoardFull), and grid's own spawn after each lock is not a command. The bag itself is still grid code with no piece-sequence contract."
+    },
+    {
+      "concept": "Gravity and lock delay",
+      "to": "grid ticks; GridDefs.stepMs by level + speedFrom + lockDelayMs; GridState.stepAt/lockAt; grid readsIf Tallies",
+      "how": "Grid steps the piece down every stepMs for the current \"level\" tally, locks after lockDelayMs grounded or on hard drop, and emits PieceLocked with how, dropDistance and spin. None of this is a command or a timer, so a scenario wait does not move the piece, and the 15-move reset cap is still in TetrisTuning, which grid cannot declare reading."
+    },
+    {
+      "concept": "Line clear",
+      "to": "grid with the grid-lines rule (settle)",
+      "how": "After a lock, settle clears full rows and drops the rows above; grid emits CellsCleared(count) (tags progress, cue) and CellsChanged."
+    },
+    {
+      "concept": "Lines and level",
+      "to": "tallies: game tallies lines and level; links start-run, clear, level-up",
+      "how": "The clear link adds rows; level-up fires on the TallyChanged that AddTally announces. Because TallyChanged joins the end of the queue, points-formula on CellsCleared has already scored at the old level."
+    },
+    {
+      "concept": "Combo",
+      "to": "tallies: game tallies locks and combo; links lock and clear (sends)",
+      "how": "locks counts pieces since the last clear; a clear with locks == 1 extends the combo, else restarts it. In v0.9 the combo, back-to-back, lines and lock reset are one link with sends, all read from the state when the clear arrived, so the old dependence on link order (combo before reset-locks) is gone."
+    },
+    {
+      "concept": "T-spins and back-to-back",
+      "to": "link lock (PieceLocked, spin tally) and link clear (b2b tally); points-formula",
+      "how": "The lock link stores the spin as a tally that the clear link and points-formula read; b2b >= 2 pays 1.5x. The scoring-chain scenario checks a back-to-back T-spin double gives 400 x 3 at the lock and 4350 at the clear."
+    },
+    {
+      "concept": "Score: line clears, spins, back-to-back, combo, soft and hard drop",
+      "to": "scoring: points-formula on CellsCleared (let n, L, s, base, paid, b2b, combo); link lock-points (PieceLocked -> AwardPoints)",
+      "how": "points-formula has on, who, let and points as checked expressions and the dry run runs it, so Scores is tested in every scoring scenario. One formula still takes one event, so drop points and the no-line spin bonus are a game link on PieceLocked; the lock cannot know whether lines follow, so it always pays the spin bonus and the formula subtracts it (\"paid\") from the spin-clear table."
+    },
+    {
+      "concept": "Game over (block out)",
+      "to": "grid emits BoardFull (tag outcome); win-board-full { side: player } brings its own link -> DeclareOutcome; flow moves to results",
+      "how": "v0.9: win-board-full is a link (BoardFull -> DeclareOutcome { loser: player, reason: board full }), so the game-over chain runs in the dry run: the game-over scenario follows it into the run clock, the bests and the top-10, and a second BoardFull is refused. What still is not tested is the cause: nothing in the model announces BoardFull, so it is fed by hand."
+    },
+    {
+      "concept": "Marathon finish (150 lines)",
+      "to": "link marathon (TallyChanged lines crosses TetrisTuning.marathonLines -> DeclareOutcome { winner: player, reason: marathon complete })",
+      "how": "A game link, not win-conditions: win-conditions still writes Outcome itself without DeclareOutcome and puts its expression text in OutcomeReached.reason, which would end up in the top-10. There is no win rule for \"a tally reaches a target\". DeclareOutcome's refuse makes the first ending win. marathonLines 0 means endless."
+    },
+    {
+      "concept": "Pause and retry",
+      "to": "AdvancePhase (tagged choice, from Menus) to flow; link pause-clock (PhaseChanged -> SetTimeScale layer pause); flow (mode runs) for retry",
+      "how": "v0.9: pausing moves flow to paused, and pause-clock sets the clock's pause layer to 0, so ClockState.now and the run clock stop; the game-over scenario waits 300 s while paused and only 95 s of play are counted. Grid still does not use the clock, so whether GridState.stepAt and lockAt stop is undefined in the model. Retry starts a new round that resets grid, scoring, tallies and win."
+    },
+    {
+      "concept": "Run clock (time on the results screen)",
+      "to": "tallies: StartTallyTimer / StopTallyTimer on the game tally \"time\" (links start-run and run-over); ClockState.now",
+      "how": "v0.9 tally timers use game time, so the run clock is two commands and a scenario wait moves it; a pause (time scale 0) stops it. The game-over scenario checks 60 + 35 s with a 300 s pause between is 95."
+    },
+    {
+      "concept": "Best results and the top-10",
+      "to": "TallyBests via link run-over (RecordBest lines and level); highscores (extension) + HighScores (saved) via link record-run -> RecordRun",
+      "how": "On OutcomeReached, run-over stops the clock and settles the bests; record-run, a separate later link so it reads the stopped time, inserts the top-10 row. Both endings are checked; capping and sorting the top-10 stay in code."
+    },
+    {
+      "concept": "Board, next, hold on screen; sounds",
+      "to": "boardView (extension, role board); model HUD; model audio hears cue",
+      "how": "boardView takes the board role; no model system has it yet. Audio plays PieceLocked, CellsCleared and TallyChanged (tagged cue by the game; audio code picks the level-up sound out of every tally change, including locks, spin and time)."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "data",
+      "id": "TetrisTuning",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "linesPerLevel",
+        "startLevel",
+        "maxLockResets",
+        "marathonLines"
+      ],
+      "why": "Lines per level, the start level, the lock-reset cap and the marathon line goal still have no field in GridDefs or GameRules in v0.9. An open content table, owned by content. The links and points-formula declare their reads and the checker checks the field names; grid cannot declare reading maxLockResets."
+    },
+    {
+      "kind": "system",
+      "id": "highscores",
+      "name": "High scores",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "saved",
+      "phase": "persistence",
+      "owns": [
+        "HighScores"
+      ],
+      "reads": [
+        "Scores",
+        "Tallies"
+      ],
+      "listens": [
+        "ProfileLoaded"
+      ],
+      "sends": [
+        "SaveNow"
+      ],
+      "emits": [],
+      "uses": [],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Keeps the local top-10 (who, score, lines, level, time, reason) and asks Save to write it when a run ends with a new entry. The record-run link sends it RecordRun on OutcomeReached.",
+      "why": "TallyBests keeps one best value per tally (and key), and the score lives in Scores, not Tallies. A ranked, capped list of whole runs still has no home in v0.9. RecordRun has an effect, so the dry run follows the chain into it; trimming to 10 and sorting are not expressible in an effect and stay in code.",
+      "handles": [
+        "RecordRun"
+      ]
+    },
+    {
+      "kind": "data",
+      "id": "HighScores",
+      "lifetime": "saved",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "who",
+        "score",
+        "lines",
+        "level",
+        "time",
+        "reason"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ],
+      "why": "The classic top-10, one row per run. Tagged hud and menu so the model HUD and the results menu read it."
+    },
+    {
+      "kind": "command",
+      "id": "RecordRun",
+      "payload": [
+        "who",
+        "score",
+        "lines",
+        "level",
+        "time",
+        "reason"
+      ],
+      "effect": [
+        {
+          "data": "HighScores",
+          "op": "insert",
+          "set": {
+            "who": "cmd.who",
+            "score": "cmd.score",
+            "lines": "cmd.lines",
+            "level": "cmd.level",
+            "reason": "cmd.reason",
+            "time": "cmd.time"
+          }
+        }
+      ],
+      "why": "The command that carries a finished run into HighScores, with an effect so the dry run writes the row. The effect inserts only; it cannot keep the list to 10 or sort it."
+    },
+    {
+      "kind": "system",
+      "id": "boardView",
+      "name": "Board view",
+      "layer": "presentation",
+      "pattern": "View (observer)",
+      "instance": "player",
+      "role": "board",
+      "phase": "presentation",
+      "reads": [
+        "GridState",
+        "GridDefs"
+      ],
+      "listens": [
+        "CellsChanged",
+        "PieceLocked"
+      ],
+      "sends": [],
+      "emits": [],
+      "uses": [
+        "ui"
+      ],
+      "purpose": "Draws the board, the active piece and its ghost, the next queue and the hold slot.",
+      "why": "The board role exists, but v0.9 still has no model system with it (the only presentation system besides menus is hud), so every grid game writes the same view."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Grid system + GridState",
+      "home": "Board.tscn root (Node2D) with board.gd; cells as a PackedByteArray of 10x40 piece ids, activePiece/next/hold as small Dictionaries, stepAt/lockAt as tick counts. The match-state role (Node with a MultiplayerSynchronizer) is still wrong for a single-player game: a plain Node is enough."
+    },
+    {
+      "thing": "tallies (Tallies, TallyBests), scoring, win",
+      "home": "Child Nodes of Board.tscn, not autoloads, except TallyBests, which the Save autoload loads and holds. Tallies as a Dictionary keyed by [for][name] so Tallies['game']['locks'] is one lookup. rules-authority still maps to an autoload on the multiplayer authority, wrong for per-run offline state."
+    },
+    {
+      "thing": "Links and link expressions",
+      "home": "A Links child Node holding a per-event list sorted by order, plus the picked rules' links (points-formula) after them. Expressions, let steps and command effects are compiled once by a small GDScript port of expr.js rather than Godot's Expression class (no Data[k1][k2] row narrowing, default(), or the model's exact and/or/in rules), so the dry run and the game agree."
+    },
+    {
+      "thing": "Message bus, command handling, frame",
+      "home": "EventBus autoload with a FIFO Array of pending events drained inside one _physics_process step, not Godot signals (signals call listeners at once, depth first, which would score a clear after level-up). Each link's commands are handled synchronously, a sends link computes all its fields first, and announced events are appended to the queue, with OutcomeReached inserted ahead of any waiting ScopeEnded."
+    },
+    {
+      "thing": "Clock, grid step and lock timers",
+      "home": "Fixed 60 Hz _physics_process counting ticks, not Timer nodes; guideline gravity is cells per frame. ClockState.now and the pause layer live on the Clock autoload, and the board reads the clock's total scale each tick so pause stops gravity too (the model does not say grid does this). Timers stored as end times are converted by the Godot adapter."
+    },
+    {
+      "thing": "GridDefs, GameRules, TetrisTuning, FlowDef",
+      "home": "Custom Resource classes saved as .tres (TetrominoDef with rotations; a kick-table Resource; a speed curve array). Matches the content home."
+    },
+    {
+      "thing": "Random pieces stream",
+      "home": "A RandomNumberGenerator held by the random autoload, one named stream \"pieces\", seeded from GameRules.seed at reset(round); grid draws from it to refill the bag."
+    },
+    {
+      "thing": "Controls (DAS/ARR)",
+      "home": "InputMap actions read in the player input node; delayed auto-shift and auto-repeat by hand in _physics_process, sending MoveOnGrid with the frame number."
+    },
+    {
+      "thing": "boardView, HUD and Menus",
+      "home": "boardView as a TileMapLayer (or _draw) on the Board.tscn Node2D, as the board role says. HUD and menus as Control scenes on a CanvasLayer: score, lines, level, combo, B2B. The HUD reads every hud-tagged tally, so the helper tallies locks and spin must be hidden by hand. Static Camera2D, so the model camera does nothing."
+    },
+    {
+      "thing": "Save + HighScores + TallyBests",
+      "home": "Save autoload writing user://save.cfg with ConfigFile and a version key: one section for TallyBests, one for HighScores (rows from RecordRun, trimmed to 10 by score in highscores.gd)."
+    }
+  ],
+  "review": {
+    "score": 8,
+    "fitPercent": 91,
+    "verdict": "fits with extensions",
+    "summary": "v0.9 closes three of the v0.8 Tetris gaps: the block-out game over now runs as win-board-full's own DeclareOutcome link, SpawnPiece has an effect, and tally timers plus scenario waits let the run clock and the pause be tested on game time. Five chained scenarios pass with no not-modelled command in any of them: start and spawn, lock, clear, score at the pre-clear level, combo and back-to-back, level-up, both endings, the run clock across a pause, bests and the top-10. The honest limit is that \"no not-modelled commands\" holds because the board is never in the chain: MoveOnGrid, LockPiece and ClearCells still have no effect and grid's own step, lock, settle and spawn-blocked check are not commands, so PieceLocked, CellsCleared and BoardFull are still handed in. Extensions stay at 5; v0.9 covers none of them.",
+    "fixed": [
+      "win-board-full brings its own link (BoardFull -> DeclareOutcome { loser: player, reason: board full }). The block-out game over, untestable on v0.8, is now a scenario that follows it into the run clock, the bests and the top-10, and a second BoardFull is refused by DeclareOutcome's refuse.",
+      "DeclareOutcome gives the marathon finish a real reason (\"marathon complete\") instead of the expression text v0.8 stored in the top-10, and makes \"first ending wins\" a refuse on the command instead of a property of win-any.",
+      "SpawnPiece has an effect: the first piece of a run comes off GridState.next into activePiece, and the start scenario counts exactly 10 commands with nothing not modelled (v0.8 recorded SpawnPiece as not modelled).",
+      "Game time and waits: StartTallyTimer and StopTallyTimer use ClockState.now, so the run clock shown on the results screen is two commands, and a scenario wait moves it. No fake TimerExpired or hand-set time is needed.",
+      "SetTimeScale has an effect and wait multiplies by the scale layers, so pausing (AdvancePhase to paused -> pause-clock -> pause layer 0) provably stops game time: 60 s + 300 s paused + 35 s counts 95 s.",
+      "sends: lines, combo, back-to-back and the lock reset are one clear link computed from the state when the clear arrived, so the v0.8 dependence on link order (combo had to read locks before reset-locks) is gone; lock tallies and the end-of-run bests are one link each. Links went from 12 to 9, counting the new pause-clock and marathon links.",
+      "OutcomeReached goes ahead of a waiting ScopeEnded, which answers the v0.8 worry that the round could be cleared before the best and top-10 links read the tallies."
+    ],
+    "strengths": [
+      "The whole run outside the board is laid out and tested: 9 links, points-formula and win-board-full, five chained scenarios with expectEvents and expectState, every expression checked, nothing not modelled.",
+      "The FIFO frame still fits Tetris exactly: the spin and lock count are visible to the clear, scoring happens at the old level, level-up after the clear.",
+      "Both endings go through one command (DeclareOutcome) with a refuse, so the order in which a marathon finish and a block-out could meet is decided by the model, not by link order.",
+      "sends with fire-time state is the right tool for the clear: the four tally updates are one atomic step and cannot be reordered into a wrong combo.",
+      "Tally timers on game time plus the clock's scale layers give the run clock and pause for free; the sends caveat (fields from fire-time state) is clear enough that the top-10 link knew to be a separate later link so it reads the stopped time.",
+      "grid-lines, win-board-full, FlowDef runs and reset(round) still give retry and the game-over with no extension."
+    ],
+    "gaps": [
+      "The board is still outside the dry run. PlaceOnGrid, MoveOnGrid, LockPiece and ClearCells have no effect, and grid's own gravity step, lock, settle and next spawn are not commands at all, so every scenario hands in PieceLocked and CellsCleared. Whether a lock really produces those events, with that spin and that count, is not tested. This is the heart of Tetris and the reason the \"nothing not modelled\" result flatters the game.",
+      "SpawnPiece's effect only pops GridState.next: it does not refill the 7-bag, does not test the spawn cells, and never announces BoardFull, so the block-out cause is hand-fed even though its consequences are now tested. GridDefs.sequence and GridDefs.rotation are still data with no contract.",
+      "win-conditions does not go through DeclareOutcome: the dry run writes Outcome itself and uses the condition's expression text as OutcomeReached.reason. Conditions have no reason field and there is no win rule for \"a tally reaches a target\", so the marathon finish is a game link sending DeclareOutcome.",
+      "The frame text in core.json (linkFormat.frame step 5) says OutcomeReached \"is handled next\", but the checker only moves it ahead of a waiting ScopeEnded. In the finish scenario it is handled after four queued TallyChanged, a ScoreChanged and the level-up. The brief's wording matches the code; linkFormat.frame does not.",
+      "Grid does not use the clock. A pause stops ClockState.now and the run clock but, in the model, not gravity or lock delay: GridState is marked timed, but wait does not move stepAt or lockAt and grid uses no time.",
+      "A scenario cannot hand in a command, so player input (MoveOnGrid, the menu's AdvancePhase to pause) is never in a chain: the pause scenario feeds PhaseChanged as if flow had already moved.",
+      "One points-formula takes one event: drop points and the no-line spin bonus are a game link on PieceLocked, and the spin bonus is paid at the lock and subtracted (\"paid\") from the spin-clear table because the lock cannot know lines follow.",
+      "RecordRun can only insert: keeping the top-10 to ten rows sorted by score cannot be written as an effect.",
+      "CellsCleared.count is still not defined as cells or rows (the links divide by GridDefs.width); PieceLocked does not name the piece, so spin is trusted to be T-only; no event says a clear emptied the board, so perfect clears cannot be scored.",
+      "Helper tallies (locks, spin, time) share Tallies' hud and menu tags and TallyChanged's cue tag; a tally has no hidden or cue flag.",
+      "Tetris has no content triggers or system reactions to exercise; the clock's scale-back reaction needs a timed SetTimeScale, which the pause does not use. No scenario runs one, by design rather than by omission.",
+      "Godot mapping is unchanged from v0.8: homes do not say the bus is a FIFO queue (signals are depth-first and would level up before scoring), and match-state and rules-authority still map to multiplayer nodes, wrong for an offline game."
+    ],
+    "recommendations": [
+      "grid (top priority for v1.0): give LockPiece and ClearCells effects over a simple GridState (cells as a list of filled cell ids, the active piece's cells), and make grid's lock and settle a reaction (LockPiece -> settle by the grid rule -> PieceLocked, CellsCleared), so a scenario can start from a hard drop.",
+      "SpawnPiece: refuse or announce BoardFull when the spawn cells are filled, and refill GridState.next by a piecerule contract (bag, random, NES re-roll) that GridDefs.sequence picks; add canMove, rotate and spinOf to gridrule.",
+      "win-conditions: send DeclareOutcome like the other win rules, with a \"reason\" per condition; and add win-tally { for, name, target, side } so \"150 lines\" or \"40 lines\" needs no game link.",
+      "linkFormat.frame: make step 5 say what the checker does (OutcomeReached goes ahead of waiting ScopeEnded events), or make the checker handle it next; either is fine for Tetris, but they should agree.",
+      "grid uses clock: GridState.stepAt and lockAt as game-time end times that wait moves and scale layers pause, so a scenario wait drops the piece and pause provably freezes the board.",
+      "Scenarios: allow { \"send\": ..., \"fields\": ... } as a given step so input commands (MoveOnGrid, AdvancePhase) can start a chain.",
+      "points-formula: accept a list of { on, who, let, points, if }, or have grid emit one LockResolved { piece, spin, how, dropDistance, rows, boardEmpty } after settle, so the \"paid\" subtraction goes away and perfect clears can be scored.",
+      "Effects: a \"keep\": { by, top } option on insert, which would make the top-10 model data and retire highscores and RecordRun.",
+      "tallies: a TallyDefs content table with hud, cue, hidden and lowerIsBetter per name. GridDefs: linesPerLevel, startLevel, goalLines, maxLockResets, entryDelayMs, clearDelayMs, which would retire TetrisTuning. A model boardView with the board role whenever grid is on.",
+      "homes for Godot: say the bus is a FIFO queue drained in one step, not signals; when online is off, map rules-authority and match-state to a plain Node in the gameplay scene."
+    ]
+  },
+  "checker": {
+    "modelVersion": "0.9.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      }
+    ],
+    "modules": [
+      "grid",
+      "tallies",
+      "scoring",
+      "win"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "grid",
+      "scoring",
+      "win",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "highscores",
+      "boardView"
+    ],
+    "capabilities": [
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 17,
+    "totalSystems": 69,
+    "usedPercent": 25,
+    "usedModules": 4,
+    "totalModules": 56,
+    "extensionCount": 5,
+    "extensionSystems": 2,
+    "scenarios": [
+      {
+        "name": "Scoring chain: a back-to-back T-spin double at level 3 pays 400 x 3 at the lock and (1200 x 1.5 - 400 + 50) x 3 at the clear, extends the combo and back-to-back through one sends link, and does not level up or finish",
+        "sent": [
+          {
+            "link": "lock",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "locks",
+              "amount": 1
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "lock",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "spin",
+              "value": 2
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "lock-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "drop and spin",
+              "points": 1200
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "clear",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "lines",
+              "amount": 2
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 2
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "b2b",
+              "value": 2
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "locks",
+              "value": 0
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 4350
+            },
+            "on": "CellsCleared"
+          }
+        ],
+        "events": [
+          "PieceLocked",
+          "TallyChanged",
+          "TallyChanged",
+          "ScoreChanged",
+          "CellsCleared",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "ScoreChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Finish chain: a hard-dropped Tetris from 148 lines at level 15 after 10 minutes scores 24 + 800 x 15 at the old level, levels up to 16, wins the marathon through DeclareOutcome, stops the run clock at 600 s, records a new best level (not a new best lines) and writes the run to the top-10",
+        "sent": [
+          {
+            "link": "lock",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "locks",
+              "amount": 1
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "lock",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "spin",
+              "value": 0
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "lock-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "drop and spin",
+              "points": 24
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "clear",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "lines",
+              "amount": 4
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 1
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "b2b",
+              "value": 1
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "locks",
+              "value": 0
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 12000
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "level-up",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "level",
+              "value": 16
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "marathon",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "marathon complete"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "run-over",
+            "send": "StopTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "time"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-over",
+            "send": "RecordBest",
+            "fields": {
+              "for": "game",
+              "name": "lines"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-over",
+            "send": "RecordBest",
+            "fields": {
+              "for": "game",
+              "name": "level"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "record-run",
+            "send": "RecordRun",
+            "fields": {
+              "who": "game",
+              "score": 62024,
+              "lines": 152,
+              "level": 16,
+              "time": 600,
+              "reason": "marathon complete"
+            },
+            "on": "OutcomeReached",
+            "copied": [
+              "reason"
+            ]
+          }
+        ],
+        "events": [
+          "PieceLocked",
+          "TallyChanged",
+          "ScoreChanged",
+          "CellsCleared",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "ScoreChanged",
+          "TallyChanged",
+          "OutcomeReached",
+          "TallyChanged",
+          "NewBest"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Start chain: a new run sets level 5, starts the run clock and spawns the first piece from the next queue (SpawnPiece is modelled now); a gravity-locked opening single pays nothing at the lock and 100 x 5 at the clear, and starts the combo at 1. Exactly 10 commands.",
+        "sent": [
+          {
+            "link": "start-run",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "level",
+              "value": 5
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-run",
+            "send": "StartTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "time"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-run",
+            "send": "SpawnPiece",
+            "fields": {},
+            "on": "RoundStarted"
+          },
+          {
+            "link": "lock",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "locks",
+              "amount": 1
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "lock",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "spin",
+              "value": 0
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "clear",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "lines",
+              "amount": 1
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 1
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "b2b",
+              "value": 0
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "locks",
+              "value": 0
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 500
+            },
+            "on": "CellsCleared"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TallyChanged",
+          "PieceLocked",
+          "TallyChanged",
+          "CellsCleared",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "ScoreChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Break chain: a no-line mini T-spin pays 100 x 2 alone, the next piece soft-drops 5 rows into a plain single, which restarts the combo, breaks back-to-back and scores 100 x 2",
+        "sent": [
+          {
+            "link": "lock",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "locks",
+              "amount": 1
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "lock",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "spin",
+              "value": 1
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "lock-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "drop and spin",
+              "points": 200
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "lock",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "locks",
+              "amount": 1
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "lock",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "spin",
+              "value": 0
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "lock-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "drop and spin",
+              "points": 5
+            },
+            "on": "PieceLocked"
+          },
+          {
+            "link": "clear",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "lines",
+              "amount": 1
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 1
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "b2b",
+              "value": 0
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "locks",
+              "value": 0
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 200
+            },
+            "on": "CellsCleared"
+          }
+        ],
+        "events": [
+          "PieceLocked",
+          "TallyChanged",
+          "TallyChanged",
+          "ScoreChanged",
+          "PieceLocked",
+          "TallyChanged",
+          "TallyChanged",
+          "ScoreChanged",
+          "CellsCleared",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "ScoreChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Game-over chain with waits: a run starts at game time 0, plays 60 s, pauses for 300 s (no game time passes), plays 35 s more and blocks out. win-board-full sends DeclareOutcome (loser player, reason board full), the run clock stops at 95 s, no best is beaten, the run goes to the top-10, and a second BoardFull is refused",
+        "sent": [
+          {
+            "link": "start-run",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "level",
+              "value": 1
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-run",
+            "send": "StartTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "time"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-run",
+            "send": "SpawnPiece",
+            "fields": {},
+            "on": "RoundStarted"
+          },
+          {
+            "link": "pause-clock",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "pause",
+              "scale": 0
+            },
+            "on": "PhaseChanged"
+          },
+          {
+            "link": "pause-clock",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "pause",
+              "scale": 1
+            },
+            "on": "PhaseChanged"
+          },
+          {
+            "link": "rule:win-board-full",
+            "send": "DeclareOutcome",
+            "fields": {
+              "loser": "player",
+              "reason": "board full"
+            },
+            "on": "BoardFull"
+          },
+          {
+            "link": "run-over",
+            "send": "StopTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "time"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-over",
+            "send": "RecordBest",
+            "fields": {
+              "for": "game",
+              "name": "lines"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-over",
+            "send": "RecordBest",
+            "fields": {
+              "for": "game",
+              "name": "level"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "record-run",
+            "send": "RecordRun",
+            "fields": {
+              "who": "game",
+              "score": 0,
+              "lines": 0,
+              "level": 1,
+              "time": 95,
+              "reason": "board full"
+            },
+            "on": "OutcomeReached",
+            "copied": [
+              "reason"
+            ]
+          },
+          {
+            "link": "rule:win-board-full",
+            "send": "DeclareOutcome",
+            "fields": {
+              "loser": "player",
+              "reason": "board full"
+            },
+            "on": "BoardFull",
+            "refused": true
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TallyChanged",
+          "PhaseChanged",
+          "TimeScaled",
+          "PhaseChanged",
+          "TimeScaled",
+          "BoardFull",
+          "OutcomeReached",
+          "TallyChanged",
+          "BoardFull"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

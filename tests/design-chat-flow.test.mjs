@@ -102,18 +102,20 @@ test('the script asks one thing at a time, in order: decisions, audience, name, 
 });
 
 test('the stages wait: every stage is a single question, and nothing shows pictures before the decisions are confirmed', () => {
-  assert.deepEqual(D.STAGES, ['core', 'confirm', 'audience', 'name', 'desc', 'artKind', 'art', 'palette', 'team', 'exp', 'done']);
+  assert.deepEqual(D.STAGES, ['why', 'core', 'confirm', 'audience', 'name', 'desc', 'artKind', 'art', 'palette', 'team', 'exp', 'done']);
   let r = D.choose(emptyRecord(), 'gameTypeKey', GAMES[0].key, ctx);
   r = D.choose(r, 'setting', 'haunted-house', ctx);
   r = D.choose(r, 'tone', 'dry-and-deadpan', ctx);
-  assert.equal(D.startStage(r), 'confirm', 'with the core known the next thing is the read-back, not a picture');
+  assert.equal(D.startStage(r), 'why', 'the purpose is asked first, even with the core known');
+  assert.equal(D.startStage({ ...r, purpose: 'pitch' }), 'confirm', 'with the purpose and the core known the next thing is the read-back, not a picture');
   const confirm = D.next(D.presume(r, lib), { ...ctx, stage: 'confirm' });
   assert.equal(confirm.field, 'confirm');
   assert.ok(confirm.list.length >= 5 && confirm.list.some((l) => /^Kind of game:/.test(l)) && confirm.list.some((l) => /^Camera:/.test(l)), 'the decisions are read back');
   assert.deepEqual(confirm.chips.map((c) => c.value), ['yes', 'change']);
   /* AI mode: while the core is unknown the page waits for the AI. */
   assert.equal(D.next(emptyRecord(), { ...ctx, stage: 'core', scripted: false }).kind, 'wait');
-  assert.equal(D.startStage(emptyRecord()), 'core');
+  assert.equal(D.startStage(emptyRecord()), 'why', 'a fresh chat asks why the game is being made first (2026-12-10)');
+  assert.equal(D.startStage({ ...emptyRecord(), purpose: 'fun' }), 'core');
   /* A brand fixes the look: the three look stages are skipped. */
   const branded = { ...r, brandKey: [...dataset.brands.map((b) => b.id)].find((id) => id !== 'original') };
   assert.equal(D.stageAfter('desc', branded), 'team');
@@ -137,7 +139,7 @@ test('typed and button answers are read: yes, an audience, a look, a name', () =
   const names = D.nameChoices(nameBanks, r);
   assert.ok(names.length >= 2 && names.every((n) => typeof n === 'string' && n.length));
   assert.ok(D.descriptionIdea(D.presume(r, lib), ctx).length > 20, 'a description is proposed');
-  assert.deepEqual(D.teamChoices().map((c) => c.value), ['solo', '2-3', '4-or-more']);
+  assert.deepEqual(D.teamChoices().map((c) => c.value), ['solo', '2-3']);
   assert.deepEqual(D.experienceChoices().map((c) => c.value), ['beginner', 'some', 'experienced']);
 });
 
@@ -242,7 +244,7 @@ test('with a mocked model: the new fields are accepted and checked, and a bad va
     /* The page then takes the record, adds the picture choices and the fill, and ends on the document. */
     const page = normaliseRecord(out.body.record);
     /* The page then reads the decisions back and waits: no pictures yet. */
-    assert.equal(D.startStage(page), 'confirm');
+    assert.equal(D.startStage({ ...page, purpose: 'fun' }), 'confirm', 'the page asked the purpose before the model saw anything');
     assert.equal(D.next(D.presume(page, lib), { ...ctx, stage: 'confirm' }).field, 'confirm');
   }
 });

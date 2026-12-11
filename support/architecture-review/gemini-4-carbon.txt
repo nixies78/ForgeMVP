@@ -1,0 +1,57 @@
+1. Verdict
+No—this backbone is covertly a 1:1 mirror of UEFN round-based Devices, not a universal, engine-neutral game architecture.
+It contains fatal data-flow deadlocks (unhydratable saves, unspendable items, zero-income tycoons), contradicts its own decoupling rules, and conflates singleton systems with entity components.
+Without a simulation tick, client/server command split, spatial triggers, and GAS-style attributes/tags, AI coding agents will hit hard walls outside basic arena minigames.
+
+2. The 5 Most Serious Structural Problems (Ranked)
+2.1 Data-ownership deadlocks and missing mutation paths (Rule 1 and Rule 2 contradictions).
+What breaks: Resident Evil (survival_horror), Skyrim (adventure_rpg), and sim_tycoon. save loads SaveProfile on PlayerJoined but emits nothing (emits:-) and cannot write Progress or Wallet (Rule 1), so loaded saves never hydrate economy or progression. inventory only listens to ItemPickedUp and Purchased: players can never consume potions, spend ammo, or use keys, and interaction (InteractableState.lockedBy) does not even read Inventory. health only implements Damageable (healing is impossible). sim_tycoon enables [economy,progression,items], yet economy only grants money on EntityDestroyed or ObjectiveCompleted (both disabled), making income impossible. Finally, combat, hazards, and ai calling Damageable directly on health violates Rule 2 (no cross-system calls) and Rule 6 (lateral calls).
+Exact change: Amend Rule 2 to split bus traffic into Commands (requests to data owners) and Events (facts). Remove cross-system Damageable and Interactable interfaces; add ProfileLoaded(player, SaveProfile) to save.emits (listened to by economy and progression); add ApplyEffectCommand, ConsumeItemCommand, and GrantCurrencyCommand; add Inventory to interaction.reads.
+
+2.2 Singleton systems conflated with per-entity components, plus no simulation tick.
+What breaks: Tower defense (strategy_defense), bullet-heavens, and platforming. director instantiates each system once, yet ai, hazards, and pickups implement Poolable while spawning owns Pools—confusing singleton systems with pooled world entities. Worse, there is no Tick(dt) loop: hazards tracks HazardState.nextChange without using clock or time (listening only to RoundStarted), so timed lava/spikes never toggle, and ai freezes unless EntitySpawned or Damaged fires.
+Exact change: Add an entities registry in core owning EntityId lifecycles. Remove Poolable from ai, hazards, and pickups (pool world-port actors inside spawning). Add a Tickable{Tick(dt)} interface in core driven by clock in deterministic order for spawning, ai, and hazards.
+
+2.3 Input inside Gameplay Systems and mute Presentation break multiplayer authority and UI.
+What breaks: Multiplayer shooters (combat), Rocket League (sports_racing), and party_minigames. combat and interaction (systems) read the input port directly, while menus (presentation) emits nothing—players cannot ready up (PlayerSession.ready), unpause, or pick sides (teams strategy). In Unreal multiplayer, input is client-local while systems (health, flow, win) are server-authoritative; reading input inside systems breaks dedicated servers, prediction, replays, and AI using weapons.
+Exact change: Restrict the input port to Presentation/Controllers. Have menus and controllers emit serializable Commands (AttackIntent, InteractIntent, ReadyCommand, SelectTeamCommand) across a Client-to-Server authority boundary in bus.
+
+2.4 Hardcoded stat silos instead of generic Attributes, Effects, and Tags.
+What breaks: MOBAs, hero shooters, and adventure_rpg needing shields, stamina, mana, hunger, armor mitigation, slows, damage-over-time, or invulnerability. HealthState hardcodes health/max/lives, combat hardcodes instant hits, and Rule 2's async bus prevents synchronous pre-hit mitigation (armor reducing damage before clamping).
+Exact change: Replace health with a core attributes_effects system owning AttributeState (AttributeDef rows) and ActiveEffects (EffectDef rows: instant, duration, periodic, modifiers, tag gates). Have combat, hazards, and consumables apply EffectDef rows.
+
+2.5 Spatial, physics, and world-building blindness.
+What breaks: Mario Kart/Rocket League (sports_racing), Factorio (sim_tycoon), and Portal (puzzle_mystery). sports_racing enables [multiplayer,teams,levels]: objectives is off, win lacks a race/lap strategy, and nothing emits trigger events for goals or checkpoints. sim_tycoon lacks grid or structure state.
+Exact change: Add a spatial system (using world/physics ports) emitting ZoneEntered(entity, zone) and ZoneExited; add a placement system (owning PlacedStructureState) for sim_tycoon; add ZoneEntered to objectives, scoring, and win listeners.
+
+3. Missing Pieces to Cover Any Game
+Unexpressible genres today:
+- Turn-based tactics and deckbuilders (XCOM, Slay the Spire): flow hardcodes real-time phases and clock only tracks seconds; lacks turn/action-point stepping and card zones (draw/hand/discard).
+- Crafting and automation (Minecraft, Factorio): lacks RecipeDef transmutation (inputs + time -> outputs) and tick-based resource producers.
+- Narrative RPGs and mysteries (Disco Elysium, puzzle_mystery): lacks branching DialogueDef, world blackboard flags, and multi-condition quests (objectives.countsEvent tracks only one flat event).
+- Stealth games: ai only reacts to EntitySpawned and Damaged—zero sight/hearing perception.
+- Varied camera/movement genres (RTS cursor, twin-stick, 2D platformer, vehicles): lacks Camera and Movement ports/configs.
+Core vs Optional:
+Belongs in Core: entities registry, dual real-time/turn stepper (clock), GameplayTags/Blackboard (tags), spatial triggers (spatial), Camera and Movement ports, and a Serializable interface for save.
+Belongs in Optional Modules: crafting, placement, dialogue_quests, turn_decks, ai_perception, vehicles_laps, and abilities.
+
+4. Set in Stone vs Expandable
+Fixed Core: The 5-layer dependency rule (upward reads/events, downward Commands), Port isolation (Rule 4), director, entities, bus (Commands + phased Events), clock, random (named streams), flow (executing a data-driven PhaseGraphDef rather than 5 hardcoded states), content, players, save (orchestrating Serializable owners), tags, and attributes_effects.
+Extension Points: All domain modules (combat, inventory, economy, ai, crafting, placement), *Def schemas, phase graphs, and scoring/win/teams strategies.
+Extension Mechanism: Declarative Module Manifests + Tag-Routed Payloads. Each module declares owned component data (Resettable/Serializable), *Def tables, handled Commands, emitted Events, and TickGroup. Replace hardcoded event subscriptions in observers (objectives, scoring, progression, audio, feedback) with a canonical GameplayEvent(instigator, target, verbTag, cueTag, magnitude, contextTags). New modules emit tag payloads (e.g., Action.Crafted.Potion), letting objectives, scoring, and audio react purely via table rows without core edits.
+
+5. Fit with Established Patterns (Unreal GAS and ECS/Mass)
+GAS Mapping and Conflicts: HealthState and Wallet resemble AttributeSet; ItemDef/HazardDef echo instant GameplayEffect; audio and feedback mirror GameplayCues. However, the model clashes with GAS:
+- Stateless combat (owns:-) cannot model stateful GameplayAbility lifecycles or latent AbilityTasks (windups, montages, projectiles, cooldowns, cancellation).
+- No AbilitySystemComponent-scoped GameplayTags to gate/cancel actions (State.Stunned blocking AttackIntent).
+- Async bus events cannot run synchronous AttributeSet pre-mitigation math (armor/resistance).
+- Zero client prediction keys for lag-free abilities, movement, and predicted GameplayCues.
+Should Forge adopt GAS concepts? Yes for stats/actions; keep economy separate. Replace health, buffs, and stateless combat hits with an engine-neutral GAS-lite core (AttributeSet, GameplayEffect modifiers, GameplayTags, stateful GameplayAbility, GameplayCues)—mapping 1:1 to native GAS in UE5 and a compact Verse evaluator in UEFN. Keep economy distinct from float attributes: shop/persistent currencies require multi-currency Wallet ledgers (CurrencyDef), atomic PurchaseRequested validation, and auditability, whereas match-local resources (mana, RTS gold) fit Attributes.
+ECS/Mass vs System-level model: Forge is an accidental half-ECS: Data structs (HealthState, AgentState, Inventory) are per-entity components while Systems hold logic, yet systems implement entity OOP interfaces (Poolable, Damageable). Commit to data-oriented ECS composition: Entities are IDs with Data fragments defined by content archetypes, and Systems are stateless processors iterating component tables—mapping cleanly onto UE Mass and Verse Scene Graph components.
+
+6. Efficiency and Runtime Risks
+- Event bus misuse and ordering bugs: Global observer dispatch causes heap churn, re-entrant loops, and race conditions. Concrete bug in this spec: scoring and win both listen to ObjectiveCompleted and PlayerEliminated, while win reads Score. If win subscribes to bus before scoring, win checks Score BEFORE scoring adds the winning points, breaking 'First to a score'. Likewise, on PlayerEliminated, if spawning respawns the player (healing HealthState) before win runs 'Last one standing' (reading HealthState), the match never ends. Fix: Enforce phased dispatch (Mutate -> Aggregate Score -> Check Win -> Presentation) and queue re-entrant events.
+- Per-frame work: UEFN Verse enforces strict per-frame instruction caps; distance polling in ai or pickups aborts scripts at scale. Push overlap/perception checks into C++ World/Navigation ports and emit discrete boundary events.
+- Multiplayer authority, replication, and prediction: Rule 1 ("Anyone may read it") fails across networks—client hud/shop cannot read server memory (HealthState, Wallet, Score) without a Replication port syncing dirty state, and unpredicted server-roundtrip combat feels sluggish above 60ms ping.
+- Determinism: One shared random service desyncs if UI/audio consumes a roll, or when variable deltas and UE Chaos physics reorder overlaps. Split random into per-system seeded streams (spawning, loot, ai) and never promise replay determinism without fixed-step lockstep ports.
+- Save versioning: SaveProfile serializes UnlockDef references and event-name strings; renaming rows or events bricks live saves. Enforce immutable GUIDs on *Def rows and sequential Migrate(v, v+1) handlers in save.

@@ -1,0 +1,1166 @@
+{
+  "id": "rocket-league",
+  "name": "Rocket League",
+  "type": "Sports: online vehicular soccer",
+  "preset": "sports_racing",
+  "engine": "ue",
+  "players": "2-8 online (1v1, 2v2, 3v3, 4v4)",
+  "summary": "Two teams of rocket cars hit a physics ball into goals over a 5-minute match with golden-goal overtime; cars boost, jump, dodge and fly, collect boost pads and demolish each other, with client-predicted car and ball physics and ranked MMR kept between seasons.",
+  "modules": [
+    "online",
+    "teams",
+    "spawning",
+    "space",
+    "motion",
+    "scoring",
+    "win",
+    "progression"
+  ],
+  "strategies": [
+    "teams-balanced",
+    "spawn-kickoff-mirrored",
+    "points-direct",
+    "win-regulation-golden-goal",
+    "move-physics",
+    "net-predicted"
+  ],
+  "lifetimes": {},
+  "needs": [
+    "physics-ball",
+    "cloud-saves"
+  ],
+  "content": [
+    {
+      "table": "MovementDefs",
+      "rows": "Two profiles for move-physics: car (mass, max speed 2300 uu/s, throttle and boost acceleration, jump impulse, dodge impulse, air-control torque) and ball (mass, radius, restitution, max speed 6000 uu/s). The fixed fields (speed, accel, jump, dash...) cover only part of this; the rest rides in VehicleDefs.handling"
+    },
+    {
+      "table": "VehicleDefs",
+      "rows": "Car bodies by hitbox preset (Octane, Dominus, Plank, Breakout, Hybrid, Merc): hitbox size and offset, handling. Read by cars without the vehicles module, since the cars are never entered or left"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Arenas (standard, wasteland, hoops...): map, goal volume positions, spawn slots. Read by session travel; the levels module stays off"
+    },
+    {
+      "table": "FlowDef",
+      "rows": "mode rounds, scopes [round] (one round per kickoff), roundsToPlay unlimited: the match ends on the outcome, not a round count"
+    },
+    {
+      "table": "GameRules",
+      "rows": "roundSeconds 300, teamCount 2, respawnSeconds 3 (demolition); plus tuning the fixed field list lacks: boost drain 33.3/s, supersonic speed 2200 uu/s, kickoff countdown 3 s, goal replay seconds, physics tick 120 Hz"
+    },
+    {
+      "table": "CueDefs",
+      "rows": "goal explosion, demo explosion, ball hit (by impulse), boost start/stop, pad pickup, countdown beeps, overtime horn: sound and Niagara system per cue"
+    },
+    {
+      "table": "PadDefs (extension)",
+      "rows": "34 pads per standard arena: 6 big (100 boost, 10 s respawn) and 28 small (12 boost, 4 s respawn), position and radius"
+    },
+    {
+      "table": "RankDefs (extension)",
+      "rows": "Tiers Bronze I to Supersonic Legend, 4 divisions each, MMR thresholds per playlist, placement match count, season rewards"
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "XP level rewards and cosmetic drops (wheels, decals, goal explosions)"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "car (per body), ball, with pool sizes and startTags"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Car and ball bodies: position, velocity, on-ground, frame",
+      "to": "Motion (motion), move-physics rule, MovementDefs profiles car and ball",
+      "how": "Both are Motion bodies stepped by move-physics at the fixed tick; Landed and MoveStateChanged come from motion. Rotation and angular velocity are not Motion fields, so they sit in CarState and BallState"
+    },
+    {
+      "concept": "Driving, boost, jump, double jump, dodge/flip, air roll, flying",
+      "to": "cars (extension) owning CarState; CarInput (extension command, tag input) from the model Controls via sendsAny",
+      "how": "cars turns each CarInput into ApplyForce and MoveAction(jump) for motion: sticky-wheel ground force, dodge impulse and flip window, air-roll torque, boost force and drain. MoveEntity/MoveAction cannot carry pitch, yaw, roll, boost or handbrake"
+    },
+    {
+      "concept": "Client prediction and correction of cars and ball",
+      "to": "sync with the net-predicted network model (needs prediction); Motion and the frame on CarInput and MoveAction",
+      "how": "The owning client steps its own car ahead from its inputs and corrects from the server. Covers Motion only: CarState (boost, flip availability) is outside the snapshot, and nothing says how the ball is resimulated"
+    },
+    {
+      "concept": "Ball touches and last touch",
+      "to": "ball (extension) owning BallState; Collided from space",
+      "how": "Turns car-ball Collided into BallTouched (player, team, impulse). Grounding now comes from motion's Landed, so BallGrounded is gone"
+    },
+    {
+      "concept": "Goals",
+      "to": "goals (extension) hearing TriggerEntered on the goal volumes; AwardPoints to scoring (points-direct)",
+      "how": "Ball fully inside a goal volume awards 1 to the other team, logs scorer and assist in GoalLog, emits GoalScored (tags progress, hud, cue)"
+    },
+    {
+      "concept": "Team score",
+      "to": "Scores (scoring), keyed by teamId",
+      "how": "points-direct: only AwardPoints from goals changes it"
+    },
+    {
+      "concept": "Player scoreboard points (goal 100, assist 50, save 50, shot 20, demo 25)",
+      "to": "matchstats (extension) owning PlayerMatchStats",
+      "how": "Listens GoalScored, ShotOnGoal, SaveMade, Died. Still apart from Scores: one Scores table and one score rule cannot hold team goals and player points together"
+    },
+    {
+      "concept": "Kickoff after each goal",
+      "to": "flow rounds (round scope) + kickoff (extension) + spawning with spawn-kickoff-mirrored",
+      "how": "RoundStarted: spawning places cars on mirrored slots; kickoff tags them Frozen, StartTimer 3 s, then RemoveTag and KickoffGo; after a goal it waits out the replay and sends AdvancePhase. The round reset clears round data, including EntityRegistry and Motion"
+    },
+    {
+      "concept": "5-minute clock that stops between goals, zero-second rule, golden-goal overtime",
+      "to": "matchclock (extension) driving clock timers; win with win-regulation-golden-goal hearing outcome-tagged events",
+      "how": "Clock runs from KickoffGo, stops on GoalScored keeping the remainder; at 0 waits for the ball's Landed, then emits RegulationEnded (tag outcome). Tied: OvertimeStarted (tag outcome) and the next ScoreChanged wins. Win now hears both directly"
+    },
+    {
+      "concept": "Boost pads",
+      "to": "boostpads (extension) owning PadState; TriggerEntered from space; GrantBoost to cars",
+      "how": "A car under 100 boost entering an active pad gets 12 or 100; the pad goes inactive and a named timer brings it back after 4 or 10 s"
+    },
+    {
+      "concept": "Demolitions",
+      "to": "demolition (extension) emitting the model Died; spawning respawns on Died",
+      "how": "A supersonic car hitting an opponent: DespawnEntity and Died(victim, by). Spawning hears Died and respawns through the spawn rule after GameRules.respawnSeconds; camera and matchstats hear Died too"
+    },
+    {
+      "concept": "Teams",
+      "to": "teams (teams-balanced)",
+      "how": "Matchmaker fills Blue and Orange; Teams keyed by player"
+    },
+    {
+      "concept": "XP, levels and cosmetic drops",
+      "to": "progression owning Profile; saved by save at MatchEnded (tag savepoint)",
+      "how": "Listens MatchEnded and ScoreChanged; GrantUnlock from UnlockDefs"
+    },
+    {
+      "concept": "Ranked MMR, tiers, divisions, placements, seasons",
+      "to": "ranked (extension) owning Ratings (saved, server)",
+      "how": "On MatchEnded updates each player's playlist rating from Outcome and Teams; serializable, so save writes it at the MatchEnded savepoint; RankChanged (tags hud, menu)"
+    },
+    {
+      "concept": "Boost meter, clock, scoreboard, ball cam, goal and demo effects",
+      "to": "carhud (replaces hud), ballcam (replaces camera); model audio and feedback hear the cue tag",
+      "how": "Effects need no extension now: CarAction, BallTouched, GoalScored, BoostPadTaken, KickoffGo and OvertimeStarted carry cue. HUD and camera still need replacements because their read lists are closed"
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "data",
+      "id": "PadDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "padId",
+        "arena",
+        "position",
+        "big",
+        "amount",
+        "respawnSeconds"
+      ],
+      "why": "No table for boost pads."
+    },
+    {
+      "kind": "data",
+      "id": "RankDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "playlist",
+        "tier",
+        "division",
+        "mmrMin",
+        "mmrMax",
+        "placementMatches",
+        "seasonReward"
+      ],
+      "why": "Progression's UnlockDefs is XP and unlocks, not competitive tiers."
+    },
+    {
+      "kind": "system",
+      "id": "matchtables",
+      "name": "Match tables",
+      "layer": "data",
+      "pattern": "Data tables",
+      "instance": "game",
+      "role": "definition",
+      "owns": [
+        "PadDefs",
+        "RankDefs"
+      ],
+      "handles": [],
+      "listens": [],
+      "sends": [],
+      "emits": [],
+      "reads": [],
+      "uses": [],
+      "implements": [],
+      "purpose": "Holds the two new content tables.",
+      "why": "The model's content system has a fixed owns list, so a new table needs its own data-layer owner."
+    },
+    {
+      "kind": "data",
+      "id": "CarState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "boost",
+        "wheelContacts",
+        "rotation",
+        "angularVelocity",
+        "hasFlip",
+        "flipWindowEndsAt",
+        "jumpHeldFor",
+        "supersonic"
+      ],
+      "why": "Position, velocity and on-ground moved to Motion; boost, flip state and the rotation and angular velocity Motion lacks still need a home, and they must roll back with Motion but cannot join its snapshot."
+    },
+    {
+      "kind": "command",
+      "id": "CarInput",
+      "tags": [
+        "input"
+      ],
+      "payload": [
+        "playerId",
+        "frame",
+        "throttle",
+        "steer",
+        "pitch",
+        "yaw",
+        "roll",
+        "jump",
+        "boost",
+        "handbrake"
+      ],
+      "why": "MoveEntity carries a direction and MoveAction a jump/dash/climb/crouch; DriveIntent carries throttle and steer. None carries the full analog car record. Tagged input, so the model Controls sends it without a copy."
+    },
+    {
+      "kind": "command",
+      "id": "GrantBoost",
+      "payload": [
+        "entityId",
+        "amount"
+      ],
+      "why": "Boost lives in CarState; pads ask its owner."
+    },
+    {
+      "kind": "event",
+      "id": "CarAction",
+      "payload": [
+        "entityId",
+        "action (jump | doubleJump | dodge | boostStart | boostEnd | landed)"
+      ],
+      "why": "For sounds, trails and stats; tagged cue so model audio and feedback play it.",
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "kind": "system",
+      "id": "cars",
+      "name": "Rocket cars",
+      "layer": "systems",
+      "pattern": "Force generator",
+      "instance": "game",
+      "role": "component",
+      "phase": "simulation",
+      "ticks": true,
+      "owns": [
+        "CarState"
+      ],
+      "reads": [
+        "VehicleDefs",
+        "MovementDefs",
+        "Motion",
+        "Tags",
+        "GameRules",
+        "EntityRegistry"
+      ],
+      "handles": [
+        "CarInput",
+        "GrantBoost"
+      ],
+      "listens": [
+        "Landed"
+      ],
+      "sends": [
+        "ApplyForce",
+        "MoveAction"
+      ],
+      "emits": [
+        "CarAction"
+      ],
+      "uses": [
+        "time"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Turns each car's input into forces for motion at the fixed tick: throttle and steer with sticky-wheel ground force, jump and double jump (MoveAction), dodge impulse and flip cancel, air-roll torque, boost force and drain, supersonic state. Ignores input while tagged Frozen.",
+      "why": "move-physics integrates forces but knows nothing of a rocket car; one movement rule serves every body in the game, and the ball needs plain physics. Vehicles still assumes enter/exit and engine vehicle physics."
+    },
+    {
+      "kind": "data",
+      "id": "BallState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "ballEntity",
+        "lastTouchBy",
+        "lastTouchTeam",
+        "touchHistory",
+        "rotation",
+        "angularVelocity",
+        "predictedPath"
+      ],
+      "why": "Touch facts the rules need. Speed and grounded now come from Motion; spin does not, as Motion has no angular fields."
+    },
+    {
+      "kind": "event",
+      "id": "BallTouched",
+      "payload": [
+        "entityId",
+        "playerId",
+        "team",
+        "impulse"
+      ],
+      "why": "Assists, shots, saves and goal credit need touches, not raw collisions.",
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "kind": "system",
+      "id": "ball",
+      "name": "Ball",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "entity",
+      "phase": "triggers",
+      "owns": [
+        "BallState"
+      ],
+      "reads": [
+        "EntityRegistry",
+        "Teams",
+        "Motion"
+      ],
+      "handles": [],
+      "listens": [
+        "Collided",
+        "EntitySpawned"
+      ],
+      "sends": [],
+      "emits": [
+        "BallTouched"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Turns car-ball contacts into touches and tracks the predicted path for ball cam.",
+      "why": "No module turns contacts into credited touches. Smaller than v0.2: motion owns the body and says when it lands."
+    },
+    {
+      "kind": "data",
+      "id": "GoalLog",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "goals (team, scorer, assist, speed, clock)"
+      ],
+      "why": "Who scored and assisted, for the replay banner and stats."
+    },
+    {
+      "kind": "event",
+      "id": "GoalScored",
+      "payload": [
+        "team",
+        "scorer",
+        "assist",
+        "speed"
+      ],
+      "why": "Scoring's ScoreChanged says points moved, not who scored.",
+      "tags": [
+        "progress",
+        "hud",
+        "cue"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "ShotOnGoal",
+      "payload": [
+        "playerId"
+      ],
+      "why": "Scoreboard stat.",
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "SaveMade",
+      "payload": [
+        "playerId"
+      ],
+      "why": "Scoreboard stat; the name Saved is already the save system's.",
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "kind": "system",
+      "id": "goals",
+      "name": "Goals",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "triggers",
+      "owns": [
+        "GoalLog"
+      ],
+      "reads": [
+        "BallState",
+        "Teams",
+        "Motion"
+      ],
+      "handles": [],
+      "listens": [
+        "TriggerEntered",
+        "BallTouched"
+      ],
+      "sends": [
+        "AwardPoints"
+      ],
+      "emits": [
+        "GoalScored",
+        "ShotOnGoal",
+        "SaveMade"
+      ],
+      "uses": [],
+      "implements": [],
+      "purpose": "A ball fully inside a goal volume scores for the other team. Touches that put the ball on target are shots; touches that turn away an on-target ball are saves.",
+      "why": "Scoring now hears TriggerEntered (tag progress), but no score rule knows which volume is whose goal or who gets credit; points-direct ignores it."
+    },
+    {
+      "kind": "data",
+      "id": "KickoffState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "stage (countdown | live | goalReplay)",
+        "frozen"
+      ],
+      "why": "Kickoff countdown and goal replay per round."
+    },
+    {
+      "kind": "event",
+      "id": "KickoffGo",
+      "payload": [
+        "round"
+      ],
+      "why": "Starts the clock and releases the cars.",
+      "tags": [
+        "cue",
+        "hud"
+      ]
+    },
+    {
+      "kind": "system",
+      "id": "kickoff",
+      "name": "Kickoff",
+      "layer": "systems",
+      "pattern": "State machine",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "outcome",
+      "owns": [
+        "KickoffState"
+      ],
+      "reads": [
+        "Outcome",
+        "EntityRegistry"
+      ],
+      "handles": [],
+      "listens": [
+        "RoundStarted",
+        "EntitySpawned",
+        "TimerExpired",
+        "GoalScored"
+      ],
+      "sends": [
+        "StartTimer",
+        "AddTag",
+        "RemoveTag",
+        "AdvancePhase"
+      ],
+      "emits": [
+        "KickoffGo"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Freezes cars for the 3-2-1 countdown, releases them on Go, and after a goal waits out the replay before asking flow for the next round (unless the match is decided).",
+      "why": "Flow has rounds but no notion of a frozen countdown or a post-goal replay."
+    },
+    {
+      "kind": "data",
+      "id": "MatchClock",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "secondsLeft",
+        "running",
+        "zeroReached",
+        "overtime",
+        "overtimeStartedAt"
+      ],
+      "why": "A match clock that pauses; Timers has a paused field but no command to pause."
+    },
+    {
+      "kind": "event",
+      "id": "OvertimeStarted",
+      "payload": [],
+      "why": "Win hears it (tag outcome) to switch to golden goal; HUD and audio too.",
+      "tags": [
+        "outcome",
+        "cue",
+        "hud"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "RegulationEnded",
+      "payload": [
+        "tied"
+      ],
+      "tags": [
+        "outcome",
+        "cue"
+      ],
+      "why": "The final whistle once the zero-second ball lands. Tagged outcome, so win hears it directly; v0.2 faked this with a zero-length timer."
+    },
+    {
+      "kind": "system",
+      "id": "matchclock",
+      "name": "Match clock",
+      "layer": "systems",
+      "pattern": "State machine",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "rules",
+      "owns": [
+        "MatchClock"
+      ],
+      "reads": [
+        "Scores",
+        "GameRules",
+        "BallState"
+      ],
+      "handles": [],
+      "listens": [
+        "KickoffGo",
+        "GoalScored",
+        "TimerExpired",
+        "Landed"
+      ],
+      "sends": [
+        "StartTimer",
+        "CancelTimer"
+      ],
+      "emits": [
+        "OvertimeStarted",
+        "RegulationEnded"
+      ],
+      "uses": [],
+      "implements": [],
+      "purpose": "Runs the regulation timer from Go, stops it on a goal and keeps the remainder; at zero waits for the ball's Landed, then announces RegulationEnded. If tied, overtime.",
+      "why": "Clock timers still cannot be paused or extended by command, and nothing models the zero-second rule."
+    },
+    {
+      "kind": "data",
+      "id": "PadState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "padId",
+        "active"
+      ],
+      "why": "Which pads are up."
+    },
+    {
+      "kind": "event",
+      "id": "BoostPadTaken",
+      "payload": [
+        "padId",
+        "entityId"
+      ],
+      "why": "Pad visuals and sound.",
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "kind": "system",
+      "id": "boostpads",
+      "name": "Boost pads",
+      "layer": "systems",
+      "pattern": "Data-driven trigger",
+      "instance": "game",
+      "role": "component",
+      "phase": "triggers",
+      "owns": [
+        "PadState"
+      ],
+      "reads": [
+        "PadDefs",
+        "CarState"
+      ],
+      "handles": [],
+      "listens": [
+        "TriggerEntered",
+        "TimerExpired"
+      ],
+      "sends": [
+        "GrantBoost",
+        "StartTimer",
+        "SetVolumeActive"
+      ],
+      "emits": [
+        "BoostPadTaken"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "A car below full boost that enters an active pad gets the pad's boost; the pad switches off until its timer brings it back.",
+      "why": "Hazards no longer need stats, but they still have no \"only if not full\" check and no per-pad cooldown; inventory pickups would treat a draining 0-100 meter as an item stack. Using either would be renaming, not fitting."
+    },
+    {
+      "kind": "system",
+      "id": "demolition",
+      "name": "Demolition",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "triggers",
+      "owns": [],
+      "reads": [
+        "CarState",
+        "Motion",
+        "Teams",
+        "EntityRegistry"
+      ],
+      "handles": [],
+      "listens": [
+        "Collided"
+      ],
+      "sends": [
+        "DespawnEntity"
+      ],
+      "emits": [
+        "Died"
+      ],
+      "uses": [],
+      "implements": [],
+      "purpose": "A supersonic car hitting an opponent destroys it and announces Died(victim, by); spawning brings it back.",
+      "why": "No rule turns a collision into an elimination. Emitting the model's Died instead of a private Demolished lets spawning, camera and stats hear it; that reuse was possible in v0.2 too and is not a v0.3 change."
+    },
+    {
+      "kind": "data",
+      "id": "PlayerMatchStats",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "points",
+        "goals",
+        "assists",
+        "saves",
+        "shots",
+        "demos"
+      ],
+      "why": "Per-player scoreboard; Scores holds team goals."
+    },
+    {
+      "kind": "event",
+      "id": "StatsChanged",
+      "payload": [
+        "playerId"
+      ],
+      "why": "Scoreboard refresh.",
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "kind": "system",
+      "id": "matchstats",
+      "name": "Match stats",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "player",
+      "phase": "rules",
+      "owns": [
+        "PlayerMatchStats"
+      ],
+      "reads": [
+        "GameRules"
+      ],
+      "handles": [],
+      "listens": [
+        "GoalScored",
+        "ShotOnGoal",
+        "SaveMade",
+        "Died"
+      ],
+      "sends": [],
+      "emits": [
+        "StatsChanged"
+      ],
+      "uses": [],
+      "implements": [],
+      "purpose": "Counts goals, assists, saves, shots and demos per player and their scoreboard points.",
+      "why": "Scoring has one Scores table and one score rule; team goals and player points are two different scores."
+    },
+    {
+      "kind": "data",
+      "id": "Ratings",
+      "lifetime": "saved",
+      "authority": "server",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "playlist",
+        "mmr",
+        "uncertainty",
+        "tier",
+        "division",
+        "placementLeft",
+        "season",
+        "winStreak"
+      ],
+      "why": "Competitive rating per playlist, hidden from clients except the tier."
+    },
+    {
+      "kind": "event",
+      "id": "RankChanged",
+      "payload": [
+        "playerId",
+        "playlist",
+        "tier",
+        "division"
+      ],
+      "why": "Post-match rank screen.",
+      "tags": [
+        "hud",
+        "menu"
+      ]
+    },
+    {
+      "kind": "system",
+      "id": "ranked",
+      "name": "Ranked",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "saved",
+      "phase": "persistence",
+      "owns": [
+        "Ratings"
+      ],
+      "reads": [
+        "RankDefs",
+        "Teams",
+        "Outcome",
+        "Players"
+      ],
+      "handles": [],
+      "listens": [
+        "MatchEnded",
+        "ProfileLoaded",
+        "PlayerLeft"
+      ],
+      "sends": [],
+      "emits": [
+        "RankChanged"
+      ],
+      "uses": [],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Updates each player's playlist rating after a ranked match (with an abandon penalty for leavers) and maps it to a tier and division.",
+      "why": "Progression is XP and unlocks; competitive rating is server-written, per playlist and seasonal."
+    },
+    {
+      "kind": "strategy",
+      "id": "spawn-kickoff-mirrored",
+      "name": "Mirrored kickoff slots",
+      "implements": "spawnrule",
+      "line": "Each round, random kickoff slots from the five positions, mirrored for the other team; after a demo, a free respawn point on your own half.",
+      "why": "spawn-fixed is never random; spawn-random is never mirrored."
+    },
+    {
+      "kind": "strategy",
+      "id": "win-regulation-golden-goal",
+      "name": "Regulation then golden goal",
+      "implements": "winrule",
+      "line": "On RegulationEnded the higher team wins; after OvertimeStarted the next ScoreChanged wins.",
+      "why": "win-timer has no overtime; win-first-to has no clock; win-any picks the first rule met, which cannot express \"tied, so switch to next goal wins\"."
+    },
+    {
+      "kind": "system",
+      "id": "carhud",
+      "name": "Match HUD",
+      "layer": "presentation",
+      "pattern": "View (observer)",
+      "instance": "player",
+      "role": "widget",
+      "phase": "presentation",
+      "replaces": "hud",
+      "owns": [],
+      "reads": [
+        "MatchState",
+        "Timers",
+        "Scores",
+        "CarState",
+        "MatchClock",
+        "PlayerMatchStats",
+        "Teams",
+        "GoalLog"
+      ],
+      "handles": [],
+      "listens": [],
+      "hears": [
+        "hud"
+      ],
+      "sends": [],
+      "emits": [],
+      "uses": [
+        "ui"
+      ],
+      "implements": [],
+      "purpose": "Boost meter, clock, team score, scoreboard, goal banner, rank screen.",
+      "why": "The model HUD now hears every hud-tagged event, but its read list is still closed: it cannot read CarState (boost), MatchClock or PlayerMatchStats. So it is replaced, not extended."
+    },
+    {
+      "kind": "system",
+      "id": "ballcam",
+      "name": "Ball cam",
+      "layer": "presentation",
+      "pattern": "Follow",
+      "instance": "player",
+      "role": "camera",
+      "phase": "presentation",
+      "replaces": "camera",
+      "owns": [],
+      "reads": [
+        "Motion",
+        "BallState",
+        "Players"
+      ],
+      "handles": [],
+      "listens": [],
+      "hears": [
+        "camera"
+      ],
+      "sends": [],
+      "emits": [],
+      "uses": [
+        "input",
+        "world"
+      ],
+      "implements": [],
+      "purpose": "Chase camera behind the car that can lock onto the ball; spectates a teammate while demolished (hears Died).",
+      "why": "The model camera reads nothing and uses the character port; a ball cam needs both bodies' Motion and the ball."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "motion + Motion (cars and ball)",
+      "home": "A custom movement component on a car APawn and on the ball actor, stepping on the Chaos async physics tick at a fixed 120 Hz, with the Network Physics Component (or the experimental Mover plugin on Network Prediction) for resimulation; check current UE status. Not ACharacter/CharacterMovement, which is what the model's character port gives motion."
+    },
+    {
+      "thing": "cars + CarState",
+      "home": "Same pawn: CarState as fields of the movement component's predicted state struct, so they roll back with the body. The model keeps them in a separate replicated UActorComponent, which would desync boost and flip under correction."
+    },
+    {
+      "thing": "Controls / CarInput",
+      "home": "Enhanced Input on APlayerController; CarInput packed into the predicted input struct each physics frame and sent unreliably with its frame number. The network port's \"Server RPCs\" is not how predicted input travels."
+    },
+    {
+      "thing": "sync with net-predicted",
+      "home": "Chaos networked physics resimulation (partial: car and ball together across 8 players needs testing); the prediction capability as \"partial\" is right for UE."
+    },
+    {
+      "thing": "flow, kickoff, goals, demolition, matchclock",
+      "home": "An AGameModeBase subclass with these as components or UWorldSubsystems; the roles table puts every rules-authority on AGameModeBase itself, which would make one huge class."
+    },
+    {
+      "thing": "MatchState, MatchClock, KickoffState, GoalLog, BallState, Scores (team)",
+      "home": "AGameStateBase replicated properties; team scores on the game state, not APlayerState, even though Scores is keyed by player in the model."
+    },
+    {
+      "thing": "Teams, PlayerMatchStats",
+      "home": "APlayerState replicated properties."
+    },
+    {
+      "thing": "boostpads + PadState",
+      "home": "Pad actors placed in the arena with overlap volumes; PadState as one replicated bitfield on the game state rather than 34 replicated actors."
+    },
+    {
+      "thing": "Ratings, Profile",
+      "home": "Online backend (EOS stats or a custom service) written by the dedicated server. The homes table still sends every saved item to USaveGame (local, client-editable); cloud-saves covers player saves across devices, not server-written competitive data."
+    },
+    {
+      "thing": "carhud, ballcam, audio, feedback",
+      "home": "UMG widgets on the local player; a custom APlayerCameraManager; Niagara and MetaSounds from CueDefs via the cue tag."
+    }
+  ],
+  "review": {
+    "score": 5,
+    "fitPercent": 45,
+    "verdict": "strains",
+    "summary": "v0.3 fixes the two things that made v0.2 unable to express Rocket League's netcode at all: Motion gives the model physical state with a frame number, and net-predicted names client prediction with a capability the checker weighs. Open categories remove two of four presentation copies and let win hear the clock. But every rule that is Rocket League itself (car forces, touches, goals, pads, kickoff, the pausing clock, demolitions, player stats, ranked) is still an extension: 12 extension systems instead of 14, 37 extensions instead of 41. Prediction is expressible but only half-modelled, as car state outside Motion and spin are not in the snapshot.",
+    "fixed": [
+      "Prediction is now expressible: sync takes net-predicted, which needs the prediction capability (UE partial, flagged by the checker). v0.2 had no way to say it.",
+      "Motion owns position, velocity, grounded and frame for both cars and the ball, so there is physical state to snapshot and correct; move-physics names cars and balls explicitly.",
+      "MoveEntity and MoveAction carry a frame, and CarInput plugs in through the input tag: the carcontrols copy of Controls is gone.",
+      "Model audio and feedback hear the cue tag: the matchfx copy is gone, and effects are rows in CueDefs.",
+      "Motion's Landed replaces the BallGrounded extension event for the zero-second rule.",
+      "Win hears outcome-tagged events, so matchclock announces RegulationEnded and OvertimeStarted to the win rule directly; the zero-length final-whistle timer is gone.",
+      "Save saves at savepoint events, so Ratings and Profile are written at MatchEnded without wiring.",
+      "Spawning reads Teams optionally (readsIf), and the saved-per-player capability is now \"yes\" on UE instead of a warning; online persistence is a separate cloud-saves capability.",
+      "\"replaces\" makes the HUD and camera substitutions explicit instead of duplicate screens running side by side."
+    ],
+    "strengths": [
+      "Phases and the event queue give a clean order for a goal: Collided/TriggerEntered (triggers), AwardPoints and stats (rules), win and flow (outcome).",
+      "Commands from presentation only (Controls sends CarInput) match how a server-authoritative, client-predicted car game must treat input.",
+      "Flow's round scope maps onto \"reset to kickoff after every goal\", with Scores, GoalLog and MatchClock surviving as match data.",
+      "Swappable spawn, win, movement and network rules absorb the mirrored kickoff, golden goal, rigid-body movement and prediction as picks instead of systems.",
+      "Tags on events turned four presentation hookups into data: goal, demo, touch and pad effects need no code path of their own.",
+      "Content tables cover car bodies, movement profiles, arenas, cues, unlocks and tuning."
+    ],
+    "gaps": [
+      "Prediction is only half-modelled. net-predicted says \"clients run their own movement ahead\", which covers Motion; CarState (boost, flip availability, jump timers) is extension data the rollback cannot see, and Motion has no field list a game may extend. Rocket League mispredicts badly if boost and flips are not resimulated with the body.",
+      "Motion has no rotation or angular velocity. A car's orientation and a ball's spin are core to the game and to resimulation; they sit in CarState and BallState instead.",
+      "One movement rule per game. The ball needs plain move-physics; the car needs its own arcade step (sticky wheels, air control, dodge). cars therefore generates forces and sends ApplyForce through the bus every tick, which a resimulation loop would have to replay through command routing. step(motion, intent, dt) is the right shape, but intent is only MoveEntity/MoveAction.",
+      "Motion uses the character port (UE: ACharacter + CharacterMovementComponent). For a physics pawn and a ball that is the wrong engine home; there is no \"physics body\" port or capability for networked physics resimulation beyond the generic prediction.",
+      "Vehicles still assumes entering and leaving, DriveIntent (throttle and steer only) and engine vehicle physics; it is left off.",
+      "HUD and camera read lists are closed. Hearing hud and camera events is not enough: boost, the match clock, player stats and the ball position need reads, so both are replaced wholesale.",
+      "Clock timers still cannot be paused or extended by command; matchclock rebuilds pause with cancel and restart.",
+      "One Scores table with one score rule cannot hold team goals and per-player scoreboard points; matchstats duplicates scoring for the second track.",
+      "No generic score zone: a goal volume crediting a team is a common rule (soccer, hockey, capture zones) and still needs a goals extension.",
+      "Round reset clears EntityRegistry and Motion, so every kickoff despawns and respawns all cars and the ball rather than repositioning them; there is still no reposition mode.",
+      "Respawn delay after Died depends on spawning honouring GameRules.respawnSeconds, which its purpose does not promise; it does not use clock.",
+      "Server-written saved data (Ratings) still maps to USaveGame in the homes table; cloud-saves is the nearest capability but means player saves across devices, not a competitive backend. Hence the cloud-saves warning.",
+      "No matchmaking or playlists, no replays (goal replay or saved), no bots to fill for leavers, no forfeit vote wired to flow, no quick chat module fit (communication needs voice-chat), no local player settings (camera FOV, ball-cam toggle)."
+    ],
+    "recommendations": [
+      "Let Motion carry per-rule extra state (declared by the movement rule or the MovementDefs profile), and add rotation and angularVelocity to Motion, so net-predicted can snapshot and resimulate everything the movement step reads.",
+      "Pick the movement rule per MovementDefs profile instead of per game (car: a custom rule; ball: move-physics), and let a game's own intent command (CarInput) feed step(motion, intent, dt) directly.",
+      "Give motion a \"body\" port separate from character (UE: pawn with a custom movement component on the async physics tick; Unity: Rigidbody; Godot: RigidBody3D), and note under prediction that physics resimulation is a separate, harder case than character prediction.",
+      "Open the reads of HUD and camera the way listens were opened: a readsIf-style \"readsAny\" for data tagged hud or camera, so a game adds a field to the boost meter without replacing the HUD.",
+      "Give clock PauseTimer, ResumeTimer and ExtendTimer, and let FlowDef say \"clock stops between rounds\".",
+      "Let scoring keep named score tracks (team goals, player points), each with its own score rule.",
+      "Add a score-zone rule (volume to team, credit last touch) to scoring or objectives.",
+      "Add a reset mode to FlowDef scopes: respawn entities or reposition them (needs Motion, which v0.3 now has).",
+      "Add a respawnSeconds path to spawning (StartTimer on Died) so the delay is the model's, not an assumption.",
+      "Add a \"saved + server\" home row (UE: online backend) ahead of the generic saved row, a server-written persistence capability distinct from cloud-saves, and a matchmaking/queues module that reads Ratings.",
+      "Add a replay capability (UE: DemoNetDriver / replay system) and a replays module for goal replays and saved matches."
+    ]
+  },
+  "previous": {
+    "modelVersion": "0.2.0-draft",
+    "score": 4,
+    "fitPercent": 35,
+    "verdict": "strains",
+    "extensions": 41
+  },
+  "checker": {
+    "modelVersion": "0.3.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do saves kept online across devices (needed by this game). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do client prediction and rollback (needed by the Predict and roll back rule). Check the limits before building.",
+        "ids": [
+          "prediction"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "space",
+      "motion",
+      "scoring",
+      "win",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "space",
+      "scoring",
+      "win",
+      "progression",
+      "motion",
+      "controller",
+      "menus",
+      "audio",
+      "feedback",
+      "matchtables",
+      "cars",
+      "ball",
+      "goals",
+      "kickoff",
+      "matchclock",
+      "boostpads",
+      "demolition",
+      "matchstats",
+      "ranked",
+      "carhud",
+      "ballcam"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "physics-ball",
+        "name": "Responsive physics objects (balls, crates)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "this game",
+        "support": "partial"
+      },
+      {
+        "id": "prediction",
+        "name": "Client prediction and rollback",
+        "by": "the Predict and roll back rule",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 20,
+    "totalSystems": 50,
+    "usedPercent": 40,
+    "usedModules": 8,
+    "totalModules": 38,
+    "extensionCount": 37,
+    "extensionSystems": 12
+  }
+}

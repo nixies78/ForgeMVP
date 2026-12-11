@@ -16,6 +16,7 @@ import { filterReelsByLibrary, recordFromSpin, handOverUrl } from './randomise-p
 import { islandFor } from './island-names.js';
 import { mountExampleThumbnail } from './example-thumbnail.js';
 import { mountStepGradient } from './steps-gradient.js';
+import { PURPOSES } from './project-scope.js';
 
 const fetchJson = async (url) => {
   const res = await fetch(url, { cache: 'no-cache' });
@@ -26,6 +27,8 @@ const fetchJson = async (url) => {
 const devMode = new URLSearchParams(location.search).get('dev') === '1';
 const startBtn = document.getElementById('start-doc');
 const statusEl = document.getElementById('status');
+const purposeEl = document.getElementById('purpose');
+if (purposeEl) for (const p of PURPOSES) purposeEl.append(new Option(p.label, p.id));
 let current = null;
 /* The example thumbnail under the pitch (a mockup waiting on legal): drawn once the island's name is known. */
 const exampleThumb = mountExampleThumbnail({
@@ -58,7 +61,7 @@ async function main() {
 
   startBtn.addEventListener('click', () => {
     if (!current) return;
-    location.href = handOverUrl(recordFromSpin(current, lib));
+    location.href = handOverUrl(recordFromSpin(current, lib, purposeEl ? purposeEl.value : null));
   });
 
   await mountRandomiserTool({

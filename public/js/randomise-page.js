@@ -11,6 +11,7 @@
  */
 
 import { emptyRecord, applyDefaults, recordToQuery } from './design-record.js';
+import { applyScope, purposeOf } from './project-scope.js';
 
 /**
  * Keep the reel entries the library offers.
@@ -31,8 +32,9 @@ export function filterReelsByLibrary(reels, offered) {
 /**
  * The design record one spin starts. The tone was chosen on the reel, so it counts as confirmed; the shape
  * fields are filled from the game type's defaults but left unconfirmed, so the guide asks about them.
+ * `purpose` (project-scope.js), when picked, is the creator's: it fills best guesses for the team, the time and the depth.
  */
-export function recordFromSpin({ flavour, type, hook }, lib) {
+export function recordFromSpin({ flavour, type, hook }, lib, purpose = null) {
   const record = emptyRecord();
   record.source = 'randomiser';
   record.gameTypeKey = type.key;
@@ -49,6 +51,10 @@ export function recordFromSpin({ flavour, type, hook }, lib) {
   record.confirmed.tone = true;
   applyDefaults(record, lib);
   record.confirmed.shape = false;
+  if (purposeOf(purpose)) {
+    record.purpose = purpose;
+    applyScope(record);
+  }
   return record;
 }
 

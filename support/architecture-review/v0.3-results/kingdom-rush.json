@@ -1,0 +1,1028 @@
+{
+  "id": "kingdom-rush",
+  "name": "Kingdom Rush",
+  "type": "Strategy: tower defence",
+  "preset": "strategy_defense",
+  "engine": "uefn",
+  "players": "1",
+  "summary": "Single-player tower defence on a fixed top-down camera: enemies walk set paths in waves, the player builds and upgrades towers on fixed plots with gold, barracks soldiers and a hero block the road, two cooldown spells help, leaked enemies cost lives, and each level's stars buy permanent upgrades.",
+  "previous": {
+    "modelVersion": "0.2.0-draft",
+    "score": 5,
+    "fitPercent": 50,
+    "verdict": "strains",
+    "extensions": 31
+  },
+  "modules": [
+    "waves",
+    "economy",
+    "building",
+    "levels",
+    "win",
+    "ai",
+    "motion",
+    "perception",
+    "vitals",
+    "abilities",
+    "combat",
+    "progression"
+  ],
+  "strategies": [
+    "spawn-fixed",
+    "win-any",
+    "win-waves",
+    "lose-gate",
+    "calc-armor",
+    "move-character"
+  ],
+  "lifetimes": {
+    "Wallets": "round",
+    "Structures": "round",
+    "LevelState": "saved"
+  },
+  "needs": [
+    "custom-ui"
+  ],
+  "content": [
+    {
+      "table": "EntityDefs",
+      "rows": "Every enemy (goblin, orc, shaman, wolf, gargoyle, juggernaut...), soldier, reinforcement, hero, one row per tower tier and branch (the structure's body, with startAbilities for its attack), the empty build plot, the invisible Commander that holds the spells, and the Gate entity whose health is the kingdom's lives"
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "Archer, Barracks, Mage, Artillery: tiers 1-3 with cost, entityDef and upgradesTo the next tier; tier 3 upgradesTo a choice of two branch towers (Rangers/Musketeers, Paladins/Barbarians, Arcane/Sorcerer, Big Bertha/Tesla); refund 60%"
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health, armor, magicResist, speed, damageMin, damageMax, range, attackRate, regen"
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Physical/magic/true damage, artillery splash, slow (mage), poison, armor-shred, healing (shaman), LeakDamage (1-3 lives on the Gate), upgrade stat boosts"
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Tower attacks per tier and branch (arrow, bolt, shell, Barbarian axe, Tesla arc, Necromancer skeletons...) with modifiedBy star-upgrade tags, each branch skill rank as its own ability, enemy specials (heal, shield, spawn-on-death), hero skills, and the two spells Rain of Fire and Call Reinforcements with their cooldowns"
+    },
+    {
+      "table": "TagDefs",
+      "rows": "Faction.Enemy, Faction.Ally, Flying, Blocked, Stunned, Armored, Invulnerable, Perk.<line>.<rank> (star upgrades, read by AbilityDefs.modifiedBy)"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "walk-path-until-blocked (enemies), fly-path (flyers), hold-rally-and-melee (soldiers), target-first-in-range (towers), guard-then-chase (hero)"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "Walk speeds per enemy, soldier and hero profile (no jump or dash)"
+    },
+    {
+      "table": "WaveDefs",
+      "rows": "Per level 6-16 waves: groups of defId, count, entry path, spacing, delay to next wave"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "The campaign: map (with its plot entities, entry and exit volumes), next (the levels it unlocks on the map), rulesOverride (starting gold, Gate health, star thresholds 18+/6+ lives), Heroic and Iron challenge variants"
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "The star upgrade tree per tower line and spell (5 ranks each), with star cost in requires and a Perk tag in grants"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold (start from LevelDefs.rulesOverride, keptAcross none); stars (start 0, keptAcross saved)"
+    },
+    {
+      "table": "PathDefs (extension)",
+      "rows": "Per level the paths as point lists, entry and exit volumes, and lane offsets"
+    },
+    {
+      "table": "BountyDefs (extension)",
+      "rows": "Per enemy: gold bounty and lives cost on leak"
+    },
+    {
+      "table": "TowerSkillDefs (extension)",
+      "rows": "Per branch tower: its 2-3 skills, 3 ranks each, gold per rank, and the AbilityDefs row for each rank"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Enemy waves",
+      "to": "WaveDefs + WaveState (waves)",
+      "how": "waves sends SpawnEntity per group at the path entry (spawn-fixed); WaveCleared when its alive count reaches zero, counting both Died and EntityDespawned"
+    },
+    {
+      "concept": "Enemies walk fixed paths",
+      "to": "ai + motion (move-character) + PathDefs (extension)",
+      "how": "ai's walk-path behaviour sends MoveEntity to the next PathDefs point; motion moves the body and reads Tags, so Blocked stops it"
+    },
+    {
+      "concept": "Build a tower on a plot",
+      "to": "building (Plots, Structures) + economy",
+      "how": "Build ring sends PlaceStructure (input tag) at a plot; building spends gold (SpendCurrency, refused with CommandRefused if short) and spawns the tier-1 tower entity from StructureDefs.entityDef"
+    },
+    {
+      "concept": "Upgrade, branch and sell",
+      "to": "building (UpgradeStructure, SellStructure)",
+      "how": "UpgradeStructure to the next tier or one of two branch towers (StructureDefs.upgradesTo choice); SellStructure refunds 60% via GrantCurrency and despawns; Plots.tier records the level"
+    },
+    {
+      "concept": "Branch tower skills",
+      "to": "towerSkills (extension)",
+      "how": "BuySkill (choice tag) spends gold and grants that rank's ability, revoking the previous rank (RevokeAbility)"
+    },
+    {
+      "concept": "Tower targeting and attacks",
+      "to": "perception + ai + abilities + combat",
+      "how": "Range volume -> Perceived; ai picks an enemy and sends ActivateAbility; combat traces (splash = sphere) and sends ApplyEffect"
+    },
+    {
+      "concept": "Armor and magic resistance",
+      "to": "attributes with calc-armor (extension strategy)",
+      "how": "The effect rule now sees source and target; damage effects carry a type, physical reduced by the target's armor, magic by magicResist"
+    },
+    {
+      "concept": "Barracks soldiers block the road",
+      "to": "barracks + engagement (extensions)",
+      "how": "barracks hears StructurePlaced for a barracks entity, spawns 3 soldiers at the rally point and respawns the dead on a timer; engagement pairs blockers with enemies and adds Blocked"
+    },
+    {
+      "concept": "Hero unit",
+      "to": "EntityDefs + ai + motion + abilities + spawning",
+      "how": "Controls send MoveEntity (input tag) to a spot; ai's guard behaviour fights nearby; on Died spawning respawns it after GameRules.respawnSeconds"
+    },
+    {
+      "concept": "Spells with cooldowns",
+      "to": "abilities on the Commander entity + summons (extension)",
+      "how": "ActivateAbility(commander, spell, location) from Controls; cooldownEndsAt is the cooldown; combat does Rain of Fire's area, summons spawns reinforcements for 20 s"
+    },
+    {
+      "concept": "Lives lost on leak",
+      "to": "leaks (extension) + Gate entity health (attributes, vitals)",
+      "how": "Exit volume TriggerEntered -> ApplyEffect LeakDamage on the Gate, DespawnEntity on the enemy (waves now counts despawns)"
+    },
+    {
+      "concept": "Gold from kills and early calls",
+      "to": "rewards (extension) -> economy",
+      "how": "On Died GrantCurrency from BountyDefs (leaks are despawns, so no filtering); CallWaveEarly (input tag) sends StartWave and a bonus scaled by WaveState.nextAt"
+    },
+    {
+      "concept": "Win and lose",
+      "to": "win with win-any of win-waves and lose-gate (extension strategy)",
+      "how": "win hears outcome-tagged events: the last WaveCleared wins, the Gate's Died loses"
+    },
+    {
+      "concept": "Stars and the upgrade tree",
+      "to": "stars (extension) + economy (stars currency, keptAcross saved) + progression",
+      "how": "On LevelCompleted stars rates 1-3 from Gate health, grants only the improvement on the best as the stars currency; BuyStarUpgrade spends stars and sends GrantUnlock; on StructurePlaced it tags the tower with its Perk tags"
+    },
+    {
+      "concept": "Campaign map",
+      "to": "levels (LevelState saved, ChooseNext)",
+      "how": "levels completes on OutcomeReached and offers the unlocked levels; the map screen sends ChooseNext (choice tag), since LoadLevel carries no tag a screen may send"
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "tdContent",
+      "name": "Tower-defence tables",
+      "layer": "data",
+      "pattern": "Data tables",
+      "instance": "game",
+      "role": "definition",
+      "owns": [
+        "PathDefs",
+        "BountyDefs",
+        "TowerSkillDefs"
+      ],
+      "handles": [],
+      "sends": [],
+      "emits": [],
+      "listens": [],
+      "reads": [],
+      "uses": [],
+      "implements": [],
+      "purpose": "Holds the three tables the model still has no place for: paths, bounties and branch-tower skills.",
+      "why": "v0.3 still gives a game no way to add a table to the core content system, so a second data-layer owner is needed. TowerDefs and PlotDefs are gone: StructureDefs and plot entities cover them."
+    },
+    {
+      "kind": "data",
+      "id": "PathDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "levelId",
+        "pathId",
+        "points",
+        "entryVolume",
+        "exitVolume",
+        "lanes"
+      ],
+      "why": "WaveDefs and AiState name a path, but nothing defines one; motion moves bodies but has no path table."
+    },
+    {
+      "kind": "data",
+      "id": "BountyDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "defId",
+        "gold",
+        "livesCost"
+      ],
+      "why": "EntityDefs still has no reward or leak cost, and economy has no reward rule."
+    },
+    {
+      "kind": "data",
+      "id": "TowerSkillDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "structureId",
+        "skillId",
+        "ranks (abilityId, cost)"
+      ],
+      "why": "StructureDefs has tiers and branch choices, but no skills bought in ranks on the same structure."
+    },
+    {
+      "kind": "system",
+      "id": "towerSkills",
+      "name": "Tower skills",
+      "layer": "systems",
+      "pattern": "Command",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "commands",
+      "owns": [
+        "SkillRanks"
+      ],
+      "reads": [
+        "TowerSkillDefs",
+        "Plots",
+        "Structures",
+        "Wallets"
+      ],
+      "handles": [
+        "BuySkill"
+      ],
+      "sends": [
+        "SpendCurrency",
+        "GrantAbility",
+        "RevokeAbility"
+      ],
+      "emits": [],
+      "listens": [
+        "StructureRemoved",
+        "CommandRefused"
+      ],
+      "uses": [
+        "content"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Buys the next rank of a branch tower's skill: spends gold, grants that rank's ability and revokes the previous one; undoes the grant if the spend comes back refused.",
+      "why": "building has tiers and branches but no per-structure skill ranks."
+    },
+    {
+      "kind": "data",
+      "id": "SkillRanks",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "skillId",
+        "rank"
+      ],
+      "why": "Which skill ranks each branch tower has."
+    },
+    {
+      "kind": "command",
+      "id": "BuySkill",
+      "payload": [
+        "playerId",
+        "entityId",
+        "skillId"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "reply": true,
+      "why": "The skill buttons on a branch tower's ring; the choice tag lets Menus send it."
+    },
+    {
+      "kind": "system",
+      "id": "barracks",
+      "name": "Barracks",
+      "layer": "systems",
+      "pattern": "State per entity",
+      "instance": "game",
+      "role": "component",
+      "phase": "simulation",
+      "owns": [
+        "BarracksState"
+      ],
+      "reads": [
+        "StructureDefs",
+        "Structures",
+        "Plots"
+      ],
+      "handles": [
+        "SetRallyPoint"
+      ],
+      "sends": [
+        "SpawnEntity",
+        "DespawnEntity",
+        "StartTimer",
+        "MoveEntity"
+      ],
+      "emits": [],
+      "listens": [
+        "StructurePlaced",
+        "StructureRemoved",
+        "Died",
+        "TimerExpired",
+        "EntitySpawned"
+      ],
+      "uses": [
+        "clock"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Each barracks keeps three soldiers at its rally point, swaps them for the tier's soldier when it is upgraded, and respawns the dead after a delay.",
+      "why": "spawning respawns on Died, but has no squad tied to a structure, no rally point and no per-structure respawn timer."
+    },
+    {
+      "kind": "data",
+      "id": "BarracksState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "soldiers",
+        "rallyPoint",
+        "respawnTimers"
+      ],
+      "why": "Squad per barracks."
+    },
+    {
+      "kind": "command",
+      "id": "SetRallyPoint",
+      "payload": [
+        "playerId",
+        "entityId",
+        "at"
+      ],
+      "tags": [
+        "input"
+      ],
+      "why": "The player moves a barracks' squad within its range; the input tag lets Controls send it."
+    },
+    {
+      "kind": "system",
+      "id": "engagement",
+      "name": "Blocking",
+      "layer": "systems",
+      "pattern": "Pairing",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "triggers",
+      "owns": [
+        "Engagements"
+      ],
+      "reads": [
+        "Tags",
+        "EntityRegistry"
+      ],
+      "handles": [],
+      "sends": [
+        "AddTag",
+        "RemoveTag",
+        "MoveEntity"
+      ],
+      "emits": [],
+      "listens": [
+        "TriggerEntered",
+        "TriggerExited",
+        "Died",
+        "EntityDespawned"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Pairs each soldier or the hero with the enemies it holds (up to its capacity, never flyers), tags them Blocked so motion stops them, and frees them when the blocker dies.",
+      "why": "Melee blocking is the heart of the genre; ai, motion and combat still have no notion of one entity holding another in place."
+    },
+    {
+      "kind": "data",
+      "id": "Engagements",
+      "lifetime": "round",
+      "authority": "server",
+      "keyedBy": "entity",
+      "fields": [
+        "blockerId",
+        "enemies",
+        "capacity"
+      ],
+      "why": "Who is holding whom."
+    },
+    {
+      "kind": "system",
+      "id": "leaks",
+      "name": "Leaks",
+      "layer": "systems",
+      "pattern": "Data-driven trigger",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "triggers",
+      "owns": [],
+      "reads": [
+        "BountyDefs",
+        "PathDefs",
+        "EntityRegistry"
+      ],
+      "handles": [],
+      "sends": [
+        "ApplyEffect",
+        "DespawnEntity"
+      ],
+      "emits": [
+        "Leaked"
+      ],
+      "listens": [
+        "TriggerEntered"
+      ],
+      "uses": [],
+      "implements": [],
+      "purpose": "When an enemy reaches an exit, applies its lives cost to the Gate entity as damage and despawns the enemy.",
+      "why": "Nothing turns 'reached the exit' into lost lives, and there are still no game-level lives. hazards cannot do it: its effect lands on whatever entered, not on the Gate."
+    },
+    {
+      "kind": "event",
+      "id": "Leaked",
+      "payload": [
+        "entityId",
+        "livesCost"
+      ],
+      "tags": [
+        "hud",
+        "cue"
+      ],
+      "why": "The heart flash on the HUD and its sound; the tags plug it into hud, audio and feedback with no copies."
+    },
+    {
+      "kind": "system",
+      "id": "rewards",
+      "name": "Bounties and early calls",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [],
+      "reads": [
+        "BountyDefs",
+        "WaveState",
+        "EntityRegistry"
+      ],
+      "handles": [
+        "CallWaveEarly"
+      ],
+      "sends": [
+        "GrantCurrency",
+        "StartWave"
+      ],
+      "emits": [],
+      "listens": [
+        "Died"
+      ],
+      "uses": [
+        "clock"
+      ],
+      "implements": [],
+      "purpose": "Pays gold for each enemy killed, and lets the player call the next wave early for a bonus that shrinks as the timer runs down.",
+      "why": "economy still hears nothing and has no reward rule; waves has no early-call bonus; StartWave has no input tag, so Controls cannot send it."
+    },
+    {
+      "kind": "command",
+      "id": "CallWaveEarly",
+      "payload": [
+        "playerId"
+      ],
+      "tags": [
+        "input"
+      ],
+      "why": "The early-call skull; the input tag lets Controls send it."
+    },
+    {
+      "kind": "system",
+      "id": "summons",
+      "name": "Summons",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "abilities",
+      "owns": [
+        "Summons"
+      ],
+      "reads": [
+        "AbilityDefs"
+      ],
+      "handles": [],
+      "sends": [
+        "SpawnEntity",
+        "DespawnEntity",
+        "StartTimer"
+      ],
+      "emits": [],
+      "listens": [
+        "AbilityActivated",
+        "TimerExpired",
+        "EntitySpawned"
+      ],
+      "uses": [
+        "clock"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Spawns the entities an ability calls for (Call Reinforcements, Necromancer skeletons, enemies that split) and removes them when their time runs out.",
+      "why": "abilities still only apply effects and tags; nothing lets an ability create entities."
+    },
+    {
+      "kind": "data",
+      "id": "Summons",
+      "lifetime": "round",
+      "authority": "server",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "summonedBy",
+        "timer"
+      ],
+      "why": "What was summoned, until when."
+    },
+    {
+      "kind": "system",
+      "id": "stars",
+      "name": "Stars and upgrades",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "saved",
+      "phase": "rules",
+      "owns": [
+        "StarRecord"
+      ],
+      "reads": [
+        "AttributeState",
+        "LevelDefs",
+        "UnlockDefs",
+        "Profile",
+        "Wallets",
+        "Structures"
+      ],
+      "handles": [
+        "BuyStarUpgrade"
+      ],
+      "sends": [
+        "GrantCurrency",
+        "SpendCurrency",
+        "GrantUnlock",
+        "AddTag"
+      ],
+      "emits": [
+        "LevelRated"
+      ],
+      "listens": [
+        "LevelCompleted",
+        "StructurePlaced",
+        "ProfileLoaded"
+      ],
+      "uses": [
+        "content"
+      ],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Rates a finished level 1-3 stars from the Gate's remaining health, keeps the best per level and grants only the improvement as the stars currency; spends stars on the upgrade tree; tags each new tower with the Perk tags its line has unlocked.",
+      "why": "progression has unlocks but no per-level best rating and no command to buy an unlock with a currency. The stars balance itself now lives in economy (keptAcross saved), which made this smaller."
+    },
+    {
+      "kind": "data",
+      "id": "StarRecord",
+      "lifetime": "saved",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "bestStarsByLevel"
+      ],
+      "why": "Best rating per level, kept between sessions, so replaying grants only the difference."
+    },
+    {
+      "kind": "command",
+      "id": "BuyStarUpgrade",
+      "payload": [
+        "playerId",
+        "unlockId"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "reply": true,
+      "why": "The upgrade tree between levels; the choice tag lets Menus send it."
+    },
+    {
+      "kind": "event",
+      "id": "LevelRated",
+      "payload": [
+        "playerId",
+        "levelId",
+        "stars"
+      ],
+      "tags": [
+        "hud",
+        "menu",
+        "savepoint"
+      ],
+      "why": "The results screen shows it, and save writes the record."
+    },
+    {
+      "kind": "strategy",
+      "id": "lose-gate",
+      "name": "Lose when the Gate falls",
+      "implements": "winrule",
+      "line": "Lose when the Gate entity dies (its health is the kingdom's lives). Combined with win-waves under win-any.",
+      "why": "No model win rule loses on a game-level lives count; win-last-standing is about players, not a defended object."
+    },
+    {
+      "kind": "strategy",
+      "id": "calc-armor",
+      "name": "Armor and magic resist",
+      "implements": "effectcalc",
+      "line": "Damage effects carry a type; physical is reduced by the target's armor, magic by magicResist, true damage by neither.",
+      "why": "calc-add-multiply has no damage types. The effect rule now sees the target, so this is a clean drop-in."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Game rules authority: flow, waves, win, levels, building, rewards, leaks, engagement, towerSkills",
+      "home": "One td_game_device (Verse creative_device) placed once per level; each system a Verse class it owns, with fields for WaveState, Plots, Structures, Engagements"
+    },
+    {
+      "thing": "Enemies, soldiers, hero (entities with AttributeState, Tags, AiState, Motion)",
+      "home": "Not NPC spawners: Scene Graph entities (or creative_props) moved along PathDefs with MoveTo from a Verse loop that is the motion system; per-entity Verse components hold health, armor and tags. Guard/NPC spawners cap counts and want navmesh, which fixed lanes don't need"
+    },
+    {
+      "thing": "Plots and towers (building's Plots and Structures)",
+      "home": "Pre-placed plot props per level; a build swaps the plot's visible mesh per tier (or spawns a tower prop on it). The model's 'entity' role for building is right in name, but on UEFN a tower is cheaper as a mesh swap than a runtime spawn"
+    },
+    {
+      "thing": "Tower range (perception)",
+      "home": "A Verse distance check per tower each tick against the enemy list held by the game device; mutator zones per tower work but are many devices"
+    },
+    {
+      "thing": "Exit volumes (leaks) and entry points (spawning)",
+      "home": "Trigger or mutator zone devices at each path end, or a distance check to the last path point"
+    },
+    {
+      "thing": "Gold, stars, Gate health, wave counter (HUD)",
+      "home": "Verse UI canvas on the player, fed by the game device; lives as a text/icon widget"
+    },
+    {
+      "thing": "Build/upgrade/skill rings, rally flag, spell targets, campaign map (Controls, Menus)",
+      "home": "Verse UI widgets; picking a world point is the hard part (world-pointer is partial): a UI-driven plot list, or the character walking to plot button devices"
+    },
+    {
+      "thing": "Camera",
+      "home": "Fixed top-down/orthographic camera device per level; the player character hidden or used as the cursor"
+    },
+    {
+      "thing": "StarRecord, LevelState, Profile unlocks, stars currency",
+      "home": "One persistable class in a weak_map(player, td_save) on the game device; save writes it at savepoint events (LevelRated, ScopeEnded, MatchEnded)"
+    },
+    {
+      "thing": "Content tables (StructureDefs, WaveDefs, PathDefs...)",
+      "home": "Verse constant arrays in a module, or editable arrays on the device; PathDefs points better as placed marker props read at start"
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 62,
+    "verdict": "fits with extensions",
+    "summary": "v0.3 fixes the biggest v0.2 problem: building now has fixed plots, tiers with a branch choice, selling with a refund, and structures as entities, so the towers extension and its commands are gone. Open tags removed the parallel controls screen and the Died hack for losing, and waves counting despawns made leaks honest. But the other genre-defining parts (lanes, blocking, game-level lives, kill bounties, summons) are still extensions, so it fits only with a lot of them: 24, down from 31.",
+    "fixed": [
+      "building covers towers: fixed plots (Plots), tiers and branch choice (StructureDefs.upgradesTo), SellStructure with refund, and each structure is an entity with abilities. The towers system, TowerState, TowerDefs, PlotDefs, BuildTower/UpgradeTower/SellTower and TowerBuilt/Upgraded/Sold are dropped.",
+      "Open categories: Controls send every input-tagged command and Menus every choice-tagged one, so the tdInput presentation extension is gone; new commands just carry a tag.",
+      "win hears outcome-tagged events (Died, WaveCleared), and win-any combines a win rule with a lose rule, so losing on the Gate no longer needs a custom combined rule.",
+      "waves listens for EntityDespawned, so a leaked enemy is despawned instead of killed with a fake lethal effect, and rewards no longer has to filter leak deaths.",
+      "SpendCurrency replies: a refused spend comes back as CommandRefused, so towerSkills and stars can learn a purchase failed.",
+      "The effect rule sees source and target, so calc-armor is a clean strategy rather than a stretch.",
+      "CurrencyDefs.keptAcross lets stars be a saved currency in the same wallet as per-level gold; StarRecord shrinks to the best rating per level.",
+      "motion owns position and reads Tags, so a Blocked tag stopping an enemy has a defined place; ai's MoveEntity has a handler.",
+      "world-pointer exists as a capability (partial on UEFN), which is the honest warning for point-and-click on the world."
+    ],
+    "strengths": [
+      "Building on plots with upgradesTo choices maps almost one-to-one to Kingdom Rush's tower tree, and towers being entities gives one targeting and damage path for towers, soldiers, enemies and the hero.",
+      "Damage as effects through a swappable effect rule handles armor, magic resist, slows, poison and splash cleanly.",
+      "Spells as abilities with cooldownEndsAt fit, held by an invisible Commander entity.",
+      "Tags on events and commands made every extension plug in without copying a screen: Leaked reaches hud, audio and feedback; BuySkill, SetRallyPoint and CallWaveEarly reach the controls.",
+      "Star upgrades as Perk tags read by AbilityDefs.modifiedBy need no new data on towers.",
+      "Saved data is clean: LevelState saved, Wallets and Structures per level attempt, stars kept per currency, StarRecord serializable, save at savepoint events."
+    ],
+    "gaps": [
+      "No lanes: there is still no path table (PathDefs is an extension) and no path-follow mode that does not need navmesh. ai requires navmesh, so the checker warns UEFN is partial for pathfinding a lane game never uses; move-steps is tile steps, not smooth path following.",
+      "No game-level lives: vitals.lives is per entity and GameRules.lives has no owner that changes it. Lives are still a Gate entity's health damaged by a LeakDamage effect, plus a lose-gate rule.",
+      "No blocking: nothing lets one entity hold another in place (the engagement extension). motion reading Tags now gives Blocked a place to act, but pairing and capacity are game code.",
+      "No kill bounties: economy hears nothing and has no reward rule; EntityDefs has no bounty or leak cost (BountyDefs extension, rewards system).",
+      "abilities still cannot spawn entities, so Call Reinforcements, Necromancer skeletons and splitting enemies need summons. AbilityDefs still has no target filter (only some towers hit flyers; soldiers never block flyers).",
+      "building has no per-structure skill ranks: branch towers' 2-3 skills with 3 ranks each need towerSkills and TowerSkillDefs.",
+      "building emits only StructurePlaced and StructureRemoved; there is no StructureUpgraded or StructureSold event, so barracks must read Plots.tier to tell an upgrade from a new build, and the HUD cannot announce an upgrade.",
+      "Plots has no content source: plot positions and a barracks' default rally point come from the level map, with no table; the model doesn't say who creates the plot entities when a level loads.",
+      "'Pay then do' is still only atomic for Shop, building and TransferItems: towerSkills and stars send SpendCurrency and then the grant, and must undo on CommandRefused.",
+      "The instance format has no way to say which rules win-any combines, so win-any, win-waves and lose-gate are all listed as winrule picks; the brief asks for one rule per contract.",
+      "LoadLevel and StartWave carry no tag, so a campaign map cannot send LoadLevel (ChooseNext is stretched to mean 'pick any unlocked level') and the early call needs its own command.",
+      "WaveState is still one wave at a time (wave, alive, nextAt); Kingdom Rush waves overlap and the next timer starts when the previous finishes spawning.",
+      "No projectiles with travel time (shells, arrows): combat hits instantly. Not added as an extension, so a known loss of feel.",
+      "Targeting 'first along the path' needs path progress, which nothing owns; Motion has position, not distance along a path.",
+      "No way to shorten cooldowns from outside (early wave call cuts spell cooldowns); no ModifyCooldown.",
+      "Hero XP and levels within a stage have no home: Profile is saved-only, and there is no in-round XP rule.",
+      "Content tables still belong to the core content system, so new tables need a second data-layer owner (tdContent).",
+      "UEFN entities: late waves plus soldiers approach 100+ moving units; guard and NPC spawners cap counts, and the ai role maps to npc_behavior, which lane enemies don't want. Verse-moved props are the likely path; check current limits."
+    ],
+    "recommendations": [
+      "Add a 'lanes' module (or a move-path rule in motion): PathDefs content, path following with no navmesh, path progress in Motion, and an exit volume that emits ReachedExit; let ai work without the navmesh capability when only paths are used.",
+      "Give GameRules.lives an owner: a LivesState in vitals or win with a LoseLives command, and a win rule 'lose when lives reach zero', so a defended base is not a fake entity.",
+      "economy: add a reward rule (strategy) that turns events like Died into GrantCurrency from an EntityDefs.bounty field, the same way scoring has a scorerule.",
+      "abilities: allow SpawnEntity as an ability outcome (summons with a lifetime), add target filters (required and blocked target tags) to AbilityDefs, and add a ModifyCooldown command.",
+      "building: emit StructureUpgraded and StructureSold; add a PlotDefs content table (position, default rally) or say which system spawns plot entities on LevelLoaded; allow skills bought in ranks on a structure.",
+      "Add a generic 'pay then do' step (SpendCurrency with an on-success command) so unlocks and skills are as atomic as Purchase.",
+      "Let a game say which rules win-any combines (for example \"winAny\": [\"win-waves\", \"lose-gate\"]) and let the checker check them.",
+      "Tag LoadLevel with choice (campaign maps) and StartWave with input (early calls), or add a CallWaveEarly command to waves with a reward hook.",
+      "waves: let WaveState track several live waves and start the next timer when a wave finishes spawning.",
+      "Add a 'blocking'/engagement system to combat or ai: blockers with capacity, a Blocked tag motion respects, release on death.",
+      "combat: add an optional projectile step (travel time, homing or ballistic) between AbilityActivated and the damage effect.",
+      "Let a game add content tables to the content system rather than needing a second data-layer owner.",
+      "UEFN mapping: the 'controller' role (npc_behavior) and 'entity' role fit poorly for many lane enemies; offer a 'Verse-moved prop' home for simple path-following entities."
+    ]
+  },
+  "checker": {
+    "modelVersion": "0.3.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do spawning things while playing (needed by Building). Check the limits before building.",
+        "ids": [
+          "runtime-spawn"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do pointing at places in the world (mouse or touch) (needed by Building). Check the limits before building.",
+        "ids": [
+          "world-pointer"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do pathfinding for ai (needed by AI). Check the limits before building.",
+        "ids": [
+          "navmesh"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do fully custom screens (needed by this game). Check the limits before building.",
+        "ids": [
+          "custom-ui"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Spawning is switched on because Waves needs it.",
+        "ids": [
+          "spawning"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Spawning needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Stats and effects is switched on because Health and death needs it.",
+        "ids": [
+          "attributes"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerLeft (from Players).",
+        "ids": [
+          "players",
+          "PlayerLeft"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectApplied (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectApplied"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "spawning",
+      "space",
+      "levels",
+      "building",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "perception",
+      "economy",
+      "win",
+      "waves",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "save",
+      "content",
+      "spawning",
+      "space",
+      "levels",
+      "building",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "perception",
+      "economy",
+      "win",
+      "waves",
+      "progression",
+      "motion",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "tdContent",
+      "towerSkills",
+      "barracks",
+      "engagement",
+      "leaks",
+      "rewards",
+      "summons",
+      "stars"
+    ],
+    "capabilities": [
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "partial"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "partial"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "AI",
+        "support": "partial"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "this game",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 27,
+    "totalSystems": 50,
+    "usedPercent": 54,
+    "usedModules": 15,
+    "totalModules": 38,
+    "extensionCount": 24,
+    "extensionSystems": 8
+  }
+}

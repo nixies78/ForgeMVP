@@ -133,6 +133,12 @@ test('"How it plays" is one row of seven cards (four, then camera, controls and 
   assert.match(css, /\.g-shape-row\.g-shape-row-7 \{ grid-template-columns: repeat\(7,/, 'seven across on a wide screen');
 });
 
+test('every purpose on the scope page has its picture and its three masks on disk (2026-12-10)', async () => {
+  const { PURPOSES } = await import('../public/js/project-scope.js');
+  const { scopeIconPath } = await import('../public/js/guide/choice-icon.js');
+  for (const p of PURPOSES) await onDisk(scopeIconPath(p.id), p.id);
+});
+
 test('every picture the route pages ask for exists on disk with its three masks', async () => {
   const { spawnSync } = await import('node:child_process');
   const root = path.resolve(PUBLIC, '..');

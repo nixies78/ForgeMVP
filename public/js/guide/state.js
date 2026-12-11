@@ -17,10 +17,14 @@ import { DESIGN_MODES, WALKTHROUGH_STEPS } from './content.js';
 import { emptyRecord, nextStep as recordNextStep, isRealBrand, migrateAiUse, controlsFor, camerasFor, winsFor, derivedAnswers, winFromAnswers } from '../design-record.js';
 import { familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS } from '../design-looks.js';
 import { ratingId } from '../age-rating.js';
+import { skipsScreen, isLight } from '../project-scope.js';
+import { RATING_GUESS } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
 
 export const SCREENS = [
   'home',
+  /* The project scope, asked first (2026-12-10, screens/scope.js): why it is being made, how long, who, and the depth. */
+  'scope',
   /* The gameplay question route (route/, screens/route.js): one screen, one step at a time (#/route/<step>). */
   'route',
   'category',
@@ -63,6 +67,7 @@ export const SCREENS = [
  *  selection occupies a fixed band however many questions were asked. */
 export const PROGRESS = {
   home: 0,
+  scope: 1,
   /* The route's steps share the band between Home and Camera. */
   routeBase: 3,
   routeBand: 34,
@@ -168,6 +173,10 @@ export function createDesign() {
     timeAvailable: r.timeAvailable,
     logicBy: r.logicBy,
     assetsBy: r.assetsBy,
+    /** The project scope (project-scope.js): why, how long and how deep. */
+    purpose: null,
+    timeline: null,
+    depth: null,
     /** The creator's own description and content limits, shared with the AI chat (design-record.js), 2026-12-07. */
     desc: '',
     ageBand: null,
@@ -239,6 +248,9 @@ export function recordFromState(state) {
     tone: d.tone,
     name: state.gameName || '',
     experienceLevel: state.experienceChosen ? state.experienceLevel : null,
+    purpose: d.purpose || null,
+    timeline: d.timeline || null,
+    depth: d.depth || null,
     team: d.team,
     timeAvailable: d.timeAvailable,
     logicBy: d.logicBy || null,
@@ -280,7 +292,7 @@ export function applyRecordToState(state, record, dataset) {
   }
   const d = state.design || createDesign();
   if (looksLikeRoute(record.route)) d.route = record.route;
-  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'setting', 'settingText', 'tone', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'desc', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
+  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'setting', 'settingText', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'desc', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
     if (record[field]) d[field] = record[field];
   }
   if (record.business && typeof record.business === 'object') d.business = record.business;
@@ -305,8 +317,11 @@ export function applyRecordToState(state, record, dataset) {
 
 /** The screen that fills the first thing the design still needs (or the sign-off page). */
 export function nextDesignStep(dataset, state, lib = null) {
-  const step = recordNextStep(recordFromState(state), dataset, lib);
+  const record = recordFromState(state);
+  const step = recordNextStep(record, dataset, lib);
   const d = state.design || {};
+  /* A new design starts with the scope; one already under way without it (made before 2026-12-10) is not sent back. */
+  if (!d.purpose && !state.gameTypeKey) return { screen: 'scope', qId: null };
   /* The end of the flow (2026-12-06, Edward: "Name your game should be before the section that is about you"):
    * tone, then "Name your game" once (naming or skipping passes it), then "About you": experience, who is building
    * it, how the logic and the assets are made, then the document. Each is asked once; a pick on the document counts too. */
@@ -314,8 +329,8 @@ export function nextDesignStep(dataset, state, lib = null) {
   if (step.screen === 'signoff') {
     const confirmed = d.confirmed || {};
     if (!confirmed.team) return { screen: 'team', qId: null };
-    if (!confirmed.logicBy) return { screen: 'logic', qId: null };
-    if (!confirmed.assetsBy) return { screen: 'assets', qId: null };
+    if (!confirmed.logicBy && !skipsScreen(record, 'logic')) return { screen: 'logic', qId: null };
+    if (!confirmed.assetsBy && !skipsScreen(record, 'assets')) return { screen: 'assets', qId: null };
     /* The business case page is no longer a stop on the way (2026-12-09, Edward: "skip this page and go directly to the Game
      * Design document"). The document carries the business case chapter, and the page stays reachable from its side panel. */
   }
@@ -410,6 +425,8 @@ export function progressFor(dataset, state, options = {}) {
   switch (state.screen) {
     case 'home':
       return PROGRESS.home;
+    case 'scope':
+      return PROGRESS.scope;
     case 'route': {
       const list = routeSteps(dataset, state);
       const at = Math.max(0, list.indexOf(routeStepOf(dataset, state)));
@@ -494,6 +511,8 @@ export function routeAnswers(dataset, state) {
   if (!d || !looksLikeRoute(d.route)) return null;
   connectRoute(dataset);
   d.route = Object.assign(RE.newState(), d.route);
+  /* A light purpose (a jam, learning, for fun, a portfolio, a pitch) is not asked the age rating: the best guess stands. */
+  if (isLight(d) && !d.route.age) d.route.age = RATING_GUESS;
   RE.normalize(d.route);
   return d.route;
 }
@@ -502,7 +521,8 @@ export function routeAnswers(dataset, state) {
 export function routeSteps(dataset, state) {
   connectRoute(dataset);
   const a = routeAnswers(dataset, state) || RE.newState();
-  return RE.stepsFor(a).filter((s) => s !== 'summary');
+  const light = isLight(state.design);
+  return RE.stepsFor(a).filter((s) => s !== 'summary' && !(light && s === 'age'));
 }
 
 /** The step on screen: the one named in the address, else the first step not yet complete (or the last one). */
@@ -549,6 +569,7 @@ export function walkthroughSteps(experienceLevel, allSteps) {
 const LOOK_PAGE_LABELS = { light: 'Light', characters: 'Characters', buildworld: 'World', menus: 'UI style', minimap: 'Minimap', hud: 'HUD', hudcontents: 'HUD contents', finish: 'Finish' };
 
 export const PART_OF = {
+  scope: 'Before you start',
   route: 'Part 1 · How it plays', question: 'Part 1 · How it plays', camera: 'Part 1 · How it plays', controls: 'Part 1 · How it plays', win: 'Part 1 · How it plays', shape: 'Part 1 · How it plays',
   brand: 'Brand', restriction: 'Brand',
   setting: 'Part 2 · How it looks', tone: 'Part 2 · How it looks', artfamily: 'Part 2 · How it looks', artstyle: 'Part 2 · How it looks', colours: 'Part 2 · How it looks',
@@ -586,9 +607,11 @@ function baseTrail(dataset, state) {
   const backTo = (label, href) => ({ label, href });
 
   switch (state.screen) {
+    case 'scope':
+      return [home, { label: 'Why you are making it' }];
     case 'route': {
       const step = routeStepOf(dataset, state);
-      return [home, { label: RE.STEP_TITLE[step] || 'What players do' }];
+      return [home, backTo('Why', '#/scope'), { label: RE.STEP_TITLE[step] || 'What players do' }];
     }
     case 'category':
       return [home, { label: 'Category' }];
@@ -723,7 +746,7 @@ export function predecessor(dataset, state, lib = null) {
     case 'route': {
       const steps = routeSteps(dataset, state);
       const at = steps.indexOf(routeStepOf(dataset, state));
-      return at > 0 ? { screen: 'route', step: steps[at - 1] } : { screen: 'home' };
+      return at > 0 ? { screen: 'route', step: steps[at - 1] } : { screen: 'scope' };
     }
     case 'category':
       return { screen: 'home' };

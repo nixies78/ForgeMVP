@@ -1,0 +1,2957 @@
+{
+  "id": "kingdom-rush",
+  "name": "Kingdom Rush",
+  "type": "Strategy: tower defence",
+  "preset": "strategy_defense",
+  "engine": "uefn",
+  "players": "1",
+  "summary": "Single-player tower defence on a fixed top-down camera: enemies walk set paths in waves, the player builds, upgrades and branches towers on fixed plots with gold and buys ranked skills on branch towers, barracks squads and a hero block the road, two cooldown spells help, leaked enemies cost lives, a difficulty is chosen per campaign, and each level's star rating buys permanent upgrades.",
+  "history": [
+    {
+      "modelVersion": "0.2.0-draft",
+      "score": 5,
+      "fitPercent": 50,
+      "verdict": "strains",
+      "extensions": 31
+    },
+    {
+      "modelVersion": "0.3.0-draft",
+      "score": 6,
+      "fitPercent": 62,
+      "verdict": "fits with extensions",
+      "extensions": 24
+    },
+    {
+      "modelVersion": "0.4.0-draft",
+      "score": 7,
+      "fitPercent": 72,
+      "verdict": "fits with extensions",
+      "extensions": 19
+    },
+    {
+      "modelVersion": "0.5.0-draft",
+      "score": 7,
+      "fitPercent": 78,
+      "verdict": "fits with extensions",
+      "extensions": 14
+    },
+    {
+      "modelVersion": "0.6.0-draft",
+      "score": 8,
+      "fitPercent": 86,
+      "verdict": "fits with extensions",
+      "extensions": 4
+    },
+    {
+      "modelVersion": "0.7.0-draft",
+      "score": 8,
+      "fitPercent": 90,
+      "verdict": "fits",
+      "extensions": 0
+    }
+  ],
+  "previous": {
+    "modelVersion": "0.8.0-draft",
+    "score": 8,
+    "fitPercent": 91,
+    "verdict": "fits",
+    "extensions": 0
+  },
+  "modules": [
+    "waves",
+    "lanes",
+    "economy",
+    "building",
+    "levels",
+    "win",
+    "ai",
+    "motion",
+    "perception",
+    "vitals",
+    "abilities",
+    "combat",
+    "progression",
+    "triggers",
+    "tallies",
+    "shop",
+    "squads",
+    "difficulty"
+  ],
+  "strategies": [
+    "spawn-fixed",
+    "win-any",
+    "win-waves",
+    "win-conditions",
+    "payout-formula",
+    "calc-damage-types",
+    "move-character"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-waves",
+        "win-conditions"
+      ]
+    },
+    "win-waves": {
+      "side": "player"
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "player",
+          "result": "lose",
+          "reads": [
+            "Lives"
+          ],
+          "when": "Lives.left <= 0"
+        }
+      ]
+    },
+    "payout-formula": {
+      "reads": [
+        "Lives",
+        "TallyBests",
+        "LevelState"
+      ],
+      "currency": "stars",
+      "let": {
+        "grade": "if(Lives.left >= 18, 3, if(Lives.left >= 6, 2, 1))",
+        "best": "default(where(where(where(TallyBests, 'for', row.playerId), 'name', 'stars'), 'key', LevelState.levelId).best, 0)"
+      },
+      "amount": "if(event.winner == 'player', max(grade - best, 0), 0)"
+    },
+    "calc-damage-types": {
+      "types": "physical (resisted by armor), magic (resisted by magicResist), true (resisted by nothing); explosive counts as physical"
+    }
+  },
+  "lifetimes": {
+    "Wallets": "round",
+    "Structures": "round",
+    "LevelState": "saved"
+  },
+  "needs": [
+    "custom-ui"
+  ],
+  "content": [
+    {
+      "table": "EntityDefs",
+      "rows": "Every enemy (goblin, orc, shaman, wolf, gargoyle, juggernaut...) with bounty (gold), livesCost (1, bosses 2-3) and startTags FactionEnemy (+ Flying); the soldier per barracks tier and branch, reinforcement (lifespan 20), hero (startTags Blocker, FactionAlly); one row per tower tier and branch (the structure's body, with startAbilities for its attack); the empty build plot and the invisible Commander that holds the spells; movementProfile walker or flyer; dataLifetime entity for enemies and soldiers"
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "Archer, Barracks, Mage, Artillery: tiers 1-3 with cost, entityDef and upgradesTo the next tier; tier 3 upgradesTo a choice of two branch towers (Rangers/Musketeers, Paladins/Barbarians, Arcane/Sorcerer, Big Bertha/Tesla); refund 60%; each branch's 2-3 skills with 3 ranks and gold per rank (skill id = its AbilityDefs row; ranks 2 and 3 are the ability's GrantedAbilities.level, which its effects scale by)"
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health, armor, magicResist, speed, damageMin, damageMax, range, attackRate, regen"
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Damage effects with damageType physical, magic or true (arrow, bolt, shell, Tesla arc); artillery splash, slow (mage), poison, armor-shred, healing (shaman); veteran-hp (the Veteran difficulty's enemy health boost)"
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Tower attacks per tier and branch (arrow, bolt, shell, Barbarian axe, Tesla arc...) with targets (ground only, or ground and Flying) and modifiedBy Perk tags; branch skills granted at rank 1, whose passives are triggers in content (Rangers' poison-arrows: on AbilityActivated of its own tower's ranger-arrow, ApplyEffect poison with magnitude = its GrantedAbilities.level); enemy specials (heal, shield); hero skills; the two spells with cooldowns, Call Reinforcements being a trigger on its own AbilityActivated that sends SpawnEntity twice for its spawns, owned by the Commander"
+    },
+    {
+      "table": "TagDefs",
+      "rows": "FactionEnemy, FactionAlly, Blocker, Engaged (a blocker holding an enemy), Flying, Stunned, Armored, Invulnerable, Perk tags per tower line and rank (star upgrades, read by AbilityDefs.modifiedBy)"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "follow-lane (enemies: FollowLane on spawn, fight when blocked), hold-rally-and-melee (squad soldiers: go to the rally point set by squads, fight what they block), target-furthest-along-lane (towers, reading LaneProgress.distance), guard-then-chase (hero)"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "walker and flyer profiles (move-character, no jump or dash), speeds per enemy, soldier and hero"
+    },
+    {
+      "table": "PathDefs",
+      "rows": "Per level the paths as point lists with branches and lane offsets (now a model table read by lanes)"
+    },
+    {
+      "table": "WaveDefs",
+      "rows": "Per level 6-16 waves: groups of defId, count, path, spacing, delay to next wave"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "The campaign: map (with its plot entities, entry points and path ends), next (the levels it unlocks on the map), rulesOverride (starting gold, GameRules.lives 20, GameRules.respawnSeconds 15 for the hero), tags (campaign, heroic, iron) for the challenge variants"
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "The star upgrade tree per tower line and spell (5 ranks each): requires the previous rank, grants a Perk tag that only that line's AbilityDefs.modifiedBy reads"
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "The star upgrade shop between levels: one offer per UnlockDefs rank, sells that unlock, price N stars, stock 1, restocks never (now saved), requires the previous rank's offer"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold (start from LevelDefs.rulesOverride, keptAcross none); stars (start 0, keptAcross saved)"
+    },
+    {
+      "table": "SquadDefs",
+      "rows": "One row per barracks tier and branch, keyed by its structureId: member entity def (militia, footmen, knights, paladins, barbarians), size 3, respawnSeconds 10, rallyRange"
+    },
+    {
+      "table": "DifficultyDefs",
+      "rows": "One modifier, difficulty, with ranks Casual, Normal, Veteran; Veteran's effect is veteran-hp on every enemy"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Enemy waves",
+      "to": "WaveDefs + WaveState (waves)",
+      "how": "waves sends SpawnEntity per group at the path entry (spawn-fixed) and announces WaveCleared when its alive count reaches zero, counting Died and EntityDespawned. Outside the dry run: StartWave has no effect and waves has no reactions, so WaveStarted and WaveCleared are given in scenarios"
+    },
+    {
+      "concept": "Enemies walk fixed paths",
+      "to": "lanes (PathDefs, LaneProgress) + motion (move-character) + ai",
+      "how": "On EntitySpawned ai's follow-lane behaviour sends FollowLane; lanes steps the body along the path with MoveEntity and keeps distance in LaneProgress. SpawnEntity carries no path, so ai looks up WaveDefs.groups.path"
+    },
+    {
+      "concept": "Build a tower on a plot",
+      "to": "building (Plots, Structures, StructureDefs.cost) + economy",
+      "how": "Build ring sends PlaceStructure (input) at a plot; building charges the cost atomically (CommandRefused if short) and spawns the tier-1 tower entity"
+    },
+    {
+      "concept": "Upgrade, branch and sell",
+      "to": "building (UpgradeStructure, SellStructure, StructureUpgraded, StructureSold)",
+      "how": "UpgradeStructure to the next tier or one of two branch towers (upgradesTo choice); SellStructure refunds 60% and emits StructureSold; Plots.tier (hud) records the level"
+    },
+    {
+      "concept": "Branch tower skills",
+      "to": "building (UpgradeSkill, StructureDefs.skills, Structures.skillRanks) + abilities (GrantedAbilities.level) + links skill-unlock and skill-rank",
+      "how": "UpgradeSkill (choice) charges the rank's gold and emits StructureUpgraded with skill and rank; a link sends GrantAbility at rank 1 and another RankUpAbility (by rank - current level) at ranks 2-3, so the rank lives in GrantedAbilities.level; a skill's passive is a trigger in its AbilityDefs row that reads row.level (poison-arrows), not a game link per skill"
+    },
+    {
+      "concept": "Tower targeting and attacks",
+      "to": "perception + ai + abilities (targets) + combat + lanes",
+      "how": "Range volume -> Perceived; ai picks the enemy furthest along LaneProgress.distance and sends ActivateAbility; AbilityDefs.targets keeps ground-only towers off flyers; combat traces (splash = sphere) and sends ApplyEffect"
+    },
+    {
+      "concept": "Armor and magic resistance",
+      "to": "attributes with calc-damage-types (model rule, settings in ruleSettings)",
+      "how": "EffectDefs.damageType on each damage effect; physical is reduced by armor, magic by magicResist, true by neither"
+    },
+    {
+      "concept": "Soldiers and the hero block the road",
+      "to": "links block-on-sight (sends StopLane + AddTag Engaged), release-on-lost-sight (sends FollowLane + RemoveTag), release-on-death, release-on-despawn, free-blocker-on-kill + lanes (StopLane.blocker -> LaneProgress.blockedBy, FollowLane clears it)",
+      "how": "Perceived blocks when the seer is a free Blocker and the target an unblocked ground enemy (default(LaneProgress[target].blockedBy, '') == '', because lanes writes '' for free); one link sends both commands, worked out from the state before either, so the Engaged tag no longer has to be re-tested after StopLane changed blockedBy. StopLane's effect now writes blockedBy, so a second soldier seeing the same enemy in the same chain sees it held. The blocker's death, despawn or lost sight sends FollowLane for each enemy it held; the enemy's death or lost sight frees the blocker. One enemy per blocker"
+    },
+    {
+      "concept": "Barracks squads",
+      "to": "squads (Squads, SquadDefs, FormSquad, SetRallyPoint, DisbandSquad) + links squad-on-build, squad-disband-on-upgrade, squad-form-on-upgrade, squad-disband-on-sell, squad-disband-on-remove",
+      "how": "Placing a barracks forms its tier's squad (SquadDefs keyed by structureId); an upgrade disbands it and forms the new tier's; selling or removing disbands it (FormSquad and DisbandSquad now write Squads in the chain). Outside the dry run: squads spawns and respawns members after respawnSeconds and walks them to the rally point; FormSquad leaves members empty and no reaction spawns them"
+    },
+    {
+      "concept": "Hero unit",
+      "to": "EntityDefs + ai + motion + abilities + links hero-respawn-timer and hero-revive",
+      "how": "Controls send MoveEntity (input) to a spot; ai's guard behaviour fights nearby; the hero's Died starts a timer 'respawn:<id>' for GameRules.respawnSeconds of game time and its TimerExpired (raised by the clock when a wait passes endsAt) sends Revive, so the same entity comes back"
+    },
+    {
+      "concept": "Spells and summons",
+      "to": "abilities on the Commander entity (AbilityDefs.spawns) + EntityDefs.lifespan",
+      "how": "ActivateAbility(commander, spell, location) from Controls, refused while cooling down; the Commander is Players.entityId; cooldownEndsAt (hud) is a game time. Call Reinforcements' trigger in content sends SpawnEntity twice with owner = the Commander, so their kills pay the player through EntityRegistry.owner; Rain of Fire is a combat area hit. The 20 s lifespan despawn is the entities system's job and is not modelled"
+    },
+    {
+      "concept": "Lives lost on leak",
+      "to": "lanes (LaneEnded) + links lanes.leak-life and lanes.leak-despawn + vitals (Lives)",
+      "how": "LaneEnded sends LoseLife(game, EntityDefs[EntityRegistry[entityId].defId].livesCost) and DespawnEntity; no bounty is paid because the enemy despawns rather than dies; vitals emits LivesOut"
+    },
+    {
+      "concept": "Gold from kills and early calls",
+      "to": "link economy.bounty + links early-call-bonus and early-call-cooldowns + waves",
+      "how": "economy.bounty, adjusted: an enemy's Died pays EntityDefs[defId].bounty in gold to the player who owns the killer, found through EntityRegistry.owner (a tower's owner is the player; a soldier's is its barracks; a reinforcement's is the Commander, whose owner is the player); WaveStarted's calledEarlyBy and secondsEarly pay the bonus and send ResetCooldown for each of that player's Commander spells with seconds = cooldownEndsAt - ClockState.now - secondsEarly"
+    },
+    {
+      "concept": "Win, lose and the star grade",
+      "to": "win: win-any of win-waves { side: player } and win-conditions (lose on Lives.left <= 0); link waves.clear-level; payout-formula in stars",
+      "how": "win-waves sends DeclareOutcome when WaveCleared reaches count(WaveDefs); waves.clear-level also sends CompleteLevel for the campaign; the lose condition is tested after every event; payout-formula computes the grade from Lives.left (3 at 18+, 2 at 6+, 1) and pays max(grade - saved best, 0) stars, 0 on a loss"
+    },
+    {
+      "concept": "Stars earned and spent",
+      "to": "links stars-best and stars-record-best + payout-formula + tallies (Tallies, TallyBests, RecordBest) + economy (stars) + shop (requires, saved stock) + links perks-on-build/perks-on-upgrade",
+      "how": "On a win OutcomeReached sets the tally 'stars' (key = levelId) to the grade; the payout rule runs in the same event and reads the old TallyBests; the TallyChanged that follows sends RecordBest, which writes the new best and announces NewBest, so a replay only pays an improvement; the shop sells each upgrade rank for stars once, in order, and grants the unlock; new towers get the Perk tag of every owned unlock"
+    },
+    {
+      "concept": "Campaign map",
+      "to": "levels (LevelState saved) + LoadLevel tagged choice",
+      "how": "waves.clear-level completes the level (LevelState.completed, saved); the map screen sends LoadLevel"
+    },
+    {
+      "concept": "Difficulty",
+      "to": "difficulty (Difficulty, DifficultyDefs, SetModifier tagged choice) + link veteran-health",
+      "how": "The campaign menu sends SetModifier; on a Veteran run each spawned entity whose EntityDefs.startTags has FactionEnemy gets veteran-hp (the link reads EntityDefs, because SpawnEntity's effect does not write startTags into Tags)"
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Game rules authority: flow, links, waves, win, levels, building, vitals' Lives, tallies, shop, squads, difficulty",
+      "home": "One td_game_device (Verse creative_device) placed once per level; each system a Verse class it owns; links is a table of event subscriptions that evaluate the parsed if/map/expr trees and call the target system's command handler. The forEach-over-LaneProgress and forEach-over-Squads links are loops over maps on the device"
+    },
+    {
+      "thing": "Enemies, squad soldiers, hero (AttributeState, Tags, AiState, Motion, LaneProgress, Squads)",
+      "home": "Scene Graph entities or creative_props moved along PathDefs by one Verse loop that is lanes + motion (MoveTo/TeleportTo per step); per-entity data in maps on the game device rather than one Scene Graph component per entity, which is the model's default home for keyedBy entity. Not guard/NPC spawners: they cap counts and want navmesh"
+    },
+    {
+      "thing": "Plots and towers (Plots, Structures with skillRanks)",
+      "home": "Pre-placed plot props per level; a build or upgrade swaps the plot's mesh per tier (or spawns a tower prop on it). On UEFN a mesh swap is cheaper than a runtime spawn"
+    },
+    {
+      "thing": "Tower range and blocker sight (perception), targets filter and lane targeting",
+      "home": "A Verse distance check per tower and soldier each tick against the enemy list on the game device, filtered by Flying tag and sorted by LaneProgress.distance; Perceived and LostSight are raised from that check, not from trigger devices"
+    },
+    {
+      "thing": "Summoned reinforcements (EntityDefs.lifespan)",
+      "home": "Props spawned by the abilities class; the entities system despawns each after its lifespan, which in Verse is a spawned task that Sleeps then disposes the prop"
+    },
+    {
+      "thing": "Path ends (LaneEnded) and the leak links",
+      "home": "lanes decides the end by distance along the path; the two leak links are handlers on the game device. No trigger devices"
+    },
+    {
+      "thing": "Gold, stars, Lives, wave counter, spell cooldowns, plot tiers, skill ranks (HUD readsAny hud)",
+      "home": "Verse UI canvas on the player, fed by the game device; GrantedAbilities, Plots and Structures are hud-tagged in the game file"
+    },
+    {
+      "thing": "Build/upgrade/skill rings, rally flag, spell targets, early-call skull, star shop, campaign map (Controls, Menus)",
+      "home": "Verse UI widgets; picking a world point is the hard part (world-pointer partial): a UI-driven plot list, or the character walking to plot button devices"
+    },
+    {
+      "thing": "Camera",
+      "home": "Fixed top-down camera device per level; the player character hidden or used as the cursor"
+    },
+    {
+      "thing": "TallyBests (best stars per level, by key), LevelState, Profile unlocks, stars currency, never-restock ShopStock",
+      "home": "One persistable class in a weak_map(player, td_save) on the game device, written at savepoint events"
+    }
+  ],
+  "review": {
+    "score": 8,
+    "fitPercent": 93,
+    "verdict": "fits",
+    "summary": "On v0.9 Kingdom Rush still needs no extensions, and its five scenarios now run with zero 'not modelled' commands: blocking runs through StopLane and FollowLane's real effects, barracks through FormSquad and DisbandSquad, the win through win-waves and DeclareOutcome, the best star grade through RecordBest and NewBest, the hero's revive through a wait, and two passives (Call Reinforcements, Rangers' poison) through triggers in content. That closes most of the v0.8 gaps for this game, and the blocking cycle (block, a second soldier seeing the enemy as held, lost sight releasing, re-block) is now proven in one chain. The score stays 8 because what makes it a tower defence still happens outside the dry run: the building commands (build, upgrade, skill, sell, so gold is never spent or refunded), the waves system (spawning, alive counts, WaveCleared), squad members, perception, damage to death and lifespans. Those events are given by hand, so the chains prove the glue around them, not those modules.",
+    "fixed": [
+      "StopLane and FollowLane have effects: LaneProgress.blockedBy is written and cleared in the chain. The v0.8 gap 'two soldiers seeing one enemy both block it' is now tested: a second soldier's Perceived in the same scenario sees the enemy held and does nothing.",
+      "'sends': block-on-sight sends StopLane and AddTag from one condition, and release-on-lost-sight sends FollowLane and RemoveTag. On v0.9 the old pair of links was wrong, not just repetitive: once StopLane had an effect, the second link (AddTag Engaged) saw the enemy already blocked and never fired, and free-blocker-on-lost-sight saw blockedBy already cleared. The checker caught the first; the second was hidden because no v0.8 scenario lost sight, and the new blocking scenario now covers it. Seven blocking links are five.",
+      "FormSquad and DisbandSquad have effects: the barracks scenario follows real Squads rows (barracks-1#1 disbanded, paladins#1 formed, then disbanded on sale, none left). The v0.8 sample had to pre-seed a squad, and that is gone.",
+      "Win rules with settings: win-any of win-waves { side: player } and win-conditions (lose only). win-waves sends DeclareOutcome and the scenario expects it; the 'LevelState.completed' stand-in win condition is gone.",
+      "RecordBest: the saved best is now updated in the chain (NewBest 1 -> 3). It runs from the TallyChanged that follows the win, so the payout rule on OutcomeReached still reads the old best. The v0.8 finding 'the payout is only right because nothing updates TallyBests' is answered.",
+      "Game time and waits: the hero's respawn timer gets endsAt = now + 15, a wait of 10 does nothing and a wait of 5 more raises TimerExpired and Revive. ResetCooldown and the early-call link work in game time (cooldownEndsAt 150 at now 100, called 10 s early, becomes 140). The v0.8 finding that cooldownEndsAt was used as 'seconds left' is fixed.",
+      "Triggers in content run: Call Reinforcements is a trigger on its own AbilityActivated (holder = the Commander) that spawns two soldiers owned by the Commander, whose kills pay the player through EntityRegistry.owner; Rangers' poison-arrows applies poison with magnitude = the skill's level, only for the tower that shot. No game link tests an ability id.",
+      "Every chain now runs to the end: 0 commands are 'not modelled' across the five scenarios (v0.8 had StopLane, FollowLane, FormSquad and DisbandSquad stop the chain)."
+    ],
+    "strengths": [
+      "Zero extensions, zero errors, and five scenarios that follow every command to its effect: 41 commands, none opaque.",
+      "Blocking is proven as a whole cycle in one chain, including the same-chain race v0.8 had to avoid.",
+      "The frame order is now part of the design: the payout reads the best before RecordBest replaces it, because RecordBest runs on the TallyChanged that follows; the leak's livesCost is read before the despawn removes the row; and win-waves' OutcomeReached is handled after the LevelCompleted already queued.",
+      "Triggers in content keep per-skill behaviour in content. Adding a Ranger, Sorcerer or hero passive is a row with a trigger, not a link.",
+      "Saved data stays small: TallyBests by key, Profile, LevelState, the stars wallet and never-restock ShopStock."
+    ],
+    "gaps": [
+      "Still not modelled, and they matter most: PlaceStructure, UpgradeStructure, UpgradeSkill and SellStructure (building), so gold is never spent or refunded in a chain and StructurePlaced, StructureUpgraded and StructureSold are given by hand; StartWave and the waves system (no WaveStarted, WaveState.alive or WaveCleared from deaths); Purchase (the star shop); SetModifier (difficulty); MoveEntity; perception (Perceived and LostSight given); damage to Died (ApplyEffect writes ActiveEffects but nothing lowers health or sends Kill).",
+      "Squads are only rows: FormSquad writes members [] and nobody spawns them, and squads has no reaction for 'a member died, respawn after respawnSeconds'. So the barracks' main behaviour (3 soldiers, respawning) is untestable.",
+      "Generated ids can collide: FormSquad's squadId is squadDef + '#' + (count(Squads) + 1), and SpawnEntity's default id is defId + '#' + (count(EntityRegistry) + 1). After a disband or despawn the count drops, so two barracks-1 squads (#1, #2), with #1 disbanded, give the next one barracks-1#2 again. SpawnEntity inserts without a refuse, so a duplicate entityId makes a second row.",
+      "Scenarios can only give events, not commands, so player input cannot be tested: ActivateAbility's cooldown refuse, PlaceStructure's cost, the early-call StartWave. The spell scenario gives AbilityActivated directly, which skips the refuse it should be testing.",
+      "Lifespan: EntityDefs.lifespan says the entities system despawns the thing, but there is no reaction or timer for it, so after a wait of 20 s the reinforcements are still there. I did not write a game link for it, because it would duplicate a model system.",
+      "win-waves trusts WaveCleared of the last wave. In Kingdom Rush waves overlap when called early, so the last wave can clear while an earlier wave's tank is still walking. WaveState still holds one wave, so the model cannot say 'every wave spawned and nothing alive'.",
+      "'Empty' is inconsistent: StopLane and FollowLane write blockedBy = '', but exists('') is true and default('', x) returns ''. My links test default(blockedBy, '') == ''. A game that writes the natural not exists(...) gets blocking that never re-blocks, with no error.",
+      "Checker: a content trigger or reaction defaults to copy: false, but only at link level. Entries in its 'sends' list still copy same-named event fields, so Call Reinforcements' SpawnEntity copied entityId = 'cmd1' from AbilityActivated, and the dry run inserted two more 'cmd1' rows. I put copy: false on each entry, which the format allows. linkSends should pass the link's copy down.",
+      "Docs vs checker: linkFormat.frame says OutcomeReached 'is handled next', but dryRun only puts it ahead of a waiting ScopeEnded; in the win scenario LevelCompleted, already queued, is handled first. The brief's wording ('ahead of any ScopeEnded') matches the code; the frame text doesn't.",
+      "EffectApplied carries no source, so an on-hit passive cannot tell whose hit it was. poison-arrows listens to its own tower's AbilityActivated instead, which fires on the shot, not the hit (a miss still poisons).",
+      "CurrencyDefs.keptAcross is not honoured when a scope clears data: clearScope goes by the data's lifetime, so with Wallets per round, a level's ScopeEnded would clear the saved stars wallet too. That is why this file still does not close the level scope in a scenario.",
+      "UEFN: 100+ moving units late in a level. The model's home for keyedBy-entity data is one Scene Graph component per entity, but the workable layout is one Verse loop over maps on the game device for lanes, motion, perception and Squads. world-pointer, runtime-spawn and custom-ui are still partial."
+    ],
+    "recommendations": [
+      "building and waves: effects for PlaceStructure, UpgradeStructure, UpgradeSkill and SellStructure (SpendCurrency with its refuse, Structures and skillRanks, a SpawnEntity, the Structure* events, the refund GrantCurrency), and reactions for waves (StartWave spawns its groups; Died and EntityDespawned of an owned entity lower WaveState.alive; WaveCleared at zero). Then a tower defence can be tested from the build ring to the win.",
+      "squads: FormSquad should spawn SquadDefs.size members (SpawnEntity with owner = the squad) and a reaction should start a respawn timer on a member's Died and spawn the replacement on its TimerExpired, as encounters already does for its members.",
+      "ids: make generated ids unique (a running counter in the data, not count + 1), and give SpawnEntity and FormSquad a refuse when the id is already in use.",
+      "scenarios: allow { \"send\": command, \"fields\" } as a given step, so player input and its refuse (cooldown, cost) can be tested.",
+      "entities: a reaction for EntityDefs.lifespan (a timer per spawned entity that despawns it), so a wait proves summons expire.",
+      "waves: let WaveState hold several live waves, and let win-waves test 'last wave spawned and nothing of any wave alive'.",
+      "expressions: pick one empty value. Either effects write null, or exists() and default() treat '' as empty.",
+      "checker: pass a content trigger's and a reaction's copy: false down to every entry of its 'sends'; and make the frame text and dryRun agree on where OutcomeReached goes in the queue.",
+      "effects: put source on EffectApplied, so on-hit passives can be triggers on the hit.",
+      "scopes: honour CurrencyDefs.keptAcross (or holder-style lifetimes per currency) when a scope clears Wallets.",
+      "UEFN homes: for keyedBy entity with many-entities, use 'server-side map on the game device, moved by one Verse loop' rather than a Scene Graph component per entity."
+    ]
+  },
+  "links": [
+    {
+      "use": "lanes.leak-life",
+      "order": 1,
+      "set": {
+        "pool": "game"
+      },
+      "map": {
+        "count": "EntityDefs[EntityRegistry[event.entityId].defId].livesCost"
+      }
+    },
+    {
+      "use": "lanes.leak-despawn",
+      "order": 2,
+      "map": {
+        "entityId": "event.entityId"
+      }
+    },
+    {
+      "use": "waves.clear-level",
+      "if": {
+        "reads": [
+          "WaveDefs"
+        ],
+        "test": "event.wave >= count(WaveDefs)"
+      },
+      "map": {
+        "levelId": "LevelState.levelId"
+      }
+    },
+    {
+      "use": "economy.bounty",
+      "order": 3,
+      "let": {
+        "by": "EntityRegistry[event.by].owner",
+        "player": "if(exists(Players[by]), by, EntityRegistry[by].owner)"
+      },
+      "if": {
+        "reads": [
+          "Tags",
+          "EntityDefs",
+          "EntityRegistry",
+          "Players"
+        ],
+        "test": "hasTag(event.entityId, 'FactionEnemy') and EntityDefs[event.defId].bounty > 0 and exists(Players[player])"
+      },
+      "map": {
+        "playerId": "player",
+        "amount": "EntityDefs[event.defId].bounty"
+      },
+      "set": {
+        "currency": "gold"
+      },
+      "copy": false
+    },
+    {
+      "id": "hero-respawn-timer",
+      "on": "Died",
+      "send": "StartTimer",
+      "order": 4,
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.defId == 'hero'"
+      },
+      "map": {
+        "for": "event.entityId",
+        "seconds": "GameRules.respawnSeconds"
+      },
+      "expr": {
+        "name": "'respawn:' + event.entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "hero-revive",
+      "on": "TimerExpired",
+      "send": "Revive",
+      "if": {
+        "reads": [],
+        "test": "startsWith(event.name, 'respawn:')"
+      },
+      "map": {
+        "entityId": "event.for"
+      }
+    },
+    {
+      "id": "early-call-bonus",
+      "on": "WaveStarted",
+      "send": "GrantCurrency",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "exists(event.calledEarlyBy) and event.secondsEarly > 0"
+      },
+      "map": {
+        "playerId": "event.calledEarlyBy"
+      },
+      "set": {
+        "currency": "gold"
+      },
+      "expr": {
+        "amount": "floor(event.secondsEarly * 2)"
+      }
+    },
+    {
+      "id": "early-call-cooldowns",
+      "on": "WaveStarted",
+      "send": "ResetCooldown",
+      "order": 2,
+      "forEach": "GrantedAbilities",
+      "if": {
+        "reads": [
+          "Players",
+          "GrantedAbilities",
+          "ClockState"
+        ],
+        "test": "exists(event.calledEarlyBy) and event.secondsEarly > 0 and row.entityId == Players[event.calledEarlyBy].entityId and default(row.cooldownEndsAt, 0) > default(ClockState.now, 0)"
+      },
+      "map": {
+        "entityId": "row.entityId",
+        "abilityId": "row.abilityId"
+      },
+      "expr": {
+        "seconds": "max(row.cooldownEndsAt - default(ClockState.now, 0) - event.secondsEarly, 0)"
+      }
+    },
+    {
+      "id": "block-on-sight",
+      "on": "Perceived",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags",
+          "LaneProgress"
+        ],
+        "test": "hasTag(event.entityId, 'Blocker') and not hasTag(event.entityId, 'Engaged') and hasTag(event.target, 'FactionEnemy') and not hasTag(event.target, 'Flying') and exists(LaneProgress[event.target]) and default(LaneProgress[event.target].blockedBy, '') == ''"
+      },
+      "sends": [
+        {
+          "send": "StopLane",
+          "map": {
+            "entityId": "event.target",
+            "blocker": "event.entityId"
+          },
+          "set": {
+            "reason": "blocked"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTag",
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "set": {
+            "tag": "Engaged"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "free-blocker-on-kill",
+      "on": "Died",
+      "send": "RemoveTag",
+      "order": 1,
+      "if": {
+        "reads": [
+          "LaneProgress"
+        ],
+        "test": "exists(LaneProgress[event.entityId].blockedBy)"
+      },
+      "map": {
+        "entityId": "LaneProgress[event.entityId].blockedBy"
+      },
+      "set": {
+        "tag": "Engaged"
+      }
+    },
+    {
+      "id": "release-on-death",
+      "on": "Died",
+      "send": "FollowLane",
+      "order": 2,
+      "forEach": "LaneProgress",
+      "if": {
+        "reads": [
+          "LaneProgress"
+        ],
+        "test": "row.blockedBy == event.entityId"
+      },
+      "map": {
+        "entityId": "row.entityId",
+        "pathId": "row.pathId"
+      }
+    },
+    {
+      "id": "release-on-despawn",
+      "on": "EntityDespawned",
+      "send": "FollowLane",
+      "forEach": "LaneProgress",
+      "if": {
+        "reads": [
+          "LaneProgress"
+        ],
+        "test": "row.blockedBy == event.entityId"
+      },
+      "map": {
+        "entityId": "row.entityId",
+        "pathId": "row.pathId"
+      }
+    },
+    {
+      "id": "release-on-lost-sight",
+      "on": "LostSight",
+      "order": 1,
+      "if": {
+        "reads": [
+          "LaneProgress"
+        ],
+        "test": "LaneProgress[event.target].blockedBy == event.entityId"
+      },
+      "sends": [
+        {
+          "send": "FollowLane",
+          "map": {
+            "entityId": "event.target",
+            "pathId": "LaneProgress[event.target].pathId"
+          },
+          "copy": false
+        },
+        {
+          "send": "RemoveTag",
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "set": {
+            "tag": "Engaged"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "skill-unlock",
+      "on": "StructureUpgraded",
+      "send": "GrantAbility",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "exists(event.skill) and event.rank == 1"
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "abilityId": "event.skill"
+      }
+    },
+    {
+      "id": "skill-rank",
+      "on": "StructureUpgraded",
+      "send": "RankUpAbility",
+      "order": 2,
+      "if": {
+        "reads": [
+          "GrantedAbilities"
+        ],
+        "test": "exists(event.skill) and event.rank > 1 and exists(GrantedAbilities[event.entityId][event.skill])"
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "abilityId": "event.skill"
+      },
+      "expr": {
+        "by": "event.rank - GrantedAbilities[event.entityId][event.skill].level"
+      }
+    },
+    {
+      "id": "squad-disband-on-upgrade",
+      "on": "StructureUpgraded",
+      "send": "DisbandSquad",
+      "order": 3,
+      "forEach": "Squads",
+      "if": {
+        "reads": [
+          "Squads"
+        ],
+        "test": "exists(event.to) and row.owner == event.entityId"
+      },
+      "map": {
+        "squadId": "row.squadId"
+      }
+    },
+    {
+      "id": "squad-form-on-upgrade",
+      "on": "StructureUpgraded",
+      "send": "FormSquad",
+      "order": 4,
+      "if": {
+        "reads": [
+          "SquadDefs"
+        ],
+        "test": "exists(event.to) and exists(SquadDefs[event.to])"
+      },
+      "map": {
+        "owner": "event.entityId",
+        "squadDef": "event.to"
+      }
+    },
+    {
+      "id": "perks-on-upgrade",
+      "on": "StructureUpgraded",
+      "send": "AddTag",
+      "order": 5,
+      "forEach": "UnlockDefs",
+      "if": {
+        "reads": [
+          "Profile",
+          "Structures"
+        ],
+        "test": "exists(event.to) and has(Profile[Structures[event.entityId].owner].unlocks, row.unlockId)"
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "tag": "row.grants"
+      }
+    },
+    {
+      "id": "squad-on-build",
+      "on": "StructurePlaced",
+      "send": "FormSquad",
+      "order": 1,
+      "if": {
+        "reads": [
+          "SquadDefs"
+        ],
+        "test": "exists(SquadDefs[event.structureId])"
+      },
+      "map": {
+        "owner": "event.entityId",
+        "squadDef": "event.structureId"
+      }
+    },
+    {
+      "id": "perks-on-build",
+      "on": "StructurePlaced",
+      "send": "AddTag",
+      "order": 2,
+      "forEach": "UnlockDefs",
+      "if": {
+        "reads": [
+          "Profile",
+          "Structures"
+        ],
+        "test": "has(Profile[Structures[event.entityId].owner].unlocks, row.unlockId)"
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "tag": "row.grants"
+      }
+    },
+    {
+      "id": "squad-disband-on-sell",
+      "on": "StructureSold",
+      "send": "DisbandSquad",
+      "forEach": "Squads",
+      "if": {
+        "reads": [
+          "Squads"
+        ],
+        "test": "row.owner == event.entityId"
+      },
+      "map": {
+        "squadId": "row.squadId"
+      }
+    },
+    {
+      "id": "squad-disband-on-remove",
+      "on": "StructureRemoved",
+      "send": "DisbandSquad",
+      "forEach": "Squads",
+      "if": {
+        "reads": [
+          "Squads"
+        ],
+        "test": "row.owner == event.entityId"
+      },
+      "map": {
+        "squadId": "row.squadId"
+      }
+    },
+    {
+      "id": "veteran-health",
+      "on": "EntitySpawned",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "Difficulty",
+          "EntityDefs"
+        ],
+        "test": "Difficulty.level == 'veteran' and has(EntityDefs[event.defId].startTags, 'FactionEnemy')"
+      },
+      "map": {
+        "target": "event.entityId"
+      },
+      "set": {
+        "effectId": "veteran-hp",
+        "source": "difficulty"
+      }
+    },
+    {
+      "id": "stars-best",
+      "on": "OutcomeReached",
+      "send": "SetTally",
+      "forEach": "player",
+      "let": {
+        "grade": "if(Lives.left >= 18, 3, if(Lives.left >= 6, 2, 1))"
+      },
+      "if": {
+        "reads": [
+          "Lives",
+          "LevelState"
+        ],
+        "test": "event.winner == 'player'"
+      },
+      "map": {
+        "for": "row.playerId",
+        "value": "grade",
+        "key": "LevelState.levelId"
+      },
+      "set": {
+        "name": "stars"
+      }
+    },
+    {
+      "id": "stars-record-best",
+      "on": "TallyChanged",
+      "send": "RecordBest",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'stars'"
+      },
+      "map": {
+        "for": "event.for",
+        "name": "event.name",
+        "key": "event.key"
+      },
+      "copy": false
+    }
+  ],
+  "tags": {
+    "commands": {
+      "StartWave": [
+        "input"
+      ],
+      "LoadLevel": [
+        "choice"
+      ]
+    },
+    "data": {
+      "GrantedAbilities": [
+        "hud"
+      ],
+      "Plots": [
+        "hud"
+      ],
+      "Structures": [
+        "hud"
+      ]
+    }
+  },
+  "scenarios": [
+    {
+      "name": "Two leaks: each costs its livesCost and despawns without a bounty; the second empties Lives, the level is lost and pays no stars",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "e8",
+            "defId": "orc",
+            "owner": null
+          },
+          {
+            "entityId": "e7",
+            "defId": "juggernaut",
+            "owner": null
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "orc",
+            "bounty": 9,
+            "livesCost": 1
+          },
+          {
+            "defId": "juggernaut",
+            "bounty": 60,
+            "livesCost": 3
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "game",
+            "left": 4
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "cmd1"
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "L4",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "TallyBests": [
+          {
+            "for": "p1",
+            "name": "stars",
+            "key": "L4",
+            "best": 1
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 100
+          },
+          {
+            "playerId": "p1",
+            "currency": "stars",
+            "amount": 5
+          }
+        ],
+        "Tallies": []
+      },
+      "events": [
+        {
+          "id": "LaneEnded",
+          "payload": {
+            "entityId": "e8",
+            "pathId": "p1"
+          }
+        },
+        {
+          "id": "LaneEnded",
+          "payload": {
+            "entityId": "e7",
+            "pathId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "game",
+            "count": 1
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "e8"
+          }
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "game",
+            "count": 3
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "e7"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "stars",
+            "amount": 0
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "e8"
+          }
+        },
+        {
+          "id": "LivesOut",
+          "payload": {
+            "pool": "game"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "player"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives.left == 0",
+        "count(EntityRegistry) == 0",
+        "Wallets['p1']['gold'].amount == 100",
+        "Wallets['p1']['stars'].amount == 5",
+        "count(Tallies) == 0",
+        "Outcome.loser == 'player'"
+      ]
+    },
+    {
+      "name": "Blocking, whole cycle: a free soldier blocks one ground enemy (not a flyer, not one another soldier holds); a second soldier then sees that enemy as held; once Engaged the soldier ignores others; losing sight releases the enemy and frees the soldier, who blocks the next one",
+      "state": {
+        "Tags": [
+          {
+            "entityId": "s1",
+            "tags": [
+              "FactionAlly",
+              "Blocker"
+            ]
+          },
+          {
+            "entityId": "s5",
+            "tags": [
+              "FactionAlly",
+              "Blocker"
+            ]
+          },
+          {
+            "entityId": "g1",
+            "tags": [
+              "FactionEnemy"
+            ]
+          },
+          {
+            "entityId": "f1",
+            "tags": [
+              "FactionEnemy",
+              "Flying"
+            ]
+          },
+          {
+            "entityId": "g2",
+            "tags": [
+              "FactionEnemy"
+            ]
+          },
+          {
+            "entityId": "g4",
+            "tags": [
+              "FactionEnemy"
+            ]
+          }
+        ],
+        "LaneProgress": [
+          {
+            "entityId": "g1",
+            "pathId": "p1",
+            "distance": 40,
+            "blockedBy": ""
+          },
+          {
+            "entityId": "f1",
+            "pathId": "p2",
+            "distance": 55,
+            "blockedBy": ""
+          },
+          {
+            "entityId": "g2",
+            "pathId": "p1",
+            "distance": 38,
+            "blockedBy": "s9"
+          },
+          {
+            "entityId": "g4",
+            "pathId": "p1",
+            "distance": 36,
+            "blockedBy": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Perceived",
+          "payload": {
+            "entityId": "s1",
+            "target": "f1",
+            "how": "range"
+          }
+        },
+        {
+          "id": "Perceived",
+          "payload": {
+            "entityId": "s1",
+            "target": "g2",
+            "how": "range"
+          }
+        },
+        {
+          "id": "Perceived",
+          "payload": {
+            "entityId": "s1",
+            "target": "g1",
+            "how": "range"
+          }
+        },
+        {
+          "id": "Perceived",
+          "payload": {
+            "entityId": "s5",
+            "target": "g1",
+            "how": "range"
+          }
+        },
+        {
+          "id": "Perceived",
+          "payload": {
+            "entityId": "s1",
+            "target": "g4",
+            "how": "range"
+          }
+        },
+        {
+          "id": "LostSight",
+          "payload": {
+            "entityId": "s1",
+            "target": "g1"
+          }
+        },
+        {
+          "id": "Perceived",
+          "payload": {
+            "entityId": "s1",
+            "target": "g4",
+            "how": "range"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StopLane",
+          "fields": {
+            "entityId": "g1",
+            "blocker": "s1",
+            "reason": "blocked"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "s1",
+            "tag": "Engaged"
+          }
+        },
+        {
+          "send": "FollowLane",
+          "fields": {
+            "entityId": "g1",
+            "pathId": "p1"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "s1",
+            "tag": "Engaged"
+          }
+        },
+        {
+          "send": "StopLane",
+          "fields": {
+            "entityId": "g4",
+            "blocker": "s1",
+            "reason": "blocked"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "s1",
+            "tag": "Engaged"
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "s1",
+            "tag": "Engaged",
+            "added": true
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "s1",
+            "tag": "Engaged",
+            "added": false
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "s1",
+            "tag": "Engaged",
+            "added": true
+          }
+        }
+      ],
+      "expectState": [
+        "LaneProgress['g1'].blockedBy == ''",
+        "LaneProgress['g1'].distance == 40",
+        "LaneProgress['g4'].blockedBy == 's1'",
+        "LaneProgress['g2'].blockedBy == 's9'",
+        "LaneProgress['f1'].blockedBy == ''",
+        "hasTag('s1', 'Engaged')",
+        "not hasTag('s5', 'Engaged')"
+      ]
+    },
+    {
+      "name": "Spell, kills and the hero: Call Reinforcements (an ability trigger in content) spawns two soldiers the Veteran link leaves alone while a spawned orc gets veteran-hp; a tower kill and a reinforcement kill pay the owning player; a dead soldier lets its enemies walk on; the dead hero revives only when 15 s of game time have passed",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "cmd1"
+          }
+        ],
+        "Difficulty": [
+          {
+            "level": "veteran"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "cmd1",
+            "defId": "commander",
+            "owner": "p1"
+          },
+          {
+            "entityId": "t4",
+            "defId": "archer-3",
+            "owner": "p1"
+          },
+          {
+            "entityId": "b1",
+            "defId": "barracks-2",
+            "owner": "p1"
+          },
+          {
+            "entityId": "m1",
+            "defId": "footman",
+            "owner": "b1"
+          },
+          {
+            "entityId": "h1",
+            "defId": "hero",
+            "owner": "p1"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "orc",
+            "bounty": 9,
+            "livesCost": 1,
+            "startTags": [
+              "FactionEnemy"
+            ]
+          },
+          {
+            "defId": "goblin",
+            "bounty": 4,
+            "livesCost": 1,
+            "startTags": [
+              "FactionEnemy"
+            ]
+          },
+          {
+            "defId": "footman",
+            "bounty": 0,
+            "livesCost": 0,
+            "startTags": [
+              "FactionAlly",
+              "Blocker"
+            ]
+          },
+          {
+            "defId": "reinforcement",
+            "bounty": 0,
+            "livesCost": 0,
+            "startTags": [
+              "FactionAlly",
+              "Blocker"
+            ],
+            "lifespan": 20
+          },
+          {
+            "defId": "hero",
+            "bounty": 0,
+            "livesCost": 0,
+            "startTags": [
+              "FactionAlly",
+              "Blocker"
+            ]
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "reinforcements",
+            "cooldown": 30,
+            "spawns": [
+              "reinforcement"
+            ],
+            "triggers": [
+              {
+                "on": "AbilityActivated",
+                "if": "event.abilityId == def.abilityId and event.entityId == holder",
+                "sends": [
+                  {
+                    "send": "SpawnEntity",
+                    "map": {
+                      "defId": "first(def.spawns)",
+                      "owner": "holder",
+                      "at": "event.target"
+                    },
+                    "copy": false
+                  },
+                  {
+                    "send": "SpawnEntity",
+                    "map": {
+                      "defId": "first(def.spawns)",
+                      "owner": "holder",
+                      "at": "event.target"
+                    },
+                    "copy": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "abilityId": "hero-strike",
+            "cooldown": 12
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "cmd1",
+            "abilityId": "reinforcements",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "h1",
+            "abilityId": "hero-strike",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "g1",
+            "tags": [
+              "FactionEnemy"
+            ]
+          },
+          {
+            "entityId": "g6",
+            "tags": [
+              "FactionEnemy"
+            ]
+          },
+          {
+            "entityId": "s1",
+            "tags": [
+              "FactionAlly",
+              "Blocker",
+              "Engaged"
+            ]
+          },
+          {
+            "entityId": "s2",
+            "tags": [
+              "FactionAlly",
+              "Blocker",
+              "Engaged"
+            ]
+          },
+          {
+            "entityId": "h1",
+            "tags": [
+              "FactionAlly",
+              "Blocker",
+              "Engaged"
+            ]
+          }
+        ],
+        "LaneProgress": [
+          {
+            "entityId": "g1",
+            "pathId": "p1",
+            "distance": 40,
+            "blockedBy": "s1"
+          },
+          {
+            "entityId": "g2",
+            "pathId": "p1",
+            "distance": 61,
+            "blockedBy": "s2"
+          },
+          {
+            "entityId": "g3",
+            "pathId": "p2",
+            "distance": 12,
+            "blockedBy": "s2"
+          },
+          {
+            "entityId": "g7",
+            "pathId": "p2",
+            "distance": 20,
+            "blockedBy": "h1"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "h1",
+            "alive": false,
+            "downed": false
+          }
+        ],
+        "GameRules": [
+          {
+            "respawnSeconds": 15
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 100
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "cmd1",
+            "abilityId": "reinforcements",
+            "target": "road-3"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "g1",
+            "defId": "orc",
+            "owner": ""
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "g1",
+            "by": "t4",
+            "defId": "orc",
+            "cause": "arrow"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "g6",
+            "by": "reinforcement#6",
+            "defId": "goblin",
+            "cause": "melee"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "s2",
+            "by": "g2",
+            "defId": "footman",
+            "cause": "melee"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "h1",
+            "by": "g7",
+            "defId": "hero",
+            "cause": "melee"
+          }
+        },
+        {
+          "wait": 10
+        },
+        {
+          "wait": 5
+        }
+      ],
+      "expect": [
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "reinforcement",
+            "owner": "cmd1",
+            "at": "road-3"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "reinforcement",
+            "owner": "cmd1",
+            "at": "road-3"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "veteran-hp",
+            "target": "g1",
+            "source": "difficulty"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "s1",
+            "tag": "Engaged"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 9
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 4
+          }
+        },
+        {
+          "send": "FollowLane",
+          "fields": {
+            "entityId": "g2",
+            "pathId": "p1"
+          }
+        },
+        {
+          "send": "FollowLane",
+          "fields": {
+            "entityId": "g3",
+            "pathId": "p2"
+          }
+        },
+        {
+          "send": "FollowLane",
+          "fields": {
+            "entityId": "g7",
+            "pathId": "p2"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "respawn:h1",
+            "for": "h1",
+            "seconds": 15
+          }
+        },
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "h1"
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "reinforcement#6",
+            "defId": "reinforcement",
+            "owner": "cmd1"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "reinforcement#7",
+            "defId": "reinforcement",
+            "owner": "cmd1"
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "veteran-hp",
+            "target": "g1"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 109
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 113
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "respawn:h1",
+            "for": "h1"
+          }
+        },
+        {
+          "id": "Revived",
+          "payload": {
+            "entityId": "h1"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 113",
+        "count(where(EntityRegistry, 'defId', 'reinforcement')) == 2",
+        "count(where(ActiveEffects, 'effectId', 'veteran-hp')) == 1",
+        "not hasTag('s1', 'Engaged')",
+        "LaneProgress['g2'].blockedBy == '' and LaneProgress['g3'].blockedBy == '' and LaneProgress['g7'].blockedBy == ''",
+        "LifeState['h1'].alive == true",
+        "ClockState.now == 15",
+        "count(Timers) == 0"
+      ]
+    },
+    {
+      "name": "Towers: building a barracks forms its squad and gives owned perks, a branch upgrade swaps the squad, skill rank 1 grants the ability and rank 2 ranks it up, selling disbands; a Ranger skill written as an ability trigger poisons by its rank, only for the tower that shot",
+      "state": {
+        "SquadDefs": [
+          {
+            "squadDef": "barracks-1",
+            "size": 3
+          },
+          {
+            "squadDef": "paladins",
+            "size": 3
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "b1",
+            "structureId": "barracks-1",
+            "owner": "p1"
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "unlocks": [
+              "barracks-perk-1"
+            ]
+          }
+        ],
+        "UnlockDefs": [
+          {
+            "unlockId": "barracks-perk-1",
+            "requires": null,
+            "grants": "PerkBarracks1"
+          },
+          {
+            "unlockId": "archer-perk-1",
+            "requires": null,
+            "grants": "PerkArcher1"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "ranger-arrow",
+            "cooldown": 0.8
+          },
+          {
+            "abilityId": "holy-strike",
+            "cooldown": 10
+          },
+          {
+            "abilityId": "poison-arrows",
+            "triggers": [
+              {
+                "on": "AbilityActivated",
+                "if": "event.entityId == holder and event.abilityId == 'ranger-arrow'",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "poison"
+                },
+                "map": {
+                  "target": "event.target",
+                  "source": "holder",
+                  "magnitude": "row.level"
+                }
+              }
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "t7",
+            "abilityId": "ranger-arrow",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "t7",
+            "abilityId": "poison-arrows",
+            "cooldownEndsAt": 0,
+            "level": 2
+          },
+          {
+            "entityId": "t8",
+            "abilityId": "ranger-arrow",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "t8",
+            "abilityId": "poison-arrows",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "entityId": "b1",
+            "structureId": "barracks-1"
+          }
+        },
+        {
+          "id": "StructureUpgraded",
+          "payload": {
+            "entityId": "b1",
+            "to": "paladins",
+            "skill": null,
+            "rank": null
+          }
+        },
+        {
+          "id": "StructureUpgraded",
+          "payload": {
+            "entityId": "b1",
+            "to": null,
+            "skill": "holy-strike",
+            "rank": 1
+          }
+        },
+        {
+          "id": "StructureUpgraded",
+          "payload": {
+            "entityId": "b1",
+            "to": null,
+            "skill": "holy-strike",
+            "rank": 2
+          }
+        },
+        {
+          "id": "StructureSold",
+          "payload": {
+            "entityId": "b1",
+            "refund": 312
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "t7",
+            "abilityId": "ranger-arrow",
+            "target": "e3"
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "t8",
+            "abilityId": "ranger-arrow",
+            "target": "e4"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "FormSquad",
+          "fields": {
+            "owner": "b1",
+            "squadDef": "barracks-1"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "b1",
+            "tag": "PerkBarracks1"
+          }
+        },
+        {
+          "send": "DisbandSquad",
+          "fields": {
+            "squadId": "barracks-1#1"
+          }
+        },
+        {
+          "send": "FormSquad",
+          "fields": {
+            "owner": "b1",
+            "squadDef": "paladins"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "b1",
+            "tag": "PerkBarracks1"
+          }
+        },
+        {
+          "send": "GrantAbility",
+          "fields": {
+            "entityId": "b1",
+            "abilityId": "holy-strike"
+          }
+        },
+        {
+          "send": "RankUpAbility",
+          "fields": {
+            "entityId": "b1",
+            "abilityId": "holy-strike",
+            "by": 1
+          }
+        },
+        {
+          "send": "DisbandSquad",
+          "fields": {
+            "squadId": "paladins#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "poison",
+            "target": "e3",
+            "source": "t7",
+            "magnitude": 2
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "poison",
+            "target": "e4",
+            "source": "t8",
+            "magnitude": 1
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "SquadChanged",
+          "payload": {
+            "squadId": "barracks-1#1"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "b1",
+            "tag": "PerkBarracks1"
+          }
+        },
+        {
+          "id": "SquadDisbanded",
+          "payload": {
+            "squadId": "barracks-1#1"
+          }
+        },
+        {
+          "id": "SquadChanged",
+          "payload": {
+            "squadId": "paladins#1"
+          }
+        },
+        {
+          "id": "AbilityGranted",
+          "payload": {
+            "entityId": "b1",
+            "abilityId": "holy-strike"
+          }
+        },
+        {
+          "id": "AbilityRanked",
+          "payload": {
+            "entityId": "b1",
+            "abilityId": "holy-strike",
+            "level": 2
+          }
+        },
+        {
+          "id": "SquadDisbanded",
+          "payload": {
+            "squadId": "paladins#1"
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "poison",
+            "target": "e3",
+            "magnitude": 2
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "poison",
+            "target": "e4",
+            "magnitude": 1
+          }
+        }
+      ],
+      "expectState": [
+        "count(Squads) == 0",
+        "GrantedAbilities['b1']['holy-strike'].level == 2",
+        "hasTag('b1', 'PerkBarracks1')",
+        "not hasTag('b1', 'PerkArcher1')",
+        "count(where(ActiveEffects, 'effectId', 'poison')) == 2",
+        "where(ActiveEffects, 'target', 'e3').source == 't7'"
+      ]
+    },
+    {
+      "name": "Win and stars: at game time 100 an early call of the last wave pays gold and cuts the spell cooldowns by 10 s; clearing it completes the level and win-waves declares the win; 19 lives is 3 stars, which pays 2 over the saved best of 1, and the best is then recorded as 3",
+      "state": {
+        "ClockState": [
+          {
+            "now": 100
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "cmd1"
+          }
+        ],
+        "WaveDefs": [
+          {
+            "wave": 1
+          },
+          {
+            "wave": 2
+          },
+          {
+            "wave": 3
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "game",
+            "left": 19
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "L4",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "TallyBests": [
+          {
+            "for": "p1",
+            "name": "stars",
+            "key": "L4",
+            "best": 1
+          },
+          {
+            "for": "p1",
+            "name": "stars",
+            "key": "L3",
+            "best": 3
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 50
+          },
+          {
+            "playerId": "p1",
+            "currency": "stars",
+            "amount": 7
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "cmd1",
+            "abilityId": "rain-of-fire",
+            "cooldownEndsAt": 150,
+            "level": 1
+          },
+          {
+            "entityId": "cmd1",
+            "abilityId": "reinforcements",
+            "cooldownEndsAt": 104,
+            "level": 1
+          },
+          {
+            "entityId": "h1",
+            "abilityId": "hero-strike",
+            "cooldownEndsAt": 130,
+            "level": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "WaveStarted",
+          "payload": {
+            "wave": 3,
+            "calledEarlyBy": "p1",
+            "secondsEarly": 10
+          }
+        },
+        {
+          "id": "WaveCleared",
+          "payload": {
+            "wave": 2
+          }
+        },
+        {
+          "id": "WaveCleared",
+          "payload": {
+            "wave": 3
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 20
+          }
+        },
+        {
+          "send": "ResetCooldown",
+          "fields": {
+            "entityId": "cmd1",
+            "abilityId": "rain-of-fire",
+            "seconds": 40
+          }
+        },
+        {
+          "send": "ResetCooldown",
+          "fields": {
+            "entityId": "cmd1",
+            "abilityId": "reinforcements",
+            "seconds": 0
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "L4"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "every wave cleared"
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "p1",
+            "name": "stars",
+            "key": "L4",
+            "value": 3
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "stars",
+            "amount": 2
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "for": "p1",
+            "name": "stars",
+            "key": "L4"
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 70
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "L4"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "loser": ""
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "stars",
+            "key": "L4",
+            "value": 3
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "stars",
+            "amount": 9,
+            "previous": 7
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "for": "p1",
+            "name": "stars",
+            "key": "L4",
+            "best": 3,
+            "previousBest": 1
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 70",
+        "Wallets['p1']['stars'].amount == 9",
+        "GrantedAbilities['cmd1']['rain-of-fire'].cooldownEndsAt == 140",
+        "GrantedAbilities['cmd1']['reinforcements'].cooldownEndsAt == 100",
+        "GrantedAbilities['h1']['hero-strike'].cooldownEndsAt == 130",
+        "LevelState.completed == true",
+        "Outcome.winner == 'player'",
+        "Tallies['p1']['stars'].value == 3",
+        "where(TallyBests, 'key', 'L4').best == 3",
+        "where(TallyBests, 'key', 'L3').best == 3"
+      ]
+    }
+  ],
+  "checker": {
+    "modelVersion": "0.9.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do spawning things while playing (needed by Building). Check the limits before building.",
+        "ids": [
+          "runtime-spawn"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do pointing at places in the world (mouse or touch) (needed by Building). Check the limits before building.",
+        "ids": [
+          "world-pointer"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN can only partly do fully custom screens (needed by Shop). Check the limits before building.",
+        "ids": [
+          "custom-ui"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Spawning is switched on because Waves needs it.",
+        "ids": [
+          "spawning"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Spawning needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Stats and effects is switched on because Abilities needs it.",
+        "ids": [
+          "attributes"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Sold (from Shop).",
+        "ids": [
+          "shop",
+          "Sold"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SquadDisbanded (from Squads).",
+        "ids": [
+          "squads",
+          "SquadDisbanded"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "UEFN has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "spawning",
+      "space",
+      "levels",
+      "lanes",
+      "building",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "squads",
+      "combat",
+      "ai",
+      "perception",
+      "economy",
+      "shop",
+      "triggers",
+      "tallies",
+      "win",
+      "difficulty",
+      "waves",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "spawning",
+      "space",
+      "levels",
+      "building",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "perception",
+      "economy",
+      "shop",
+      "win",
+      "waves",
+      "progression",
+      "motion",
+      "lanes",
+      "triggers",
+      "tallies",
+      "difficulty",
+      "squads",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "partial"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "partial"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "partial"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 34,
+    "totalSystems": 69,
+    "usedPercent": 49,
+    "usedModules": 21,
+    "totalModules": 56,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Two leaks: each costs its livesCost and despawns without a bounty; the second empties Lives, the level is lost and pays no stars",
+        "sent": [
+          {
+            "link": "lanes.leak-life",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "game",
+              "count": 1
+            },
+            "on": "LaneEnded"
+          },
+          {
+            "link": "lanes.leak-despawn",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "e8"
+            },
+            "on": "LaneEnded"
+          },
+          {
+            "link": "lanes.leak-life",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "game",
+              "count": 3
+            },
+            "on": "LaneEnded"
+          },
+          {
+            "link": "lanes.leak-despawn",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "e7"
+            },
+            "on": "LaneEnded"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stars",
+              "playerId": "p1",
+              "amount": 0
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "LaneEnded",
+          "EntityDespawned",
+          "LaneEnded",
+          "LivesOut",
+          "EntityDespawned",
+          "OutcomeReached",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Blocking, whole cycle: a free soldier blocks one ground enemy (not a flyer, not one another soldier holds); a second soldier then sees that enemy as held; once Engaged the soldier ignores others; losing sight releases the enemy and frees the soldier, who blocks the next one",
+        "sent": [
+          {
+            "link": "block-on-sight",
+            "send": "StopLane",
+            "fields": {
+              "reason": "blocked",
+              "entityId": "g1",
+              "blocker": "s1"
+            },
+            "on": "Perceived"
+          },
+          {
+            "link": "block-on-sight",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Engaged",
+              "entityId": "s1"
+            },
+            "on": "Perceived"
+          },
+          {
+            "link": "release-on-lost-sight",
+            "send": "FollowLane",
+            "fields": {
+              "entityId": "g1",
+              "pathId": "p1"
+            },
+            "on": "LostSight"
+          },
+          {
+            "link": "release-on-lost-sight",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "Engaged",
+              "entityId": "s1"
+            },
+            "on": "LostSight"
+          },
+          {
+            "link": "block-on-sight",
+            "send": "StopLane",
+            "fields": {
+              "reason": "blocked",
+              "entityId": "g4",
+              "blocker": "s1"
+            },
+            "on": "Perceived"
+          },
+          {
+            "link": "block-on-sight",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Engaged",
+              "entityId": "s1"
+            },
+            "on": "Perceived"
+          }
+        ],
+        "events": [
+          "Perceived",
+          "Perceived",
+          "Perceived",
+          "TagChanged",
+          "Perceived",
+          "Perceived",
+          "LostSight",
+          "TagChanged",
+          "Perceived",
+          "TagChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Spell, kills and the hero: Call Reinforcements (an ability trigger in content) spawns two soldiers the Veteran link leaves alone while a spawned orc gets veteran-hp; a tower kill and a reinforcement kill pay the owning player; a dead soldier lets its enemies walk on; the dead hero revives only when 15 s of game time have passed",
+        "sent": [
+          {
+            "link": "trigger:AbilityDefs.reinforcements",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "reinforcement",
+              "owner": "cmd1",
+              "at": "road-3"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "trigger:AbilityDefs.reinforcements",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "reinforcement",
+              "owner": "cmd1",
+              "at": "road-3"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "veteran-health",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "veteran-hp",
+              "source": "difficulty",
+              "target": "g1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "free-blocker-on-kill",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "Engaged",
+              "entityId": "s1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "economy.bounty",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 9
+            },
+            "on": "Died"
+          },
+          {
+            "link": "economy.bounty",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 4
+            },
+            "on": "Died"
+          },
+          {
+            "link": "release-on-death",
+            "send": "FollowLane",
+            "fields": {
+              "entityId": "g2",
+              "pathId": "p1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "release-on-death",
+            "send": "FollowLane",
+            "fields": {
+              "entityId": "g3",
+              "pathId": "p2"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "release-on-death",
+            "send": "FollowLane",
+            "fields": {
+              "entityId": "g7",
+              "pathId": "p2"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "hero-respawn-timer",
+            "send": "StartTimer",
+            "fields": {
+              "for": "h1",
+              "seconds": 15,
+              "name": "respawn:h1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "hero-revive",
+            "send": "Revive",
+            "fields": {
+              "entityId": "h1"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EffectApplied",
+          "Died",
+          "TagChanged",
+          "CurrencyChanged",
+          "Died",
+          "CurrencyChanged",
+          "Died",
+          "Died",
+          "TimerExpired",
+          "Revived"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Towers: building a barracks forms its squad and gives owned perks, a branch upgrade swaps the squad, skill rank 1 grants the ability and rank 2 ranks it up, selling disbands; a Ranger skill written as an ability trigger poisons by its rank, only for the tower that shot",
+        "sent": [
+          {
+            "link": "squad-on-build",
+            "send": "FormSquad",
+            "fields": {
+              "owner": "b1",
+              "squadDef": "barracks-1"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "perks-on-build",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "b1",
+              "tag": "PerkBarracks1"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "squad-disband-on-upgrade",
+            "send": "DisbandSquad",
+            "fields": {
+              "squadId": "barracks-1#1"
+            },
+            "on": "StructureUpgraded"
+          },
+          {
+            "link": "squad-form-on-upgrade",
+            "send": "FormSquad",
+            "fields": {
+              "owner": "b1",
+              "squadDef": "paladins"
+            },
+            "on": "StructureUpgraded"
+          },
+          {
+            "link": "perks-on-upgrade",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "b1",
+              "tag": "PerkBarracks1"
+            },
+            "on": "StructureUpgraded"
+          },
+          {
+            "link": "skill-unlock",
+            "send": "GrantAbility",
+            "fields": {
+              "entityId": "b1",
+              "abilityId": "holy-strike"
+            },
+            "on": "StructureUpgraded"
+          },
+          {
+            "link": "skill-rank",
+            "send": "RankUpAbility",
+            "fields": {
+              "entityId": "b1",
+              "abilityId": "holy-strike",
+              "by": 1
+            },
+            "on": "StructureUpgraded"
+          },
+          {
+            "link": "squad-disband-on-sell",
+            "send": "DisbandSquad",
+            "fields": {
+              "squadId": "paladins#1"
+            },
+            "on": "StructureSold"
+          },
+          {
+            "link": "trigger:AbilityDefs.poison-arrows",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "poison",
+              "target": "e3",
+              "source": "t7",
+              "magnitude": 2
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "trigger:AbilityDefs.poison-arrows",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "poison",
+              "target": "e4",
+              "source": "t8",
+              "magnitude": 1
+            },
+            "on": "AbilityActivated"
+          }
+        ],
+        "events": [
+          "StructurePlaced",
+          "SquadChanged",
+          "TagChanged",
+          "StructureUpgraded",
+          "SquadDisbanded",
+          "SquadChanged",
+          "StructureUpgraded",
+          "AbilityGranted",
+          "StructureUpgraded",
+          "AbilityRanked",
+          "StructureSold",
+          "SquadDisbanded",
+          "AbilityActivated",
+          "EffectApplied",
+          "AbilityActivated",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Win and stars: at game time 100 an early call of the last wave pays gold and cuts the spell cooldowns by 10 s; clearing it completes the level and win-waves declares the win; 19 lives is 3 stars, which pays 2 over the saved best of 1, and the best is then recorded as 3",
+        "sent": [
+          {
+            "link": "early-call-bonus",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 20
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "early-call-cooldowns",
+            "send": "ResetCooldown",
+            "fields": {
+              "entityId": "cmd1",
+              "abilityId": "rain-of-fire",
+              "seconds": 40
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "early-call-cooldowns",
+            "send": "ResetCooldown",
+            "fields": {
+              "entityId": "cmd1",
+              "abilityId": "reinforcements",
+              "seconds": 0
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "L4"
+            },
+            "on": "WaveCleared"
+          },
+          {
+            "link": "rule:win-waves",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "every wave cleared"
+            },
+            "on": "WaveCleared"
+          },
+          {
+            "link": "stars-best",
+            "send": "SetTally",
+            "fields": {
+              "name": "stars",
+              "for": "p1",
+              "value": 3,
+              "key": "L4"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stars",
+              "playerId": "p1",
+              "amount": 2
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "stars-record-best",
+            "send": "RecordBest",
+            "fields": {
+              "for": "p1",
+              "name": "stars",
+              "key": "L4"
+            },
+            "on": "TallyChanged"
+          }
+        ],
+        "events": [
+          "WaveStarted",
+          "CurrencyChanged",
+          "WaveCleared",
+          "WaveCleared",
+          "LevelCompleted",
+          "OutcomeReached",
+          "TallyChanged",
+          "CurrencyChanged",
+          "NewBest"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

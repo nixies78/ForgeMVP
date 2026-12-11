@@ -1,0 +1,4758 @@
+{
+  "id": "celeste",
+  "name": "Celeste",
+  "type": "Platformer: precision 2D, screen-by-screen",
+  "preset": "platforming",
+  "engine": "unity",
+  "players": "1",
+  "summary": "A single-player pixel-art precision platformer: run, jump, eight-way air dash, wall-climb on stamina and wall-jump through fixed one-screen rooms, die in one touch and respawn instantly at the room's entrance, carry strawberries until you land safely, with deaths, a visit timer and per-chapter bests, and an assist mode that slows the game and relaxes the rules.",
+  "modules": [
+    "motion",
+    "zones",
+    "hazards",
+    "vitals",
+    "spawning",
+    "inventory",
+    "levels",
+    "dialogue",
+    "progression",
+    "tallies",
+    "difficulty",
+    "win"
+  ],
+  "strategies": [
+    "move-platformer",
+    "spawn-checkpoint",
+    "win-final-level"
+  ],
+  "lifetimes": {
+    "Flags": "run",
+    "SpawnPoints": "run",
+    "Inventories": "saved",
+    "Tallies": "saved",
+    "Difficulty": "saved"
+  },
+  "tags": {
+    "data": {
+      "Inventories": [
+        "menu"
+      ],
+      "Tallies": [
+        "menu"
+      ],
+      "Difficulty": [
+        "menu"
+      ]
+    },
+    "commands": {
+      "LoadLevel": [
+        "choice"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "order": 1,
+      "set": {
+        "scope": "run"
+      },
+      "map": {
+        "id": "event.levelId"
+      }
+    },
+    {
+      "id": "assist-speed-on-load",
+      "on": "LevelLoaded",
+      "send": "SetTimeScale",
+      "order": 2,
+      "set": {
+        "layer": "assist"
+      },
+      "map": {
+        "scale": "default(where(Difficulty.modifiers, 'id', 'gameSpeed').rank, 10) / 10"
+      },
+      "copy": false
+    },
+    {
+      "id": "chapter-visit-starts",
+      "on": "ScopeStarted",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'run'"
+      },
+      "sends": [
+        {
+          "send": "StartScope",
+          "set": {
+            "scope": "round"
+          },
+          "map": {
+            "id": "event.id"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "name": "visit-deaths",
+            "value": 0
+          },
+          "map": {
+            "for": "Players.playerId",
+            "key": "event.id"
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTallyTimer",
+          "set": {
+            "name": "time"
+          },
+          "map": {
+            "for": "Players.playerId",
+            "key": "event.id"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "respawn-at-entrance",
+      "on": "ScopeStarted",
+      "send": "SpawnEntity",
+      "order": 3,
+      "let": {
+        "entrance": "first(where(where(RoomDefs, 'zoneId', default(Flags['room'].value, '')), 'kind', 'entrance'))",
+        "start": "first(where(where(RoomDefs, 'levelId', LevelState['main'].levelId), 'kind', 'start'))"
+      },
+      "if": {
+        "reads": [
+          "RoomDefs",
+          "Flags",
+          "LevelState",
+          "Players"
+        ],
+        "test": "event.scope == 'round'"
+      },
+      "set": {
+        "defId": "player",
+        "controlled": true
+      },
+      "map": {
+        "entityId": "'body-' + Players.playerId",
+        "owner": "Players.playerId",
+        "at": "default(entrance.at, start.at)"
+      },
+      "copy": false
+    },
+    {
+      "id": "repopulate-room",
+      "on": "ScopeStarted",
+      "send": "SpawnEntity",
+      "order": 4,
+      "forEach": "RoomDefs",
+      "if": {
+        "reads": [
+          "RoomDefs",
+          "Flags",
+          "Inventories",
+          "Players"
+        ],
+        "test": "event.scope == 'round' and row.zoneId == default(Flags['room'].value, '') and row.kind in ['gadget', 'crystal', 'berry', 'collectible'] and not has(default(Inventories[Players.playerId].slots.itemId, []), row.itemId)"
+      },
+      "map": {
+        "entityId": "row.volumeId",
+        "defId": "row.defId",
+        "at": "row.at"
+      },
+      "copy": false
+    },
+    {
+      "id": "leave-chapter",
+      "on": "LevelExited",
+      "send": "EndScope",
+      "set": {
+        "scope": "run",
+        "reason": "exited"
+      },
+      "copy": false
+    },
+    {
+      "use": "hazards.kill",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "not hasTag(event.victim, 'invincible')"
+      },
+      "map": {
+        "entityId": "event.victim",
+        "by": "event.entityId"
+      },
+      "set": {
+        "cause": "hazard"
+      }
+    },
+    {
+      "id": "count-deaths",
+      "on": "Died",
+      "order": 1,
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))",
+        "who": "where(Players, 'entityId', event.entityId).playerId"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "LevelState"
+        ],
+        "test": "isPlayer"
+      },
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "deaths",
+            "amount": 1
+          },
+          "map": {
+            "for": "who",
+            "key": "LevelState['main'].levelId"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "visit-deaths",
+            "amount": 1
+          },
+          "map": {
+            "for": "who",
+            "key": "LevelState['main'].levelId"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "death-ends-attempt",
+      "on": "Died",
+      "send": "EndScope",
+      "order": 2,
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))",
+        "who": "where(Players, 'entityId', event.entityId).playerId",
+        "golden": "exists(where(where(WorldItems, 'heldBy', who), 'itemId', 'golden-' + LevelState['main'].levelId))"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "WorldItems",
+          "LevelState"
+        ],
+        "test": "isPlayer and not golden"
+      },
+      "set": {
+        "scope": "round",
+        "reason": "died"
+      },
+      "copy": false
+    },
+    {
+      "id": "golden-death-ends-visit",
+      "on": "Died",
+      "order": 3,
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))",
+        "who": "where(Players, 'entityId', event.entityId).playerId",
+        "golden": "exists(where(where(WorldItems, 'heldBy', who), 'itemId', 'golden-' + LevelState['main'].levelId))"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "WorldItems",
+          "LevelState"
+        ],
+        "test": "isPlayer and golden"
+      },
+      "sends": [
+        {
+          "send": "DespawnEntity",
+          "map": {
+            "entityId": "'golden-' + LevelState['main'].levelId"
+          },
+          "copy": false
+        },
+        {
+          "send": "EndScope",
+          "set": {
+            "scope": "round",
+            "reason": "golden"
+          },
+          "copy": false
+        },
+        {
+          "send": "EndScope",
+          "set": {
+            "scope": "run",
+            "reason": "golden"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "attempt-restarts",
+      "on": "ScopeEnded",
+      "send": "StartScope",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'round' and event.reason == 'died'"
+      },
+      "set": {
+        "scope": "round"
+      },
+      "copy": false
+    },
+    {
+      "id": "golden-death-reloads-chapter",
+      "on": "ScopeEnded",
+      "send": "LoadLevel",
+      "order": 2,
+      "if": {
+        "reads": [
+          "LevelState"
+        ],
+        "test": "event.scope == 'run' and event.reason == 'golden'"
+      },
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "copy": false
+    },
+    {
+      "id": "settle-visit",
+      "on": "LevelCompleted",
+      "order": 1,
+      "sends": [
+        {
+          "send": "StopTallyTimer",
+          "set": {
+            "name": "time"
+          },
+          "map": {
+            "for": "Players.playerId",
+            "key": "event.levelId"
+          },
+          "copy": false
+        },
+        {
+          "send": "RecordBest",
+          "set": {
+            "name": "visit-deaths",
+            "lowerIsBetter": true
+          },
+          "map": {
+            "for": "Players.playerId",
+            "key": "event.levelId"
+          },
+          "copy": false
+        },
+        {
+          "send": "RecordBest",
+          "set": {
+            "name": "time",
+            "lowerIsBetter": true
+          },
+          "map": {
+            "for": "Players.playerId",
+            "key": "event.levelId"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "next-chapter-unlocks",
+      "on": "LevelCompleted",
+      "send": "GrantUnlock",
+      "order": 2,
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "default(LevelDefs[event.levelId].next, '') != ''"
+      },
+      "map": {
+        "playerId": "Players.playerId",
+        "unlockId": "LevelDefs[event.levelId].next"
+      },
+      "copy": false
+    },
+    {
+      "use": "levels.close-scope",
+      "order": 3,
+      "set": {
+        "scope": "run",
+        "reason": "complete"
+      }
+    },
+    {
+      "id": "collectible-unlocks",
+      "on": "ItemAdded",
+      "send": "GrantUnlock",
+      "forEach": "UnlockDefs",
+      "if": {
+        "reads": [
+          "UnlockDefs"
+        ],
+        "test": "row.requires == event.itemId"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "unlockId": "row.unlockId"
+      },
+      "copy": false
+    },
+    {
+      "id": "chapter-end-trigger",
+      "on": "TriggerEntered",
+      "send": "CompleteLevel",
+      "order": 1,
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "RoomDefs"
+        ],
+        "test": "isPlayer and RoomDefs[event.volumeId].kind == 'chapter-end'"
+      },
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "copy": false
+    },
+    {
+      "id": "cutscene-trigger",
+      "on": "TriggerEntered",
+      "send": "StartDialogue",
+      "order": 2,
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "RoomDefs",
+          "Flags"
+        ],
+        "test": "isPlayer and RoomDefs[event.volumeId].kind == 'cutscene' and not exists(Flags[RoomDefs[event.volumeId].flag])"
+      },
+      "map": {
+        "playerId": "where(Players, 'entityId', event.entityId).playerId",
+        "nodeId": "RoomDefs[event.volumeId].dialogueNode"
+      },
+      "copy": false
+    },
+    {
+      "id": "collect-item",
+      "on": "TriggerEntered",
+      "order": 3,
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "RoomDefs"
+        ],
+        "test": "isPlayer and RoomDefs[event.volumeId].kind == 'collectible'"
+      },
+      "sends": [
+        {
+          "send": "AddItem",
+          "set": {
+            "count": 1
+          },
+          "map": {
+            "containerId": "where(Players, 'entityId', event.entityId).playerId",
+            "itemId": "RoomDefs[event.volumeId].itemId"
+          },
+          "copy": false
+        },
+        {
+          "send": "DespawnEntity",
+          "map": {
+            "entityId": "event.volumeId"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "berry-touch",
+      "on": "TriggerEntered",
+      "send": "PickUpItem",
+      "order": 4,
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "RoomDefs"
+        ],
+        "test": "isPlayer and RoomDefs[event.volumeId].kind == 'berry'"
+      },
+      "set": {
+        "holdUntil": "Landed"
+      },
+      "map": {
+        "entityId": "event.volumeId",
+        "containerId": "where(Players, 'entityId', event.entityId).playerId"
+      },
+      "copy": false
+    },
+    {
+      "id": "crystal-touch",
+      "on": "TriggerEntered",
+      "order": 5,
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "RoomDefs"
+        ],
+        "test": "isPlayer and RoomDefs[event.volumeId].kind == 'crystal'"
+      },
+      "sends": [
+        {
+          "send": "SetMoveResource",
+          "set": {
+            "resource": "dash"
+          },
+          "map": {
+            "entityId": "event.entityId",
+            "value": "RoomDefs[event.volumeId].value"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetVolumeActive",
+          "set": {
+            "active": false
+          },
+          "map": {
+            "volumeId": "event.volumeId"
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "seconds": 2.5
+          },
+          "map": {
+            "name": "'crystal-return:' + event.volumeId",
+            "for": "event.entityId",
+            "data": "event.volumeId"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "crystal-returns",
+      "on": "TimerExpired",
+      "send": "SetVolumeActive",
+      "if": {
+        "reads": [],
+        "test": "startsWith(event.name, 'crystal-return:')"
+      },
+      "set": {
+        "active": true
+      },
+      "map": {
+        "volumeId": "event.data"
+      },
+      "copy": false
+    },
+    {
+      "id": "room-entered",
+      "on": "ZoneEntered",
+      "order": 1,
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))"
+      },
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "isPlayer"
+      },
+      "sends": [
+        {
+          "send": "SetTimeScale",
+          "set": {
+            "layer": "freeze",
+            "scale": 0,
+            "seconds": 0.5
+          },
+          "copy": false
+        },
+        {
+          "send": "SetFlag",
+          "set": {
+            "key": "room"
+          },
+          "map": {
+            "value": "event.zoneId"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "populate-room",
+      "on": "ZoneEntered",
+      "send": "SpawnEntity",
+      "order": 2,
+      "forEach": "RoomDefs",
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "RoomDefs",
+          "Inventories"
+        ],
+        "test": "isPlayer and row.zoneId == event.zoneId and row.kind in ['gadget', 'crystal', 'berry', 'collectible'] and not has(default(Inventories[Players.playerId].slots.itemId, []), row.itemId)"
+      },
+      "map": {
+        "entityId": "row.volumeId",
+        "defId": "row.defId",
+        "at": "row.at"
+      },
+      "copy": false
+    },
+    {
+      "id": "clear-room",
+      "on": "ZoneLeft",
+      "send": "DespawnEntity",
+      "forEach": "RoomDefs",
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "RoomDefs"
+        ],
+        "test": "isPlayer and row.zoneId == event.zoneId and row.kind in ['gadget', 'crystal', 'berry', 'collectible']"
+      },
+      "map": {
+        "entityId": "row.volumeId"
+      },
+      "copy": false
+    },
+    {
+      "id": "dash-freeze",
+      "on": "MoveStateChanged",
+      "send": "SetTimeScale",
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))"
+      },
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "event.to == 'dash' and isPlayer"
+      },
+      "set": {
+        "layer": "freeze",
+        "scale": 0,
+        "seconds": 0.05
+      },
+      "copy": false
+    },
+    {
+      "id": "assist-tags-on-spawn",
+      "on": "EntitySpawned",
+      "send": "AddTag",
+      "forEach": "DifficultyDefs",
+      "if": {
+        "reads": [
+          "DifficultyDefs",
+          "Difficulty"
+        ],
+        "test": "event.defId == 'player' and row.effect != '' and default(where(Difficulty.modifiers, 'id', row.modifierId).rank, 0) > 0"
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "tag": "row.effect"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "dash-refill-on-spawn",
+      "on": "EntitySpawned",
+      "order": 2,
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.defId == 'player'"
+      },
+      "sends": [
+        {
+          "send": "SetMoveResource",
+          "set": {
+            "resource": "dash"
+          },
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "expr": {
+            "value": "if(hasTag(event.entityId, 'air-dashes-2'), 2, 1)"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetMoveResource",
+          "set": {
+            "resource": "stamina",
+            "value": 110
+          },
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "dash-refill-on-landing",
+      "on": "Landed",
+      "let": {
+        "isPlayer": "exists(where(Players, 'entityId', event.entityId))"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "Tags"
+        ],
+        "test": "isPlayer and event.safe"
+      },
+      "sends": [
+        {
+          "send": "SetMoveResource",
+          "set": {
+            "resource": "dash"
+          },
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "expr": {
+            "value": "if(hasTag(event.entityId, 'air-dashes-2'), 2, 1)"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetMoveResource",
+          "set": {
+            "resource": "stamina",
+            "value": 110
+          },
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "assist-tag-on",
+      "on": "DifficultyChanged",
+      "send": "AddTag",
+      "order": 1,
+      "forEach": "DifficultyDefs",
+      "if": {
+        "reads": [
+          "DifficultyDefs",
+          "Players",
+          "Tags"
+        ],
+        "test": "row.effect != '' and default(where(event.modifiers, 'id', row.modifierId).rank, 0) > 0 and not hasTag(Players.entityId, row.effect)"
+      },
+      "map": {
+        "entityId": "Players.entityId",
+        "tag": "row.effect"
+      },
+      "copy": false
+    },
+    {
+      "id": "assist-tag-off",
+      "on": "DifficultyChanged",
+      "send": "RemoveTag",
+      "order": 2,
+      "forEach": "DifficultyDefs",
+      "if": {
+        "reads": [
+          "DifficultyDefs",
+          "Players",
+          "Tags"
+        ],
+        "test": "row.effect != '' and default(where(event.modifiers, 'id', row.modifierId).rank, 0) == 0 and hasTag(Players.entityId, row.effect)"
+      },
+      "map": {
+        "entityId": "Players.entityId",
+        "tag": "row.effect"
+      },
+      "copy": false
+    },
+    {
+      "id": "assist-speed",
+      "on": "DifficultyChanged",
+      "send": "SetTimeScale",
+      "order": 3,
+      "set": {
+        "layer": "assist"
+      },
+      "map": {
+        "scale": "default(where(event.modifiers, 'id', 'gameSpeed').rank, 10) / 10"
+      },
+      "copy": false
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Death and respawn: a spike kills Madeline in 3A-07, both death counts go up, the attempt ends and restarts, the body respawns at the room entrance under the player's control with its dash and stamina refilled, the room's gadgets come back and the assist tag goes back on the new body",
+      "state": {
+        "Players": [
+          {
+            "playerId": "pl1",
+            "name": "Madeline",
+            "entityId": "body-pl1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "body-pl1",
+            "defId": "player",
+            "owner": "pl1"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "body-pl1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "body-pl1",
+            "tags": [
+              "infinite-stamina"
+            ]
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "3a",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "Flags": [
+          {
+            "key": "room",
+            "value": "3a-07"
+          }
+        ],
+        "Difficulty": [
+          {
+            "level": 0,
+            "modifiers": [
+              {
+                "id": "gameSpeed",
+                "rank": 10
+              },
+              {
+                "id": "infiniteStamina",
+                "rank": 1
+              }
+            ],
+            "total": 0
+          }
+        ],
+        "DifficultyDefs": [
+          {
+            "modifierId": "gameSpeed",
+            "ranks": 10,
+            "costPerRank": 0,
+            "effect": ""
+          },
+          {
+            "modifierId": "infiniteStamina",
+            "ranks": 1,
+            "costPerRank": 0,
+            "effect": "infinite-stamina"
+          },
+          {
+            "modifierId": "airDashes",
+            "ranks": 1,
+            "costPerRank": 0,
+            "effect": "air-dashes-2"
+          },
+          {
+            "modifierId": "invincible",
+            "ranks": 1,
+            "costPerRank": 0,
+            "effect": "invincible"
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "pl1",
+            "name": "deaths",
+            "key": "3a",
+            "previous": 11,
+            "value": 12
+          },
+          {
+            "for": "pl1",
+            "name": "visit-deaths",
+            "key": "3a",
+            "previous": 2,
+            "value": 3
+          }
+        ],
+        "RoomDefs": [
+          {
+            "volumeId": "3a-start",
+            "zoneId": "3a-01",
+            "levelId": "3a",
+            "kind": "start",
+            "at": [
+              24,
+              152
+            ]
+          },
+          {
+            "volumeId": "3a-07-entry",
+            "zoneId": "3a-07",
+            "kind": "entrance",
+            "at": [
+              8,
+              144
+            ]
+          },
+          {
+            "volumeId": "3a-07-spring",
+            "zoneId": "3a-07",
+            "kind": "gadget",
+            "defId": "spring",
+            "at": [
+              120,
+              160
+            ]
+          },
+          {
+            "volumeId": "3a-07-crystal",
+            "zoneId": "3a-07",
+            "kind": "crystal",
+            "defId": "dash-crystal",
+            "at": [
+              200,
+              90
+            ],
+            "value": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "spike-3a-07-2",
+            "hazardId": "spike-up",
+            "victim": "body-pl1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Kill",
+          "fields": {
+            "cause": "hazard",
+            "entityId": "body-pl1",
+            "by": "spike-3a-07-2"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "deaths",
+            "amount": 1,
+            "for": "pl1",
+            "key": "3a"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "visit-deaths",
+            "amount": 1,
+            "for": "pl1",
+            "key": "3a"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "died"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "player",
+            "controlled": true,
+            "entityId": "body-pl1",
+            "owner": "pl1",
+            "at": [
+              8,
+              144
+            ]
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "entityId": "3a-07-spring",
+            "defId": "spring",
+            "at": [
+              120,
+              160
+            ]
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "entityId": "3a-07-crystal",
+            "defId": "dash-crystal",
+            "at": [
+              200,
+              90
+            ]
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "body-pl1",
+            "tag": "infinite-stamina"
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "dash",
+            "entityId": "body-pl1",
+            "value": 1
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "stamina",
+            "value": 110,
+            "entityId": "body-pl1"
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "body-pl1",
+            "cause": "hazard",
+            "defId": "player"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "deaths",
+            "key": "3a",
+            "value": 13,
+            "previous": 12
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "visit-deaths",
+            "key": "3a",
+            "value": 4
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "died"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "body-pl1",
+            "defId": "player",
+            "owner": "pl1"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "3a-07-spring"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "3a-07-crystal"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "body-pl1",
+            "tag": "infinite-stamina",
+            "added": true
+          }
+        }
+      ],
+      "expectState": [
+        "Players['pl1'].entityId == 'body-pl1'",
+        "EntityRegistry['body-pl1'].location[0] == 8 and EntityRegistry['body-pl1'].location[1] == 144",
+        "not exists(LifeState['body-pl1'])",
+        "hasTag('body-pl1', 'infinite-stamina')",
+        "Tallies['pl1']['deaths']['3a'].value == 13",
+        "Tallies['pl1']['visit-deaths']['3a'].value == 4",
+        "Flags['room'].value == '3a-07'",
+        "count(EntityRegistry) == 3",
+        "not exists(Outcome)",
+        "Motion['body-pl1'].resources['dash'] == 1 and Motion['body-pl1'].resources['stamina'] == 110"
+      ]
+    },
+    {
+      "name": "Golden berry: a death while holding it despawns the berry (which forgets its held WorldItems row), ends the attempt and the visit, reloads 3A at 80% assist speed, restarts the visit timer at the current game time with the visit deaths at zero and respawns Madeline at the chapter start; the next death is an ordinary one that only restarts the room",
+      "state": {
+        "Players": [
+          {
+            "playerId": "pl1",
+            "name": "Madeline",
+            "entityId": "body-pl1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "body-pl1",
+            "defId": "player",
+            "owner": "pl1"
+          },
+          {
+            "entityId": "golden-3a",
+            "defId": "golden-berry",
+            "owner": ""
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "body-pl1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "3a",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "Flags": [
+          {
+            "key": "room",
+            "value": "3a-07"
+          }
+        ],
+        "WorldItems": [
+          {
+            "entityId": "golden-3a",
+            "itemId": "golden-3a",
+            "count": 1,
+            "heldBy": "pl1"
+          }
+        ],
+        "ClockState": [
+          {
+            "scales": {
+              "assist": 0.8
+            },
+            "paused": false,
+            "now": 812
+          }
+        ],
+        "Difficulty": [
+          {
+            "level": 0,
+            "modifiers": [
+              {
+                "id": "gameSpeed",
+                "rank": 8
+              }
+            ],
+            "total": 0
+          }
+        ],
+        "DifficultyDefs": [
+          {
+            "modifierId": "gameSpeed",
+            "ranks": 10,
+            "costPerRank": 0,
+            "effect": ""
+          },
+          {
+            "modifierId": "infiniteStamina",
+            "ranks": 1,
+            "costPerRank": 0,
+            "effect": "infinite-stamina"
+          },
+          {
+            "modifierId": "airDashes",
+            "ranks": 1,
+            "costPerRank": 0,
+            "effect": "air-dashes-2"
+          },
+          {
+            "modifierId": "invincible",
+            "ranks": 1,
+            "costPerRank": 0,
+            "effect": "invincible"
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "pl1",
+            "name": "deaths",
+            "key": "3a",
+            "previous": 39,
+            "value": 40
+          },
+          {
+            "for": "pl1",
+            "name": "visit-deaths",
+            "key": "3a",
+            "previous": 0,
+            "value": 0
+          },
+          {
+            "for": "pl1",
+            "name": "time",
+            "key": "3a",
+            "value": 0,
+            "timerStartedAt": 0
+          }
+        ],
+        "RoomDefs": [
+          {
+            "volumeId": "3a-start",
+            "zoneId": "3a-01",
+            "levelId": "3a",
+            "kind": "start",
+            "at": [
+              24,
+              152
+            ]
+          },
+          {
+            "volumeId": "3a-07-entry",
+            "zoneId": "3a-07",
+            "kind": "entrance",
+            "at": [
+              8,
+              144
+            ]
+          },
+          {
+            "volumeId": "3a-07-spring",
+            "zoneId": "3a-07",
+            "kind": "gadget",
+            "defId": "spring",
+            "at": [
+              120,
+              160
+            ]
+          },
+          {
+            "volumeId": "3a-07-crystal",
+            "zoneId": "3a-07",
+            "kind": "crystal",
+            "defId": "dash-crystal",
+            "at": [
+              200,
+              90
+            ],
+            "value": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "spinner-3a-12",
+            "hazardId": "spinner",
+            "victim": "body-pl1"
+          }
+        },
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "spike-3a-01",
+            "hazardId": "spike-up",
+            "victim": "body-pl1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Kill",
+          "fields": {
+            "cause": "hazard",
+            "entityId": "body-pl1",
+            "by": "spinner-3a-12"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "deaths",
+            "amount": 1,
+            "for": "pl1",
+            "key": "3a"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "visit-deaths",
+            "amount": 1,
+            "for": "pl1",
+            "key": "3a"
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "golden-3a"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "golden"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "run",
+            "reason": "golden"
+          }
+        },
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "3a"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "run",
+            "id": "3a"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "assist",
+            "scale": 0.8
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "3a"
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "name": "visit-deaths",
+            "value": 0,
+            "for": "pl1",
+            "key": "3a"
+          }
+        },
+        {
+          "send": "StartTallyTimer",
+          "fields": {
+            "name": "time",
+            "for": "pl1",
+            "key": "3a"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "player",
+            "controlled": true,
+            "entityId": "body-pl1",
+            "owner": "pl1",
+            "at": [
+              24,
+              152
+            ]
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "dash",
+            "entityId": "body-pl1",
+            "value": 1
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "stamina",
+            "value": 110,
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "cause": "hazard",
+            "entityId": "body-pl1",
+            "by": "spike-3a-01"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "deaths",
+            "amount": 1,
+            "for": "pl1",
+            "key": "3a"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "visit-deaths",
+            "amount": 1,
+            "for": "pl1",
+            "key": "3a"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "died"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "player",
+            "controlled": true,
+            "entityId": "body-pl1",
+            "owner": "pl1",
+            "at": [
+              24,
+              152
+            ]
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "dash",
+            "entityId": "body-pl1",
+            "value": 1
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "stamina",
+            "value": 110,
+            "entityId": "body-pl1"
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "golden-3a"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "golden"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "run",
+            "reason": "golden"
+          }
+        },
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "3a"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "run",
+            "id": "3a"
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "assist",
+            "scale": 0.8
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "3a"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "visit-deaths",
+            "key": "3a",
+            "value": 0,
+            "previous": 1
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "body-pl1",
+            "defId": "player"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "died"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "body-pl1",
+            "defId": "player"
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['pl1']['deaths']['3a'].value == 42",
+        "Tallies['pl1']['visit-deaths']['3a'].value == 1",
+        "Tallies['pl1']['time']['3a'].timerStartedAt == 812",
+        "ClockState.scales['assist'] == 0.8",
+        "LevelState['main'].levelId == '3a' and LevelState['main'].loaded == true",
+        "not exists(Flags['room'])",
+        "EntityRegistry['body-pl1'].location[0] == 24 and EntityRegistry['body-pl1'].location[1] == 152",
+        "not exists(LifeState['body-pl1'])",
+        "count(where(EntityRegistry, 'defId', 'player')) == 1",
+        "not exists(WorldItems['golden-3a'])",
+        "LevelState['main'].levelId == '3a'"
+      ]
+    },
+    {
+      "name": "Assist and the dash freeze: invincibility on at 70% speed tags the body so a spike does nothing, and 10 s of play is 7 s of game time; the player dashes (MoveAction from the scenario spends the one dash and freezes the clock for 0.05 s of real time); invincibility off, a spike kills during the freeze and the room restarts, but the freeze still ends, because its restore timer runs on real time and lives for the match (v0.9 faults fixed); the respawned body has its dash back, dashes again, and a third dash is refused at 0",
+      "state": {
+        "Players": [
+          {
+            "playerId": "pl1",
+            "name": "Madeline",
+            "entityId": "body-pl1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "body-pl1",
+            "defId": "player",
+            "owner": "pl1"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "body-pl1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "body-pl1",
+            "tags": []
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "3a",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "Flags": [
+          {
+            "key": "room",
+            "value": "3a-07"
+          }
+        ],
+        "ClockState": [
+          {
+            "scales": {},
+            "paused": false,
+            "now": 0,
+            "realNow": 0
+          }
+        ],
+        "Difficulty": [
+          {
+            "level": 0,
+            "modifiers": [
+              {
+                "id": "gameSpeed",
+                "rank": 7
+              },
+              {
+                "id": "invincible",
+                "rank": 0
+              }
+            ],
+            "total": 0
+          }
+        ],
+        "DifficultyDefs": [
+          {
+            "modifierId": "gameSpeed",
+            "ranks": 10,
+            "costPerRank": 0,
+            "effect": ""
+          },
+          {
+            "modifierId": "infiniteStamina",
+            "ranks": 1,
+            "costPerRank": 0,
+            "effect": "infinite-stamina"
+          },
+          {
+            "modifierId": "airDashes",
+            "ranks": 1,
+            "costPerRank": 0,
+            "effect": "air-dashes-2"
+          },
+          {
+            "modifierId": "invincible",
+            "ranks": 1,
+            "costPerRank": 0,
+            "effect": "invincible"
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "pl1",
+            "name": "deaths",
+            "key": "3a",
+            "previous": 0,
+            "value": 0
+          }
+        ],
+        "RoomDefs": [
+          {
+            "volumeId": "3a-start",
+            "zoneId": "3a-01",
+            "levelId": "3a",
+            "kind": "start",
+            "at": [
+              24,
+              152
+            ]
+          },
+          {
+            "volumeId": "3a-07-entry",
+            "zoneId": "3a-07",
+            "kind": "entrance",
+            "at": [
+              8,
+              144
+            ]
+          },
+          {
+            "volumeId": "3a-07-spring",
+            "zoneId": "3a-07",
+            "kind": "gadget",
+            "defId": "spring",
+            "at": [
+              120,
+              160
+            ]
+          },
+          {
+            "volumeId": "3a-07-crystal",
+            "zoneId": "3a-07",
+            "kind": "crystal",
+            "defId": "dash-crystal",
+            "at": [
+              200,
+              90
+            ],
+            "value": 1
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "body-pl1",
+            "resources": {
+              "dash": 1,
+              "stamina": 110
+            },
+            "moveState": "air"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "DifficultyChanged",
+          "payload": {
+            "level": 0,
+            "total": 0,
+            "modifiers": [
+              {
+                "id": "gameSpeed",
+                "rank": 7
+              },
+              {
+                "id": "invincible",
+                "rank": 1
+              }
+            ]
+          }
+        },
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "spike-3a-07-2",
+            "hazardId": "spike-up",
+            "victim": "body-pl1"
+          }
+        },
+        {
+          "wait": 10
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "body-pl1",
+            "action": "dash",
+            "phase": "pressed"
+          }
+        },
+        {
+          "id": "DifficultyChanged",
+          "payload": {
+            "level": 0,
+            "total": 0,
+            "modifiers": [
+              {
+                "id": "gameSpeed",
+                "rank": 7
+              },
+              {
+                "id": "invincible",
+                "rank": 0
+              }
+            ]
+          }
+        },
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "spike-3a-07-2",
+            "hazardId": "spike-up",
+            "victim": "body-pl1"
+          }
+        },
+        {
+          "wait": 1
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "body-pl1",
+            "action": "dash",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "body-pl1",
+            "action": "dash",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 1
+        }
+      ],
+      "expect": [
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "body-pl1",
+            "tag": "invincible"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "assist",
+            "scale": 0.7
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "body-pl1",
+            "action": "dash",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "freeze",
+            "scale": 0,
+            "seconds": 0.05
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "body-pl1",
+            "tag": "invincible"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "assist",
+            "scale": 0.7
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "cause": "hazard",
+            "entityId": "body-pl1",
+            "by": "spike-3a-07-2"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "deaths",
+            "amount": 1,
+            "for": "pl1",
+            "key": "3a"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "visit-deaths",
+            "amount": 1,
+            "for": "pl1",
+            "key": "3a"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "died"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "player",
+            "controlled": true,
+            "entityId": "body-pl1",
+            "owner": "pl1",
+            "at": [
+              8,
+              144
+            ]
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "entityId": "3a-07-spring",
+            "defId": "spring",
+            "at": [
+              120,
+              160
+            ]
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "entityId": "3a-07-crystal",
+            "defId": "dash-crystal",
+            "at": [
+              200,
+              90
+            ]
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "dash",
+            "entityId": "body-pl1",
+            "value": 1
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "stamina",
+            "value": 110,
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "scale": 1,
+            "layer": "freeze"
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "body-pl1",
+            "action": "dash",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "freeze",
+            "scale": 0,
+            "seconds": 0.05
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "body-pl1",
+            "action": "dash",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "scale": 1,
+            "layer": "freeze"
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "body-pl1",
+            "tag": "invincible",
+            "added": true
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "assist",
+            "scale": 0.7
+          }
+        },
+        {
+          "id": "MoveStateChanged",
+          "payload": {
+            "entityId": "body-pl1",
+            "from": "air",
+            "to": "dash"
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "freeze",
+            "scale": 0
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "body-pl1",
+            "tag": "invincible",
+            "added": false
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "died"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "scale:freeze"
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "freeze",
+            "scale": 1
+          }
+        },
+        {
+          "id": "MoveStateChanged",
+          "payload": {
+            "entityId": "body-pl1",
+            "to": "dash"
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "freeze",
+            "scale": 0
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "scale:freeze"
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "freeze",
+            "scale": 1
+          }
+        }
+      ],
+      "expectState": [
+        "abs(ClockState.now - 8.33) < 0.001",
+        "ClockState.realNow == 12",
+        "ClockState.scales['assist'] == 0.7",
+        "ClockState.scales['freeze'] == 1 and not exists(Timers['scale:freeze'])",
+        "Motion['body-pl1'].resources['dash'] == 0 and Motion['body-pl1'].moveState == 'dash'",
+        "Tallies['pl1']['deaths']['3a'].value == 1",
+        "not hasTag('body-pl1', 'invincible')"
+      ]
+    },
+    {
+      "name": "Summit visit, whole chain: choosing 7A at chapter select (LoadLevel, sent from the scenario) starts the visit and its timer and spawns Madeline at the start with her dash; a cassette opens 7B; Granny's cutscene plays once (its dialogue line sets the flag through a content trigger); 1600 s of game time later the summit flag completes 7A, the timer stops at 1600, RecordBest keeps both bests lowest-first, 8A unlocks, and win-final-level declares the win before the visit ends",
+      "state": {
+        "Players": [
+          {
+            "playerId": "pl1",
+            "name": "Madeline",
+            "entityId": ""
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "7a",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "ClockState": [
+          {
+            "scales": {},
+            "paused": false,
+            "now": 0
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "7a",
+            "map": "summit-a",
+            "next": "8a",
+            "tags": []
+          },
+          {
+            "levelId": "8a",
+            "map": "core-a",
+            "next": "",
+            "tags": []
+          }
+        ],
+        "UnlockDefs": [
+          {
+            "unlockId": "7b",
+            "requires": "cassette-7a",
+            "grants": "level 7b"
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "pl1",
+            "slots": [
+              {
+                "itemId": "berry-7a-01",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "pl1",
+            "xp": 0,
+            "unlocks": [
+              "7a"
+            ],
+            "stats": {}
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "granny-summit",
+            "speaker": "Granny",
+            "line": "(her line)",
+            "priority": 1,
+            "sends": [
+              {
+                "send": "SetFlag",
+                "set": {
+                  "key": "granny-summit",
+                  "value": true
+                }
+              }
+            ]
+          }
+        ],
+        "RoomDefs": [
+          {
+            "volumeId": "7a-start",
+            "zoneId": "7a-01",
+            "levelId": "7a",
+            "kind": "start",
+            "at": [
+              16,
+              160
+            ]
+          },
+          {
+            "volumeId": "7a-cassette",
+            "zoneId": "7a-31",
+            "kind": "collectible",
+            "defId": "cassette",
+            "itemId": "cassette-7a",
+            "at": [
+              160,
+              40
+            ]
+          },
+          {
+            "volumeId": "7a-cut-granny",
+            "zoneId": "7a-40",
+            "kind": "cutscene",
+            "dialogueNode": "granny-summit",
+            "flag": "granny-summit"
+          },
+          {
+            "volumeId": "7a-end",
+            "zoneId": "7a-42",
+            "kind": "chapter-end"
+          }
+        ],
+        "TallyBests": [
+          {
+            "for": "pl1",
+            "name": "time",
+            "key": "7a",
+            "best": 1650,
+            "lowerIsBetter": true
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "7a"
+          }
+        },
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "7a-cassette",
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "wait": 600
+        },
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "7a-cut-granny",
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "7a-cut-granny",
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "wait": 1000
+        },
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "7a-end",
+            "entityId": "body-pl1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "7a"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "run",
+            "id": "7a"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "assist",
+            "scale": 1
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "7a"
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "name": "visit-deaths",
+            "value": 0,
+            "for": "pl1",
+            "key": "7a"
+          }
+        },
+        {
+          "send": "StartTallyTimer",
+          "fields": {
+            "name": "time",
+            "for": "pl1",
+            "key": "7a"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "player",
+            "controlled": true,
+            "entityId": "body-pl1",
+            "owner": "pl1",
+            "at": [
+              16,
+              160
+            ]
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "dash",
+            "entityId": "body-pl1",
+            "value": 1
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "stamina",
+            "value": 110,
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "count": 1,
+            "containerId": "pl1",
+            "itemId": "cassette-7a"
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "7a-cassette"
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "pl1",
+            "unlockId": "7b"
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "pl1",
+            "nodeId": "granny-summit"
+          }
+        },
+        {
+          "send": "SetFlag",
+          "fields": {
+            "key": "granny-summit",
+            "value": true
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "7a"
+          }
+        },
+        {
+          "send": "StopTallyTimer",
+          "fields": {
+            "name": "time",
+            "for": "pl1",
+            "key": "7a"
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "name": "visit-deaths",
+            "lowerIsBetter": true,
+            "for": "pl1",
+            "key": "7a"
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "name": "time",
+            "lowerIsBetter": true,
+            "for": "pl1",
+            "key": "7a"
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "pl1",
+            "unlockId": "8a"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "run",
+            "reason": "complete"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "final level"
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "7a"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "run",
+            "id": "7a"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "7a"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "body-pl1",
+            "defId": "player"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "pl1",
+            "itemId": "cassette-7a"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "unlockId": "7b"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "pl1",
+            "nodeId": "granny-summit"
+          }
+        },
+        {
+          "id": "FlagChanged",
+          "payload": {
+            "key": "granny-summit",
+            "value": true
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "7a"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "time",
+            "key": "7a",
+            "value": 1600
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "name": "visit-deaths",
+            "key": "7a",
+            "best": 0
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "name": "time",
+            "key": "7a",
+            "best": 1600,
+            "previousBest": 1650
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "unlockId": "8a"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "reason": "final level"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "run",
+            "reason": "complete"
+          }
+        }
+      ],
+      "expectState": [
+        "Players['pl1'].entityId == 'body-pl1'",
+        "EntityRegistry['body-pl1'].location[0] == 16 and EntityRegistry['body-pl1'].location[1] == 160",
+        "has(Inventories['pl1'].slots.itemId, 'cassette-7a')",
+        "not exists(EntityRegistry['7a-cassette'])",
+        "hasAll(Profile['pl1'].unlocks, ['7b', '8a'])",
+        "Conversations['pl1'].history[0] == 'granny-summit' and count(Conversations['pl1'].history) == 1",
+        "LevelState['main'].completed == true",
+        "Tallies['pl1']['time']['7a'].value == 1600",
+        "TallyBests['pl1']['time']['7a'].best == 1600",
+        "TallyBests['pl1']['visit-deaths']['7a'].best == 0 and TallyBests['pl1']['visit-deaths']['7a'].lowerIsBetter == true",
+        "not exists(Flags['granny-summit'])",
+        "Outcome.winner == 'player'",
+        "Motion['body-pl1'].resources['dash'] == 1"
+      ]
+    },
+    {
+      "name": "Crystal and room transition: a dash crystal refills the dash, hides and comes back after 2.5 s of game time; the player dashes (MoveAction from the scenario) and the 0.05 s freeze ends on real time; leaving 3A-07 despawns the crystal and forgets its volume; entering 3A-08 freezes the clock for 0.5 s of real time, remembers and populates the room (not the berry already collected); a berry is picked up to hold; landing safely refills the dash, but PickUpItem is still not modelled, so the landing does not bank the berry",
+      "state": {
+        "Players": [
+          {
+            "playerId": "pl1",
+            "name": "Madeline",
+            "entityId": "body-pl1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "body-pl1",
+            "defId": "player",
+            "owner": "pl1"
+          },
+          {
+            "entityId": "3a-07-spring",
+            "defId": "spring",
+            "owner": ""
+          },
+          {
+            "entityId": "3a-07-crystal",
+            "defId": "dash-crystal",
+            "owner": ""
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "body-pl1",
+            "resources": {
+              "dash": 0,
+              "stamina": 110
+            }
+          }
+        ],
+        "ClockState": [
+          {
+            "scales": {},
+            "paused": false,
+            "now": 40,
+            "realNow": 0
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "pl1",
+            "slots": [
+              {
+                "itemId": "berry-3a-08b",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "RoomDefs": [
+          {
+            "volumeId": "3a-start",
+            "zoneId": "3a-01",
+            "levelId": "3a",
+            "kind": "start",
+            "at": [
+              24,
+              152
+            ]
+          },
+          {
+            "volumeId": "3a-07-entry",
+            "zoneId": "3a-07",
+            "kind": "entrance",
+            "at": [
+              8,
+              144
+            ]
+          },
+          {
+            "volumeId": "3a-07-spring",
+            "zoneId": "3a-07",
+            "kind": "gadget",
+            "defId": "spring",
+            "at": [
+              120,
+              160
+            ]
+          },
+          {
+            "volumeId": "3a-07-crystal",
+            "zoneId": "3a-07",
+            "kind": "crystal",
+            "defId": "dash-crystal",
+            "at": [
+              200,
+              90
+            ],
+            "value": 1
+          },
+          {
+            "volumeId": "3a-08-spring",
+            "zoneId": "3a-08",
+            "kind": "gadget",
+            "defId": "spring",
+            "at": [
+              60,
+              170
+            ]
+          },
+          {
+            "volumeId": "berry-3a-08",
+            "zoneId": "3a-08",
+            "kind": "berry",
+            "defId": "strawberry",
+            "itemId": "berry-3a-08",
+            "at": [
+              280,
+              40
+            ]
+          },
+          {
+            "volumeId": "berry-3a-08b",
+            "zoneId": "3a-08",
+            "kind": "berry",
+            "defId": "strawberry",
+            "itemId": "berry-3a-08b",
+            "at": [
+              20,
+              30
+            ]
+          },
+          {
+            "volumeId": "3a-08-entry",
+            "zoneId": "3a-08",
+            "kind": "entrance",
+            "at": [
+              8,
+              120
+            ]
+          }
+        ],
+        "Flags": [
+          {
+            "key": "room",
+            "value": "3a-07"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "3a-07-crystal",
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "body-pl1",
+            "action": "dash",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 1
+        },
+        {
+          "wait": 2
+        },
+        {
+          "id": "ZoneLeft",
+          "payload": {
+            "zoneId": "3a-07",
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "3a-08",
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "berry-3a-08",
+            "entityId": "body-pl1"
+          }
+        },
+        {
+          "wait": 1
+        },
+        {
+          "id": "Landed",
+          "payload": {
+            "entityId": "body-pl1",
+            "speed": 120,
+            "safe": true
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "dash",
+            "entityId": "body-pl1",
+            "value": 1
+          }
+        },
+        {
+          "send": "SetVolumeActive",
+          "fields": {
+            "active": false,
+            "volumeId": "3a-07-crystal"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "seconds": 2.5,
+            "name": "crystal-return:3a-07-crystal",
+            "for": "body-pl1",
+            "data": "3a-07-crystal"
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "body-pl1",
+            "action": "dash",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "freeze",
+            "scale": 0,
+            "seconds": 0.05
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "scale": 1,
+            "layer": "freeze"
+          }
+        },
+        {
+          "send": "SetVolumeActive",
+          "fields": {
+            "active": true,
+            "volumeId": "3a-07-crystal"
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "3a-07-spring"
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "3a-07-crystal"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "freeze",
+            "scale": 0,
+            "seconds": 0.5
+          }
+        },
+        {
+          "send": "SetFlag",
+          "fields": {
+            "key": "room",
+            "value": "3a-08"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "entityId": "3a-08-spring",
+            "defId": "spring",
+            "at": [
+              60,
+              170
+            ]
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "entityId": "berry-3a-08",
+            "defId": "strawberry",
+            "at": [
+              280,
+              40
+            ]
+          }
+        },
+        {
+          "send": "PickUpItem",
+          "fields": {
+            "holdUntil": "Landed",
+            "entityId": "berry-3a-08",
+            "containerId": "pl1"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "scale": 1,
+            "layer": "freeze"
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "dash",
+            "entityId": "body-pl1",
+            "value": 1
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "resource": "stamina",
+            "value": 110,
+            "entityId": "body-pl1"
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "VolumeChanged",
+          "payload": {
+            "volumeId": "3a-07-crystal",
+            "active": false
+          }
+        },
+        {
+          "id": "MoveStateChanged",
+          "payload": {
+            "entityId": "body-pl1",
+            "to": "dash"
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "freeze",
+            "scale": 0
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "freeze",
+            "scale": 1
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "crystal-return:3a-07-crystal",
+            "data": "3a-07-crystal"
+          }
+        },
+        {
+          "id": "VolumeChanged",
+          "payload": {
+            "volumeId": "3a-07-crystal",
+            "active": true
+          }
+        },
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "3a-07-crystal"
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "freeze",
+            "scale": 0
+          }
+        },
+        {
+          "id": "FlagChanged",
+          "payload": {
+            "key": "room",
+            "value": "3a-08"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "berry-3a-08"
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "freeze",
+            "scale": 1
+          }
+        },
+        {
+          "id": "Landed",
+          "payload": {
+            "entityId": "body-pl1",
+            "safe": true
+          }
+        }
+      ],
+      "expectState": [
+        "Motion['body-pl1'].resources['dash'] == 1 and Motion['body-pl1'].resources['stamina'] == 110",
+        "not exists(Volumes['3a-07-crystal'])",
+        "not exists(Timers['crystal-return:3a-07-crystal'])",
+        "Flags['room'].value == '3a-08'",
+        "not exists(EntityRegistry['3a-07-spring']) and not exists(EntityRegistry['3a-07-crystal'])",
+        "exists(EntityRegistry['3a-08-spring']) and exists(EntityRegistry['berry-3a-08'])",
+        "not exists(EntityRegistry['berry-3a-08b'])",
+        "abs(ClockState.now - 43.45) < 0.001",
+        "ClockState.scales['freeze'] == 1 and not exists(Timers['scale:freeze'])",
+        "not has(default(Inventories['pl1'].slots.itemId, []), 'berry-3a-08')"
+      ]
+    }
+  ],
+  "needs": [
+    "two-d"
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode runs; scopes run (one visit to a chapter, from chapter select to the end, Return to Map or a golden-berry death) and round (one attempt at one room, ended by every death)"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "One 'madeline' profile, rule move-platformer: speed 90 px/s, jump 105, dash 240 for 0.15 s, coyoteMs 100, bufferMs 80, stamina 110. actions names jump (cut on release), dash (eight-way), grab, climb and wall-jump; tuning holds the numbers the rule reads by name: gravity 900, wallJumpLockMs 160, jumpCutFactor 0.5, cornerCorrectionPx 4, and Motion.resources holds dash 1 (2 in chapter 9) and stamina 110: the resource is named after the action, because MoveAction spends the resource whose name is the action"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Player (movementProfile madeline), strawberry (normal, winged, golden, moon), key, dash crystal (one and two dash), spring, crumble block, dash block, falling block, Kevin block, feather, bubble, door, crystal heart, cassette, spike (four directions), room-entrance checkpoint volume. Only the player has a movement profile; moving blocks are driven by gadgets"
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "One zone per room of every chapter: volume = the room's bounds in pixels (usually 320x180, some taller or wider); properties = music layer, wind, darkness, which camera mode the room uses"
+    },
+    {
+      "table": "RoomDefs (extension data, owned by content)",
+      "rows": "One row per placed volume, keyed by volumeId, which is also the entityId the spawned thing gets: zoneId (the room), kind (start | entrance | cutscene | chapter-end | gadget | crystal | berry | collectible), at for the spawn position (start and entrance rows: where Madeline appears), levelId on the chapter's start row, defId for spawned things, itemId for berries and collectibles, value for crystals (dashes refilled), dialogueNode and flag for cutscenes"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Prologue, chapters 1-8 and Epilogue, each with A-side, B-side and C-side variants; map = the chapter's tile layout file; next = the following A-side (empty for B- and C-sides). The win is now win-final-level with finalLevel 7a"
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "Spikes (four directions), the bottom-of-room kill volume, crystal spinners, Oshiro, Badeline chasers: effect none, so each announces HazardTriggered and hazards.kill ends the attempt"
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "One item per strawberry, golden berry, crystal heart and cassette per chapter and side (berry-3a-14, golden-3a, heart-3b, cassette-5a); the saved Inventories of the player's own container (containerId = playerId) is the collection"
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "Every textbox line: speaker (Madeline, Theo, Granny, Badeline, Oshiro), portrait, line, rare choices. A cutscene's first line carries sends: [{ send: SetFlag, set: { key: <the cutscene's flag>, value: true } }], which dialogue runs itself on DialogueLine (v1.0; no triggers module needed), so the cutscene plays once per visit (Flags lives for the run)"
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "B-side of a chapter unlocked by its cassette; C-side by its B-side heart (the next A-side comes from LevelDefs.next)"
+    },
+    {
+      "table": "TagDefs",
+      "rows": "infinite-stamina, air-dashes-2, invincible: the assist tags motion and the hazards.kill condition read"
+    },
+    {
+      "table": "DifficultyDefs",
+      "rows": "The assist and variant settings as modifiers: gameSpeed (ranks 5-10 = 50%-100%, effect empty), infiniteStamina, airDashes, invincible (rank 0 or 1); effect names the tag the setting puts on the player body; costPerRank 0 (no score in Celeste)"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Run, jump (cut on release), coyote time, buffering, eight-way air dash, grab and wall-climb on stamina",
+      "to": "Motion (motion) by move-platformer, profile madeline in MovementDefs",
+      "how": "Controls sends MoveEntity and MoveAction(jump | dash | climb | grab, pressed | held | released) with the frame; move-platformer steps Motion at a fixed step, with the dash count and stamina in Motion.resources and coyote, buffer and the wall-jump lock in Motion.timers, tuned by named numbers in MovementDefs.tuning. v1.0 gives MoveAction an effect: a press spends one of the resource named after the action, sets moveState, announces MoveStateChanged and is refused at 0. So the resource is named 'dash', not 'dashes' (see gaps). dash-refill-on-spawn and dash-refill-on-landing put the dash (2 with the air-dashes-2 assist tag) and stamina back. Physics stays in the engine: MoveEntity only sets a position, ApplyForce has no effect and move-platformer is one line, so the dry run still says nothing about how Madeline feels"
+    },
+    {
+      "concept": "Dash crystals refill the dash and come back after 2.5 s",
+      "to": "link crystal-touch (sends SetMoveResource, SetVolumeActive, StartTimer) + crystal-returns -> motion, volumes, clock",
+      "how": "One link with sends: the crystal's TriggerEntered refills Motion.resources['dash'] to RoomDefs.value, hides the volume and starts 'crystal-return:' + volumeId for 2.5 s of game time with data = volumeId; crystal-returns turns the volume back on. Scenario 5 dashes after the refill, so the refill is spent by a real MoveAction; leaving the room despawns the crystal, and v1.0's DespawnEntity forgets its Volumes row with it"
+    },
+    {
+      "concept": "Springs, bumpers, crumble, dash and moving blocks",
+      "to": "gadgets (extension) -> ApplyForce, SetVolumeActive, StartTimer, DespawnEntity",
+      "how": "gadgets hears TriggerEntered on its volumes and runs each gadget's state machine in GadgetState. Riding a moving solid, being crushed between solids and breaking a block by dashing into it are still not described by move-platformer, Motion or TriggerEntered"
+    },
+    {
+      "concept": "Spikes, kill volume, spinners: one-touch death",
+      "to": "hazards.kill (adjusted) -> Kill (vitals, v0.8 effect) -> Died",
+      "how": "hazards.kill with if not hasTag(event.victim, 'invincible'), map entityId victim, by the hazard, cause hazard. Kill's effect marks LifeState dead and announces Died with defId and cause. Spikes that only kill when moving into them still need a facing on HazardDefs and vector parts in expressions"
+    },
+    {
+      "concept": "Instant respawn at the room entrance",
+      "to": "links death-ends-attempt + attempt-restarts + respawn-at-entrance + repopulate-room; flow round scope; SpawnEntity controlled",
+      "how": "Died -> EndScope(round, died) -> ScopeEnded -> StartScope(round); just before the round starts again its data is cleared (the dead body, LifeState, Tags, Motion, GadgetState), then respawn-at-entrance sends SpawnEntity(player, entityId body-<player>, owner, controlled: true, at = the RoomDefs entrance of Flags['room'], or the chapter's start row), repopulate-room spawns the room's gadgets, assist-tags-on-spawn re-tags the body and dash-refill-on-spawn gives it its dash and stamina. Scenario 1 plays all of it. respawn-at-entrance still stands in for the spawning system: in v1.0 spawning still has no reaction and SpawnPoints no position"
+    },
+    {
+      "concept": "Screen-by-screen rooms and transitions",
+      "to": "zones (ZoneEntered, ZoneLeft) + links room-entered (sends SetTimeScale, SetFlag), populate-room, clear-room; room-camera",
+      "how": "On the player's ZoneEntered: room-entered sets the freeze layer to 0 for 0.5 s and Flags['room'] (run scope) in one link; populate-room spawns each RoomDefs row of the room, skipping berries and collectibles already in the player's Inventories. On ZoneLeft clear-room despawns the old room's rows by the same ids. Scenario 5 checks the final EntityRegistry and Flags, and that the transition freeze ends after 0.5 s of real time"
+    },
+    {
+      "concept": "Assist game speed, dash freeze frame, transition freeze",
+      "to": "ClockState via SetTimeScale (clock) on the assist and freeze layers",
+      "how": "assist-speed (on DifficultyChanged) and assist-speed-on-load (on LevelLoaded) set the assist layer to the gameSpeed rank / 10; dash-freeze (on MoveStateChanged to dash) and room-entered set the freeze layer to 0 for 0.05 s and 0.5 s. v1.0 runs a timed scale's restore timer on real time and keeps it for the match, so clock.scale-back fires: scenario 3 dies during a dash freeze and the freeze still ends after the respawn, and its game time (8.33 s from 12 s of real time at 70%, minus two freezes) is checked to the hundredth"
+    },
+    {
+      "concept": "Chapters as runs, Return to Map, golden-berry restart",
+      "to": "LevelState (levels) + levels.open-scope / levels.close-scope / leave-chapter / golden-death links; flow run scope",
+      "how": "LoadLevel (tagged choice) from chapter select -> LevelLoaded -> levels.open-scope -> ScopeStarted(run) -> chapter-visit-starts, one link with sends: StartScope(round), SetTally(visit-deaths 0) and StartTallyTimer(time). The chapter-end volume -> CompleteLevel -> LevelCompleted -> levels.close-scope. ExitLevel -> LevelExited -> leave-chapter (ExitLevel still has no effect). A death holding the golden berry sends EndScope for the round and the run (reason golden) in one link, and the run's end reloads LevelState['main'].levelId; scenario 2 plays that to the respawned body at the chapter start"
+    },
+    {
+      "concept": "Strawberries follow you and count only when you land safely; lost on death",
+      "to": "link berry-touch -> PickUpItem with holdUntil Landed (inventory) + WorldItems.heldBy",
+      "how": "The berry's TriggerEntered sends PickUpItem(entityId = the berry, containerId = the player, holdUntil = 'Landed'). The golden-death links read where(WorldItems, 'heldBy', player) for golden-<chapter>. PickUpItem still has no effect in v1.0, so the golden hold is seeded in scenario 2 and scenario 5 shows a safe landing that does not bank the berry. golden-death-ends-visit despawns the golden berry first, so v1.0's forget removes its held WorldItems row; without that, the round and run resets leave the row behind and the next ordinary death is judged a golden one (see gaps)"
+    },
+    {
+      "concept": "Crystal hearts and cassettes",
+      "to": "link collect-item (sends AddItem, DespawnEntity) -> ItemAdded -> collectible-unlocks -> GrantUnlock (progression)",
+      "how": "Touching a RoomDefs collectible adds its itemId to the player's own container and despawns it in one link; ItemAdded runs forEach UnlockDefs and grants row.unlockId where row.requires == event.itemId, so a cassette opens its B-side. This stays a link over UnlockDefs rather than ItemDefs triggers: an item's triggers run on every event while it is held, so each cassette would need its own trigger testing its own id, which is what the brief says to avoid. Scenario 4 ends with the cassette in Inventories and 7b in Profile.unlocks"
+    },
+    {
+      "concept": "Cutscenes and dialogue",
+      "to": "link cutscene-trigger -> StartDialogue (dialogue) -> DialogueLine -> DialogueDefs.sends (run by dialogue itself) -> SetFlag",
+      "how": "On the player's TriggerEntered, if RoomDefs[event.volumeId].kind is cutscene and its flag is not set, StartDialogue(playerId, dialogueNode). The line's sends in DialogueDefs set the flag; v1.0's dialogue runs them itself, so the triggers module is off now. Scenario 4 shows the second touch doing nothing and the flag cleared with the run"
+    },
+    {
+      "concept": "Chapter unlocks, B-sides and C-sides",
+      "to": "Profile (progression) via GrantUnlock",
+      "how": "next-chapter-unlocks on LevelCompleted grants LevelDefs[event.levelId].next; collectible-unlocks grants B- and C-sides. GrantUnlock's effect adds to Profile.unlocks and announces Unlocked once"
+    },
+    {
+      "concept": "Death counter, chapter timer, per-chapter records",
+      "to": "Tallies (tallies, keyed by chapter, saved)",
+      "how": "count-deaths sends two AddTally (deaths and visit-deaths, key = LevelState['main'].levelId) in one link; chapter-visit-starts zeroes the visit count and starts the visit timer. v0.9's StartTallyTimer and StopTallyTimer use ClockState.now, so the timer is measured by waits, not seeded. On LevelCompleted settle-visit stops the timer and sends RecordBest for visit-deaths and time with lowerIsBetter true, so a first clear writes the direction (scenario 4: deaths best 0 written fresh with lowerIsBetter, time 1600 beats 1650)"
+    },
+    {
+      "concept": "Assist mode",
+      "to": "Difficulty (difficulty module, made saved) + DifficultyDefs -> links to AddTag, RemoveTag, SetTimeScale",
+      "how": "Menus sends SetModifier (tagged choice), which still has no effect in v1.0, so DifficultyChanged is fed by hand and Difficulty is seeded. assist-tag-on and assist-tag-off run forEach DifficultyDefs and add or remove row.effect on Players.entityId; assist-tags-on-spawn re-tags each new body, and the dash refill links read the air-dashes-2 tag. Scenario 3 turns invincibility on, a spike does nothing, turns it off, the next spike kills"
+    },
+    {
+      "concept": "Reaching the Summit / credits",
+      "to": "Outcome (win) by win-final-level { finalLevel: 7a, side: player } -> DeclareOutcome",
+      "how": "win-final-level brings its own link: LevelCompleted for 7a sends DeclareOutcome, and OutcomeReached goes ahead of the run's ScopeEnded. There is no losing"
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "gadgets",
+      "name": "Room gadgets",
+      "layer": "systems",
+      "pattern": "Data-driven trigger",
+      "instance": "game",
+      "role": "component",
+      "phase": "triggers",
+      "ticks": true,
+      "owns": [
+        "GadgetState"
+      ],
+      "handles": [],
+      "listens": [
+        "TriggerEntered",
+        "TriggerExited",
+        "MoveStateChanged",
+        "TimerExpired"
+      ],
+      "sends": [
+        "ApplyForce",
+        "SetVolumeActive",
+        "StartTimer",
+        "DespawnEntity"
+      ],
+      "emits": [],
+      "reads": [
+        "EntityDefs",
+        "RoomDefs",
+        "Motion"
+      ],
+      "uses": [
+        "clock",
+        "world"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "What Celeste's room objects do beyond what links can say: springs and bumpers launch (ApplyForce), crumble and falling blocks give way and come back on a timer, dash blocks break when dashed into, Kevin blocks and moving platforms move as solids that carry and crush the player. Dash crystals, room population and clearing are links now; this keeps only the gadgets with a state machine or a moving solid.",
+      "why": "Nothing in the model is a moving solid: move-platformer and Motion do not describe riding a platform or being crushed between solids, TriggerEntered does not say the player was dashing (dash blocks), and a crumble block's shake-fall-return cycle is per-object state. The system handles no command, so it has nowhere to carry a v0.8 effect: the dry run cannot follow anything it does."
+    },
+    {
+      "kind": "system",
+      "id": "room-camera",
+      "name": "Room camera",
+      "layer": "presentation",
+      "pattern": "Clamp to room",
+      "instance": "player",
+      "role": "camera",
+      "phase": "presentation",
+      "replaces": "camera",
+      "owns": [],
+      "handles": [],
+      "listens": [
+        "ZoneEntered",
+        "Died",
+        "LevelLoaded"
+      ],
+      "sends": [],
+      "emits": [],
+      "reads": [
+        "ZoneState",
+        "ZoneDefs",
+        "Motion"
+      ],
+      "uses": [
+        "character"
+      ],
+      "implements": [],
+      "purpose": "Follows the player inside the current room's bounds and slides to the next room on a transition; a small shake on death.",
+      "why": "v0.7 leaves Camera as it was: it hears camera-tagged events but reads no data (not the zone's volume) and has no camera rule (follow, room-locked, fixed), so the whole system is still replaced."
+    },
+    {
+      "kind": "data",
+      "id": "RoomDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "volumeId",
+        "zoneId",
+        "kind (entrance | cutscene | chapter-end | gadget | crystal | berry | collectible)",
+        "defId",
+        "at",
+        "itemId",
+        "value",
+        "dialogueNode",
+        "flag"
+      ],
+      "why": "What sits in each room, one row per placed volume, keyed by volumeId. The spawned entity takes the volumeId as its entityId, so TriggerEntered's volumeId, RoomDefs[event.volumeId] and the entity in EntityRegistry are one id: the chapter-end, cutscene, collectible, berry and crystal links look the volume up, and the population links run forEach over it. itemId is the item a berry or collectible becomes (so collected ones are not spawned again), value the dashes a crystal refills. ZoneDefs has the room's volume and properties but no placements. Owned by the content system automatically."
+    },
+    {
+      "kind": "data",
+      "id": "GadgetState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "timed": true,
+      "fields": [
+        "entityId",
+        "kind",
+        "state",
+        "position",
+        "respawnAt"
+      ],
+      "why": "Per-object state for gadgets with a state machine (crumble: idle, shaking, gone; Kevin block: resting, charging, returning), reset on every room attempt (Celeste reloads the room on death). Which room a gadget belongs to is no longer kept here: the entity id is its RoomDefs volumeId."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "motion + Motion (move-platformer)",
+      "home": "Player prefab with a PlayerMotor MonoBehaviour stepped from a fixed 60 Hz loop (Time.fixedDeltaTime = 1/60); resources and timers as plain struct fields; kinematic Rigidbody2D only for trigger callbacks; collision by integer-pixel box casts against the Tilemap. Not CharacterController (3D-only) or a dynamic Rigidbody2D, which is what the model's character port still says for Unity"
+    },
+    {
+      "thing": "ZoneDefs, RoomDefs, LevelDefs, EntityDefs, MovementDefs, DialogueDefs, DifficultyDefs",
+      "home": "ScriptableObjects, in practice imported from a level editor (LDtk or Tiled) per chapter: one Tilemap per room plus entity markers; ZoneDefs and RoomDefs generated from the import, the marker's iid as volumeId; MovementDefs one asset per profile"
+    },
+    {
+      "thing": "zones + ZoneState",
+      "home": "One BoxCollider2D trigger per room on a Rooms layer, reporting to a ZoneTracker that keeps the current room; a cheaper alternative is a bounds check in the motor's fixed step"
+    },
+    {
+      "thing": "flow scopes, links, vitals",
+      "home": "A ChapterManager MonoBehaviour in the chapter scene driving the run and round scopes, with the game's 30 links as a table of event -> command entries (let, condition, set/map or sends, forEach, order) evaluated by one interpreter of the expression language, a FIFO event queue as in linkFormat.frame, and vitals as a dead flag on the player. Not the NetworkBehaviour the rules-authority and match-state roles still map to: a single-player game has no Netcode"
+    },
+    {
+      "thing": "hazards, gadgets + GadgetState, crystals",
+      "home": "One MonoBehaviour per hazard or gadget prefab (Spikes, Spring, CrumbleBlock, KevinBlock) with a trigger Collider2D; the populate links instantiate a room's prefabs (pooled) from the RoomDefs rows on entry and on every respawn, named by volumeId; dash crystals have no script of their own beyond their volume, since the crystal links and the clock's named timers do the rest"
+    },
+    {
+      "thing": "spawning + SpawnPoints",
+      "home": "Entrance markers in each room's Tilemap import, each a trigger Collider2D; the last one touched kept on the ChapterManager for the run"
+    },
+    {
+      "thing": "room-camera",
+      "home": "URP Pixel Perfect Camera at 320x180 with a Cinemachine Camera and Confiner2D whose bounding shape is swapped to the current room's zone collider; transitions by a scripted slide on unscaled time, not Cinemachine blending"
+    },
+    {
+      "thing": "Controls",
+      "home": "Input System actions (Move, Jump, Dash, Grab) read with WasPressedThisFrame / IsPressed / WasReleasedThisFrame and turned into MoveAction phases, buffered into a struct consumed by the fixed step"
+    },
+    {
+      "thing": "clock + ClockState (SetTimeScale)",
+      "home": "Time.timeScale set to the product of ClockState's layers (assist x freeze); with a fixed 1/60 step Unity runs fewer FixedUpdates per real second, which is what is wanted. The freeze layers' restore must run on unscaled time (Time.unscaledDeltaTime or WaitForSecondsRealtime), which is exactly what the model gets wrong: its restore timer is in scaled game time. The time port still says 'Time + coroutines' and does not say fixed or variable step"
+    },
+    {
+      "thing": "tallies + Tallies, save + Inventories, Difficulty, Profile",
+      "home": "Tallies as a dictionary keyed (player, name, chapter) inside the save, the visit timer a frame counter advanced in FixedUpdate (not Time.time, so pauses and freezes behave like Celeste's timer); one JSON save file per slot under Application.persistentDataPath with Tallies, Inventories, Difficulty and Profile, written when a chapter visit ends (in the model, at every ScopeEnded, which includes every death). The match-state role's 'NetworkBehaviour with NetworkVariables' is wrong here"
+    }
+  ],
+  "review": {
+    "score": 8,
+    "fitPercent": 89,
+    "verdict": "fits with extensions",
+    "summary": "v1.0 fixes both clock faults v0.9 pinned: a timed freeze now ends on real time, and its restore timer lives for the match, so dying in a dash freeze no longer leaves the clock stuck. Scenarios now start from player input: MoveAction dashes spend Motion.resources and a dash at 0 is refused, and the Summit visit starts from LoadLevel at chapter select. DespawnEntity's forget clears an entity's Volumes and WorldItems rows, which lets the golden-berry chain prove that the next death after a reload is ordinary. Five scenarios pass with exact command counts. Two faults remain in v1.0 itself: MoveAction spends the resource whose name equals the action, while the model's own Motion text names the resource 'dashes'; and a scope reset that removes an entity does not forget its entity-lifetime rows. Still not modelled: PickUpItem (the strawberry hold), SetModifier (the assist menu), ExitLevel and ApplyForce. The 4 extensions (moving solids, room camera, RoomDefs, GadgetState) stay: v1.0 covers none of them.",
+    "fixed": [
+      "Timed SetTimeScale ends on real time and its timer lives for the match: the dash freeze (0.05 s) and the room freeze (0.5 s) end by themselves through clock.scale-back, which is Celeste's first reaction that actually fires in a scenario. Scenario 3 dies during a dash freeze, the room restarts, and the freeze still ends (the v0.9 stuck-clock fault, rewritten to prove the fix).",
+      "A wait steps from timer to timer: scenario 5's game time is 43.45 (the crystal timer ends partway through a wait that a freeze shortened), and scenario 3's is 8.33 from 12 s of real time at 70% minus two freezes.",
+      "MoveAction has an effect: a dash spends Motion.resources['dash'], sets moveState, announces MoveStateChanged (which drives dash-freeze in the chain, no longer fed by hand) and is refused at 0 (scenario 3 ends with dash 0, not -1).",
+      "Scenarios send commands: scenarios 3 and 5 send MoveAction, scenario 4 sends LoadLevel from chapter select, so the refuse tests run.",
+      "DespawnEntity forgets the entity: leaving a room removes the crystal's Volumes row (scenario 5), and despawning the golden berry on a golden death removes its held WorldItems row, so the next death after the reload ends only the room (scenario 2). In v0.9 the stale row made every later death a golden one.",
+      "Dialogue runs DialogueDefs.sends itself, so the triggers module is switched off: 13 modules instead of 14, with the cutscene flag still set by the dialogue line.",
+      "Content triggers and links are checked: the dialogue sends and the new dash refill links pass the triggers and links rules."
+    ],
+    "strengths": [
+      "The death loop is model systems and effects end to end. One HazardTriggered gives Kill, Died, two keyed TallyChanged, the round end and restart, a respawned body the player controls with its dash and stamina back, the room's gadgets back and the assist tag back on, and the final state is asserted.",
+      "A whole chapter visit runs from LoadLevel to OutcomeReached: scopes, spawn, a collectible unlock, a dialogue side effect, game-time waits, the timer, two bests and the win rule, with exact command counts.",
+      "Named clock layers with real-time restore are exactly Celeste's assist speed and freeze frames, and the dash freeze now follows from a real MoveAction instead of a hand-fed event.",
+      "Two scopes (run = chapter visit, round = room attempt) match the game's structure; ScopeEnded clearing just before the scope restarts gives the right order for free.",
+      "Content as data still fits: rooms, placements, hazards, items, dialogue and its side effects, unlocks and assist settings are tables. Thirteen model modules are used as they are."
+    ],
+    "gaps": [
+      "v1.0 fault: MoveAction spends Motion.resources[action], so the action and the resource must share a name. The model's own text names the resource 'dashes' (Motion.resources: 'dashes, stamina, boost') and the action 'dash'. Repro: Motion { entityId: b, resources: { dashes: 1 } }; send MoveAction { entityId: b, action: 'dash', phase: 'pressed' } twice: dashes stays 1 and neither is refused. Celeste names its resource 'dash' to work round it.",
+      "v1.0 fault: a scope reset that clears an entity from EntityRegistry does not forget its entity-lifetime rows (WorldItems has lifetime 'entity'). Repro: state EntityRegistry [{ entityId: g }], WorldItems [{ entityId: g, itemId: g, heldBy: p1 }]; EndScope round then run: EntityRegistry is empty but WorldItems['g'].heldBy is still p1. Celeste works round it by sending DespawnEntity for the golden berry before ending the scopes.",
+      "Scenarios cannot expect a refusal: expect matches send and fields only, and a refused command is still counted, so the refuse is proved only through the state it did not change (dash 0, not -1).",
+      "Still not modelled and mattering: PickUpItem (strawberries follow you and bank on a safe landing; scenario 5 shows the landing doing nothing for the berry, and nothing releases a held item on death), SetModifier (the assist menu; DifficultyChanged is fed by hand), ExitLevel (Return to Map) and ApplyForce (springs). MoveEntity only sets a position. move-platformer is still one line.",
+      "Spawning does nothing in the chain: no reaction, SpawnPoints has no position, and spawning.respawn fires on Died, so its body would be cleared by the round reset. respawn-at-entrance does spawning's job with positions in RoomDefs.",
+      "Assist through difficulty is still a stretch: Difficulty is one game-keyed row (made saved), 'rank 7 = 70%' is a convention, and motion and clock do not read it, so links turn it into tags and a clock layer.",
+      "Moving solids (riding, crush deaths), 'hit while dashing' for dash blocks and one-direction spikes are still missing, so gadgets and GadgetState stay; gadgets handles no command, so the dry run cannot follow it.",
+      "The model Camera still reads no data and has no camera rule, so room-camera replaces it.",
+      "save hears every ScopeEnded, so with a round per room it saves on every death.",
+      "Engine mapping for Unity is unchanged: the character port still says CharacterController (3D-only), and rules-authority and match-state still map to Netcode NetworkBehaviours for a single-player game."
+    ],
+    "recommendations": [
+      "MoveAction: name the resource it spends separately (a profile field, e.g. actions: [{ id: 'dash', spends: 'dashes' }]) or rename Motion's example resources to match the actions.",
+      "Scope resets: when a ScopeEnded clears an entity from EntityRegistry, run the same forget DespawnEntity does, so entity-lifetime data (WorldItems, ActiveEffects on it) goes with it.",
+      "Scenarios: let expect carry refused: true, and count refused sends separately for exact.",
+      "Give PickUpItem an effect on WorldItems.heldBy, a holdUntil that can test the event (Landed with safe), and a release on the holder's Died; give SetModifier and ExitLevel effects.",
+      "Spawning: a reaction on the round's ScopeStarted that spawns the controlled body at the spawn rule's point, with a position on SpawnPoints updated by checkpoint volumes.",
+      "Add riders and a Crushed event to move-platformer, a 'dashing' flag on TriggerEntered, and a facing on HazardDefs.",
+      "Give Camera a camera rule contract (follow, room-locked, fixed) that reads the zone volume as bounds; let save take a scope filter.",
+      "Unity mapping: character port -> custom kinematic controller with Physics2D casts; offer non-networked roles when online is off."
+    ]
+  },
+  "previous": {
+    "modelVersion": "0.9.0-draft",
+    "score": 8,
+    "fitPercent": 88,
+    "verdict": "fits with extensions",
+    "extensions": 4
+  },
+  "history": [
+    {
+      "modelVersion": "0.2.0-draft",
+      "score": 4,
+      "fitPercent": 35,
+      "verdict": "strains",
+      "extensions": 26
+    },
+    {
+      "modelVersion": "0.3.0-draft",
+      "score": 6,
+      "fitPercent": 55,
+      "verdict": "fits with extensions",
+      "extensions": 19
+    },
+    {
+      "modelVersion": "0.4.0-draft",
+      "score": 7,
+      "fitPercent": 65,
+      "verdict": "fits with extensions",
+      "extensions": 15
+    },
+    {
+      "modelVersion": "0.5.0-draft",
+      "score": 7,
+      "fitPercent": 72,
+      "verdict": "fits with extensions",
+      "extensions": 13
+    },
+    {
+      "modelVersion": "0.6.0-draft",
+      "score": 7,
+      "fitPercent": 76,
+      "verdict": "fits with extensions",
+      "extensions": 13
+    },
+    {
+      "modelVersion": "0.7.0-draft",
+      "score": 7,
+      "fitPercent": 80,
+      "verdict": "fits with extensions",
+      "extensions": 13
+    },
+    {
+      "modelVersion": "0.8.0-draft",
+      "score": 8,
+      "fitPercent": 86,
+      "verdict": "fits with extensions",
+      "extensions": 4
+    }
+  ],
+  "ruleSettings": {
+    "win-final-level": {
+      "finalLevel": "7a",
+      "side": "player"
+    }
+  },
+  "checker": {
+    "modelVersion": "1.0.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Movement needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LocationChanged (from Levels).",
+        "ids": [
+          "levels",
+          "LocationChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemUsed (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemUsed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemsTransferred (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemsTransferred"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemDropped (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemDropped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemPickedUp (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemPickedUp"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      }
+    ],
+    "modules": [
+      "spawning",
+      "dialogue",
+      "space",
+      "zones",
+      "levels",
+      "motion",
+      "vitals",
+      "hazards",
+      "inventory",
+      "tallies",
+      "win",
+      "difficulty",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "spawning",
+      "dialogue",
+      "space",
+      "levels",
+      "vitals",
+      "hazards",
+      "inventory",
+      "win",
+      "progression",
+      "motion",
+      "zones",
+      "tallies",
+      "difficulty",
+      "controller",
+      "hud",
+      "menus",
+      "audio",
+      "feedback",
+      "gadgets",
+      "room-camera"
+    ],
+    "capabilities": [
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 26,
+    "totalSystems": 69,
+    "usedPercent": 38,
+    "usedModules": 13,
+    "totalModules": 56,
+    "extensionCount": 4,
+    "extensionSystems": 2,
+    "scenarios": [
+      {
+        "name": "Death and respawn: a spike kills Madeline in 3A-07, both death counts go up, the attempt ends and restarts, the body respawns at the room entrance under the player's control with its dash and stamina refilled, the room's gadgets come back and the assist tag goes back on the new body",
+        "sent": [
+          {
+            "link": "hazards.kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "hazard",
+              "entityId": "body-pl1",
+              "by": "spike-3a-07-2"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "count-deaths",
+            "send": "AddTally",
+            "fields": {
+              "name": "deaths",
+              "amount": 1,
+              "for": "pl1",
+              "key": "3a"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "count-deaths",
+            "send": "AddTally",
+            "fields": {
+              "name": "visit-deaths",
+              "amount": 1,
+              "for": "pl1",
+              "key": "3a"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "death-ends-attempt",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "died"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "attempt-restarts",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "respawn-at-entrance",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "player",
+              "controlled": true,
+              "entityId": "body-pl1",
+              "owner": "pl1",
+              "at": [
+                8,
+                144
+              ]
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "repopulate-room",
+            "send": "SpawnEntity",
+            "fields": {
+              "entityId": "3a-07-spring",
+              "defId": "spring",
+              "at": [
+                120,
+                160
+              ]
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "repopulate-room",
+            "send": "SpawnEntity",
+            "fields": {
+              "entityId": "3a-07-crystal",
+              "defId": "dash-crystal",
+              "at": [
+                200,
+                90
+              ]
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "assist-tags-on-spawn",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "body-pl1",
+              "tag": "infinite-stamina"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "dash-refill-on-spawn",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "dash",
+              "entityId": "body-pl1",
+              "value": 1
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "dash-refill-on-spawn",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "stamina",
+              "value": 110,
+              "entityId": "body-pl1"
+            },
+            "on": "EntitySpawned"
+          }
+        ],
+        "events": [
+          "HazardTriggered",
+          "Died",
+          "TallyChanged",
+          "TallyChanged",
+          "ScopeEnded",
+          "ScopeStarted",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "TagChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Golden berry: a death while holding it despawns the berry (which forgets its held WorldItems row), ends the attempt and the visit, reloads 3A at 80% assist speed, restarts the visit timer at the current game time with the visit deaths at zero and respawns Madeline at the chapter start; the next death is an ordinary one that only restarts the room",
+        "sent": [
+          {
+            "link": "hazards.kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "hazard",
+              "entityId": "body-pl1",
+              "by": "spinner-3a-12"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "count-deaths",
+            "send": "AddTally",
+            "fields": {
+              "name": "deaths",
+              "amount": 1,
+              "for": "pl1",
+              "key": "3a"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "count-deaths",
+            "send": "AddTally",
+            "fields": {
+              "name": "visit-deaths",
+              "amount": 1,
+              "for": "pl1",
+              "key": "3a"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "golden-death-ends-visit",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "golden-3a"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "golden-death-ends-visit",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "golden"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "golden-death-ends-visit",
+            "send": "EndScope",
+            "fields": {
+              "scope": "run",
+              "reason": "golden"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "golden-death-reloads-chapter",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "3a"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "run",
+              "id": "3a"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "assist-speed-on-load",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "assist",
+              "scale": 0.8
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "chapter-visit-starts",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "3a"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "chapter-visit-starts",
+            "send": "SetTally",
+            "fields": {
+              "name": "visit-deaths",
+              "value": 0,
+              "for": "pl1",
+              "key": "3a"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "chapter-visit-starts",
+            "send": "StartTallyTimer",
+            "fields": {
+              "name": "time",
+              "for": "pl1",
+              "key": "3a"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "respawn-at-entrance",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "player",
+              "controlled": true,
+              "entityId": "body-pl1",
+              "owner": "pl1",
+              "at": [
+                24,
+                152
+              ]
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "dash-refill-on-spawn",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "dash",
+              "entityId": "body-pl1",
+              "value": 1
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "dash-refill-on-spawn",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "stamina",
+              "value": 110,
+              "entityId": "body-pl1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "hazards.kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "hazard",
+              "entityId": "body-pl1",
+              "by": "spike-3a-01"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "count-deaths",
+            "send": "AddTally",
+            "fields": {
+              "name": "deaths",
+              "amount": 1,
+              "for": "pl1",
+              "key": "3a"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "count-deaths",
+            "send": "AddTally",
+            "fields": {
+              "name": "visit-deaths",
+              "amount": 1,
+              "for": "pl1",
+              "key": "3a"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "death-ends-attempt",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "died"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "attempt-restarts",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "respawn-at-entrance",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "player",
+              "controlled": true,
+              "entityId": "body-pl1",
+              "owner": "pl1",
+              "at": [
+                24,
+                152
+              ]
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "dash-refill-on-spawn",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "dash",
+              "entityId": "body-pl1",
+              "value": 1
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "dash-refill-on-spawn",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "stamina",
+              "value": 110,
+              "entityId": "body-pl1"
+            },
+            "on": "EntitySpawned"
+          }
+        ],
+        "events": [
+          "HazardTriggered",
+          "Died",
+          "TallyChanged",
+          "TallyChanged",
+          "EntityDespawned",
+          "ScopeEnded",
+          "ScopeEnded",
+          "LevelLoaded",
+          "ScopeStarted",
+          "TimeScaled",
+          "ScopeStarted",
+          "TallyChanged",
+          "EntitySpawned",
+          "HazardTriggered",
+          "Died",
+          "TallyChanged",
+          "TallyChanged",
+          "ScopeEnded",
+          "ScopeStarted",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Assist and the dash freeze: invincibility on at 70% speed tags the body so a spike does nothing, and 10 s of play is 7 s of game time; the player dashes (MoveAction from the scenario spends the one dash and freezes the clock for 0.05 s of real time); invincibility off, a spike kills during the freeze and the room restarts, but the freeze still ends, because its restore timer runs on real time and lives for the match (v0.9 faults fixed); the respawned body has its dash back, dashes again, and a third dash is refused at 0",
+        "sent": [
+          {
+            "link": "assist-tag-on",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "body-pl1",
+              "tag": "invincible"
+            },
+            "on": "DifficultyChanged"
+          },
+          {
+            "link": "assist-speed",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "assist",
+              "scale": 0.7
+            },
+            "on": "DifficultyChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveAction",
+            "fields": {
+              "entityId": "body-pl1",
+              "action": "dash",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dash-freeze",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "freeze",
+              "scale": 0,
+              "seconds": 0.05
+            },
+            "on": "MoveStateChanged"
+          },
+          {
+            "link": "assist-tag-off",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "body-pl1",
+              "tag": "invincible"
+            },
+            "on": "DifficultyChanged"
+          },
+          {
+            "link": "assist-speed",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "assist",
+              "scale": 0.7
+            },
+            "on": "DifficultyChanged"
+          },
+          {
+            "link": "hazards.kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "hazard",
+              "entityId": "body-pl1",
+              "by": "spike-3a-07-2"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "count-deaths",
+            "send": "AddTally",
+            "fields": {
+              "name": "deaths",
+              "amount": 1,
+              "for": "pl1",
+              "key": "3a"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "count-deaths",
+            "send": "AddTally",
+            "fields": {
+              "name": "visit-deaths",
+              "amount": 1,
+              "for": "pl1",
+              "key": "3a"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "death-ends-attempt",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "died"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "attempt-restarts",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "respawn-at-entrance",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "player",
+              "controlled": true,
+              "entityId": "body-pl1",
+              "owner": "pl1",
+              "at": [
+                8,
+                144
+              ]
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "repopulate-room",
+            "send": "SpawnEntity",
+            "fields": {
+              "entityId": "3a-07-spring",
+              "defId": "spring",
+              "at": [
+                120,
+                160
+              ]
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "repopulate-room",
+            "send": "SpawnEntity",
+            "fields": {
+              "entityId": "3a-07-crystal",
+              "defId": "dash-crystal",
+              "at": [
+                200,
+                90
+              ]
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "dash-refill-on-spawn",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "dash",
+              "entityId": "body-pl1",
+              "value": 1
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "dash-refill-on-spawn",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "stamina",
+              "value": 110,
+              "entityId": "body-pl1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "clock.scale-back",
+            "send": "SetTimeScale",
+            "fields": {
+              "scale": 1,
+              "layer": "freeze"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveAction",
+            "fields": {
+              "entityId": "body-pl1",
+              "action": "dash",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dash-freeze",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "freeze",
+              "scale": 0,
+              "seconds": 0.05
+            },
+            "on": "MoveStateChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveAction",
+            "fields": {
+              "entityId": "body-pl1",
+              "action": "dash",
+              "phase": "pressed"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "clock.scale-back",
+            "send": "SetTimeScale",
+            "fields": {
+              "scale": 1,
+              "layer": "freeze"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "DifficultyChanged",
+          "TagChanged",
+          "TimeScaled",
+          "HazardTriggered",
+          "MoveStateChanged",
+          "TimeScaled",
+          "DifficultyChanged",
+          "TagChanged",
+          "TimeScaled",
+          "HazardTriggered",
+          "Died",
+          "TallyChanged",
+          "TallyChanged",
+          "ScopeEnded",
+          "ScopeStarted",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "TimerExpired",
+          "TimeScaled",
+          "MoveStateChanged",
+          "TimeScaled",
+          "TimerExpired",
+          "TimeScaled"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Summit visit, whole chain: choosing 7A at chapter select (LoadLevel, sent from the scenario) starts the visit and its timer and spawns Madeline at the start with her dash; a cassette opens 7B; Granny's cutscene plays once (its dialogue line sets the flag through a content trigger); 1600 s of game time later the summit flag completes 7A, the timer stops at 1600, RecordBest keeps both bests lowest-first, 8A unlocks, and win-final-level declares the win before the visit ends",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "7a"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "run",
+              "id": "7a"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "assist-speed-on-load",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "assist",
+              "scale": 1
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "chapter-visit-starts",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "7a"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "chapter-visit-starts",
+            "send": "SetTally",
+            "fields": {
+              "name": "visit-deaths",
+              "value": 0,
+              "for": "pl1",
+              "key": "7a"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "chapter-visit-starts",
+            "send": "StartTallyTimer",
+            "fields": {
+              "name": "time",
+              "for": "pl1",
+              "key": "7a"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "respawn-at-entrance",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "player",
+              "controlled": true,
+              "entityId": "body-pl1",
+              "owner": "pl1",
+              "at": [
+                16,
+                160
+              ]
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "dash-refill-on-spawn",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "dash",
+              "entityId": "body-pl1",
+              "value": 1
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "dash-refill-on-spawn",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "stamina",
+              "value": 110,
+              "entityId": "body-pl1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "collect-item",
+            "send": "AddItem",
+            "fields": {
+              "count": 1,
+              "containerId": "pl1",
+              "itemId": "cassette-7a"
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "collect-item",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "7a-cassette"
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "collectible-unlocks",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "pl1",
+              "unlockId": "7b"
+            },
+            "on": "ItemAdded"
+          },
+          {
+            "link": "cutscene-trigger",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "pl1",
+              "nodeId": "granny-summit"
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "trigger:DialogueDefs.granny-summit",
+            "send": "SetFlag",
+            "fields": {
+              "key": "granny-summit",
+              "value": true
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "chapter-end-trigger",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "7a"
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "settle-visit",
+            "send": "StopTallyTimer",
+            "fields": {
+              "name": "time",
+              "for": "pl1",
+              "key": "7a"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "settle-visit",
+            "send": "RecordBest",
+            "fields": {
+              "name": "visit-deaths",
+              "lowerIsBetter": true,
+              "for": "pl1",
+              "key": "7a"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "settle-visit",
+            "send": "RecordBest",
+            "fields": {
+              "name": "time",
+              "lowerIsBetter": true,
+              "for": "pl1",
+              "key": "7a"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "next-chapter-unlocks",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "pl1",
+              "unlockId": "8a"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "run",
+              "reason": "complete"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "rule:win-final-level",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "final level"
+            },
+            "on": "LevelCompleted"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "TimeScaled",
+          "ScopeStarted",
+          "EntitySpawned",
+          "TriggerEntered",
+          "ItemAdded",
+          "Unlocked",
+          "TriggerEntered",
+          "DialogueLine",
+          "FlagChanged",
+          "TriggerEntered",
+          "TriggerEntered",
+          "LevelCompleted",
+          "TallyChanged",
+          "NewBest",
+          "NewBest",
+          "Unlocked",
+          "OutcomeReached",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Crystal and room transition: a dash crystal refills the dash, hides and comes back after 2.5 s of game time; the player dashes (MoveAction from the scenario) and the 0.05 s freeze ends on real time; leaving 3A-07 despawns the crystal and forgets its volume; entering 3A-08 freezes the clock for 0.5 s of real time, remembers and populates the room (not the berry already collected); a berry is picked up to hold; landing safely refills the dash, but PickUpItem is still not modelled, so the landing does not bank the berry",
+        "sent": [
+          {
+            "link": "crystal-touch",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "dash",
+              "entityId": "body-pl1",
+              "value": 1
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "crystal-touch",
+            "send": "SetVolumeActive",
+            "fields": {
+              "active": false,
+              "volumeId": "3a-07-crystal"
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "crystal-touch",
+            "send": "StartTimer",
+            "fields": {
+              "seconds": 2.5,
+              "name": "crystal-return:3a-07-crystal",
+              "for": "body-pl1",
+              "data": "3a-07-crystal"
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveAction",
+            "fields": {
+              "entityId": "body-pl1",
+              "action": "dash",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dash-freeze",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "freeze",
+              "scale": 0,
+              "seconds": 0.05
+            },
+            "on": "MoveStateChanged"
+          },
+          {
+            "link": "clock.scale-back",
+            "send": "SetTimeScale",
+            "fields": {
+              "scale": 1,
+              "layer": "freeze"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "crystal-returns",
+            "send": "SetVolumeActive",
+            "fields": {
+              "active": true,
+              "volumeId": "3a-07-crystal"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "clear-room",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "3a-07-spring"
+            },
+            "on": "ZoneLeft"
+          },
+          {
+            "link": "clear-room",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "3a-07-crystal"
+            },
+            "on": "ZoneLeft"
+          },
+          {
+            "link": "room-entered",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "freeze",
+              "scale": 0,
+              "seconds": 0.5
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "room-entered",
+            "send": "SetFlag",
+            "fields": {
+              "key": "room",
+              "value": "3a-08"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "populate-room",
+            "send": "SpawnEntity",
+            "fields": {
+              "entityId": "3a-08-spring",
+              "defId": "spring",
+              "at": [
+                60,
+                170
+              ]
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "populate-room",
+            "send": "SpawnEntity",
+            "fields": {
+              "entityId": "berry-3a-08",
+              "defId": "strawberry",
+              "at": [
+                280,
+                40
+              ]
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "berry-touch",
+            "send": "PickUpItem",
+            "fields": {
+              "holdUntil": "Landed",
+              "entityId": "berry-3a-08",
+              "containerId": "pl1"
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "clock.scale-back",
+            "send": "SetTimeScale",
+            "fields": {
+              "scale": 1,
+              "layer": "freeze"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "dash-refill-on-landing",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "dash",
+              "entityId": "body-pl1",
+              "value": 1
+            },
+            "on": "Landed"
+          },
+          {
+            "link": "dash-refill-on-landing",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "stamina",
+              "value": 110,
+              "entityId": "body-pl1"
+            },
+            "on": "Landed"
+          }
+        ],
+        "events": [
+          "TriggerEntered",
+          "VolumeChanged",
+          "MoveStateChanged",
+          "TimeScaled",
+          "TimerExpired",
+          "TimeScaled",
+          "TimerExpired",
+          "VolumeChanged",
+          "ZoneLeft",
+          "EntityDespawned",
+          "EntityDespawned",
+          "ZoneEntered",
+          "TimeScaled",
+          "FlagChanged",
+          "EntitySpawned",
+          "EntitySpawned",
+          "TriggerEntered",
+          "TimerExpired",
+          "TimeScaled",
+          "Landed"
+        ],
+        "opaque": [
+          "PickUpItem"
+        ],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

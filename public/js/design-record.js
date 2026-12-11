@@ -11,6 +11,7 @@
 
 import { looksLikeRoute } from './route/apply.js';
 import { RATINGS, ratingId, ratingLabel } from './age-rating.js';
+import { PURPOSES, TIMELINES, DEPTHS, skipsScreen, timelineOf } from './project-scope.js';
 import { parseOwn, parseMade } from './style/palette-logic.js';
 import { applyLookDefaults, badLookValues, familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS, hudList } from './design-looks.js';
 
@@ -73,6 +74,11 @@ export function emptyRecord() {
     finish: null,
     name: '',
     experienceLevel: null,
+    /** The project scope, asked first (2026-12-10, project-scope.js): why it is being made, how long there is, and the
+     *  depth the guide and the document go to. The team is `team` below. */
+    purpose: null,
+    timeline: null,
+    depth: null,
     team: null,
     timeAvailable: null,
     /** How the creator means to program the game logic (VALUE_LABELS.logicBy) and to make the assets
@@ -82,7 +88,7 @@ export function emptyRecord() {
     /** Which of the defaulted choices the creator has actually seen and accepted (team and timeAvailable: chosen
      *  on the sign-off page, "Not given" included, so a best guess never replaces it). */
     confirmed: {
-      shape: false, camera: false, controls: false, win: false, tone: false, team: false, timeAvailable: false, logicBy: false, assetsBy: false,
+      shape: false, camera: false, controls: false, win: false, tone: false, team: false, teamFromPurpose: false, timeline: false, depth: false, timeAvailable: false, logicBy: false, assetsBy: false,
       /* The look pages the creator has been through or picked on: artFamily, artStyle, palette (the colours page) and look
        * (the How it looks page), then each field picked on its own page. */
       artFamily: false, artStyle: false, palette: false, look: false, light: false, fog: false, outfit: false, characters: false,
@@ -265,7 +271,12 @@ export const VALUE_LABELS = {
     random: 'Different each run', none: 'Nothing carries over'
   },
   experienceLevel: { beginner: 'Complete beginner', some: 'Some experience', experienced: 'Experienced', expert: 'Expert' },
-  team: { solo: 'Just me', '2-3': 'Two or three of us', '4-or-more': 'Four or more' },
+  /* Just me or a team (2026-12-10): '4-or-more' is an older design's team, read as a team and no longer offered (TEAM_CHOICES). */
+  team: { solo: 'Just me', '2-3': 'A team', '4-or-more': 'A team' },
+  /* The project scope (2026-12-10, project-scope.js). */
+  purpose: Object.fromEntries(PURPOSES.map((p) => [p.id, p.label])),
+  timeline: Object.fromEntries(TIMELINES.map((t) => [t.id, t.label])),
+  depth: Object.fromEntries(DEPTHS.map((d) => [d.id, d.label])),
   timeAvailable: { 'a-weekend': 'A weekend', 'a-few-weeks': 'A few weeks', longer: 'Longer' },
   /* "How do you want to program the game logic?" (2026-12-06, Edward: devices, Verse, MCP, AI, or a mix of AI and
    * your own code): the no-AI choices first. */
@@ -309,6 +320,7 @@ export const FIELD_LABELS = {
   playerCount: 'How many players', world: 'The shape of the world', session: 'How long a session lasts',
   camera: 'Camera', controls: 'Controls', win: 'How you win',
   experienceLevel: 'Your UEFN experience', name: 'Game name', team: 'Who is building it', timeAvailable: 'Time available',
+  purpose: 'Why it is being made', timeline: 'How long there is', depth: 'How deep the design goes',
   logicBy: 'Game logic', assetsBy: 'Assets'
 };
 
@@ -511,8 +523,10 @@ export function missingSteps(record, dataset, lib = null) {
   /* Camera, then controls, each on its own page, unless How it plays was already confirmed (a chat that settled the
    * shape, a saved game): that page shows both as cards. Controls are skipped when only one fits the camera. */
   const c = record.confirmed;
-  if (!c.shape && !c.camera && camerasFor(lib, record.gameTypeKey).length > 1) out.push({ field: 'camera', screen: 'camera' });
-  if (!c.shape && !c.controls && controlsFor(record.camera, lib, record.gameTypeKey).length > 1) out.push({ field: 'controls', screen: 'controls' });
+  /* The project's depth (project-scope.js) leaves some pages out; their best guesses stand. */
+  const asks = (screen) => !skipsScreen(record, screen);
+  if (!c.shape && !c.camera && asks('camera') && camerasFor(lib, record.gameTypeKey).length > 1) out.push({ field: 'camera', screen: 'camera' });
+  if (!c.shape && !c.controls && asks('controls') && controlsFor(record.camera, lib, record.gameTypeKey).length > 1) out.push({ field: 'controls', screen: 'controls' });
   /* How you win, after Controls (skipped when only one condition suits, or when the shape was already settled). */
   if (!c.shape && !c.win && winRule(lib, record.gameTypeKey) && winsFor(lib, record.gameTypeKey, record).length > 1) out.push({ field: 'win', screen: 'win' });
   if (!c.shape || SHAPE_FIELDS.some((f) => !record[f])) out.push({ field: 'shape', screen: 'shape' });
@@ -524,12 +538,12 @@ export function missingSteps(record, dataset, lib = null) {
    * the How it looks page with its cards. Each page is skipped when only one choice is left. */
   if (looksOf(lib)) {
     if (!isRealBrand(record.brandKey)) {
-      if (!c.artFamily && familiesFor(lib, record.camera).length > 1) out.push({ field: 'artFamily', screen: 'artfamily' });
-      if (!c.artStyle && stylesIn(lib, record.artFamily, record.camera).length > 1) out.push({ field: 'artStyle', screen: 'artstyle' });
+      if (!c.artFamily && asks('artfamily') && familiesFor(lib, record.camera).length > 1) out.push({ field: 'artFamily', screen: 'artfamily' });
+      if (!c.artStyle && asks('artstyle') && stylesIn(lib, record.artFamily, record.camera).length > 1) out.push({ field: 'artStyle', screen: 'artstyle' });
       const fixed = (lookEntry(lib, 'artStyle', record.artStyle) || {}).palette;
-      if (!c.palette && !fixed) out.push({ field: 'palette', screen: 'colours' });
+      if (!c.palette && asks('colours') && !fixed) out.push({ field: 'palette', screen: 'colours' });
     }
-    if (!c.look) out.push({ field: 'look', screen: 'look' });
+    if (!c.look && asks('look')) out.push({ field: 'look', screen: 'look' });
   }
   if (!record.experienceLevel) out.push({ field: 'experienceLevel', screen: 'experience' });
   return out;
@@ -550,7 +564,7 @@ export function readyToSign(record, dataset, lib = null) {
 /* Handing a record from one tool to another                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
-const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'experienceLevel', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'name', 'reelType', 'source'];
+const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'name', 'reelType', 'source'];
 
 /**
  * The record as URL query parameters, so the randomiser and chat pages can hand over to the guide with a
@@ -605,6 +619,9 @@ export function recordFromQuery(search, { dataset, lib }) {
     paletteMade: (v) => Boolean(parseMade(v)),
     desc: (v) => v.length <= 1500,
     ageBand: (v) => Boolean(ratingId(v)),
+    purpose: (v) => Object.hasOwn(VALUE_LABELS.purpose, v),
+    timeline: (v) => Boolean(timelineOf(v)),
+    depth: (v) => Object.hasOwn(VALUE_LABELS.depth, v),
     scare: (v) => Object.hasOwn(VALUE_LABELS.scare, v),
     violence: (v) => Object.hasOwn(VALUE_LABELS.violence, v),
     flashing: (v) => Object.hasOwn(VALUE_LABELS.flashing, v),

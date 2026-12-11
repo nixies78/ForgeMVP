@@ -1,0 +1,877 @@
+{
+  "id": "phasmophobia",
+  "name": "Phasmophobia",
+  "type": "Co-op horror: ghost-hunting investigation",
+  "preset": "survival_horror",
+  "engine": "ue",
+  "players": "1-4",
+  "summary": "Up to four investigators enter a haunted house with equipment from their truck, gather three pieces of evidence produced by a ghost whose type is secret, keep their sanity up in the dark, survive hunts, name the ghost in the journal and leave for money and XP to spend on more equipment.",
+  "modules": [
+    "online",
+    "communication",
+    "speech",
+    "spawning",
+    "space",
+    "motion",
+    "interaction",
+    "zones",
+    "levels",
+    "attributes",
+    "vitals",
+    "ai",
+    "pathfinding",
+    "perception",
+    "inventory",
+    "economy",
+    "shop",
+    "objectives",
+    "mystery",
+    "win",
+    "progression"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "spawn-fixed",
+    "win-conditions",
+    "move-character",
+    "move-physics",
+    "net-authoritative"
+  ],
+  "ruleSettings": {
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "investigators",
+          "reads": [
+            "ObjectiveState"
+          ],
+          "when": "The contract ends when the required \"leave\" objective is done (truck lever pulled with the exit unlocked)."
+        },
+        {
+          "side": "investigators",
+          "reads": [
+            "LifeState"
+          ],
+          "when": "The contract ends (lost) when every investigator's LifeState.alive is false."
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Wallets": "saved",
+    "Inventories": {
+      "default": "round",
+      "player": "saved"
+    }
+  },
+  "settleOrder": {
+    "round": [
+      "contract"
+    ]
+  },
+  "needs": [
+    "physics-ball"
+  ],
+  "content": [
+    {
+      "table": "MysteryDefs",
+      "rows": "One row per ghost type: answerId, its three evidence clues, and behaviour (hunt sanity threshold, speed, roam and interaction rates, strengths and weaknesses). Replaces the v0.3 GhostDefs extension."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "Per map: one zone per room with its volume and start properties (lit false, temperature); the truck as a safe zone"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "The maps (small houses, farmhouse, school, prison...) with zone list, fuse box and truck location"
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Equipment: EMF reader, spirit box, ghost writing book, thermometer, UV light, D.O.T.S., video camera, photo camera, crucifix, smudge sticks, salt, sanity pills (useEffect Pills), walkie-talkie; price, states (on, battery, photos) and worldEntity (the prop it becomes when placed)"
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "One buy offer per equipment item, price per unit"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Investigator body and ghost body (movementProfile walk, move-character); each equipment prop and throwable (movementProfile prop, move-physics); doors, light switches, fuse box, truck lever; dataLifetime entity for props"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "walk (move-character): investigator walk and sprint with stamina, ghost walk and hunt speed; prop (move-physics) for thrown items"
+    },
+    {
+      "table": "AttributeDefs / EffectDefs",
+      "rows": "Sanity 0-100 and Health; DarkDrain (periodic), GhostEventDrain (instant), Pills (+40 instant), GhostKill (health to 0)"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Ghost behaviour: roam, interact, hunt-chase, with senses (sight, electronics, voice)"
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Optional objectives counted by event: EquipmentUsed (smudge near the ghost, photo of the ghost), GhostEvent (witness one), PhraseHeard (ghost answers), ZoneEntered (find the ghost room); the required \"leave\": Interacted on the truck lever"
+    },
+    {
+      "table": "PhraseDefs",
+      "rows": "Spirit box and ghost phrases (\"where are you\", \"give us a sign\", the ghost's name) and their variants"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "Money, keptAcross: saved"
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Equipment tiers and items unlocked by level"
+    },
+    {
+      "table": "FlowDef",
+      "rows": "mode rounds; scopes: round (one contract), settleOrder round: contract; phases lobby, setup, investigation, results"
+    },
+    {
+      "table": "GameRules",
+      "rows": "Setup time, sanity drain rate, hunt duration, reward multiplier, respawnSeconds empty (no respawn); difficulties still have no table (one GameRules row)"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Secret ghost type",
+      "to": "Secret (mystery, server) from MysteryDefs",
+      "how": "mystery draws the ghost type when the round scope starts; Secret.answer and Secret.clues are server-only. haunt and equipment read it on the server. The v0.3 HauntState.ghostTypeId and GhostDefs are gone."
+    },
+    {
+      "concept": "Evidence appearing",
+      "to": "RevealClue -> ClueRevealed (mystery); EquipmentReading (equipment, extension)",
+      "how": "equipment works out what a device shows (EMF 5, a spirit box answer, writing, freezing temperature) and, when it is one of the ghost's three evidence, sends RevealClue; mystery marks it revealed and emits ClueRevealed (progress). The device's own output is EquipmentReading (cue)."
+    },
+    {
+      "concept": "Journal and ghost guess",
+      "to": "Guesses (mystery, tagged menu); SubmitGuess; GuessJudged",
+      "how": "menus send SubmitGuess (choice) and read Guesses through readsAny menu; mystery judges it. Evidence marks are the player's own notes in the journal widget, as in the game, so no journal system or MarkEvidence command."
+    },
+    {
+      "concept": "Rooms, lights and temperature",
+      "to": "ZoneState (zones), SetZoneProperty, ZoneEntered/ZoneLeft/ZoneChanged",
+      "how": "zones tracks which room each investigator is in and its lit and temperature properties; darkness (extension) turns light switches and the fuse box into SetZoneProperty and haunt sets the ghost room's temperature."
+    },
+    {
+      "concept": "Sanity draining in the dark",
+      "to": "AttributeState, ActiveEffects (attributes); darkness (extension)",
+      "how": "darkness hears ZoneEntered, ZoneLeft and ZoneChanged and sends ApplyEffect DarkDrain or RemoveEffect. ZoneDefs has enterEffect and leaveEffect, but no model system applies them and they cannot depend on a property, so this glue stays."
+    },
+    {
+      "concept": "Ghost movement and chase",
+      "to": "AiState (ai), Paths (pathfinding), Awareness (perception), Motion (motion)",
+      "how": "ai chooses roam, interact or chase and sends FindPath; pathfinding steers over the navmesh with MoveEntity; with the Hunting tag ai targets what perception reports."
+    },
+    {
+      "concept": "Ghost hears players speak",
+      "to": "ReportPhrase (input) -> PhraseHeard (speech); Awareness (perception)",
+      "how": "the speech-to-text plugin runs behind Controls' input port; Controls sends ReportPhrase through sendsAny input. speech checks it and emits PhraseHeard; perception and haunt hear it, equipment answers on the spirit box."
+    },
+    {
+      "concept": "Ghost interactions and throws",
+      "to": "Interact, SetFlag, ApplyForce, SetZoneProperty",
+      "how": "haunt sends Interact on doors and switches (payload still playerId), SetFlag on the fuse box and ApplyForce on a prop, which now moves by its own move-physics profile; then emits GhostEvent."
+    },
+    {
+      "concept": "Hunts",
+      "to": "HauntState (haunt, extension); Tags; Timers",
+      "how": "after the setup timer haunt checks team-average sanity against MysteryDefs.behaviour, adds Hunting, locks the exit (SetFlag), starts the hunt timer and emits HuntStarted (cue, hud); a crucifix or smudge (EquipmentUsed) prevents or ends it."
+    },
+    {
+      "concept": "Death in a hunt",
+      "to": "LifeState (vitals)",
+      "how": "haunt hears Collided between the hunting ghost and a player and sends ApplyEffect GhostKill; vitals emits Died; communication moves the player to the dead channel."
+    },
+    {
+      "concept": "Three-slot hand and devices",
+      "to": "Inventories slots with state, SelectSlot, UseItem, SetItemState (inventory); EquipmentState (extension)",
+      "how": "the hand is a 3-slot container on the investigator; Controls sends SelectSlot and UseItem; pills apply their useEffect in inventory; equipment hears ItemUsed and toggles the slot's on/battery state. Placing a device (PlaceEquipment) removes the row and spawns ItemDefs.worldEntity, with its state copied to EquipmentState."
+    },
+    {
+      "concept": "Proximity voice, walkie-talkie and dead chat",
+      "to": "Channels (communication)",
+      "how": "proximity by default; equipment sends SetChannel radio while a walkie is keyed; the dead move to the dead channel on Died."
+    },
+    {
+      "concept": "Optional objectives and leaving",
+      "to": "ObjectiveState (objectives); Outcome (win, win-conditions)",
+      "how": "objectives hears progress: EquipmentUsed, GhostEvent, PhraseHeard, ZoneEntered and Interacted count from ObjectiveDefs. win-conditions, set in ruleSettings, ends the contract on \"leave\" done or everyone dead."
+    },
+    {
+      "concept": "Contract grade, money, XP, lost equipment",
+      "to": "ContractResult (contract, extension); Wallets; Profile via GrantXP; Inventories",
+      "how": "contract settles the round scope before the reset (settleOrder): it grades guess, survivors, objectives and photos, sends GrantCurrency and GrantXP and RemoveItem for the dead's carried gear from their saved stash, and writes ContractResult (tagged menu) for the results screen. save writes at ScopeEnded."
+    },
+    {
+      "concept": "Buying equipment and choosing a map",
+      "to": "ShopStock (shop), Inventories (player: saved); LevelState (levels)",
+      "how": "menus send Purchase and ChooseNext (choice); shop spends and adds to the player's saved stash as one step; levels offers the contract board."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "data",
+      "id": "HauntState",
+      "lifetime": "round",
+      "authority": "server",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "favouriteRoom (zoneId)",
+        "activity",
+        "huntPhase",
+        "huntCooldownEndsAt",
+        "targetPlayer"
+      ],
+      "why": "The ghost's director state (activity, hunt phase, favourite room). The type itself now lives in Secret; nothing in ai or mystery holds hunt pacing driven by team sanity."
+    },
+    {
+      "kind": "data",
+      "id": "EquipmentState",
+      "lifetime": "entity",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "itemId",
+        "on",
+        "placed",
+        "battery",
+        "reading",
+        "photos"
+      ],
+      "why": "A placed or dropped device is an entity with state; inventory slot state covers devices in the hand, but there is no command that turns a slot into a world entity and back with its state."
+    },
+    {
+      "kind": "data",
+      "id": "ContractResult",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "tags": [
+        "menu"
+      ],
+      "fields": [
+        "actualType",
+        "guessCorrect",
+        "survivors",
+        "objectivesDone",
+        "photoScore",
+        "reward",
+        "xp"
+      ],
+      "why": "Outcome has grade and payout, but win owns it and the win rule has no way to compute a graded reward; the results screen also needs the revealed ghost type, which Secret (server) and GuessJudged (right only) do not give clients."
+    },
+    {
+      "kind": "command",
+      "id": "PlaceEquipment",
+      "payload": [
+        "playerId",
+        "containerId",
+        "slot",
+        "at"
+      ],
+      "tags": [
+        "input"
+      ],
+      "why": "Putting a held device down (EMF on the floor, camera on a tripod, book in the ghost room). Inventory has no drop or place command, even though ItemDefs now names the worldEntity it becomes."
+    },
+    {
+      "kind": "event",
+      "id": "GhostEvent",
+      "payload": [
+        "entityId",
+        "kind",
+        "zoneId",
+        "target"
+      ],
+      "tags": [
+        "progress",
+        "cue"
+      ],
+      "why": "Manifestations and interactions that drain sanity, leave evidence and count for the \"witness a ghost event\" objective."
+    },
+    {
+      "kind": "event",
+      "id": "HuntStarted",
+      "payload": [
+        "entityId",
+        "target"
+      ],
+      "tags": [
+        "cue",
+        "hud"
+      ],
+      "why": "Hunts change electronics, doors and sound. TagChanged (cue) on Hunting would reach audio but not the HUD, and carries no target."
+    },
+    {
+      "kind": "event",
+      "id": "HuntEnded",
+      "payload": [
+        "entityId"
+      ],
+      "tags": [
+        "cue",
+        "hud"
+      ],
+      "why": "Ends the flicker and the locked exit."
+    },
+    {
+      "kind": "event",
+      "id": "EquipmentUsed",
+      "payload": [
+        "playerId",
+        "entityId",
+        "itemId",
+        "action",
+        "nearGhost"
+      ],
+      "tags": [
+        "progress",
+        "cue"
+      ],
+      "why": "Smudge, crucifix, salt and photos affect the ghost and count for objectives. The model's ItemUsed carries no tags and no context (near the ghost, what was photographed), so objectives cannot hear it."
+    },
+    {
+      "kind": "event",
+      "id": "EquipmentReading",
+      "payload": [
+        "entityId",
+        "itemId",
+        "reading"
+      ],
+      "tags": [
+        "cue"
+      ],
+      "why": "What a device shows or sounds (EMF level, spirit box voice), evidence or not."
+    },
+    {
+      "kind": "system",
+      "id": "haunt",
+      "name": "Haunt",
+      "layer": "systems",
+      "pattern": "Hidden-state director",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "simulation",
+      "ticks": true,
+      "owns": [
+        "HauntState"
+      ],
+      "reads": [
+        "Secret",
+        "MysteryDefs",
+        "AttributeState",
+        "ZoneState",
+        "EquipmentState",
+        "Phrases",
+        "Tags",
+        "GameRules"
+      ],
+      "listens": [
+        "ScopeStarted",
+        "TimerExpired",
+        "PhraseHeard",
+        "EquipmentUsed",
+        "Collided",
+        "Died",
+        "ZoneEntered"
+      ],
+      "sends": [
+        "SpawnEntity",
+        "AddTag",
+        "RemoveTag",
+        "ApplyEffect",
+        "StartTimer",
+        "Interact",
+        "SetFlag",
+        "ApplyForce",
+        "SetZoneProperty"
+      ],
+      "emits": [
+        "GhostEvent",
+        "HuntStarted",
+        "HuntEnded"
+      ],
+      "uses": [
+        "random",
+        "clock"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Spawns the ghost in a favourite room, runs its activity, interactions and hunts from the drawn type's MysteryDefs.behaviour, and kills on contact during a hunt.",
+      "why": "mystery holds the answer and ai decides moves, but nothing paces activity and hunts from team sanity or drives type-specific tricks. Strategies are still chosen per game, so per-type tricks are branches here (the v0.3 ghostrule and ghost-by-table are dropped: MysteryDefs.behaviour now holds the table they read)."
+    },
+    {
+      "kind": "system",
+      "id": "equipment",
+      "name": "Equipment",
+      "layer": "systems",
+      "pattern": "State per entity",
+      "instance": "game",
+      "role": "component",
+      "phase": "simulation",
+      "ticks": true,
+      "owns": [
+        "EquipmentState"
+      ],
+      "reads": [
+        "ItemDefs",
+        "Secret",
+        "MysteryDefs",
+        "HauntState",
+        "ZoneState",
+        "Inventories",
+        "Motion",
+        "Phrases"
+      ],
+      "handles": [
+        "PlaceEquipment"
+      ],
+      "listens": [
+        "ScopeStarted",
+        "ItemUsed",
+        "Interacted",
+        "GhostEvent",
+        "HuntStarted",
+        "HuntEnded",
+        "PhraseHeard",
+        "ZoneChanged"
+      ],
+      "sends": [
+        "RevealClue",
+        "SetItemState",
+        "AddItem",
+        "RemoveItem",
+        "SpawnEntity",
+        "DespawnEntity",
+        {
+          "id": "SetChannel",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "EquipmentUsed",
+        "EquipmentReading"
+      ],
+      "uses": [
+        "clock",
+        "random"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Spawns the owned loadout into the truck; device state in the hand (slot state) and in the world (EquipmentState); works out each reading from the hidden type and sends RevealClue for real evidence; electronics flicker in hunts.",
+      "why": "Inventory has slot state and ItemDefs.worldEntity but no drop, place or pick-up that carries state between a slot and an entity; and deriving a device reading from Secret is game logic mystery leaves to the game (RevealClue is sent 'when the game says')."
+    },
+    {
+      "kind": "system",
+      "id": "darkness",
+      "name": "Darkness",
+      "layer": "systems",
+      "pattern": "Zone effect glue",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "reads": [
+        "ZoneState",
+        "ZoneDefs",
+        "Tags"
+      ],
+      "listens": [
+        "ZoneEntered",
+        "ZoneLeft",
+        "ZoneChanged",
+        "Interacted"
+      ],
+      "sends": [
+        "ApplyEffect",
+        "RemoveEffect",
+        "SetZoneProperty"
+      ],
+      "purpose": "Light switches and the fuse box set zone lit; investigators in an unlit zone get DarkDrain, removed when the light comes on or they leave.",
+      "why": "zones has the rooms and properties, but no model system applies ZoneDefs.enterEffect/leaveEffect (zones sends nothing; hazards listens to raw triggers, not zones) and no effect can depend on a zone property changing while you stand in it."
+    },
+    {
+      "kind": "system",
+      "id": "contract",
+      "name": "Contract",
+      "layer": "systems",
+      "pattern": "Settle-and-pay",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "outcome",
+      "owns": [
+        "ContractResult"
+      ],
+      "reads": [
+        "Outcome",
+        "Guesses",
+        "Secret",
+        "LifeState",
+        "ObjectiveState",
+        "EquipmentState",
+        "Inventories",
+        "Players",
+        "GameRules"
+      ],
+      "listens": [
+        "OutcomeReached",
+        "GuessJudged"
+      ],
+      "sends": [
+        "GrantCurrency",
+        "GrantXP",
+        "RemoveItem"
+      ],
+      "implements": [
+        "settles",
+        "resettable"
+      ],
+      "purpose": "Settles the round scope before reset: grades guess, survivors, objectives and photos, pays money and XP, takes the dead's carried equipment from their saved stash, and publishes ContractResult for the results screen.",
+      "why": "Outcome now has grade and payout and progression has GrantXP, but nothing turns an outcome into GrantCurrency and GrantXP, and the win rule has no setting for a payout formula."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "mystery + Secret, haunt + HauntState",
+      "home": "Server-only: Secret in a UWorldSubsystem on the server (the model's 'AGameModeBase or world subsystem'); HauntState as a non-replicated component on BP_Ghost. The v0.4 ue home for server + entity ('server-only component (not replicated) or a server map') is now right."
+    },
+    {
+      "thing": "Ghost body: ai + pathfinding + perception + motion",
+      "home": "ACharacter BP_Ghost with UCharacterMovementComponent (profile walk), an AAIController running StateTree with MoveTo on the navmesh (pathfinding), UAIPerceptionComponent; PhraseHeard fed in as ReportNoiseEvent on the server."
+    },
+    {
+      "thing": "Thrown props (move-physics)",
+      "home": "Static mesh actors with physics simulated and replicated movement; ApplyForce as AddImpulse on the server. Per-profile movement rules finally match what Unreal does anyway."
+    },
+    {
+      "thing": "Sanity, Health and drain effects",
+      "home": "GAS: UAbilitySystemComponent on APlayerState (survives the pawn dying), a UAttributeSet with Sanity and Health; GE_DarkDrain periodic, GE_Pills instant, GE_GhostKill."
+    },
+    {
+      "thing": "Rooms (zones + ZoneState)",
+      "home": "A room volume actor per room in each map raising ZoneEntered/ZoneLeft; ZoneState on AGameStateBase (keyedBy game), replicated lit and temperature."
+    },
+    {
+      "thing": "Hand slots and placed devices",
+      "home": "Inventories on a replicated component on the investigator pawn (3 slots, owner-only); placed devices as AActors with a replicated EquipmentState component, destroyed with the actor (lifetime entity)."
+    },
+    {
+      "thing": "Proximity voice, radio, dead channel",
+      "home": "EOS Voice with positional VoIP talkers and attenuation; radio and dead chat as separate channels set by the server. Partial: channel muting rules need custom code."
+    },
+    {
+      "thing": "Voice recognition (speech)",
+      "home": "A speech-to-text plugin (offline model) behind the Enhanced Input layer on APlayerController sending ReportPhrase by Server RPC; speech as a server UWorldSubsystem. speech-recognition partial on UE is right."
+    },
+    {
+      "thing": "Journal, results and shop screens (menus)",
+      "home": "CommonUI/UMG widgets reading Guesses, ContractResult, Wallets and Profile through readsAny menu; evidence marks held in the journal widget only."
+    },
+    {
+      "thing": "Player stash, Wallets, Profile (saved)",
+      "home": "USaveGame per player on that player's own machine. On a listen-server host the host still cannot write a client's local save, so contract's payout must be sent to each client to save itself (or use an online backend)."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 67,
+    "verdict": "fits with extensions",
+    "summary": "v0.4 reached the heart of Phasmophobia for the first time. The mystery module now holds the secret ghost type, its clues and the players' guess, zones holds the rooms with lit and temperature, readsAny lets the journal and results screens read state, ReportPhrase is input, movement profiles let props be physics, pathfinding is separate, and win-conditions plus GrantXP remove fakes. Extensions fell from 25 to 13. What remains is glue the new modules leave to the game: the ghost director (activity and sanity-paced hunts), device readings and placing devices into the world, zone effects that follow a light, and turning an outcome into pay.",
+    "fixed": [
+      "mystery: Secret, MysteryDefs, RevealClue/ClueRevealed, SubmitGuess, Guesses and GuessJudged replace GhostDefs, ghostContent, HauntState.ghostTypeId, the journal system, JournalState, SubmitGhostGuess and JournalChanged.",
+      "zones: ZoneState (occupants, lit, temperature), ZoneDefs and ZoneEntered/ZoneLeft/ZoneChanged replace the rooms system and RoomState; the remaining darkness glue owns no data.",
+      "readsAny and data tags: menus read Guesses (menu) and ContractResult (menu) directly, so no event has to carry the whole journal or results (JournalChanged and ContractResolved are gone).",
+      "ReportPhrase is tagged input: Controls sends it, so the phraseInput presentation system and its 'runs beside Controls' warning are gone.",
+      "MysteryDefs.behaviour holds the per-type parameters, so the ghostrule interface and ghost-by-table strategy were dropped as ceremony.",
+      "Movement profiles per EntityDefs: bodies use move-character and thrown props move-physics, so ApplyForce on a prop is no longer a stretch.",
+      "pathfinding module: ai only decides and sends FindPath; the navmesh is no longer folded into ai.",
+      "Inventory slot state and SelectSlot: the three-slot hand is a real container, pills use ItemDefs.useEffect through UseItem, and UseEquipment is gone (UseItem plus PlaceEquipment).",
+      "Lifetimes per entity or player: Inventories {default: round, player: saved} keeps the stash without making the truck and hands saved; EquipmentState uses the new entity lifetime.",
+      "win-conditions with ruleSettings states \"leave or everyone dead\" in the game file, not in rule code; scoring and points-direct are no longer needed.",
+      "progression GrantXP and the settles contract with settleOrder: XP no longer goes through AwardPoints/ScoreChanged, and the payout runs before the round reset and the save.",
+      "Engine mapping: ue home for authority server + keyedBy entity is now a non-replicated component or server map, so HauntState no longer leaks."
+    ],
+    "strengths": [
+      "Secret (server) plus Guesses (menu) is exactly the shape of the game: the answer never reaches clients, the guess is visible and judged by the model.",
+      "RevealClue 'when the game says' leaves evidence logic to the game while the model owns the answer; equipment only decides when a reading is evidence.",
+      "readsAny with data tags is the right fix: extension data (ContractResult) reaches the model menus without copies or fat events.",
+      "The command/event split still carries the ghost: haunt drives doors, lights, throws, temperature and kills through Interact, SetFlag, ApplyForce, SetZoneProperty and ApplyEffect.",
+      "Sanity as a GAS attribute with periodic and instant effects, and vitals turning health 0 into Died, map one to one onto Unreal."
+    ],
+    "gaps": [
+      "No director for a hidden antagonist: mystery holds the answer and ai decides moves, but activity, hunt timing from team sanity, the setup grace period and per-type tricks are all haunt. Strategies are still chosen per game, so a type picked per round cannot pick its own rule.",
+      "Inventory has slot state and ItemDefs.worldEntity, but no DropItem/PlaceItem/PickUpItem that turns a slot into a world entity and back with its state; equipment does RemoveItem + SpawnEntity and copies state into EquipmentState, and AddItem has no state to restore it on pick-up.",
+      "ZoneDefs.enterEffect and leaveEffect have no system that applies them: zones sends no commands and hazards listens to TriggerEntered/Exited, not ZoneEntered/ZoneLeft. An effect that follows a zone property (dark while the light is off) needs the darkness glue.",
+      "Outcome.grade and payout exist but win owns them and winrule.check has no grade or payout setting; nothing sends GrantCurrency or GrantXP from an outcome, so contract remains.",
+      "mystery: ClueRevealed is tagged hud, but Phasmophobia wants a clue to be found without being announced; GuessJudged carries only right/wrong, so the actual type cannot be shown at the end without an extension; there is no SecretDrawn event (haunt reacts to ScopeStarted and reads Secret, racing mystery on the same event); Guesses.notes has no command to write it; MysteryDefs is untagged content, so the journal widget cannot legally list ghost types and their evidence.",
+      "ItemUsed carries no tags and no context, so the smudge and photo objectives need EquipmentUsed; ItemUsed and UseItem name an item, not a slot, so two of the same device in the hand are ambiguous.",
+      "speech: ReportPhrase has no loudness (Phrases does), and the ghost reacting to any talking, not a set phrase, is still not expressed. Folding a speech-to-text model into Controls' input port is legal now but hides a heavy client component.",
+      "Interact's payload is still playerId; the ghost opening doors sends it as a non-player.",
+      "spawning still listens for Died and there is no no-respawn spawn rule; an empty GameRules.respawnSeconds is the only way to say it.",
+      "Difficulty (drain rate, setup time, reward multiplier) still has no table; LevelDefs.rulesOverride is per map, not per chosen difficulty.",
+      "Engine mapping: saved-per-player is 'yes' on UE, but on a listen server the host cannot write a client's USaveGame; contract's payout must be saved by each client. The checker still does not warn about it."
+    ],
+    "recommendations": [
+      "Give ai or mystery a 'director' piece: an antagonist whose behaviour row comes from the drawn secret (MysteryDefs.behaviour -> AiDefs), with pacing driven by a named attribute (team-average sanity) and a hunt state, so haunt shrinks to type tricks.",
+      "Add DropItem and PickUpItem to inventory: spawn ItemDefs.worldEntity carrying the slot's state, and the reverse; and let AddItem carry state.",
+      "Let zones (or hazards) apply ZoneDefs.enterEffect/leaveEffect on ZoneEntered/ZoneLeft, and allow an effect conditioned on a zone property ('while lit is false').",
+      "Give winrule a grade/payout setting (a formula over named data, like points-formula) and have economy and progression hear OutcomeReached to pay Outcome.payout.",
+      "mystery: make ClueRevealed's hud tag optional per clue, add the answer to GuessJudged (or a RevealAnswer at scope end), emit a SecretDrawn event, add a SetGuessNotes command, and tag MysteryDefs menu.",
+      "Tag ItemUsed progress and add containerId and slot to UseItem and ItemUsed.",
+      "Add loudness to ReportPhrase and a VoiceActivity event perception can hear.",
+      "Generalise Interact's payload from playerId to actorEntityId.",
+      "Add a spawn-none rule, or make spawning's Died listener depend on the rule.",
+      "Add a DifficultyDefs table (or a rulesOverride on a chosen option) that GameRules reads per contract.",
+      "Have the checker warn when saved owner data is written by a listen-server host on UE."
+    ]
+  },
+  "history": [
+    {
+      "modelVersion": "0.2.0-draft",
+      "score": 5,
+      "fitPercent": 50,
+      "verdict": "strains",
+      "extensions": 30
+    }
+  ],
+  "previous": {
+    "modelVersion": "0.3.0-draft",
+    "score": 6,
+    "fitPercent": 58,
+    "verdict": "fits with extensions",
+    "extensions": 25
+  },
+  "checker": {
+    "modelVersion": "0.4.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do voice and proximity chat you control (needed by Chat and pings). Check the limits before building.",
+        "ids": [
+          "voice-chat"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do recognising spoken phrases (needed by Voice commands). Check the limits before building.",
+        "ids": [
+          "speech-recognition"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerLeft (from Players).",
+        "ids": [
+          "players",
+          "PlayerLeft"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectApplied (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectApplied"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "spawning",
+      "communication",
+      "speech",
+      "space",
+      "interaction",
+      "zones",
+      "levels",
+      "motion",
+      "attributes",
+      "vitals",
+      "ai",
+      "pathfinding",
+      "perception",
+      "inventory",
+      "economy",
+      "shop",
+      "objectives",
+      "mystery",
+      "win",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "save",
+      "content",
+      "sync",
+      "spawning",
+      "communication",
+      "space",
+      "interaction",
+      "levels",
+      "attributes",
+      "vitals",
+      "ai",
+      "perception",
+      "inventory",
+      "economy",
+      "shop",
+      "objectives",
+      "win",
+      "progression",
+      "motion",
+      "speech",
+      "pathfinding",
+      "zones",
+      "mystery",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "haunt",
+      "equipment",
+      "darkness",
+      "contract"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "voice-chat",
+        "name": "Voice and proximity chat you control",
+        "by": "Chat and pings",
+        "support": "partial"
+      },
+      {
+        "id": "speech-recognition",
+        "name": "Recognising spoken phrases",
+        "by": "Voice commands",
+        "support": "partial"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "physics-ball",
+        "name": "Responsive physics objects (balls, crates)",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 33,
+    "totalSystems": 57,
+    "usedPercent": 58,
+    "usedModules": 21,
+    "totalModules": 45,
+    "extensionCount": 13,
+    "extensionSystems": 4
+  }
+}

@@ -20,6 +20,7 @@ import { suggestionsFor } from './name-banks.js';
 import { familiesFor, lookEntry, lookGuess, stylesIn, familyOfStyle } from './design-looks.js';
 import { rankPalettes, rolesOfEntry, rolesFor } from './style/palette-logic.js';
 import { chatGameTypeIds } from './design-fields.js';
+import { PURPOSES, TEAM_CHOICES, purposeOf, skipsScreen, isLight } from './project-scope.js';
 
 export const LOOK_PICTURE_DIR = 'concepts/_media/look-pictures';
 
@@ -181,6 +182,8 @@ export function choose(record, field, value, ctx) {
 /**
  * The stages, in order (2026-12-09, Edward: ONE question at a time, always wait for the answer). The page walks them the same
  * way with the AI and without it; the AI only reads the first description and any change asked for at the "is that right" stage.
+ *   why       why the game is being made (2026-12-10, project-scope.js): it guesses the team, the time and the depth, and the
+ *             depth decides which later stages are asked at all
  *   core      the game type, the setting (or brand) and the tone are known (script mode asks them with buttons)
  *   confirm   the decisions made so far, read back: "Is that right?"
  *   audience  who it is mainly for
@@ -193,17 +196,38 @@ export function choose(record, field, value, ctx) {
  *   exp       their experience
  *   done      the summary and the button to the document
  */
-export const STAGES = ['core', 'confirm', 'audience', 'name', 'desc', 'artKind', 'art', 'palette', 'team', 'exp', 'done'];
+export const STAGES = ['why', 'core', 'confirm', 'audience', 'name', 'desc', 'artKind', 'art', 'palette', 'team', 'exp', 'done'];
 
-/** The stage after `stage`, skipping the look stages when a brand fixes the look. */
+/**
+ * True when the chat need not ask this stage:
+ *   - the look stages, when a brand fixes the look or the depth is a sketch (the best guess stands);
+ *   - who it is for, at a sketch (no business case is written);
+ *   - who is making it, once the purpose has guessed it (the creator can change it in the document);
+ *   - the experience, when the purpose says it (learning: a beginner; a production: experienced);
+ *   - the core, once it is known.
+ */
+export function skipsStage(stage, record) {
+  const sketch = skipsScreen(record, 'artstyle');
+  if (['artKind', 'art', 'palette'].includes(stage)) return looksFixed(record) || sketch;
+  if (stage === 'audience') return sketch || isLight(record);
+  if (stage === 'team') return Boolean(record.purpose && record.team);
+  if (stage === 'exp') return Boolean(purposeOf(record.purpose) && purposeOf(record.purpose).experienceLevel && record.experienceLevel);
+  if (stage === 'core') return coreKnown(record);
+  return false;
+}
+
+/** The stage after `stage`, skipping the ones the brand or the project's depth make unnecessary. */
 export function stageAfter(stage, record) {
   let i = STAGES.indexOf(stage) + 1;
-  while (i < STAGES.length - 1 && looksFixed(record) && ['artKind', 'art', 'palette'].includes(STAGES[i])) i += 1;
+  while (i < STAGES.length - 1 && skipsStage(STAGES[i], record)) i += 1;
   return STAGES[Math.min(i, STAGES.length - 1)];
 }
 
-/** Where a fresh chat stands: 'core' until the three things are known, then 'confirm'. */
-export const startStage = (record) => (coreKnown(record) ? 'confirm' : 'core');
+/** Where a fresh chat stands: 'why' until the purpose is known, then 'core' until the three things are, then 'confirm'. */
+export const startStage = (record) => (!record.purpose ? 'why' : coreKnown(record) ? 'confirm' : 'core');
+
+/** The purposes as buttons, with their one-liners. */
+export const purposeChoices = () => PURPOSES.map((p) => ({ value: p.id, label: p.label, line: p.line }));
 
 export const YES_WORDS = /^(yes|yep|yeah|yup|right|correct|ok|okay|sure|good|looks good|that's right|that is right|all good|fine)\b/i;
 export const isYes = (text) => YES_WORDS.test(String(text || '').trim());
@@ -277,7 +301,7 @@ export function artOptionsIn(lib, record, family, count = 4) {
   });
 }
 
-export const teamChoices = () => Object.entries(VALUE_LABELS.team).map(([value, text]) => ({ value, label: text }));
+export const teamChoices = () => TEAM_CHOICES.map((value) => ({ value, label: VALUE_LABELS.team[value] }));
 export const experienceChoices = () => ['beginner', 'some', 'experienced'].map((value) => ({ value, label: VALUE_LABELS.experienceLevel[value] }));
 
 /**
@@ -289,6 +313,9 @@ export const experienceChoices = () => ['beginner', 'some', 'experienced'].map((
  * `scripted` is true when there is no AI: the core stage then asks the type, setting, tone and player count itself.
  */
 export function next(record, { lib, dataset, stage = 'core', family = null, scripted = false, devMode = false, nameBanks = null }) {
+  if (stage === 'why') {
+    return { kind: 'chips', field: 'purpose', text: 'First, why are you making this game? It decides how many questions I ask: a game jam gets a few, a full production gets the lot. Pick one, or tell me in your own words.', chips: purposeChoices() };
+  }
   if (stage === 'core') {
     if (scripted) {
       if (!record.gameTypeKey) return { kind: 'chips', field: 'gameTypeKey', text: 'What kind of game is it? Pick the closest, or describe it in a few words.', chips: typeChoices(lib, dataset, { devMode }) };

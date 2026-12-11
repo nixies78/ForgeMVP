@@ -25,6 +25,7 @@ import { lookLabel, looksOf } from '../../design-looks.js';
 import { ideaFor } from '../../name-banks.js';
 import { recordFromState } from '../state.js';
 import { stampOf } from '../../business/engine.js';
+import { isLight } from '../../project-scope.js';
 
 export function renderSignoff(ctx) {
   const { data, state, actions, lib } = ctx;
@@ -165,7 +166,8 @@ export function detailedPanel(ctx, record) {
           ? 'Writing the detailed document… this takes about 20 seconds.'
           : 'This is the rules-only document. An AI can draft a more detailed one from everything you have answered and your business case. It is marked as a draft and you can rewrite any part.'),
         buttonRow([
-          button({ label: 'Open the business case', variant: 'quiet', onClick: () => actions.changeChoice('business') }),
+          /* A light purpose has no business case (project-scope.js isLight). */
+          isLight(ctx.state.design) ? null : button({ label: 'Open the business case', variant: 'quiet', onClick: () => actions.changeChoice('business') }),
           button({ label: working ? 'Writing…' : 'Generate the detailed game design document', variant: 'secondary', iconName: 'document', disabled: working, onClick: () => actions.generateDetailed() })
         ])
       ]
@@ -252,7 +254,7 @@ function choiceRows(ctx, record) {
     ['Tone', (lib.tone[record.tone] || {}).label || record.tone, 'tone'],
     ...(looksOf(lib) ? [['How it looks', ['artStyle', 'palette', 'light', 'characters'].map((f) => (record[f] ? lookLabel(lib, f, record[f]) : null)).filter(Boolean).join(' · ') || 'Not chosen yet', 'look']] : []),
     ['Your UEFN experience', valueLabel('experienceLevel', record.experienceLevel), 'experience'],
-    ['Business case', record.business ? 'Made (cards on the Business case page)' : 'Not made yet', 'business']
+    ...(isLight(record) ? [] : [['Business case', record.business ? 'Made (cards on the Business case page)' : 'Not made yet', 'business']])
   ];
   return rows.map(([label, value, target]) =>
     h(

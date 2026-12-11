@@ -1,0 +1,111 @@
+You are a senior game architect (shipped multiplayer and single-player games in Unreal Engine, including heavy use of the Gameplay Ability System, ECS/Mass, and data-driven content pipelines). Critique the architecture below hard and concretely. Do not be polite; find what breaks.
+
+CONTEXT: Forge is a tool that walks a creator through designing a game, then produces a design document and a step-by-step build guide for AI coding agents. Every game Forge designs must map onto ONE fixed, engine-neutral architecture (below): a game's design selects which systems it has (by feature flags), fills content tables with rows, picks swappable rules (strategies), and the platform ports are the only engine-specific part (today UEFN/Verse; next Unreal Engine; UEFN "devices" may go away, so nothing outside the ports may depend on them). Automated checks enforce the six rules for every game type. Goal: malleable enough to fit ANY game, efficient, and consistent with established game programming patterns. It is a design model, not code.
+
+ANSWER IN THIS STRUCTURE (max ~1200 words, plain text, numbered):
+1. Verdict in 3 lines: is the backbone sound?
+2. The 5 most serious structural problems, ranked. For each: what breaks (name a concrete game or genre), and the exact change to the model (add/remove/split/merge a system, data, event, interface, rule, or layer).
+3. Missing pieces needed to cover any game (genres it cannot express today), and which of them belong in the core vs as optional modules.
+4. Set in stone vs expandable: list what should be the fixed core (never changes per game), and what should be extension points; propose the extension mechanism (e.g. modules declaring systems/events/data, generic attributes, tags).
+5. Fit with established patterns, specifically Unreal's Gameplay Ability System (AbilitySystemComponent, GameplayAbility, GameplayEffect, AttributeSet, GameplayTags, GameplayCues, AbilityTasks, prediction): where this model maps onto GAS, where it conflicts, and whether it should adopt GAS-like generic concepts (attributes + modifiers/effects, tags, cues) instead of bespoke systems like health/economy. Also comment on ECS/component composition vs this system-level model.
+6. Efficiency and runtime risks: event bus misuse, per-frame work, ordering, multiplayer authority/replication and prediction, determinism, save versioning.
+Be specific to the items named below; refer to them by id.
+
+THE ARCHITECTURE:
+RULES: 1) One owner writes each piece of data. Anyone may read it. 2) Systems talk through events, never by calling each other. 3) Content is data: items, enemies and levels are rows in tables, not code. 4) Only the platform ports know the engine. Swap a port, keep the game. 5) Anything that holds round state can be reset, so a new round starts clean. 6) A layer only uses the layers below it. Presentation shows the game; it never changes it directly.
+LAYERS (high to low): Presentation: What the player sees and hears. Listens, shows, asks. | Gameplay systems: The rules of the game. Each owns its own data and announces changes. | Core: The frame every game has: the director, the flow, time, rules and the event bus. | Data: Content tables and the live state of the game. | Platform ports: The only engine-specific part. Each port has one adapter per engine.
+FEATURES: multiplayer, teams, health, combat, hazards, items, enemies, objectives, levels, economy, progression
+GAME TYPES -> features: combat[multiplayer,teams,health,combat,items,hazards]; survival_horror[health,enemies,items,objectives,hazards]; adventure_rpg[health,combat,enemies,items,objectives,levels,economy,progression]; social_roleplay[multiplayer,items,economy]; sim_tycoon[economy,progression,items]; platforming[hazards,health,items,levels]; puzzle_mystery[objectives,levels,items]; party_minigames[multiplayer,teams,levels,objectives]; sports_racing[multiplayer,teams,levels]; strategy_defense[enemies,health,economy,levels,hazards]
+
+SYSTEMS (id | layer | pattern | when | owns | reads | emits | listens | uses | implements) + purpose:
+- director | core | Singleton-style service | when:always | owns:- | reads:- | emits:- | listens:- | uses:flow,clock,rules,bus | impl:-
+  The one object that starts the game: it creates every system once, in order, and hands each the services it needs. Nothing else creates systems, so there is never a second copy.
+- flow | core | State machine | when:always | owns:MatchState | reads:GameRules,PlayerSession | emits:PhaseChanged,RoundStarted,RoundEnded,GameEnded | listens:PlayerJoined,WinReached,TimerExpired,LevelCompleted | uses:clock,bus,resettable | impl:resettable
+  Lobby, intro, playing, round over, results: one phase at a time, and one place that decides what comes next. Starting a round resets everything that can be reset.
+- clock | core | Service | when:always | owns:Timers | reads:- | emits:TimerExpired | listens:- | uses:time,bus | impl:resettable
+  Round timers, countdowns and delays. Systems ask for a timer by name and hear when it runs out.
+- rules | core | Configuration | when:always | owns:GameRules | reads:- | emits:- | listens:- | uses:- | impl:-
+  The tuning numbers in one place: round length, score to win, lives, team count, respawn delay. Changing a rule never means changing code.
+- bus | core | Observer | when:always | owns:- | reads:- | emits:- | listens:- | uses:- | impl:-
+  Carries every event from the system that announces it to the systems that listen. Systems never need to know each other, so one can be added or removed alone.
+- random | core | Service | when:always | owns:- | reads:- | emits:- | listens:- | uses:- | impl:-
+  Every random choice (spawn points, loot, level layout) comes from one seeded source, so a game can be replayed and a bug reproduced.
+- content | data | Data tables | when:always | owns:ItemDef,PickupDef,HazardDef,EnemyDef,LevelDef,ObjectiveDef,ProductDef,UnlockDef | reads:- | emits:- | listens:- | uses:- | impl:-
+  Every kind of thing the game has many of is a table: one row per item, enemy, level or product. Factories read rows; adding content is adding a row.
+- players | systems | Registry | when:always | owns:PlayerSession | reads:- | emits:PlayerJoined,PlayerLeft | listens:- | uses:session,bus | impl:-
+  Who is in the game: joins, leaves, and each player's session. Every other system asks Players rather than tracking players itself.
+- teams | systems | Strategy | when:teams | owns:Team | reads:GameRules,PlayerSession | emits:TeamAssigned | listens:PlayerJoined,PlayerLeft | uses:bus | impl:-
+  Puts players on sides and keeps them balanced. The rule for choosing a side can be swapped (auto-balance, pick, fixed).
+- spawning | systems | Factory + Object pool | when:always | owns:Pools | reads:LevelDef,EnemyDef,PickupDef,Team,GameRules | emits:PlayerSpawned,EntitySpawned | listens:RoundStarted,PlayerJoined,TeamAssigned,PlayerEliminated,EntityDestroyed,LevelLoaded | uses:world,character,random,bus,poolable? | impl:-
+  Puts players and things into the world: picks a spawn point, makes the thing from its content row, and reuses things from a pool instead of creating and destroying them.
+- health | systems | Component + Interface | when:health | owns:HealthState | reads:GameRules | emits:Damaged,PlayerEliminated,EntityDestroyed | listens:PlayerSpawned,EntitySpawned | uses:bus | impl:damageable,resettable
+  Holds health for players and things, takes damage through one contract, and announces hits and eliminations. Weapons, traps and enemies all hurt things the same way.
+- combat | systems | Strategy | when:combat | owns:- | reads:ItemDef,Inventory | emits:AttackMade | listens:- | uses:input,bus,damageable | impl:-
+  Turns a player's attack into damage: each weapon's behaviour comes from its row (range, rate, damage), so a new weapon is a new row.
+- hazards | systems | Strategy | when:hazards | owns:HazardState | reads:HazardDef | emits:- | listens:RoundStarted | uses:damageable,bus | impl:resettable,poolable
+  Spikes, lava, flame jets, falling blocks: each hazard's timing and damage comes from its row, and it hurts things through the same contract as weapons.
+- pickups | systems | Object pool | when:items | owns:- | reads:PickupDef | emits:ItemPickedUp | listens:EntityDestroyed | uses:bus | impl:poolable
+  Coins, drops and power-ups in the world. When a player touches one it is announced and goes back to the pool.
+- inventory | systems | Registry | when:items | owns:Inventory | reads:ItemDef | emits:InventoryChanged | listens:ItemPickedUp,Purchased | uses:bus | impl:resettable
+  What each player is carrying. It changes only through pickups and purchases, and announces every change.
+- interaction | systems | Interface | when:always | owns:InteractableState | reads:- | emits:Interacted | listens:- | uses:input,bus | impl:interactable,resettable
+  Doors, buttons, switches, chests: anything a player can use keeps one contract, so the player's 'use' key works on all of them.
+- ai | systems | State machine | when:enemies | owns:AgentState | reads:EnemyDef,PlayerSession | emits:- | listens:EntitySpawned,Damaged | uses:navigation,damageable,bus | impl:poolable,resettable
+  What enemies and characters do: patrol, chase, attack, flee. Each kind's behaviour and numbers come from its row.
+- objectives | systems | Observer | when:objectives | owns:ObjectiveState | reads:ObjectiveDef | emits:ObjectiveCompleted | listens:Interacted,ItemPickedUp,EntityDestroyed | uses:bus | impl:resettable
+  Goals the player works towards (collect five keys, reach the exit, defeat the boss). Each goal is a row that says which events count towards it.
+- scoring | systems | Observer + Strategy | when:always | owns:Score | reads:GameRules,Team | emits:ScoreChanged | listens:PlayerEliminated,EntityDestroyed,ItemPickedUp,ObjectiveCompleted,LevelCompleted | uses:bus,scorerule | impl:resettable
+  Counts points from what happens. The rule for what a point is can be swapped without touching the rest.
+- win | systems | Strategy | when:always | owns:- | reads:GameRules,Score,MatchState,PlayerSession,HealthState | emits:WinReached | listens:ScoreChanged,PlayerEliminated,PlayerLeft,TimerExpired,ObjectiveCompleted | uses:bus,winrule | impl:-
+  Decides when the game or round is won: first to a score, last one standing, all objectives done, timer runs out. One rule, swappable.
+- levels | systems | Factory + State machine | when:levels | owns:LevelState | reads:LevelDef | emits:LevelLoaded,LevelCompleted | listens:RoundStarted,ObjectiveCompleted,Interacted | uses:world,bus | impl:-
+  Loads each level from its row, moves players on when a level is done, and resets the one they left.
+- economy | systems | Registry + Command | when:economy | owns:Wallet | reads:ProductDef,GameRules | emits:CurrencyChanged,Purchased | listens:EntityDestroyed,ObjectiveCompleted,PurchaseRequested | uses:bus | impl:-
+  Each player's money: earned from what happens, spent in the shop. A purchase arrives as a request and is checked here, never applied by the menu.
+- progression | systems | Observer | when:progression | owns:Progress | reads:UnlockDef | emits:Unlocked | listens:ObjectiveCompleted,LevelCompleted,Purchased | uses:bus | impl:-
+  What a player has unlocked over time (levels, skins, upgrades), from the rules in the unlock table.
+- save | systems | Memento | when:progression | owns:SaveProfile | reads:Progress,Wallet | emits:- | listens:GameEnded,Unlocked,PlayerJoined | uses:persistence,bus | impl:-
+  Writes a player's progress when it changes and at the end of a game, and loads it when they join. The only system that talks to storage.
+- hud | presentation | Observer | when:always | owns:- | reads:MatchState,Score,HealthState,Inventory,Wallet,ObjectiveState,Timers | emits:- | listens:PhaseChanged,ScoreChanged,Damaged,InventoryChanged,CurrencyChanged,ObjectiveCompleted,TeamAssigned,LevelLoaded,Unlocked | uses:ui | impl:-
+  Score, timer, health, ammo, objectives: draws what the events announce. Holds no game rules.
+- menus | presentation | State machine (screens) | when:always | owns:- | reads:MatchState,Score | emits:- | listens:PhaseChanged,RoundEnded,GameEnded | uses:ui,input | impl:-
+  Lobby, results and pause screens: they follow the game's phase and show the outcome.
+- shop | presentation | Command | when:economy | owns:- | reads:ProductDef,Wallet | emits:PurchaseRequested | listens:CurrencyChanged,Purchased | uses:ui,input,bus | impl:-
+  Shows what can be bought. A button press becomes a purchase request; Currency and shop decides whether it goes through.
+- audio | presentation | Observer | when:always | owns:- | reads:- | emits:- | listens:PhaseChanged,RoundStarted,GameEnded,Damaged,AttackMade,ItemPickedUp,Interacted,Purchased,PlayerSpawned | uses:sound | impl:-
+  Plays the sound for each event and changes the music with the phase.
+- feedback | presentation | Observer | when:always | owns:- | reads:- | emits:- | listens:Damaged,PlayerEliminated,ItemPickedUp,AttackMade | uses:effects | impl:-
+  Hit flashes, particles, screen shake and camera moves, all triggered by events.
+
+INTERFACES: Resettable{Reset()}; Poolable{Acquire() Release()}; Damageable{ApplyDamage(amount, source) IsAlive()}; Interactable{CanInteract(player) Interact(player)}; Score rule{PointsFor(event)}; Win rule{Check(state)}
+STRATEGIES (swappable rules): Points per elimination->scorerule[health]; Points per pickup->scorerule[items]; Points per objective->scorerule[objectives/levels]; No points->scorerule; First to a score->winrule; Last one standing->winrule[health]; All objectives done->winrule[objectives]; Finish the last level->winrule[levels]; Most points at the buzzer->winrule; No winner->winrule
+PORTS (only engine-specific part; example adapters UEFN / UE): Input: Player input events in Verse / Enhanced Input actions; Players and sessions: Playspace player events (Verse); Fortnite runs matchmaking / Game mode login and logout; online sessions; Player character: The Fortnite character, built in / Character class with a movement component; World: Scene Graph entities or placed props (Verse) / Actors spawned from classes; Navigation: NPC behaviour in Verse / Navigation mesh and AI controllers; Time: Verse async (Sleep) / Timer manager; Storage: Verse persistable data / Save game objects or a cloud save; Interface: Verse UI widgets / UMG / Common UI widgets; Sound: Audio in Verse and the editor / MetaSounds; Effects: Niagara effects in UEFN / Niagara and camera shakes
+
+DATA (lifetime: fields):
+- GameRules (content): roundSeconds: number; rounds: number; scoreToWin: number; lives: number; teamCount: number; respawnSeconds: number; maxPlayers: number
+- ItemDef (content): id: text; name: text; kind: weapon | tool | consumable | cosmetic; damage: number; range: number; rate: number; stack: number; asset: reference
+- PickupDef (content): id: text; gives: ItemDef or currency; amount: number; respawnSeconds: number; asset: reference
+- HazardDef (content): id: text; damage: number; onSeconds: number; offSeconds: number; asset: reference
+- EnemyDef (content): id: text; health: number; speed: number; damage: number; behaviour: patrol | chase | guard; reward: number; asset: reference
+- LevelDef (content): id: text; order: number; spawnPoints: list of positions (and team); goal: ObjectiveDef; map: reference
+- ObjectiveDef (content): id: text; text: text; countsEvent: event name; target: number; next: ObjectiveDef
+- ProductDef (content): id: text; gives: ItemDef or UnlockDef; price: number
+- UnlockDef (content): id: text; unlockedBy: event and amount; gives: text
+- MatchState (match): phase: lobby | intro | playing | roundOver | results; round: number; winner: player or team
+- Timers (round): name: text; secondsLeft: number; running: yes/no
+- PlayerSession (match): player: platform id; name: text; joinedAt: time; ready: yes/no
+- Team (match): id: number; name: text; members: list of players
+- Pools (match): kind: content row; free: list; inUse: list
+- HealthState (round): owner: player or thing; health: number; max: number; lives: number
+- HazardState (round): hazard: HazardDef; on: yes/no; nextChange: time
+- Inventory (round): player: player; slots: list of ItemDef and count; equipped: slot
+- InteractableState (round): thing: reference; open or used: yes/no; lockedBy: ItemDef
+- AgentState (round): agent: EnemyDef; state: idle | patrol | chase | attack | flee; target: player
+- ObjectiveState (round): objective: ObjectiveDef; progress: number; done: yes/no
+- Score (round): who: player or team; points: number
+- LevelState (match): current: LevelDef; completed: list of LevelDef
+- Wallet (match): player: player; balance: number
+- Progress (saved): player: player; unlocked: list of UnlockDef; counters: event and amount
+- SaveProfile (saved): player: player; version: number; progress: Progress; wallet: Wallet balance; savedAt: time
+
+EVENTS (payload): PhaseChanged(from: phase, to: phase); RoundStarted(round: number); RoundEnded(round: number, winner: player or team); GameEnded(winner: player or team); TimerExpired(timer: name); PlayerJoined(player); PlayerLeft(player); TeamAssigned(player, team); PlayerSpawned(player, where); EntitySpawned(thing, row: content row); Damaged(target, amount, source); PlayerEliminated(player, by); EntityDestroyed(thing, by); AttackMade(attacker, weapon: ItemDef); ItemPickedUp(player, pickup: PickupDef); InventoryChanged(player); Interacted(player, thing); ScoreChanged(who, points); WinReached(winner, reason); ObjectiveCompleted(objective: ObjectiveDef, by); CurrencyChanged(player, balance); PurchaseRequested(player, product: ProductDef); Purchased(player, product: ProductDef); Unlocked(player, unlock: UnlockDef); LevelLoaded(level: LevelDef); LevelCompleted(level: LevelDef, by)

@@ -1,0 +1,47 @@
+1. Verdict in 3 lines: The backbone is not sound for shipped multiplayer or spatially complex games. The layered separation and data-driven content are good instincts, but the model lacks authority/replication, a spatial layer, and generic attributes, and it abuses a single event bus for everything. It works only for very small, single-player, turnless experiences.
+
+2. The 5 most serious structural problems, ranked.
+
+1. No network authority, replication, or prediction. Concrete break: `combat` in a competitive shooter or `economy` in `social_roleplay` cannot be server-authoritative. `health` lets any caller apply damage through `Damageable`; `shop` lets a client emit `PurchaseRequested` and blindly trust `Purchased`. There is no client/server split, no RPC, no replicated owner, and no client-side prediction for attacks or movement. Exact change: add a `network` system in Core, active when the `multiplayer` flag is set, owning authority, replication, RPCs, and predicted input. Mark `HealthState`, `Wallet`, and `Inventory` as server-owned; require server validation before any state-changing event is emitted.
+
+2. The bus is the only inter-system channel, with no commands, queries, validation, or ordering. Concrete break: `scoring` and `win` race on `PlayerEliminated` vs `TimerExpired`; `economy` cannot atomically check `Wallet` and reject `PurchaseRequested` before emitting `Purchased`; deterministic replay is impossible because bus subscription order is undefined. Exact change: split the `bus` into a broadcast event stream and a command/request channel with handler return values (Allowed/Rejected). Define publish order or sequence IDs for critical events such as `RoundStarted`, `PlayerEliminated`, and `EntityDestroyed`.
+
+3. No spatial/physics/world abstraction. `spawning` uses `world`, `hazards` needs overlaps, `combat` needs traces, and `ai` needs navigation, but `world`, `navigation`, and collision are not defined systems. Concrete break: an FPS (`combat`) or platformer (`hazards`) cannot exist; `EntitySpawned` carries no transform, so nothing knows where anything is. Exact change: add a `space` system (Core or required module) owning transforms, overlap, raycast, and navigation queries. Make `spawning` consume `space` and emit spawn locations; add `OverlapBegin` and `LineOfSight` events consumed by `combat`, `hazards`, and `ai`.
+
+4. `health` is hardcoded HP/lives with no generic attributes, modifiers, or effects. Concrete break: `adventure_rpg` needs mana, stamina, and armor; `survival_horror` needs hunger and sanity. Adding them means new bespoke systems, violating the one-architecture rule. Exact change: replace `health` with an `attributes` system owning generic `AttributeSet` (base value plus modifiers) and an `effects` system for instant, periodic, and duration modifiers. `Damageable` reads attributes instead of owning `HealthState`; subsume `HealthState` into attributes.
+
+5. `input` is read by `combat`, `interaction`, and `shop` but is not a defined system. Concrete break: no action mapping, rebind, gamepad/touch/mouse unification, or input buffering; `combat` cannot distinguish a tap from a hold. Exact change: add an `input` system owned by Core and fed by platform ports that translates raw input into `InputActionTriggered` events. Gameplay systems listen to actions; they never read raw `input`.
+
+3. Missing pieces needed to cover any game.
+
+Genres it cannot express today: RTS/tactics (unit selection, group orders, fog of war), fighting games (frame data, combos, hitstun), turn-based tactics (turns, action points, deck/hand), racing (vehicle physics, splines), and MMO/persistent worlds (sharding, interest management).
+
+Core (always present or flag-gated): `attributes`+`effects`, `space`/`physics`, `input`, `network` when `multiplayer` is set, and save versioning/migration. Optional modules: `selection`/`orders`, `turn`/`action`, `vehicle`, `fogOfWar`, `deck`/`hand`, `building`/`grid`, `audioZones`, `uiNavigation`.
+
+4. Set in stone vs expandable.
+
+Fixed core (never changes per game): layer order (Presentation > Gameplay > Core > Data > Ports); Rule 1 (one writer, many readers); Rule 4 (ports are the only engine-specific code); Rule 6 (Presentation reads only, never mutates game state); the `bus` as transport; `flow` as the phase state machine; `director` as the single system factory; `content` as row-based definitions.
+
+Extension points: feature-flagged systems, strategies (`scorerule`, `winrule`), content tables/rows, port adapters, and new modules.
+
+Extension mechanism: a module manifest declares systems, events, data tables, and interfaces. The `director` loads modules based on feature flags. Systems subscribe to the `bus` by event type. Use generic key-value attributes with tags (GameplayTags-style) instead of adding columns for every stat. Prefer composition: entity equals ID plus component bags; systems query those bags rather than owning global lookup tables.
+
+5. Fit with GAS and ECS.
+
+Loose mappings: `health`+`Damageable` maps to an `AttributeSet` plus a damage `GameplayEffect`; `combat` with weapon rows maps to `GameplayAbility` activation; `audio` and `feedback` map to `GameplayCues`; the `bus` for `RoundStarted`/`WinReached` maps to high-level `AbilitySystemComponent` broadcast callbacks.
+
+Conflicts: Forge centralizes state in singleton systems (`health` owns `HealthState`), while GAS pushes state onto per-actor `AbilitySystemComponent`s and relies on UE actor replication. Forge has no `AbilityTasks`, no server/client ability activation, no `GameplayEffect` magnitude calculation, and no `GameplayTags` for immunity or stacking. `score` and `objectives` are not abilities and should not be forced into GAS.
+
+Recommendation: adopt GAS-like concepts. Replace bespoke `health` with generic attributes/effects; add `GameplayTags` for categorization and blocking; use `GameplayCues` for client feedback. Keep the `bus` for round-level flow only, not per-entity damage. For ECS: Forge’s system-owned tables are not ECS and will not scale to hundreds of simultaneous entities. Use UE Mass/entity-component for spatial entities (AI, pickups, hazards) and keep Forge systems for rules. `spawning` should spawn archetypes, not just content rows.
+
+6. Efficiency and runtime risks.
+
+Event bus misuse: `hud` listens to 13 events and `score` listens to 7 on a single synchronous bus. A slow `win` or `objectives` handler blocks `hud`. There is no priority, batching, or dead-letter queue; `EntityDestroyed` cascades across `score`, `objectives`, `economy`, and `pickups`.
+
+Per-frame work: no defined tick loop. `ai`, `clock`, and `hazards` presumably tick per entity/hazard. No fixed timestep; float drift across clients breaks determinism even with a seeded `random`.
+
+Ordering: no guaranteed handler order. `RoundStarted` listeners (`spawning`, `teams`, `hazards`, `ai`) may run in any order, so `ai` can act before entities exist.
+
+Multiplayer authority/replication/prediction: none. A client can emit `AttackMade` and apply damage locally. `Wallet` and `Inventory` have no replication story. `save` writes to storage from a game system, risking main-thread hitches.
+
+Determinism and save versioning: `SaveProfile.version` is a single integer with no per-table migration. If `ItemDef` or `UnlockDef` changes, old saves break silently. `Progress` and `SaveProfile` duplicate `wallet`, blurring match state vs player profile. Split into `PlayerProfile` (persistent) and `SessionSave` (match transient), add an explicit `SaveMigration` interface, and version each table independently.

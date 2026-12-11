@@ -1,0 +1,132 @@
+1. VERDICT
+The layering, ports, data-driven content and one-writer rule are sound and match how shipped games are built. What sits on top of them is not: it is a feature checklist of about 10 genres, not a general model. It has no entity model, no authority or replication model, no generic stat or effect layer, and two of its own six rules contradict the system list.
+
+2. FIVE STRUCTURAL PROBLEMS (ranked)
+
+2.1 No entity or component model.
+- HealthState.owner is "player or thing", AgentState, InteractableState and HazardState are each keyed differently, and nothing owns position or transform.
+- A chest that is also damageable and an enemy that is also interactable (a merchant you can kill) cannot be expressed.
+- Pickups and spawning both claim pooling (pickups: pattern "Object pool", owns:-; spawning owns:Pools).
+- Change: add a core Entities registry that owns EntityId and archetype. Every system-owned state becomes a component table keyed by EntityId. Content rows become archetypes that list components and initial values, and spawning is the only creator.
+
+2.2 Rule 2 is violated by design.
+- Combat, hazards and ai "use: damageable", which is a direct call into health. Flow calls Reset() on every system.
+- Damage also has no modification stage. Armor, shields, friendly fire (teams), invulnerability frames (platforming), crits and resistances (adventure_rpg) have nowhere to live.
+- Change: split messaging into two channels.
+  - Commands/requests: ApplyEffect, Purchase, Interact. Each goes to the single owner, which validates it.
+  - Notifications: the bus, past tense only.
+- Damage becomes ApplyEffect(target, EffectDef, source). An owner-run pipeline applies modifiers, then executions, then writes the attribute, then emits Damaged.
+- Reset becomes a lifecycle phase that the director drives, not something flow calls.
+
+2.3 Multiplayer is a feature flag, but it is a cross-cutting concern.
+- There is no authority, replication, client/server split or prediction. The bus is implicitly local.
+- Combat "uses input" directly, so a client could apply damage. HUD reads Timers.secondsLeft, a value written every frame.
+- Any combat or sports_racing game breaks at the first lag spike.
+- Change: add an Authority layer rule. Gameplay systems run on the server. Clients send Intents (input commands) through a Net port. Every data table is tagged replicated / owner-only / server-only. Events are tagged server-only or replicated-cue. Timers store endTime, not secondsLeft.
+
+2.4 Content schemas are genre-hardcoded.
+- ItemDef.damage/range/rate means weapon-only items. A healing potion, a key, a fishing rod or a tycoon machine does not fit.
+- EnemyDef.behaviour is limited to patrol|chase|guard.
+- ObjectiveDef is one countsEvent string with a linear next. "Kill 5 wolves at night" (needs filters), branching quests and optional objectives cannot be expressed.
+- Change:
+  - Every Def gets tags plus an attributes map (name, value) plus effects (list of EffectDef refs).
+  - Behaviour becomes a reference to a behaviour asset (BT or StateTree row).
+  - ObjectiveDef becomes a condition graph: event type plus a tag filter, a count, prerequisites, and a list of next objectives.
+  - Events are typed schemas, not strings.
+
+2.5 Lifetimes are fixed per table and collide.
+- Inventory and HealthState are round-scoped, so an RPG wipes your bag each round.
+- Wallet is match-scoped but saved in SaveProfile.
+- Levels resets the level it left, while flow resets everything on RoundStarted. Two owners of reset.
+- SaveProfile has a version number but no migration.
+- Change: lifetime becomes a per-game setting on each component table (round / match / session / persistent). Reset is driven by scope. Save gets a migration chain (vN to vN+1 functions) and a schema hash, and it serialises declared persistent components, not hand-picked systems.
+
+3. MISSING PIECES
+Genre failures today:
+- sports_racing: [multiplayer,teams,levels] gives no laps, checkpoints, ball, vehicles or physics.
+- strategy_defense: no placement or building, waves, lanes/paths, or unit commands.
+- sim_tycoon: no simulation tick, production chains or placement.
+- platforming: no checkpoints, movement abilities, or moving platforms.
+- social_roleplay: no roles, chat, emotes or housing.
+- adventure_rpg: no XP, levels or stats (progression is unlocks only), no dialogue, no quests beyond linear objectives.
+- puzzle_mystery: no puzzle state or constraint checking.
+- Not expressible at all: turn-based or card games (clock is real-time only), grid/board, rhythm, procedural generation.
+- Cross-cutting gap: there is no overlap or contact event. Pickups, hazards and "reach the exit" all depend on a World port signal that is not modelled.
+
+CORE (needed by everything):
+- Entities
+- Attributes / Effects / Tags
+- Abilities (actions with cost, cooldown and tags)
+- Triggers/Volumes, with an Overlap event from the World port; this replaces UEFN devices
+- Movement and Camera ports
+- Intent/Command channel
+- Authority
+- A sim tick with turn or step mode in clock
+
+OPTIONAL MODULES:
+- Quests/Dialogue
+- Crafting
+- Placement/Building
+- Waves
+- Race (checkpoints, laps)
+- Ball/Physics-sport
+- Vehicles
+- Grid/Board
+- Deck/Cards
+- ProcGen
+- Simulation/Production
+- Stats/XP
+- Chat/Social
+- Checkpoint/Respawn-at
+
+4. SET IN STONE vs EXPANDABLE
+Fixed core: director, lifecycle and scoped reset, flow (the phase graph is data), clock (sim time, ticks, turns), bus (typed, deferred), command channel, entities, attributes/effects/tags, abilities, content registry, rules (typed key-value), random (named streams), authority/replication contract, save and migration, the six rules, and the port interfaces.
+
+Extension points: system modules, component tables, event types, Def schemas, strategies (scorerule, winrule, teamrule, spawnrule, damage executions, AI behaviours), flow phase graphs, and UI screens.
+
+Mechanism: a Module Manifest. Each module declares:
+- systems and their layer
+- components owned
+- events emitted and listened to (typed)
+- content schemas
+- strategies provided and extension slots consumed
+- ports required
+- dependencies
+- lifetimes
+- replication tags
+
+Feature flags become a module list. Game types become module presets. A hierarchical tag registry (Damage.Fire, State.Dead, Team.Red) is the shared vocabulary. The automated checks validate the manifest graph: single writer, no cycles, layer direction, and every listened event has an emitter.
+
+5. FIT WITH GAS AND ECS
+Where the model maps onto GAS:
+- health and Wallet map to AttributeSet attributes.
+- Damageable.ApplyDamage maps to ApplyGameplayEffect with an ExecutionCalculation.
+- Combat item rows map to GameplayAbility plus GameplayEffect specs.
+- Hazards map to periodic GEs applied on overlap.
+- Pickups and power-ups map to GEs.
+- audio and feedback map to GameplayCues; this is also exactly the replication-friendly cosmetic channel you lack.
+- clock delays inside actions map to AbilityTasks.
+- MatchState phase and invulnerability map to GameplayTags.
+
+Where it conflicts:
+- GAS is per-actor (ASC) with direct calls, while this model is bus-only singletons.
+- GAS has prediction keys; this model has no prediction.
+- GAS uses tag queries instead of bespoke enums.
+
+Recommendation: adopt GAS concepts engine-neutrally as core.
+- Attributes plus modifiers, Effects (instant/duration/periodic, stacking), Tags, Abilities, Cues.
+- Delete health as a bespoke system; it becomes a Vitals strategy over attributes that emits Eliminated when an attribute drops to 0 or below.
+- Economy keeps transactions (it is a Command validator) but stores balances as attributes.
+- Inventory stays bespoke; GAS has none.
+- The UE port maps 1:1 onto real GAS. The UEFN port implements a small Verse version.
+
+On ECS: the model is already system-over-data (Mass-like) but without entities. Make components explicit and keep systems as processors. Do not go full archetype-chunk ECS in the design model; it matters only for crowds (strategy_defense hordes), where the port can map to Mass.
+
+6. EFFICIENCY AND RUNTIME RISKS
+- Re-entrancy: EntityDestroyed leads to scoring, then WinReached, then flow resets the world while the destroy is still being dispatched. Require deferred dispatch with an end-of-tick flush and a defined system tick order (input, abilities, effects, AI, triggers, scoring, win, flow).
+- Event floods: Damaged per tick from lava, AttackMade for automatic weapons. Batch or aggregate per tick, and never replicate raw bus traffic.
+- Polling: hud reads Timers every frame; win reads HealthState on every event. Use dirty flags and replicate endTime only.
+- Cosmetics: in multiplayer, presentation must listen to replicated cues, not server events. Combat needs client prediction with server reconciliation (prediction key on each Intent).
+- Determinism: a single shared random stream becomes order-dependent the moment a module is added. Use named substreams seeded from the match seed. Verse Sleep and the UE timer manager are not deterministic, so drive game logic from the sim tick. Replays need recorded Intents plus the seed, which only works once 2.3 is fixed.
+- Strategy contract: Check(state) and PointsFor(event) are untyped. Define read-only snapshot views so strategies cannot write.
+- Save integrity: saving on every Unlocked event is a storage spam risk. Debounce writes, write atomically, and test migrations on every schema change.

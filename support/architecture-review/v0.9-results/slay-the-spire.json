@@ -1,0 +1,4612 @@
+{
+  "id": "slay-the-spire",
+  "name": "Slay the Spire",
+  "type": "Deck-building roguelike: turn-based card combat",
+  "preset": "card_board",
+  "engine": "unity",
+  "players": "1",
+  "summary": "A single-player run up a generated three-act map to the Heart: turn-based card fights against enemies that show their intent, with energy, block and turn-counted statuses, fights and ? events drawn from pools by floor, then card rewards, relics, potions, shops, rest sites, an ascension level picked per run, a run score turned into unlock XP, saved at every room.",
+  "modules": [
+    "cards",
+    "turns",
+    "ai",
+    "attributes",
+    "abilities",
+    "vitals",
+    "inventory",
+    "economy",
+    "shop",
+    "offers",
+    "triggers",
+    "levels",
+    "runmap",
+    "encounters",
+    "dialogue",
+    "scoring",
+    "tallies",
+    "progression",
+    "win",
+    "difficulty"
+  ],
+  "strategies": [
+    "calc-spire-attack",
+    "turns-player-then-world",
+    "points-formula",
+    "win-any",
+    "win-final-level",
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-final-level",
+        "win-conditions"
+      ]
+    },
+    "win-final-level": {
+      "finalLevel": "heart",
+      "side": "player"
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "player",
+          "result": "lose",
+          "reads": [
+            "LifeState",
+            "Players"
+          ],
+          "when": "LifeState[Players.entityId].alive == false"
+        }
+      ]
+    },
+    "points-formula": {
+      "on": "OutcomeReached",
+      "who": "'game'",
+      "let": {
+        "floors": "default(Tallies['game']['floors'].value, 0)",
+        "fights": "default(Tallies['game']['fights'].value, 0)",
+        "elites": "default(Tallies['game']['elites'].value, 0)",
+        "bosses": "default(Tallies['game']['bosses'].value, 0)",
+        "perfect": "default(Tallies['game']['perfect'].value, 0)",
+        "asc": "default(Difficulty.level, 0)"
+      },
+      "points": "floor((5 * floors + 2 * fights + 10 * elites + 50 * bosses + 20 * perfect) * (1 + 0.05 * asc))",
+      "if": "true",
+      "reads": [
+        "Tallies",
+        "Difficulty"
+      ]
+    }
+  },
+  "lifetimes": {
+    "AttributeState": {
+      "default": "entity",
+      "player": "run"
+    },
+    "LifeState": {
+      "default": "entity",
+      "player": "run"
+    },
+    "ActiveEffects": {
+      "default": "entity",
+      "player": "encounter"
+    },
+    "Tags": {
+      "default": "entity",
+      "player": "run"
+    },
+    "AiState": "entity",
+    "GrantedAbilities": "entity",
+    "EntityRegistry": "run",
+    "Inventories": "run",
+    "Wallets": "run",
+    "LevelState": "run",
+    "Scores": "run",
+    "TurnState": "encounter",
+    "EncounterState": "encounter",
+    "ShopStock": "encounter",
+    "Flags": "encounter",
+    "TriggerState": {
+      "default": "entity",
+      "player": "run"
+    },
+    "Tallies": "run",
+    "Offers": "run",
+    "RunMap": "round"
+  },
+  "tags": {
+    "data": {
+      "DeckList": [
+        "menu",
+        "hud"
+      ]
+    },
+    "events": {
+      "EffectApplied": [
+        "hud",
+        "cue"
+      ],
+      "EffectRemoved": [
+        "hud"
+      ],
+      "NodeChosen": [
+        "savepoint",
+        "menu"
+      ],
+      "EncounterStarted": [
+        "cue"
+      ],
+      "EncounterCleared": [
+        "cue"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "run-starts-character-pick",
+      "on": "ScopeStarted",
+      "send": "StartDialogue",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'run'"
+      },
+      "forEach": "player",
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "set": {
+        "nodeId": "choose-character"
+      },
+      "order": 1
+    },
+    {
+      "id": "run-starts-act-and-clock",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'run'"
+      },
+      "order": 2,
+      "sends": [
+        {
+          "send": "StartScope",
+          "set": {
+            "scope": "round"
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTallyTimer",
+          "set": {
+            "for": "game",
+            "name": "playtime",
+            "key": ""
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "character-picked-spawns",
+      "on": "FlagChanged",
+      "send": "SpawnEntity",
+      "if": {
+        "reads": [],
+        "test": "event.key == 'character'"
+      },
+      "forEach": "player",
+      "map": {
+        "defId": "event.value",
+        "owner": "row.playerId"
+      },
+      "set": {
+        "controlled": true
+      }
+    },
+    {
+      "id": "character-spawned-neow",
+      "on": "EntitySpawned",
+      "send": "MakeOffer",
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "exists(Players[event.owner])"
+      },
+      "map": {
+        "playerId": "event.owner"
+      },
+      "set": {
+        "poolId": "neow",
+        "count": 4
+      }
+    },
+    {
+      "id": "act-generates-map",
+      "on": "ScopeStarted",
+      "send": "GenerateRunMap",
+      "map": {
+        "seed": "event.epoch"
+      },
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'round'"
+      },
+      "order": 3
+    },
+    {
+      "id": "act-ends-next-act",
+      "on": "ScopeEnded",
+      "send": "StartScope",
+      "if": {
+        "reads": [
+          "Outcome"
+        ],
+        "test": "event.scope == 'round' and event.reason == 'act-cleared' and count(Outcome) == 0"
+      },
+      "set": {
+        "scope": "round"
+      },
+      "copy": false
+    },
+    {
+      "id": "boss-ends-act",
+      "on": "LevelCompleted",
+      "send": "EndScope",
+      "if": {
+        "reads": [],
+        "test": "event.levelId == 'boss'"
+      },
+      "set": {
+        "scope": "round",
+        "reason": "act-cleared"
+      },
+      "order": 20
+    },
+    {
+      "use": "levels.open-scope",
+      "set": {
+        "scope": "encounter"
+      },
+      "order": 1
+    },
+    {
+      "use": "levels.close-scope",
+      "set": {
+        "scope": "encounter",
+        "reason": "room-done"
+      },
+      "order": 10
+    },
+    {
+      "use": "levels.start-encounter",
+      "if": {
+        "reads": [
+          "LevelDefs",
+          "EncounterPools"
+        ],
+        "test": "exists(LevelDefs[event.levelId].encounter)"
+      },
+      "let": {
+        "pool": "LevelDefs[event.levelId].encounter"
+      },
+      "map": {
+        "poolId": "pool",
+        "encounterId": "first(EncounterPools[pool].entries).encounterId",
+        "depth": "default(Tallies['game']['floors'].value, 0)"
+      },
+      "order": 2
+    },
+    {
+      "id": "encounter-spawns-slot-1",
+      "on": "EncounterStarted",
+      "send": "SpawnEntity",
+      "let": {
+        "grp": "default(first(EncounterDefs[event.encounterId].groups), [])"
+      },
+      "if": {
+        "reads": [
+          "EncounterDefs"
+        ],
+        "test": "count(grp) >= 1"
+      },
+      "map": {
+        "defId": "grp[0]",
+        "owner": "event.encounterId"
+      },
+      "order": 3
+    },
+    {
+      "id": "encounter-spawns-slot-2",
+      "on": "EncounterStarted",
+      "send": "SpawnEntity",
+      "let": {
+        "grp": "default(first(EncounterDefs[event.encounterId].groups), [])"
+      },
+      "if": {
+        "reads": [
+          "EncounterDefs"
+        ],
+        "test": "count(grp) >= 2"
+      },
+      "map": {
+        "defId": "grp[1]",
+        "owner": "event.encounterId"
+      },
+      "order": 4
+    },
+    {
+      "id": "encounter-spawns-slot-3",
+      "on": "EncounterStarted",
+      "send": "SpawnEntity",
+      "let": {
+        "grp": "default(first(EncounterDefs[event.encounterId].groups), [])"
+      },
+      "if": {
+        "reads": [
+          "EncounterDefs"
+        ],
+        "test": "count(grp) >= 3"
+      },
+      "map": {
+        "defId": "grp[2]",
+        "owner": "event.encounterId"
+      },
+      "order": 5
+    },
+    {
+      "id": "event-encounter-dialogue",
+      "on": "EncounterStarted",
+      "send": "StartDialogue",
+      "if": {
+        "reads": [
+          "EncounterDefs"
+        ],
+        "test": "EncounterDefs[event.encounterId].kind == 'event'"
+      },
+      "forEach": "player",
+      "map": {
+        "playerId": "row.playerId",
+        "nodeId": "event.encounterId"
+      },
+      "order": 1
+    },
+    {
+      "id": "room-exit-completes",
+      "on": "LevelExited",
+      "send": "CompleteLevel",
+      "if": {
+        "reads": [
+          "LevelState",
+          "EncounterState",
+          "EncounterDefs"
+        ],
+        "test": "not LevelState.completed and (count(where(EncounterState, 'cleared', false)) == 0 or EncounterDefs[EncounterState.encounterId].kind == 'event')"
+      },
+      "map": {
+        "levelId": "event.levelId"
+      }
+    },
+    {
+      "id": "rest-site-offer",
+      "on": "LevelLoaded",
+      "send": "MakeOffer",
+      "if": {
+        "reads": [],
+        "test": "event.levelId == 'rest-site'"
+      },
+      "forEach": "player",
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "set": {
+        "poolId": "campfire",
+        "count": 2
+      },
+      "order": 3
+    },
+    {
+      "id": "treasure-offer",
+      "on": "LevelLoaded",
+      "send": "MakeOffer",
+      "if": {
+        "reads": [],
+        "test": "event.levelId == 'treasure'"
+      },
+      "forEach": "player",
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "set": {
+        "poolId": "chest-relic",
+        "count": 1
+      },
+      "order": 3
+    },
+    {
+      "id": "pick-card",
+      "on": "OfferPicked",
+      "send": "AddCard",
+      "if": {
+        "reads": [
+          "CardDefs"
+        ],
+        "test": "exists(CardDefs[event.reward])"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "cardId": "event.reward"
+      },
+      "set": {
+        "pile": "deck"
+      },
+      "copy": false
+    },
+    {
+      "id": "pick-relic-or-potion",
+      "on": "OfferPicked",
+      "send": "AddItem",
+      "if": {
+        "reads": [
+          "ItemDefs",
+          "Players"
+        ],
+        "test": "exists(ItemDefs[event.reward])"
+      },
+      "map": {
+        "containerId": "Players[event.playerId].entityId",
+        "itemId": "event.reward"
+      },
+      "set": {
+        "count": 1
+      },
+      "copy": false
+    },
+    {
+      "id": "pick-rest",
+      "on": "OfferPicked",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "Players",
+          "AttributeState"
+        ],
+        "test": "event.reward == 'rest'"
+      },
+      "let": {
+        "me": "Players[event.playerId].entityId"
+      },
+      "map": {
+        "target": "me"
+      },
+      "set": {
+        "effectId": "heal",
+        "source": "rest-site"
+      },
+      "expr": {
+        "magnitude": "floor(default(AttributeState[me]['MaxHP'].current, 0) * 0.3)"
+      },
+      "copy": false
+    },
+    {
+      "id": "pick-smith",
+      "on": "OfferPicked",
+      "send": "MakeOffer",
+      "if": {
+        "reads": [],
+        "test": "event.reward == 'smith'"
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "set": {
+        "poolId": "smith-upgrade",
+        "count": 99
+      },
+      "copy": false
+    },
+    {
+      "id": "removal-bought-offer",
+      "on": "Purchased",
+      "send": "MakeOffer",
+      "if": {
+        "reads": [],
+        "test": "event.offerId == 'card-removal'"
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "set": {
+        "poolId": "remove-a-card",
+        "count": 99
+      }
+    },
+    {
+      "id": "reward-cards",
+      "on": "EncounterCleared",
+      "send": "MakeOffer",
+      "if": {
+        "reads": [
+          "EncounterDefs"
+        ],
+        "test": "EncounterDefs[event.encounterId].kind != 'event' and not has(EncounterDefs[event.encounterId].tags, 'final')"
+      },
+      "forEach": "player",
+      "map": {
+        "playerId": "row.playerId",
+        "poolId": "EncounterDefs[event.encounterId].rewardPool"
+      },
+      "set": {
+        "count": 3
+      },
+      "order": 1
+    },
+    {
+      "id": "reward-gold",
+      "on": "EncounterCleared",
+      "send": "GrantCurrency",
+      "let": {
+        "kind": "EncounterDefs[event.encounterId].kind"
+      },
+      "if": {
+        "reads": [
+          "EncounterDefs"
+        ],
+        "test": "kind in ['normal', 'elite', 'boss'] and not has(EncounterDefs[event.encounterId].tags, 'final')"
+      },
+      "forEach": "player",
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "set": {
+        "currency": "gold"
+      },
+      "expr": {
+        "amount": "floor(random() * 11) + if(kind == 'normal', 10, if(kind == 'elite', 25, 95))"
+      },
+      "order": 2,
+      "copy": false
+    },
+    {
+      "id": "reward-potion",
+      "on": "EncounterCleared",
+      "send": "MakeOffer",
+      "if": {
+        "reads": [
+          "EncounterDefs"
+        ],
+        "test": "EncounterDefs[event.encounterId].kind != 'event' and random() < 0.4 and not has(EncounterDefs[event.encounterId].tags, 'final')"
+      },
+      "forEach": "player",
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "set": {
+        "poolId": "potions",
+        "count": 1
+      },
+      "order": 3
+    },
+    {
+      "id": "reward-elite-relic",
+      "on": "EncounterCleared",
+      "send": "MakeOffer",
+      "if": {
+        "reads": [
+          "EncounterDefs"
+        ],
+        "test": "EncounterDefs[event.encounterId].kind == 'elite'"
+      },
+      "forEach": "player",
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "set": {
+        "poolId": "relic-tiers",
+        "count": 1
+      },
+      "order": 4
+    },
+    {
+      "id": "reward-boss-relic",
+      "on": "EncounterCleared",
+      "send": "MakeOffer",
+      "if": {
+        "reads": [
+          "EncounterDefs"
+        ],
+        "test": "EncounterDefs[event.encounterId].kind == 'boss' and not has(EncounterDefs[event.encounterId].tags, 'final')"
+      },
+      "forEach": "player",
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "set": {
+        "poolId": "boss-relics",
+        "count": 3
+      },
+      "order": 5
+    },
+    {
+      "id": "tally-floor",
+      "on": "NodeChosen",
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "floors",
+        "amount": 1,
+        "key": ""
+      },
+      "order": 2
+    },
+    {
+      "id": "tally-kind",
+      "on": "EncounterCleared",
+      "send": "AddTally",
+      "let": {
+        "kind": "EncounterDefs[event.encounterId].kind"
+      },
+      "if": {
+        "reads": [
+          "EncounterDefs"
+        ],
+        "test": "kind in ['normal', 'elite', 'boss']"
+      },
+      "set": {
+        "for": "game",
+        "amount": 1,
+        "key": ""
+      },
+      "expr": {
+        "name": "if(kind == 'normal', 'fights', if(kind == 'elite', 'elites', 'bosses'))"
+      },
+      "order": 6,
+      "copy": false
+    },
+    {
+      "id": "tally-hp-at-start",
+      "on": "EncounterStarted",
+      "send": "SetTally",
+      "forEach": "player",
+      "set": {
+        "for": "game",
+        "name": "hpAtStart",
+        "key": ""
+      },
+      "map": {
+        "value": "default(AttributeState[row.entityId]['HP'].current, 0)"
+      },
+      "order": 2,
+      "copy": false
+    },
+    {
+      "id": "tally-perfect",
+      "on": "EncounterCleared",
+      "send": "AddTally",
+      "forEach": "player",
+      "if": {
+        "reads": [
+          "EncounterDefs",
+          "AttributeState",
+          "Tallies"
+        ],
+        "test": "EncounterDefs[event.encounterId].kind in ['elite', 'boss'] and AttributeState[row.entityId]['HP'].current >= Tallies['game']['hpAtStart'].value"
+      },
+      "set": {
+        "for": "game",
+        "name": "perfect",
+        "amount": 1,
+        "key": ""
+      },
+      "order": 7,
+      "copy": false
+    },
+    {
+      "use": "encounters.clear-level",
+      "map": {
+        "levelId": "LevelState.levelId"
+      },
+      "order": 10
+    },
+    {
+      "id": "enemy-death-despawns",
+      "on": "Died",
+      "send": "DespawnEntity",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "not hasTag(event.entityId, 'Player')"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "order": 5
+    },
+    {
+      "id": "turn-start-block-loss",
+      "on": "TurnStarted",
+      "send": "ApplyEffect",
+      "let": {
+        "me": "Players[event.playerId].entityId",
+        "block": "default(AttributeState[me]['Block'].current, 0)",
+        "calipers": "has(Inventories[me].slots.itemId, 'calipers')"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "AttributeState",
+          "ActiveEffects",
+          "Inventories"
+        ],
+        "test": "exists(Players[event.playerId]) and block > 0 and not exists(ActiveEffects['barricade'][me]) and not exists(ActiveEffects['blur'][me])"
+      },
+      "set": {
+        "effectId": "lose-block"
+      },
+      "map": {
+        "target": "me"
+      },
+      "expr": {
+        "source": "if(calipers, 'calipers', 'turn')",
+        "magnitude": "if(calipers, min(15, block), block)"
+      },
+      "order": 1,
+      "copy": false
+    },
+    {
+      "id": "turn-start-energy-and-draw",
+      "on": "TurnStarted",
+      "let": {
+        "me": "Players[event.playerId].entityId"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "AttributeState"
+        ],
+        "test": "exists(Players[event.playerId])"
+      },
+      "order": 2,
+      "sends": [
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "set-energy",
+            "source": "turn"
+          },
+          "map": {
+            "target": "me"
+          },
+          "expr": {
+            "magnitude": "default(AttributeState[me]['MaxEnergy'].current, 3)"
+          },
+          "copy": false
+        },
+        {
+          "send": "DrawCards",
+          "map": {
+            "playerId": "event.playerId"
+          },
+          "set": {
+            "count": 5
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "turn-end-discard",
+      "on": "TurnEnded",
+      "send": "DiscardHand",
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "exists(Players[event.playerId])"
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "copy": false
+    },
+    {
+      "id": "lizard-tail",
+      "on": "Died",
+      "let": {
+        "me": "event.entityId"
+      },
+      "if": {
+        "reads": [
+          "Tags",
+          "Inventories"
+        ],
+        "test": "hasTag(me, 'Player') and has(Inventories[me].slots.itemId, 'lizard-tail')"
+      },
+      "order": 1,
+      "sends": [
+        {
+          "send": "Revive",
+          "map": {
+            "entityId": "me"
+          },
+          "copy": false
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "heal",
+            "source": "lizard-tail"
+          },
+          "map": {
+            "target": "me"
+          },
+          "expr": {
+            "magnitude": "floor(default(AttributeState[me]['MaxHP'].current, 0) / 2)"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddItem",
+          "set": {
+            "itemId": "lizard-tail-used",
+            "count": 1
+          },
+          "map": {
+            "containerId": "me"
+          },
+          "copy": false
+        },
+        {
+          "send": "RemoveItem",
+          "set": {
+            "itemId": "lizard-tail",
+            "count": 1
+          },
+          "map": {
+            "containerId": "me"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "run-ends-playtime",
+      "on": "OutcomeReached",
+      "send": "StopTallyTimer",
+      "set": {
+        "for": "game",
+        "name": "playtime",
+        "key": ""
+      },
+      "copy": false
+    },
+    {
+      "id": "run-score-is-xp",
+      "on": "ScoreChanged",
+      "send": "GrantXP",
+      "forEach": "player",
+      "if": {
+        "reads": [],
+        "test": "event.who == 'game'"
+      },
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "expr": {
+        "amount": "event.points - event.previous"
+      },
+      "set": {
+        "reason": "run-score"
+      },
+      "copy": false
+    }
+  ],
+  "needs": [
+    "two-d"
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode 'runs'; scopes outermost first: run (one climb), round (one act, opened at run start by run-starts-act-and-clock and after each boss level completes by act-ends-next-act), encounter (one map room, opened and closed by levels.open-scope / levels.close-scope). The v0.8 eventOrder (triggers before links on EncounterCleared) is dropped: the v0.9 frame fixes the order (links, then reactions and content triggers, then rule links) and nothing in Spire depends on Burning Blood healing before the rewards"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "The four characters (startTags Player; startLoadout = starting deck and starting relic, e.g. Ironclad: 5 Strike, 4 Defend, Bash, Burning Blood) and every enemy (Cultist, Jaw Worm, Louse, Gremlin Nob, Lagavulin, Slime Boss, The Champ, Time Eater, Corrupt Heart...; startTags Enemy) with start attributes and abilities. SpawnEntity's effect writes EntityRegistry and Players.entityId but hands out neither startTags nor startLoadout, so the scenarios put the deck, the relics and the Player tag in the sample state"
+    },
+    {
+      "table": "CardDefs",
+      "rows": "Every card per colour (Ironclad red, Silent green, Defect blue, Watcher purple, colourless, curses, statuses): cost (incl. X), rarity, exhausts, retain, upgradesTo, type, target and flags, and the card's effects as triggers on CardPlayed: Strike = ApplyEffect damage 6 on event.target; Bash = damage 8 and vulnerable 2; Defend = block 5 on Players[holder].entityId; Pommel Strike = damage 9 and DrawCards 1. Scenario 2 runs Bash's two triggers. On-draw and on-exhaust cards are triggers on CardDrawn / CardMoved"
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "damage, block, heal, set-energy, lose-block (magnitude = the block to lose), Strength, Dexterity, Vulnerable, Weak, Frail, Artifact and the powers. Vulnerable/Weak/Frail duration 'turns'; Strength and powers 'forever' (meant to clear with the encounter scope). Poison, Metallicize, Ritual, Demon Form, Thorns and Feel No Pain carry triggers on TurnStarted / TurnEnded. ApplyEffect's v0.9 effect still only writes an ActiveEffects row, so none of these changes an attribute in the dry run, and instant ones (damage, heal, set-energy, lose-block) stay behind as rows"
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "HP, MaxHP, Block, Energy, MaxEnergy, Strength, Dexterity, plus orb slots / stance for later characters"
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Every enemy move (Incantation, Chomp, Bellow, Split...) with its effects, targets and intent icon (attack N, defend, buff, debuff, unknown)"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Each enemy's move pattern in 'behaviour': weighted random with 'not three times in a row' limits, or fixed cycles; turn-based"
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Potions (Fire Potion, Block Potion, Fairy in a Bottle...) with useEffect and consumedOnUse; every relic as a held item in the character's inventory, with triggers that the dry run now plays for the holder: Burning Blood (EncounterCleared: heal 6) and Anchor (EncounterStarted: block 10) run in scenarios 2 and 5; Bag of Marbles, Lantern, Pen Nib, Nunchaku, Maw Bank and Black Blood are the same shape. Lizard Tail, Fairy in a Bottle and Calipers have no trigger: the triggers system may send only ApplyEffect, AddItem, GrantCurrency, DrawCards, SpawnEntity and Kill, so Lizard Tail (Revive + RemoveItem) is one game link with four sends and Calipers a branch of the block-loss link. 'lizard-tail-used' is the spent relic"
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "Every enemy group, groups as a list of lists in turn (louse-pair: [[louse-red, louse-green]]); kind normal | elite | boss | event; tags act1..act4 (the Corrupt Heart is kind boss with tag 'final', which the reward links skip); rewardPool. One row of kind event per ? event (Big Fish, The Cleric, Golden Idol...) with no groups. The first group is spawned by three slot links (encounter-spawns-slot-1..3), because StartEncounter does not spawn and a link cannot send once per item of a list; the encounters.join reaction then adds each spawned enemy to EncounterState.alive"
+    },
+    {
+      "table": "EncounterPools",
+      "rows": "monsters by act (weak and strong, minDepth/maxDepth by floor), elites, bosses, events (with a few monster encounters for the ? room's fight chance), and 'heart'; all noRepeat. levels.start-encounter sends the pool and depth, plus encounterId = the pool's first entry, because StartEncounter's effect keys EncounterState by whatever id it is given and draws nothing. Spire itself pops the next fight off a list built at act start, so a pool kept in that order is close to the game, but the weighted, depth-limited, no-repeat draw is not run"
+    },
+    {
+      "table": "RunMapDefs",
+      "rows": "15 rows x 7 wide, path count, node kinds and weights (monster, elite, rest, shop, ?, treasure) and rules (no elites before row 6, a rest site before the boss, treasure at row 9, boss at the end); one table for every act, since GenerateRunMap has no act"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "One level per room kind, not per encounter: 'monster' (encounter = pool monsters), 'elite' (elites), 'boss' (bosses), 'unknown' (events), 'shop', 'rest-site', 'treasure' (no encounter), and 'heart' (the act-4 Corrupt Heart), each with LevelDefs.tags; completing 'heart' is the win condition"
+    },
+    {
+      "table": "RewardPools",
+      "rows": "Card rewards per room kind (cards-normal/elite/boss: count 3, unique, rarity weights; entries 'requires' the character's colour), potions, relic tiers, boss relics (count 3), chest relics, Neow's four blessings; campfire (rest, smith), smith-upgrade and remove-a-card (from the player's cards, kind upgrade / remove). MakeOffer now writes Offers, but takes the first entries in order, not a weighted draw. Gold is no longer an offer: reward-gold sends GrantCurrency (normal 10-20, elite 25-35, boss 95-105). Rising rare chance and potion pity still need state between rolls"
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Cards, colourless cards, relics, potions and 'card-removal' (sells a removal), each with a price in gold and restocks; a fixed list, not rolled per visit (gap)"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "Gold: start 99, keptAcross 'run'"
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "'choose-character' (choices, no sends) and one node per character picked ('ironclad-chosen' sends SetFlag character = ironclad, which character-picked-spawns turns into the spawn). One node per ? event, keyed by its encounterId, whose lines send dialogue-tagged commands from DialogueDefs.sends (GrantCurrency, SpendCurrency, ApplyEffect with a magnitude, AddCard with a pile, AddItem, MakeOffer, StartEncounter). ChooseLine has no effect, so scenario 1 hands in the chosen line's DialogueLine"
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Characters, card and relic unlock bundles bought with run XP, and ascension levels 1-20 unlocked one by one"
+    },
+    {
+      "table": "DifficultyDefs",
+      "rows": "One modifier 'ascension' with 20 ranks; each rank's effect is an effect on enemies (more HP, harder elites and bosses), an encounter tag, or a rule change (less healing at rest sites, a curse in the starting deck, fewer potion slots) that has no command to apply it"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Run, act and room structure",
+      "to": "FlowDef scopes run > round > encounter (flow) + links",
+      "how": "run-starts-act-and-clock sends StartScope(round) and StartTallyTimer(playtime) from one condition; act-generates-map asks for the map when the round starts; levels.open-scope / levels.close-scope open and close each room; boss-ends-act ends the round on LevelCompleted of the boss level and act-ends-next-act opens the next unless count(Outcome) > 0. Scenarios 1 and 3 play it."
+    },
+    {
+      "concept": "Branching act map",
+      "to": "RunMap + RunMapDefs (runmap), spire-map (board view)",
+      "how": "GenerateRunMap builds the node graph per act; ChooseNode moves along an edge and loads the node's level; NodeChosen is tagged savepoint. Neither command has an effect yet, so GenerateRunMap is the one \"not modelled\" command left in the scenarios."
+    },
+    {
+      "concept": "Character and starting kit",
+      "to": "DialogueDefs sends + FlagChanged link + SpawnEntity controlled (entities)",
+      "how": "The chosen line sends SetFlag(character); character-picked-spawns sends SpawnEntity with owner = the player and controlled: true, whose effect sets Players.entityId; Neow is MakeOffer on EntitySpawned for a player-owned entity. startLoadout is not handed out by the effect (gap). Scenario 1."
+    },
+    {
+      "concept": "Which fight a room holds",
+      "to": "LevelDefs.encounter (a pool) + EncounterPools + StartEncounter (encounters)",
+      "how": "levels.start-encounter sends the pool, the floors tally as depth, and the pool's first entry as encounterId (the draw is not modelled); three slot links spawn the first group with owner = the encounter; the encounters.join reaction fills EncounterState.alive. Scenario 2."
+    },
+    {
+      "concept": "Encounter cleared",
+      "to": "encounters.defeated reaction -> MarkDefeated -> EncounterCleared",
+      "how": "Every Died runs MarkDefeated; the last living member clears the encounter. No game link stands in for it any more. Scenarios 2 and 5."
+    },
+    {
+      "concept": "Combat piles",
+      "to": "Decks (encounter) + DeckList (run) (cards)",
+      "how": "turn-start-energy-and-draw sends set-energy and DrawCards 5 (which reshuffles the discard when the draw pile runs short); turn-end-discard sends DiscardHand on TurnEnded; picks append to DeckList with AddCard(pile deck). Filling Decks.draw from DeckList at fight start has no command (gap)."
+    },
+    {
+      "concept": "Playing a card; damage maths",
+      "to": "PlayCard (cards) -> CardDefs triggers -> ApplyEffect (attributes) with calc-spire-attack",
+      "how": "PlayCard's effect moves the card to discard / exhaust and announces CardPlayed; the card's triggers send its effects (Bash: damage 8, vulnerable 2). The extension effect rule does Strength, Weak, Vulnerable and block-absorbs-first, but ApplyEffect's effect neither runs it nor changes AttributeState."
+    },
+    {
+      "concept": "Turn upkeep",
+      "to": "turn-start-block-loss + turn-start-energy-and-draw links + EffectDefs triggers",
+      "how": "lose-block with magnitude if(calipers, min(15, block), block) unless Barricade or Blur; then energy and the draw under one condition with sends. Poison, Metallicize and Ritual are effect triggers. Scenarios 2 and 5."
+    },
+    {
+      "concept": "Enemy intents and turn order",
+      "to": "AiState.intent (ai) -> ActivateAbility (abilities); TurnState with turns-player-then-world",
+      "how": "AI picks each enemy's move from AiDefs and emits IntentChosen; EndTurn is choice-tagged. EndTurn and StartTurns still have no effect, so the scenarios hand in TurnStarted and TurnEnded."
+    },
+    {
+      "concept": "Death, run win and run loss",
+      "to": "win-any [win-final-level, win-conditions] (win) + LifeState (vitals)",
+      "how": "win-final-level { finalLevel: 'heart', side: 'player' } sends DeclareOutcome on LevelCompleted of the Heart; win-conditions keeps one lose condition, LifeState[Players.entityId].alive == false, since no built-in rule means 'the only player died' (win-last-standing would declare the survivor the winner). The Lizard Tail link revives before the condition is tested. Scenarios 4 and 5."
+    },
+    {
+      "concept": "Fight rewards",
+      "to": "Offers + RewardPools (offers), GrantCurrency (economy)",
+      "how": "Ordered EncounterCleared links: MakeOffer for cards (that row's rewardPool), GrantCurrency for gold by kind, MakeOffer for a potion when random() < 0.4, an elite relic, the boss relic choice; then the tallies; then clear-level (order 10). Offers rows are now written and announced (OfferMade)."
+    },
+    {
+      "concept": "Picking a reward",
+      "to": "PickOffer -> OfferPicked + pick-card / pick-relic-or-potion / pick-rest / pick-smith links",
+      "how": "PickOffer only marks the pick, so a link per kind of reward grants it (AddCard to the deck, AddItem to the character, a 30% heal, the smith offer). PickOffer itself is always refused in the dry run (see gaps), so scenario 2 hands in OfferPicked."
+    },
+    {
+      "concept": "Leaving a non-fight room",
+      "to": "ExitLevel / LevelExited (levels) + room-exit-completes link",
+      "how": "Proceed completes the room unless it is already complete or holds an uncleared fight (count(where(EncounterState, 'cleared', false)) == 0 or an event). Scenario 2 shows Proceed doing nothing while a louse lives."
+    },
+    {
+      "concept": "Shop, rest sites and ? events",
+      "to": "ShopStock + Purchase (shop); Offers (campfire, smith-upgrade); DialogueDefs sends",
+      "how": "Purchase spends gold and grants (no effect yet); buying card-removal opens remove-a-card. The campfire is an offer; a drawn event encounter starts its dialogue, whose lines send dialogue-tagged commands, now run by the dry run."
+    },
+    {
+      "concept": "Relics, score, playtime and unlocks",
+      "to": "ItemDefs triggers + Tallies (tallies) + points-formula + GrantXP",
+      "how": "Relic triggers fire for the holder; tally-kind counts fights, elites and bosses in one link; points-formula runs on OutcomeReached with let steps over the tallies and Difficulty.level; run-ends-playtime stops the playtime tally timer (game time, moved by a scenario wait); run-score-is-xp turns ScoreChanged into GrantXP. Scenarios 4 and 5."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "spire-map",
+      "name": "Act map view",
+      "layer": "presentation",
+      "pattern": "View (observer)",
+      "instance": "player",
+      "role": "board",
+      "phase": "presentation",
+      "reads": [
+        "RunMap"
+      ],
+      "uses": [
+        "ui"
+      ],
+      "purpose": "Draws the act map: nodes, paths, the visited trail and the reachable nodes, scrolling over 15 rows. Sends nothing; tapping a node is ChooseNode, which the model Menus sends.",
+      "why": "v0.9 still has no board-role presentation system: runmap owns the graph, but Menus would show it as a list. Presentation only, so it needs no effect."
+    },
+    {
+      "kind": "strategy",
+      "id": "calc-spire-attack",
+      "name": "Attack vs block",
+      "implements": "effectcalc",
+      "line": "Damage = (base + source Strength) x 0.75 if source Weak, x 1.5 if target Vulnerable, rounded down; block absorbs first, the rest comes off HP.",
+      "why": "Still needed in v0.9: calc-add-multiply has no absorb-then-overflow step and calc-damage-types reduces by a resistance attribute, which is not block (a pool spent first, then HP). Neither matters to the dry run yet, because ApplyEffect's effect calls no effect rule and a strategy cannot carry effect steps."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Content tables (CardDefs, EffectDefs, ItemDefs with triggers, AbilityDefs, AiDefs, EncounterDefs, RunMapDefs, RewardPools, ShopDefs...)",
+      "home": "ScriptableObject assets, one per card/relic/enemy/pool, gathered by a database ScriptableObject; Addressables if mods matter"
+    },
+    {
+      "thing": "Rules authority and match-state systems (flow, links, triggers, encounters, runmap, turns, offers, shop, win, levels, tallies)",
+      "home": "Plain C# classes created by a single GameDirector MonoBehaviour in a persistent scene; links (with let steps and sends), system reactions and content triggers compiled once from the expression language into delegates that the director's FIFO event queue runs in the v0.9 frame order (links, reactions and triggers, rule links; OutcomeReached ahead of a waiting ScopeEnded). Not the role table's NetworkBehaviour / NetworkVariables: there is no network"
+    },
+    {
+      "thing": "Attributes, ActiveEffects, Tags, AiState on player and enemies",
+      "home": "A custom StatBlock component (plus an EnemyBrain component for AiState) on each combatant GameObject (Unity has no GAS); effects as a list of plain C# structs with stacks and turns left. The player's run-lifetime copy lives in RunState"
+    },
+    {
+      "thing": "Run-scoped data (DeckList, Inventories, Wallets, Tallies, Offers, player TriggerState, player AttributeState, EntityRegistry)",
+      "home": "A RunState plain C# object held by the director and cleared on ScopeEnded(run), not a per-player NetworkObject"
+    },
+    {
+      "thing": "Act- and room-scoped data (RunMap per act; Decks, EncounterState, ShopStock, TurnState, Flags, player ActiveEffects per room)",
+      "home": "An ActState and a RoomState object inside RunState, replaced on ScopeEnded(round) and ScopeEnded(encounter). Levels are rooms in one combat/menu scene, not additive scenes as the location home suggests"
+    },
+    {
+      "thing": "Enemy entities and intents",
+      "home": "Enemy prefabs (sprite/Spine rig + StatBlock + EnemyBrain) instantiated into slots in the combat scene; intent icon as a child view updated from IntentChosen"
+    },
+    {
+      "thing": "Hand, reward, shop, campfire, event and deck screens (menus, hud) and the act map (spire-map, board role)",
+      "home": "uGUI canvases reading tagged data; the act map on its own scrolling canvas with a custom line renderer for paths, not a Tilemap"
+    },
+    {
+      "thing": "Message bus",
+      "home": "C# event queue drained by the director in phase order each frame; card and attack animations need the queue to wait for presentation (see gaps)"
+    },
+    {
+      "thing": "WorldSave (resume mid-run) and Profile",
+      "home": "JSON files under Application.persistentDataPath: run.json written on each savepoint (NodeChosen, ScopeEnded), profile.json for unlocks and ascension"
+    }
+  ],
+  "review": {
+    "score": 8,
+    "fitPercent": 89,
+    "verdict": "fits with extensions",
+    "summary": "v0.9 makes the run loop and the card piles run end to end; the fight's numbers still do not. Five scenarios pass, with GenerateRunMap the only command left not modelled in any of them. They prove: a run start from dialogue line to SetFlag, a controlled spawn that writes Players.entityId, and Neow's offer in Offers; a whole hallway fight from LevelLoaded through StartEncounter, spawns joining the encounter by reaction, Anchor's item trigger, a 5-card draw that reshuffles the discard, Bash's card triggers, DiscardHand, MarkDefeated clearing the encounter, gold in the wallet, offers written, Burning Blood's trigger, the tally, the room closing and the picked card in DeckList; the act change after a boss; a loss with a wait that stops the playtime tally at 2400 s before the score (411) and XP; and a Heart fight where Lizard Tail revives, then win-final-level declares the victory ahead of the room closing. What they do not prove is combat: ApplyEffect still never changes AttributeState, so damage, block, heal and energy are rows in ActiveEffects and every death is handed in as a Died event. Chaining also found three model bugs (PickOffer is always refused, player ActiveEffects never clear with the room, StartEncounter neither draws nor spawns). The score stays 8.",
+    "fixed": [
+      "MakeOffer writes Offers and announces OfferMade, so every reward (cards, potion, elite relic, boss relics, Neow) is followed into state; the gold rewards become GrantCurrency links and the wallet changes in scenarios 2 and 3.",
+      "Card piles run: DrawCards draws 5 and reshuffles the discard when the draw pile is short, DiscardHand empties the hand on TurnEnded, AddCard(pile deck) puts a picked card in DeckList. Scenario 2 checks the piles card by card.",
+      "Content triggers run for their holder: Anchor (EncounterStarted) and Burning Blood (EncounterCleared) as ItemDefs triggers, Bash's damage and Vulnerable as CardDefs triggers on CardPlayed, and the chosen character's DialogueDefs sends. No link tests an item id except Lizard Tail and Calipers, which triggers cannot express.",
+      "The encounters reactions replace the v0.8 workarounds: spawned enemies join the encounter (JoinEncounter) and every Died runs MarkDefeated, so the last louse's death clears the fight with no game link. The scenarios' 'alive: 2' became a real list of entity ids.",
+      "win-final-level { finalLevel: 'heart', side: 'player' } replaces the LevelState win condition and sends DeclareOutcome; the first rule met decides, and OutcomeReached goes ahead of the waiting ScopeEnded, so the victory is announced before the Heart room closes.",
+      "SpawnEntity controlled: true sets Players.entityId, so the field every link reads is written by the chain (scenario 1) instead of existing only in sample state.",
+      "sends: Lizard Tail's four links (revive, heal half Max HP, mark used, remove) are one link under one condition; energy and the draw share one; the run start opens the act and starts the playtime timer together.",
+      "Game time and waits: StartTallyTimer / StopTallyTimer use ClockState.now, so the run's playtime is tallied from run start to the outcome, and scenarios 4 and 5 move time with a wait.",
+      "Chaining caught a mistake in this layout: Tags had lifetime { player: 'encounter' }, which wiped the Ironclad's Player tag when the first room closed, so later rooms would have despawned him on death and skipped Lizard Tail. Tags now last the run for the player. The eventOrder entry is dropped because the v0.9 frame fixes the order.",
+      "StartDialogue, StartEncounter, JoinEncounter, MarkDefeated, DrawCards, DiscardHand, AddCard, MakeOffer, SetFlag, DeclareOutcome and the tally timers all have effects, so the v0.8 not-modelled list for these scenarios (MakeOffer, GenerateRunMap) is down to GenerateRunMap."
+    ],
+    "strengths": [
+      "Scopes plus per-holder lifetimes match the game: run > act > room, with player data per run, combat data per room and enemy data per enemy.",
+      "The frame order suits Spire exactly: links run before the lose condition is tested, so a Lizard Tail revive is seen; the first win rule decides; the outcome is announced before the room's scope ends.",
+      "Content triggers make relics, powers and cards data: hundreds of them become rows with one trigger each, and the dry run plays them for whoever holds them.",
+      "The encounters reactions are the right shape for Spire's fights: membership by owner, cleared on the last death, no per-game glue.",
+      "Card piles are now real list operations (take, drop, concat, removeOne), so draw, reshuffle, discard and exhaust behave like the game.",
+      "Offers, GrantCurrency and AddCard cover every reward-like choice (cards, relics, potions, Neow, campfire, smith, removal), and the whole reward chain is visible in state."
+    ],
+    "gaps": [
+      "Combat is still not modelled: ApplyEffect's effect only upserts ActiveEffects (stacks + 1). It does not run the effectcalc rule, change AttributeState, announce AttributeChanged or reach vitals' Died, so damage, block, heal, energy and HP never move; Lizard Tail's heal leaves HP at 0. Every death in the scenarios is a handed-in Died with LifeState already false. Instant effects pile up as rows (damage, heal, set-energy, lose-block).",
+      "PickOffer is always refused: Offers' first field is playerId, but PickOffer's refuse reads Offers[cmd.offerId], which matches rows by their first field, so 'not exists(Offers[cmd.offerId])' is always true (checked with applyCommand). PickOffer also only marks the pick and does not grant it, which the offers system's purpose says it does, so four game links grant by kind of reward.",
+      "Player effects never clear with the room: lifetimes { ActiveEffects: { player: 'encounter' } } is tested against each row's first field, and ActiveEffects starts with effectId, not target. After scenario 2's room closes, Anchor's block, set-energy and heal are still on the Ironclad. Enemy effects also survive their DespawnEntity.",
+      "StartEncounter does not draw and does not spawn: its effect keys EncounterState by the encounterId or poolId it is given. The layout sends the pool's first entry as encounterId and spawns the first group with three slot links, because a link's forEach takes only player, team or data, not a list (a fourth Gremlin Gang member would need a fourth link).",
+      "SpawnEntity hands out neither startTags nor startLoadout, so the Ironclad's deck, Burning Blood and Player tag come from sample state, and nothing fills Decks.draw from DeckList when a fight starts.",
+      "Player choices cannot start a chain: a scenario hands in events, and PlayCard, PickOffer, EndTurn, ChooseNode and ChooseLine are commands, so scenario 2 hands in CardPlayed (Bash stays in the hand until DiscardHand), OfferPicked and the chosen DialogueLine. EndTurn, StartTurns, ChooseNode, ChooseLine, GenerateRunMap, Purchase, SetModifier, UseItem, UpgradeCard, RemoveCard and ExitLevel still have no effect.",
+      "Triggers may still send only ApplyEffect, AddItem, GrantCurrency, DrawCards, SpawnEntity and Kill, so Lizard Tail, Fairy in a Bottle, Dead Branch (AddCard), Toolbox and Orrery (MakeOffer) need game links. The checker does not test content-trigger sends against that list: a Lizard Tail trigger sending Revive would have run. This layout keeps Lizard Tail as a link to stay inside the model.",
+      "MakeOffer takes the first entries of a pool in order: no rarity weights, no unique-per-run, no character-colour filter, no rising rare chance or potion pity.",
+      "TurnStarted carries only playerId, so enemy block loss at the start of the enemies' turn has no hook; turns still do not drop dead participants or stop on EncounterCleared.",
+      "GenerateRunMap has no effect and no act; StartScope's epoch is always '0', so every act's map would get the same seed.",
+      "Ascension rule changes (less healing at rest, fewer potion slots, a starting curse) still have no command; SetModifier has no effect.",
+      "ActiveEffects and AiState are server-only, so status icons with stacks and turns left and the enemy intent after a load have no replicated, hud-tagged view.",
+      "Engine mapping for offline Unity is unchanged: rules-authority, match-state and player roles are NetworkBehaviour / NetworkVariable / Player NetworkObject with no online module; LevelState by location points at additive scenes, which is wrong for rooms that are screens."
+    ],
+    "recommendations": [
+      "attributes: give ApplyEffect an effect that runs the effectcalc rule by EffectDefs.duration: instant changes AttributeState.current by magnitude (and is not kept as a row), timed adds or stacks a row; announce AttributeChanged; let vitals send Kill when HP reaches 0. Allow an effectcalc strategy to carry effect steps, so calc-spire-attack (block absorbs first) can run.",
+      "offers: key Offers by offerId (or make PickOffer's refuse read where(Offers, 'offerId', cmd.offerId)), and give PickOffer a grant step by kind (AddCard for cards, AddItem for items, GrantCurrency, UpgradeCard, RemoveCard); make MakeOffer draw by weight and rarity with unique and requires.",
+      "Holder-aware lifetimes: name the holder field per data (ActiveEffects: target, TriggerState: holder) instead of the first field, and clear an entity's 'entity' rows on DespawnEntity.",
+      "encounters: let StartEncounter draw from EncounterPools (depth, weight, noRepeat) and spawn the first group with owner = the encounter (and the next group on EncounterGroupCleared). links: allow forEach over a list expression, with item.",
+      "entities: let SpawnEntity's effect hand out startTags and startLoadout (AddItem / AddCard steps); cards: a fight-start command that copies DeckList into Decks.draw shuffled.",
+      "Scenarios: allow a given command ({ send, fields }) so player choices (PlayCard, PickOffer, EndTurn, ChooseNode, ChooseLine) can start a chain and be refused; give EndTurn/StartTurns effects over TurnState that announce TurnStarted/TurnEnded for players and entities.",
+      "triggers: allow Revive, RemoveItem, AddCard, MakeOffer, SpendCurrency and ExhaustCard as trigger sends, and have the checker test content triggers' sends (and fields) against the list.",
+      "runmap: give GenerateRunMap and ChooseNode effects (nodes per act, a defId for the act, LoadLevel on choose); let StartScope's epoch count up.",
+      "turns: TurnStarted for the world side (or per entity); drop participants on Died; stop on EncounterCleared.",
+      "difficulty: give SetModifier an effect and a rule-override path so DifficultyDefs rule changes reach named systems (rest healing, potion slots, the starting deck).",
+      "offers: a pity counter per pool for potion drops and rare cards.",
+      "Add a board-role presentation system that draws RunMap, so spire-map is not needed; make roles and homes depend on the online module (offline Unity becomes plain C# owned by the director)."
+    ]
+  },
+  "scenarios": [
+    {
+      "name": "A run starts: the character pick opens, act 1 opens and its map is asked for, the playtime clock starts; picking the Ironclad spawns him as the controlled character and Neow makes his four-choice offer",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true,
+            "location": "spire",
+            "entityId": ""
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "choose-character",
+            "speaker": "menu",
+            "line": "Choose your character",
+            "choices": [
+              "ironclad-chosen",
+              "silent-chosen"
+            ]
+          },
+          {
+            "nodeId": "ironclad-chosen",
+            "speaker": "menu",
+            "line": "The Ironclad",
+            "sends": [
+              {
+                "send": "SetFlag",
+                "set": {
+                  "key": "character",
+                  "value": "ironclad"
+                }
+              }
+            ]
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "cards-normal",
+            "entries": [
+              {
+                "reward": "pommel-strike",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "anger",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "shrug-it-off",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "carnage",
+                "kind": "grant",
+                "rarity": "uncommon"
+              }
+            ],
+            "count": 3,
+            "unique": true
+          },
+          {
+            "poolId": "cards-boss",
+            "entries": [
+              {
+                "reward": "demon-form",
+                "kind": "grant",
+                "rarity": "rare"
+              },
+              {
+                "reward": "offering",
+                "kind": "grant",
+                "rarity": "rare"
+              },
+              {
+                "reward": "barricade",
+                "kind": "grant",
+                "rarity": "rare"
+              }
+            ],
+            "count": 3,
+            "unique": true
+          },
+          {
+            "poolId": "boss-relics",
+            "entries": [
+              {
+                "reward": "black-blood",
+                "kind": "grant",
+                "rarity": "boss"
+              },
+              {
+                "reward": "snecko-eye",
+                "kind": "grant",
+                "rarity": "boss"
+              },
+              {
+                "reward": "runic-dome",
+                "kind": "grant",
+                "rarity": "boss"
+              }
+            ],
+            "count": 3,
+            "unique": true
+          },
+          {
+            "poolId": "potions",
+            "entries": [
+              {
+                "reward": "fire-potion",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "block-potion",
+                "kind": "grant",
+                "rarity": "common"
+              }
+            ],
+            "count": 1
+          },
+          {
+            "poolId": "neow",
+            "entries": [
+              {
+                "reward": "neow-max-hp",
+                "kind": "grant"
+              },
+              {
+                "reward": "neow-remove-card",
+                "kind": "remove"
+              },
+              {
+                "reward": "neow-random-rare",
+                "kind": "grant"
+              },
+              {
+                "reward": "neow-swap-boss-relic",
+                "kind": "grant"
+              }
+            ],
+            "count": 4
+          }
+        ],
+        "ClockState": [
+          {
+            "scales": {},
+            "paused": false,
+            "now": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "run",
+            "id": "run-1",
+            "for": "",
+            "epoch": 0
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "ironclad-chosen"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "choose-character"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round"
+          }
+        },
+        {
+          "send": "StartTallyTimer",
+          "fields": {
+            "for": "game",
+            "name": "playtime"
+          }
+        },
+        {
+          "send": "GenerateRunMap"
+        },
+        {
+          "send": "SetFlag",
+          "fields": {
+            "key": "character",
+            "value": "ironclad"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "ironclad",
+            "owner": "p1",
+            "controlled": true
+          }
+        },
+        {
+          "send": "MakeOffer",
+          "fields": {
+            "playerId": "p1",
+            "poolId": "neow",
+            "count": 4
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "run"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "nodeId": "choose-character"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "nodeId": "ironclad-chosen"
+          }
+        },
+        {
+          "id": "FlagChanged",
+          "payload": {
+            "key": "character",
+            "value": "ironclad"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "ironclad#1",
+            "defId": "ironclad",
+            "owner": "p1"
+          }
+        },
+        {
+          "id": "OfferMade",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "neow#1"
+          }
+        }
+      ],
+      "expectState": [
+        "Players['p1'].entityId == 'ironclad#1'",
+        "EntityRegistry['ironclad#1'].owner == 'p1'",
+        "count(where(Offers, 'offerId', 'neow#1').choices) == 4 and where(Offers, 'offerId', 'neow#1').picked == ''",
+        "Tallies['game']['playtime'].timerStartedAt == 0",
+        "has(Conversations['p1'].history, 'choose-character')"
+      ]
+    },
+    {
+      "name": "A whole hallway fight: the room loads, its encounter starts and spawns two lice who join it, Anchor gives block; turn 1 draws 5 (reshuffling the discard); Bash hits and applies Vulnerable; the hand is discarded; one louse dies and Proceed cannot leave; the last louse dies, the encounter clears, gold, a card offer and a potion offer are made, Burning Blood heals, the fight is tallied, the room completes and closes; the picked card joins the deck",
+      "random": 0.3,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ironclad",
+            "ready": true,
+            "connected": true,
+            "location": "spire",
+            "entityId": "ironclad#1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "ironclad#1",
+            "tags": [
+              "Player"
+            ]
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ironclad#1",
+            "defId": "ironclad",
+            "owner": "p1"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ironclad#1",
+            "attribute": "HP",
+            "base": 80,
+            "current": 70
+          },
+          {
+            "entityId": "ironclad#1",
+            "attribute": "MaxHP",
+            "base": 80,
+            "current": 80
+          },
+          {
+            "entityId": "ironclad#1",
+            "attribute": "MaxEnergy",
+            "base": 3,
+            "current": 3
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "ironclad#1",
+            "slots": [
+              {
+                "itemId": "burning-blood",
+                "count": 1
+              },
+              {
+                "itemId": "anchor",
+                "count": 1
+              }
+            ],
+            "selected": null,
+            "filter": null
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "monster",
+            "encounter": "monsters-act1-weak",
+            "tags": [
+              "monster"
+            ]
+          },
+          {
+            "levelId": "elite",
+            "encounter": "elites-act1",
+            "tags": [
+              "elite"
+            ]
+          },
+          {
+            "levelId": "boss",
+            "encounter": "boss-act1",
+            "tags": [
+              "boss"
+            ]
+          },
+          {
+            "levelId": "heart",
+            "encounter": "heart",
+            "tags": [
+              "boss"
+            ]
+          },
+          {
+            "levelId": "rest-site",
+            "tags": [
+              "rest"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "louse-pair",
+            "groups": [
+              [
+                "louse-red",
+                "louse-green"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "act1"
+            ],
+            "rewardPool": "cards-normal"
+          },
+          {
+            "encounterId": "gremlin-nob",
+            "groups": [
+              [
+                "gremlin-nob"
+              ]
+            ],
+            "kind": "elite",
+            "tags": [
+              "act1"
+            ],
+            "rewardPool": "cards-elite"
+          },
+          {
+            "encounterId": "slime-boss",
+            "groups": [
+              [
+                "slime-boss"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "act1"
+            ],
+            "rewardPool": "cards-boss"
+          },
+          {
+            "encounterId": "big-fish",
+            "groups": [],
+            "kind": "event",
+            "tags": [
+              "act1"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "corrupt-heart",
+            "groups": [
+              [
+                "corrupt-heart"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "act4",
+              "final"
+            ],
+            "rewardPool": "cards-boss"
+          }
+        ],
+        "EncounterPools": [
+          {
+            "poolId": "monsters-act1-weak",
+            "entries": [
+              {
+                "encounterId": "louse-pair",
+                "weight": 1,
+                "minDepth": 1,
+                "maxDepth": 4
+              },
+              {
+                "encounterId": "cultist",
+                "weight": 1,
+                "minDepth": 1,
+                "maxDepth": 4
+              }
+            ],
+            "noRepeat": true
+          },
+          {
+            "poolId": "heart",
+            "entries": [
+              {
+                "encounterId": "corrupt-heart",
+                "weight": 1
+              }
+            ],
+            "noRepeat": true
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "cards-normal",
+            "entries": [
+              {
+                "reward": "pommel-strike",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "anger",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "shrug-it-off",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "carnage",
+                "kind": "grant",
+                "rarity": "uncommon"
+              }
+            ],
+            "count": 3,
+            "unique": true
+          },
+          {
+            "poolId": "cards-boss",
+            "entries": [
+              {
+                "reward": "demon-form",
+                "kind": "grant",
+                "rarity": "rare"
+              },
+              {
+                "reward": "offering",
+                "kind": "grant",
+                "rarity": "rare"
+              },
+              {
+                "reward": "barricade",
+                "kind": "grant",
+                "rarity": "rare"
+              }
+            ],
+            "count": 3,
+            "unique": true
+          },
+          {
+            "poolId": "boss-relics",
+            "entries": [
+              {
+                "reward": "black-blood",
+                "kind": "grant",
+                "rarity": "boss"
+              },
+              {
+                "reward": "snecko-eye",
+                "kind": "grant",
+                "rarity": "boss"
+              },
+              {
+                "reward": "runic-dome",
+                "kind": "grant",
+                "rarity": "boss"
+              }
+            ],
+            "count": 3,
+            "unique": true
+          },
+          {
+            "poolId": "potions",
+            "entries": [
+              {
+                "reward": "fire-potion",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "block-potion",
+                "kind": "grant",
+                "rarity": "common"
+              }
+            ],
+            "count": 1
+          },
+          {
+            "poolId": "neow",
+            "entries": [
+              {
+                "reward": "neow-max-hp",
+                "kind": "grant"
+              },
+              {
+                "reward": "neow-remove-card",
+                "kind": "remove"
+              },
+              {
+                "reward": "neow-random-rare",
+                "kind": "grant"
+              },
+              {
+                "reward": "neow-swap-boss-relic",
+                "kind": "grant"
+              }
+            ],
+            "count": 4
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "strike",
+            "cost": 1,
+            "type": "attack",
+            "target": "enemy",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "damage",
+                  "source": "strike",
+                  "magnitude": 6
+                },
+                "map": {
+                  "target": "event.target"
+                }
+              }
+            ]
+          },
+          {
+            "cardId": "defend",
+            "cost": 1,
+            "type": "skill",
+            "target": "self",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "block",
+                  "source": "defend",
+                  "magnitude": 5
+                },
+                "map": {
+                  "target": "Players[holder].entityId"
+                }
+              }
+            ]
+          },
+          {
+            "cardId": "bash",
+            "cost": 2,
+            "type": "attack",
+            "target": "enemy",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "damage",
+                  "source": "bash",
+                  "magnitude": 8
+                },
+                "map": {
+                  "target": "event.target"
+                }
+              },
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "vulnerable",
+                  "source": "bash",
+                  "magnitude": 2
+                },
+                "map": {
+                  "target": "event.target"
+                }
+              }
+            ]
+          },
+          {
+            "cardId": "pommel-strike",
+            "cost": 1,
+            "type": "attack",
+            "target": "enemy",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "damage",
+                  "source": "pommel-strike",
+                  "magnitude": 9
+                },
+                "map": {
+                  "target": "event.target"
+                }
+              },
+              {
+                "on": "CardPlayed",
+                "send": "DrawCards",
+                "set": {
+                  "count": 1
+                },
+                "map": {
+                  "playerId": "holder"
+                }
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "burning-blood",
+            "triggers": [
+              {
+                "on": "EncounterCleared",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "heal",
+                  "source": "burning-blood",
+                  "magnitude": 6
+                },
+                "map": {
+                  "target": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "itemId": "anchor",
+            "triggers": [
+              {
+                "on": "EncounterStarted",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "block",
+                  "source": "anchor",
+                  "magnitude": 10
+                },
+                "map": {
+                  "target": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "itemId": "calipers"
+          },
+          {
+            "itemId": "lizard-tail"
+          },
+          {
+            "itemId": "lizard-tail-used"
+          },
+          {
+            "itemId": "fire-potion",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "black-blood",
+            "triggers": [
+              {
+                "on": "EncounterCleared",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "heal",
+                  "source": "black-blood",
+                  "magnitude": 12
+                },
+                "map": {
+                  "target": "holder"
+                }
+              }
+            ]
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "spire",
+            "levelId": "monster",
+            "loaded": true,
+            "occupants": [
+              "p1"
+            ],
+            "completed": false,
+            "offered": false
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "floors",
+            "key": "",
+            "value": 2
+          },
+          {
+            "for": "game",
+            "name": "fights",
+            "key": "",
+            "value": 1
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 99
+          }
+        ],
+        "DeckList": [
+          {
+            "playerId": "p1",
+            "cards": [
+              "strike",
+              "strike",
+              "strike",
+              "strike",
+              "defend",
+              "defend",
+              "defend",
+              "defend",
+              "bash"
+            ]
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [
+              "defend",
+              "strike",
+              "strike"
+            ],
+            "hand": [],
+            "discard": [
+              "bash",
+              "defend",
+              "strike",
+              "defend"
+            ],
+            "exhaust": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "monster"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "CardPlayed",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "bash",
+            "target": "louse-red#2"
+          }
+        },
+        {
+          "id": "TurnEnded",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "louse-red#2",
+            "by": "ironclad#1",
+            "defId": "louse-red",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "LevelExited",
+          "payload": {
+            "playerId": "p1",
+            "levelId": "monster",
+            "by": "proceed"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "louse-green#3",
+            "by": "ironclad#1",
+            "defId": "louse-green",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "OfferPicked",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "cards-normal#1",
+            "reward": "pommel-strike"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "encounter"
+          }
+        },
+        {
+          "send": "StartEncounter",
+          "fields": {
+            "encounterId": "louse-pair",
+            "poolId": "monsters-act1-weak",
+            "depth": 2
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "louse-red",
+            "owner": "louse-pair"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "louse-green",
+            "owner": "louse-pair"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "block",
+            "target": "ironclad#1",
+            "source": "anchor",
+            "magnitude": 10
+          }
+        },
+        {
+          "send": "JoinEncounter",
+          "fields": {
+            "encounterId": "louse-pair",
+            "entityId": "louse-red#2"
+          }
+        },
+        {
+          "send": "JoinEncounter",
+          "fields": {
+            "encounterId": "louse-pair",
+            "entityId": "louse-green#3"
+          }
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 5
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "damage",
+            "target": "louse-red#2",
+            "magnitude": 8
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "vulnerable",
+            "target": "louse-red#2",
+            "magnitude": 2
+          }
+        },
+        {
+          "send": "DiscardHand",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "louse-red#2"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "louse-red#2"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "louse-green#3"
+          }
+        },
+        {
+          "send": "MakeOffer",
+          "fields": {
+            "playerId": "p1",
+            "poolId": "cards-normal",
+            "count": 3
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 13
+          }
+        },
+        {
+          "send": "MakeOffer",
+          "fields": {
+            "playerId": "p1",
+            "poolId": "potions",
+            "count": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "fights"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "monster"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "heal",
+            "target": "ironclad#1",
+            "source": "burning-blood",
+            "magnitude": 6
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "encounter",
+            "reason": "room-done"
+          }
+        },
+        {
+          "send": "AddCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "pommel-strike",
+            "pile": "deck"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "encounter"
+          }
+        },
+        {
+          "id": "EncounterStarted",
+          "payload": {
+            "encounterId": "louse-pair"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "louse-red#2"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "louse-green#3"
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "block",
+            "target": "ironclad#1",
+            "magnitude": 10
+          }
+        },
+        {
+          "id": "TurnStarted"
+        },
+        {
+          "id": "CardDrawn",
+          "payload": {
+            "cardId": "defend"
+          }
+        },
+        {
+          "id": "CardDrawn",
+          "payload": {
+            "cardId": "bash"
+          }
+        },
+        {
+          "id": "CardPlayed",
+          "payload": {
+            "cardId": "bash"
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "vulnerable",
+            "target": "louse-red#2"
+          }
+        },
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "louse-red#2"
+          }
+        },
+        {
+          "id": "LevelExited"
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "louse-pair"
+          }
+        },
+        {
+          "id": "OfferMade",
+          "payload": {
+            "offerId": "cards-normal#1"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "amount": 112,
+            "previous": 99
+          }
+        },
+        {
+          "id": "OfferMade",
+          "payload": {
+            "offerId": "potions#2"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "fights",
+            "value": 2
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "monster"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "encounter",
+            "reason": "room-done"
+          }
+        },
+        {
+          "id": "OfferPicked"
+        },
+        {
+          "id": "CardMoved",
+          "payload": {
+            "cardId": "pommel-strike",
+            "to": "deck"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 112",
+        "Tallies['game']['fights'].value == 2",
+        "LevelState.completed == true",
+        "count(Offers) == 2 and count(where(Offers, 'offerId', 'cards-normal#1').choices) == 3",
+        "countOf(DeckList['p1'].cards, 'pommel-strike') == 1 and count(DeckList['p1'].cards) == 10",
+        "not exists(Decks) and not exists(EncounterState)",
+        "not exists(EntityRegistry['louse-red#2']) and exists(EntityRegistry['ironclad#1'])",
+        "count(Outcome) == 0"
+      ]
+    },
+    {
+      "name": "The act 1 boss falls after taking damage, the potion roll misses: cards, gold and three boss relics are offered, the boss is tallied with no perfect bonus, the room closes, then the act ends, act 2 opens and its map is asked for",
+      "random": 0.9,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ironclad",
+            "ready": true,
+            "connected": true,
+            "location": "spire",
+            "entityId": "ironclad#1"
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "louse-pair",
+            "groups": [
+              [
+                "louse-red",
+                "louse-green"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "act1"
+            ],
+            "rewardPool": "cards-normal"
+          },
+          {
+            "encounterId": "gremlin-nob",
+            "groups": [
+              [
+                "gremlin-nob"
+              ]
+            ],
+            "kind": "elite",
+            "tags": [
+              "act1"
+            ],
+            "rewardPool": "cards-elite"
+          },
+          {
+            "encounterId": "slime-boss",
+            "groups": [
+              [
+                "slime-boss"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "act1"
+            ],
+            "rewardPool": "cards-boss"
+          },
+          {
+            "encounterId": "big-fish",
+            "groups": [],
+            "kind": "event",
+            "tags": [
+              "act1"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "corrupt-heart",
+            "groups": [
+              [
+                "corrupt-heart"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "act4",
+              "final"
+            ],
+            "rewardPool": "cards-boss"
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "cards-normal",
+            "entries": [
+              {
+                "reward": "pommel-strike",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "anger",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "shrug-it-off",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "carnage",
+                "kind": "grant",
+                "rarity": "uncommon"
+              }
+            ],
+            "count": 3,
+            "unique": true
+          },
+          {
+            "poolId": "cards-boss",
+            "entries": [
+              {
+                "reward": "demon-form",
+                "kind": "grant",
+                "rarity": "rare"
+              },
+              {
+                "reward": "offering",
+                "kind": "grant",
+                "rarity": "rare"
+              },
+              {
+                "reward": "barricade",
+                "kind": "grant",
+                "rarity": "rare"
+              }
+            ],
+            "count": 3,
+            "unique": true
+          },
+          {
+            "poolId": "boss-relics",
+            "entries": [
+              {
+                "reward": "black-blood",
+                "kind": "grant",
+                "rarity": "boss"
+              },
+              {
+                "reward": "snecko-eye",
+                "kind": "grant",
+                "rarity": "boss"
+              },
+              {
+                "reward": "runic-dome",
+                "kind": "grant",
+                "rarity": "boss"
+              }
+            ],
+            "count": 3,
+            "unique": true
+          },
+          {
+            "poolId": "potions",
+            "entries": [
+              {
+                "reward": "fire-potion",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "block-potion",
+                "kind": "grant",
+                "rarity": "common"
+              }
+            ],
+            "count": 1
+          },
+          {
+            "poolId": "neow",
+            "entries": [
+              {
+                "reward": "neow-max-hp",
+                "kind": "grant"
+              },
+              {
+                "reward": "neow-remove-card",
+                "kind": "remove"
+              },
+              {
+                "reward": "neow-random-rare",
+                "kind": "grant"
+              },
+              {
+                "reward": "neow-swap-boss-relic",
+                "kind": "grant"
+              }
+            ],
+            "count": 4
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ironclad#1",
+            "attribute": "HP",
+            "base": 80,
+            "current": 31
+          },
+          {
+            "entityId": "ironclad#1",
+            "attribute": "MaxHP",
+            "base": 80,
+            "current": 80
+          },
+          {
+            "entityId": "ironclad#1",
+            "attribute": "MaxEnergy",
+            "base": 3,
+            "current": 3
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "floors",
+            "key": "",
+            "value": 16
+          },
+          {
+            "for": "game",
+            "name": "hpAtStart",
+            "key": "",
+            "value": 70
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 240
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "spire",
+            "levelId": "boss",
+            "loaded": true,
+            "occupants": [
+              "p1"
+            ],
+            "completed": false,
+            "offered": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "slime-boss"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "MakeOffer",
+          "fields": {
+            "playerId": "p1",
+            "poolId": "cards-boss",
+            "count": 3
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 104
+          }
+        },
+        {
+          "send": "MakeOffer",
+          "fields": {
+            "playerId": "p1",
+            "poolId": "boss-relics",
+            "count": 3
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "bosses",
+            "amount": 1
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "boss"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "encounter",
+            "reason": "room-done"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "act-cleared"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round"
+          }
+        },
+        {
+          "send": "GenerateRunMap"
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "OfferMade",
+          "payload": {
+            "offerId": "cards-boss#1"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "amount": 344
+          }
+        },
+        {
+          "id": "OfferMade",
+          "payload": {
+            "offerId": "boss-relics#2"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "bosses",
+            "value": 1
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "boss"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "encounter"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "act-cleared"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round"
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['game']['bosses'].value == 1",
+        "not exists(Tallies['game']['perfect'])",
+        "count(where(Offers, 'offerId', 'boss-relics#2').choices) == 3",
+        "Wallets['p1']['gold'].amount == 344",
+        "LevelState.completed == true",
+        "count(Outcome) == 0"
+      ]
+    },
+    {
+      "name": "The run is lost on floor 30 at ascension 10 after 40 minutes: the player dies with no Lizard Tail, the lose condition announces the outcome, the playtime tally stops at 2400 s, the score formula reads the tallies and the ascension bonus (411), and the score becomes unlock XP",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ironclad",
+            "ready": true,
+            "connected": true,
+            "location": "spire",
+            "entityId": "ironclad#1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "ironclad#1",
+            "tags": [
+              "Player"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "ironclad#1",
+            "alive": false,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "ironclad#1",
+            "slots": [
+              {
+                "itemId": "burning-blood",
+                "count": 1
+              }
+            ],
+            "selected": null,
+            "filter": null
+          }
+        ],
+        "ClockState": [
+          {
+            "scales": {},
+            "paused": false,
+            "now": 0
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "floors",
+            "key": "",
+            "value": 30
+          },
+          {
+            "for": "game",
+            "name": "fights",
+            "key": "",
+            "value": 12
+          },
+          {
+            "for": "game",
+            "name": "elites",
+            "key": "",
+            "value": 3
+          },
+          {
+            "for": "game",
+            "name": "bosses",
+            "key": "",
+            "value": 1
+          },
+          {
+            "for": "game",
+            "name": "perfect",
+            "key": "",
+            "value": 1
+          },
+          {
+            "for": "game",
+            "name": "playtime",
+            "key": "",
+            "value": 0,
+            "timerStartedAt": 0
+          }
+        ],
+        "Difficulty": [
+          {
+            "level": 10,
+            "modifiers": [
+              {
+                "id": "ascension",
+                "rank": 10
+              }
+            ],
+            "total": 10
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 1000,
+            "unlocks": [],
+            "stats": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "wait": 2400
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "ironclad#1",
+            "by": "chosen#4",
+            "defId": "ironclad",
+            "cause": "damage"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StopTallyTimer",
+          "fields": {
+            "for": "game",
+            "name": "playtime"
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 411,
+            "reason": "formula"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 411,
+            "reason": "run-score"
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "ironclad#1"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "player"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "playtime",
+            "value": 2400
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 411,
+            "previous": 0
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.now == 2400",
+        "Tallies['game']['playtime'].value == 2400",
+        "Outcome.loser == 'player'",
+        "Scores['game'].points == 411",
+        "Profile['p1'].xp == 1411"
+      ]
+    },
+    {
+      "name": "The Corrupt Heart: its blow kills the Ironclad but Lizard Tail revives him at half HP and is spent, so the lose condition does not fire; his turn starts with Calipers keeping all but 15 block, energy refills and 5 cards are drawn; five minutes later the Heart dies: the encounter reaction clears it with no rewards, the boss is tallied, win-final-level declares the victory ahead of the room closing, playtime stops at 3300 s, and the run score (615) becomes unlock XP",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ironclad",
+            "ready": true,
+            "connected": true,
+            "location": "spire",
+            "entityId": "ironclad#1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "ironclad#1",
+            "tags": [
+              "Player"
+            ]
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ironclad#1",
+            "defId": "ironclad",
+            "owner": "p1"
+          },
+          {
+            "entityId": "corrupt-heart#2",
+            "defId": "corrupt-heart",
+            "owner": "corrupt-heart"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "ironclad#1",
+            "alive": false,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ironclad#1",
+            "attribute": "HP",
+            "base": 80,
+            "current": 0
+          },
+          {
+            "entityId": "ironclad#1",
+            "attribute": "MaxHP",
+            "base": 80,
+            "current": 80
+          },
+          {
+            "entityId": "ironclad#1",
+            "attribute": "MaxEnergy",
+            "base": 3,
+            "current": 3
+          },
+          {
+            "entityId": "ironclad#1",
+            "attribute": "Block",
+            "base": 0,
+            "current": 20
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "ironclad#1",
+            "slots": [
+              {
+                "itemId": "burning-blood",
+                "count": 1
+              },
+              {
+                "itemId": "calipers",
+                "count": 1
+              },
+              {
+                "itemId": "lizard-tail",
+                "count": 1
+              }
+            ],
+            "selected": null,
+            "filter": null
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "louse-pair",
+            "groups": [
+              [
+                "louse-red",
+                "louse-green"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "act1"
+            ],
+            "rewardPool": "cards-normal"
+          },
+          {
+            "encounterId": "gremlin-nob",
+            "groups": [
+              [
+                "gremlin-nob"
+              ]
+            ],
+            "kind": "elite",
+            "tags": [
+              "act1"
+            ],
+            "rewardPool": "cards-elite"
+          },
+          {
+            "encounterId": "slime-boss",
+            "groups": [
+              [
+                "slime-boss"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "act1"
+            ],
+            "rewardPool": "cards-boss"
+          },
+          {
+            "encounterId": "big-fish",
+            "groups": [],
+            "kind": "event",
+            "tags": [
+              "act1"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "corrupt-heart",
+            "groups": [
+              [
+                "corrupt-heart"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "act4",
+              "final"
+            ],
+            "rewardPool": "cards-boss"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "burning-blood",
+            "triggers": [
+              {
+                "on": "EncounterCleared",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "heal",
+                  "source": "burning-blood",
+                  "magnitude": 6
+                },
+                "map": {
+                  "target": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "itemId": "anchor",
+            "triggers": [
+              {
+                "on": "EncounterStarted",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "block",
+                  "source": "anchor",
+                  "magnitude": 10
+                },
+                "map": {
+                  "target": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "itemId": "calipers"
+          },
+          {
+            "itemId": "lizard-tail"
+          },
+          {
+            "itemId": "lizard-tail-used"
+          },
+          {
+            "itemId": "fire-potion",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "black-blood",
+            "triggers": [
+              {
+                "on": "EncounterCleared",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "heal",
+                  "source": "black-blood",
+                  "magnitude": 12
+                },
+                "map": {
+                  "target": "holder"
+                }
+              }
+            ]
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "cards-normal",
+            "entries": [
+              {
+                "reward": "pommel-strike",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "anger",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "shrug-it-off",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "carnage",
+                "kind": "grant",
+                "rarity": "uncommon"
+              }
+            ],
+            "count": 3,
+            "unique": true
+          },
+          {
+            "poolId": "cards-boss",
+            "entries": [
+              {
+                "reward": "demon-form",
+                "kind": "grant",
+                "rarity": "rare"
+              },
+              {
+                "reward": "offering",
+                "kind": "grant",
+                "rarity": "rare"
+              },
+              {
+                "reward": "barricade",
+                "kind": "grant",
+                "rarity": "rare"
+              }
+            ],
+            "count": 3,
+            "unique": true
+          },
+          {
+            "poolId": "boss-relics",
+            "entries": [
+              {
+                "reward": "black-blood",
+                "kind": "grant",
+                "rarity": "boss"
+              },
+              {
+                "reward": "snecko-eye",
+                "kind": "grant",
+                "rarity": "boss"
+              },
+              {
+                "reward": "runic-dome",
+                "kind": "grant",
+                "rarity": "boss"
+              }
+            ],
+            "count": 3,
+            "unique": true
+          },
+          {
+            "poolId": "potions",
+            "entries": [
+              {
+                "reward": "fire-potion",
+                "kind": "grant",
+                "rarity": "common"
+              },
+              {
+                "reward": "block-potion",
+                "kind": "grant",
+                "rarity": "common"
+              }
+            ],
+            "count": 1
+          },
+          {
+            "poolId": "neow",
+            "entries": [
+              {
+                "reward": "neow-max-hp",
+                "kind": "grant"
+              },
+              {
+                "reward": "neow-remove-card",
+                "kind": "remove"
+              },
+              {
+                "reward": "neow-random-rare",
+                "kind": "grant"
+              },
+              {
+                "reward": "neow-swap-boss-relic",
+                "kind": "grant"
+              }
+            ],
+            "count": 4
+          }
+        ],
+        "EncounterState": [
+          {
+            "encounterId": "corrupt-heart",
+            "alive": [
+              "corrupt-heart#2"
+            ],
+            "cleared": false,
+            "group": 1
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "spire",
+            "levelId": "heart",
+            "loaded": true,
+            "occupants": [
+              "p1"
+            ],
+            "completed": false,
+            "offered": false
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [
+              "strike",
+              "strike",
+              "defend",
+              "bash",
+              "defend",
+              "strike"
+            ],
+            "hand": [],
+            "discard": [],
+            "exhaust": []
+          }
+        ],
+        "ClockState": [
+          {
+            "scales": {},
+            "paused": false,
+            "now": 3000
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "floors",
+            "key": "",
+            "value": 55
+          },
+          {
+            "for": "game",
+            "name": "fights",
+            "key": "",
+            "value": 20
+          },
+          {
+            "for": "game",
+            "name": "elites",
+            "key": "",
+            "value": 6
+          },
+          {
+            "for": "game",
+            "name": "bosses",
+            "key": "",
+            "value": 3
+          },
+          {
+            "for": "game",
+            "name": "perfect",
+            "key": "",
+            "value": 2
+          },
+          {
+            "for": "game",
+            "name": "hpAtStart",
+            "key": "",
+            "value": 70
+          },
+          {
+            "for": "game",
+            "name": "playtime",
+            "key": "",
+            "value": 0,
+            "timerStartedAt": 0
+          }
+        ],
+        "Difficulty": [
+          {
+            "level": 0,
+            "modifiers": [],
+            "total": 0
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 0,
+            "unlocks": [],
+            "stats": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "ironclad#1",
+            "by": "corrupt-heart#2",
+            "defId": "ironclad",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 4
+          }
+        },
+        {
+          "wait": 300
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "corrupt-heart#2",
+            "by": "ironclad#1",
+            "defId": "corrupt-heart",
+            "cause": "damage"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "ironclad#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "heal",
+            "target": "ironclad#1",
+            "source": "lizard-tail",
+            "magnitude": 40
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "ironclad#1",
+            "itemId": "lizard-tail-used"
+          }
+        },
+        {
+          "send": "RemoveItem",
+          "fields": {
+            "containerId": "ironclad#1",
+            "itemId": "lizard-tail"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "ironclad#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "lose-block",
+            "target": "ironclad#1",
+            "source": "calipers",
+            "magnitude": 15
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "set-energy",
+            "target": "ironclad#1",
+            "magnitude": 3
+          }
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 5
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "corrupt-heart#2"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "corrupt-heart#2"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "bosses"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "heart"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "heal",
+            "source": "burning-blood"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "encounter"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "final level"
+          }
+        },
+        {
+          "send": "StopTallyTimer",
+          "fields": {
+            "name": "playtime"
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 615
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 615
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "ironclad#1"
+          }
+        },
+        {
+          "id": "Revived",
+          "payload": {
+            "entityId": "ironclad#1"
+          }
+        },
+        {
+          "id": "ItemRemoved",
+          "payload": {
+            "itemId": "lizard-tail"
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "lose-block",
+            "magnitude": 15
+          }
+        },
+        {
+          "id": "CardDrawn",
+          "payload": {
+            "cardId": "strike"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "corrupt-heart#2"
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "corrupt-heart"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "bosses",
+            "value": 4
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "heart"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "loser": "",
+            "reason": "final level"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "encounter"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "playtime",
+            "value": 3300
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "points": 615
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['ironclad#1'].alive == true",
+        "has(Inventories['ironclad#1'].slots.itemId, 'lizard-tail-used') and not has(Inventories['ironclad#1'].slots.itemId, 'lizard-tail')",
+        "Outcome.winner == 'player' and Outcome.reason == 'final level'",
+        "count(Offers) == 0",
+        "not exists(EntityRegistry['corrupt-heart#2'])",
+        "Tallies['game']['playtime'].value == 3300 and Tallies['game']['perfect'].value == 2",
+        "Scores['game'].points == 615",
+        "Profile['p1'].xp == 615"
+      ]
+    }
+  ],
+  "history": [
+    {
+      "modelVersion": "0.2.0-draft",
+      "score": 5,
+      "fitPercent": 50,
+      "verdict": "strains",
+      "extensions": 46
+    },
+    {
+      "modelVersion": "0.3.0-draft",
+      "score": 6,
+      "fitPercent": 60,
+      "verdict": "fits with extensions",
+      "extensions": 37
+    },
+    {
+      "modelVersion": "0.4.0-draft",
+      "score": 7,
+      "fitPercent": 70,
+      "verdict": "fits with extensions",
+      "extensions": 26
+    },
+    {
+      "modelVersion": "0.5.0-draft",
+      "score": 8,
+      "fitPercent": 78,
+      "verdict": "fits with extensions",
+      "extensions": 21
+    },
+    {
+      "modelVersion": "0.6.0-draft",
+      "score": 8,
+      "fitPercent": 85,
+      "verdict": "fits with extensions",
+      "extensions": 2
+    },
+    {
+      "modelVersion": "0.7.0-draft",
+      "score": 8,
+      "fitPercent": 88,
+      "verdict": "fits with extensions",
+      "extensions": 2
+    }
+  ],
+  "previous": {
+    "modelVersion": "0.8.0-draft",
+    "score": 8,
+    "fitPercent": 88,
+    "verdict": "fits with extensions",
+    "extensions": 2
+  },
+  "checker": {
+    "modelVersion": "0.9.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CardMoved (from Cards).",
+        "ids": [
+          "cards",
+          "CardMoved"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "4 links wait for OfferPicked and not all have an order, so they run in file order.",
+        "ids": [
+          "OfferPicked"
+        ]
+      }
+    ],
+    "modules": [
+      "dialogue",
+      "levels",
+      "runmap",
+      "attributes",
+      "abilities",
+      "vitals",
+      "ai",
+      "inventory",
+      "economy",
+      "shop",
+      "cards",
+      "offers",
+      "triggers",
+      "tallies",
+      "scoring",
+      "win",
+      "encounters",
+      "difficulty",
+      "turns",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "dialogue",
+      "levels",
+      "attributes",
+      "abilities",
+      "vitals",
+      "ai",
+      "inventory",
+      "economy",
+      "shop",
+      "cards",
+      "scoring",
+      "win",
+      "turns",
+      "progression",
+      "offers",
+      "triggers",
+      "tallies",
+      "encounters",
+      "runmap",
+      "difficulty",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "spire-map"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 33,
+    "totalSystems": 69,
+    "usedPercent": 48,
+    "usedModules": 20,
+    "totalModules": 56,
+    "extensionCount": 2,
+    "extensionSystems": 1,
+    "scenarios": [
+      {
+        "name": "A run starts: the character pick opens, act 1 opens and its map is asked for, the playtime clock starts; picking the Ironclad spawns him as the controlled character and Neow makes his four-choice offer",
+        "sent": [
+          {
+            "link": "run-starts-character-pick",
+            "send": "StartDialogue",
+            "fields": {
+              "nodeId": "choose-character",
+              "playerId": "p1"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "run-starts-act-and-clock",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "run-starts-act-and-clock",
+            "send": "StartTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "playtime",
+              "key": ""
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "act-generates-map",
+            "send": "GenerateRunMap",
+            "fields": {
+              "seed": 0
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "trigger:DialogueDefs.ironclad-chosen",
+            "send": "SetFlag",
+            "fields": {
+              "key": "character",
+              "value": "ironclad"
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "character-picked-spawns",
+            "send": "SpawnEntity",
+            "fields": {
+              "controlled": true,
+              "defId": "ironclad",
+              "owner": "p1"
+            },
+            "on": "FlagChanged"
+          },
+          {
+            "link": "character-spawned-neow",
+            "send": "MakeOffer",
+            "fields": {
+              "poolId": "neow",
+              "count": 4,
+              "playerId": "p1"
+            },
+            "on": "EntitySpawned"
+          }
+        ],
+        "events": [
+          "ScopeStarted",
+          "DialogueLine",
+          "ScopeStarted",
+          "DialogueLine",
+          "FlagChanged",
+          "EntitySpawned",
+          "OfferMade"
+        ],
+        "opaque": [
+          "GenerateRunMap"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A whole hallway fight: the room loads, its encounter starts and spawns two lice who join it, Anchor gives block; turn 1 draws 5 (reshuffling the discard); Bash hits and applies Vulnerable; the hand is discarded; one louse dies and Proceed cannot leave; the last louse dies, the encounter clears, gold, a card offer and a potion offer are made, Burning Blood heals, the fight is tallied, the room completes and closes; the picked card joins the deck",
+        "sent": [
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "encounter"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "levels.start-encounter",
+            "send": "StartEncounter",
+            "fields": {
+              "poolId": "monsters-act1-weak",
+              "encounterId": "louse-pair",
+              "depth": 2
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "tally-hp-at-start",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "hpAtStart",
+              "key": "",
+              "value": 70
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounter-spawns-slot-1",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "louse-red",
+              "owner": "louse-pair"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounter-spawns-slot-2",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "louse-green",
+              "owner": "louse-pair"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "trigger:ItemDefs.anchor",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "block",
+              "source": "anchor",
+              "magnitude": 10,
+              "target": "ironclad#1"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "louse-pair",
+              "entityId": "louse-red#2"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "louse-pair",
+              "entityId": "louse-green#3"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "turn-start-energy-and-draw",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "set-energy",
+              "source": "turn",
+              "target": "ironclad#1",
+              "magnitude": 3
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-start-energy-and-draw",
+            "send": "DrawCards",
+            "fields": {
+              "count": 5,
+              "playerId": "p1"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "trigger:CardDefs.bash#1",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "damage",
+              "source": "bash",
+              "magnitude": 8,
+              "target": "louse-red#2"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.bash#2",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "vulnerable",
+              "source": "bash",
+              "magnitude": 2,
+              "target": "louse-red#2"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "turn-end-discard",
+            "send": "DiscardHand",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "TurnEnded"
+          },
+          {
+            "link": "enemy-death-despawns",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "louse-red#2"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "louse-red#2"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "enemy-death-despawns",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "louse-green#3"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "louse-green#3"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "reward-cards",
+            "send": "MakeOffer",
+            "fields": {
+              "count": 3,
+              "playerId": "p1",
+              "poolId": "cards-normal"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "reward-gold",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 13
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "reward-potion",
+            "send": "MakeOffer",
+            "fields": {
+              "poolId": "potions",
+              "count": 1,
+              "playerId": "p1"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "tally-kind",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "amount": 1,
+              "key": "",
+              "name": "fights"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "encounters.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "monster"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "trigger:ItemDefs.burning-blood",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "heal",
+              "source": "burning-blood",
+              "magnitude": 6,
+              "target": "ironclad#1"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "reason": "room-done"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "pick-card",
+            "send": "AddCard",
+            "fields": {
+              "pile": "deck",
+              "playerId": "p1",
+              "cardId": "pommel-strike"
+            },
+            "on": "OfferPicked"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "EncounterStarted",
+          "TallyChanged",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EffectApplied",
+          "TurnStarted",
+          "EffectApplied",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardPlayed",
+          "EffectApplied",
+          "EffectApplied",
+          "TurnEnded",
+          "Died",
+          "EntityDespawned",
+          "LevelExited",
+          "Died",
+          "EntityDespawned",
+          "EncounterCleared",
+          "OfferMade",
+          "CurrencyChanged",
+          "OfferMade",
+          "TallyChanged",
+          "LevelCompleted",
+          "EffectApplied",
+          "ScopeEnded",
+          "OfferPicked",
+          "CardMoved"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "The act 1 boss falls after taking damage, the potion roll misses: cards, gold and three boss relics are offered, the boss is tallied with no perfect bonus, the room closes, then the act ends, act 2 opens and its map is asked for",
+        "sent": [
+          {
+            "link": "reward-cards",
+            "send": "MakeOffer",
+            "fields": {
+              "count": 3,
+              "playerId": "p1",
+              "poolId": "cards-boss"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "reward-gold",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 104
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "reward-boss-relic",
+            "send": "MakeOffer",
+            "fields": {
+              "poolId": "boss-relics",
+              "count": 3,
+              "playerId": "p1"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "tally-kind",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "amount": 1,
+              "key": "",
+              "name": "bosses"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "encounters.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "boss"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "reason": "room-done"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "boss-ends-act",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "act-cleared"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "act-ends-next-act",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "act-generates-map",
+            "send": "GenerateRunMap",
+            "fields": {
+              "seed": 0
+            },
+            "on": "ScopeStarted"
+          }
+        ],
+        "events": [
+          "EncounterCleared",
+          "OfferMade",
+          "CurrencyChanged",
+          "OfferMade",
+          "TallyChanged",
+          "LevelCompleted",
+          "ScopeEnded",
+          "ScopeEnded",
+          "ScopeStarted"
+        ],
+        "opaque": [
+          "GenerateRunMap"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "The run is lost on floor 30 at ascension 10 after 40 minutes: the player dies with no Lizard Tail, the lose condition announces the outcome, the playtime tally stops at 2400 s, the score formula reads the tallies and the ascension bonus (411), and the score becomes unlock XP",
+        "sent": [
+          {
+            "link": "run-ends-playtime",
+            "send": "StopTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "playtime",
+              "key": ""
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 411
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-score-is-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "run-score",
+              "playerId": "p1",
+              "amount": 411
+            },
+            "on": "ScoreChanged"
+          }
+        ],
+        "events": [
+          "Died",
+          "OutcomeReached",
+          "TallyChanged",
+          "ScoreChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "The Corrupt Heart: its blow kills the Ironclad but Lizard Tail revives him at half HP and is spent, so the lose condition does not fire; his turn starts with Calipers keeping all but 15 block, energy refills and 5 cards are drawn; five minutes later the Heart dies: the encounter reaction clears it with no rewards, the boss is tallied, win-final-level declares the victory ahead of the room closing, playtime stops at 3300 s, and the run score (615) becomes unlock XP",
+        "sent": [
+          {
+            "link": "lizard-tail",
+            "send": "Revive",
+            "fields": {
+              "entityId": "ironclad#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "lizard-tail",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "heal",
+              "source": "lizard-tail",
+              "target": "ironclad#1",
+              "magnitude": 40
+            },
+            "on": "Died"
+          },
+          {
+            "link": "lizard-tail",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "lizard-tail-used",
+              "count": 1,
+              "containerId": "ironclad#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "lizard-tail",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "lizard-tail",
+              "count": 1,
+              "containerId": "ironclad#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "ironclad#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "turn-start-block-loss",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "lose-block",
+              "target": "ironclad#1",
+              "source": "calipers",
+              "magnitude": 15
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-start-energy-and-draw",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "set-energy",
+              "source": "turn",
+              "target": "ironclad#1",
+              "magnitude": 3
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-start-energy-and-draw",
+            "send": "DrawCards",
+            "fields": {
+              "count": 5,
+              "playerId": "p1"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "enemy-death-despawns",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "corrupt-heart#2"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "corrupt-heart#2"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "tally-kind",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "amount": 1,
+              "key": "",
+              "name": "bosses"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "encounters.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "heart"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "trigger:ItemDefs.burning-blood",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "heal",
+              "source": "burning-blood",
+              "magnitude": 6,
+              "target": "ironclad#1"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "reason": "room-done"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "rule:win-final-level",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "final level"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "run-ends-playtime",
+            "send": "StopTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "playtime",
+              "key": ""
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 615
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-score-is-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "run-score",
+              "playerId": "p1",
+              "amount": 615
+            },
+            "on": "ScoreChanged"
+          }
+        ],
+        "events": [
+          "Died",
+          "Revived",
+          "EffectApplied",
+          "ItemAdded",
+          "ItemRemoved",
+          "TurnStarted",
+          "EffectApplied",
+          "EffectApplied",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "Died",
+          "EntityDespawned",
+          "EncounterCleared",
+          "TallyChanged",
+          "LevelCompleted",
+          "EffectApplied",
+          "OutcomeReached",
+          "ScopeEnded",
+          "TallyChanged",
+          "ScoreChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

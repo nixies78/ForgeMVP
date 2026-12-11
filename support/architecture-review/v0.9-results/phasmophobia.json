@@ -1,0 +1,2861 @@
+{
+  "id": "phasmophobia",
+  "name": "Phasmophobia",
+  "type": "Co-op horror: ghost-hunting investigation",
+  "preset": "survival_horror",
+  "engine": "ue",
+  "players": "1-4",
+  "summary": "Up to four investigators enter a haunted house with equipment from their truck, gather three pieces of evidence produced by a ghost whose type is secret, keep their sanity up in the dark, survive hunts, name the ghost in the journal and pull the truck lever to leave for money and XP to spend on more equipment; difficulty is a set of ranked modifiers chosen per contract.",
+  "modules": [
+    "online",
+    "communication",
+    "speech",
+    "spawning",
+    "space",
+    "motion",
+    "interaction",
+    "zones",
+    "levels",
+    "attributes",
+    "vitals",
+    "ai",
+    "director",
+    "pathfinding",
+    "perception",
+    "inventory",
+    "economy",
+    "shop",
+    "objectives",
+    "mystery",
+    "reveals",
+    "tallies",
+    "difficulty",
+    "triggers",
+    "win",
+    "progression"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "spawn-fixed",
+    "win-conditions",
+    "payout-formula",
+    "move-character",
+    "move-physics",
+    "net-authoritative"
+  ],
+  "ruleSettings": {
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "investigators",
+          "result": "lose",
+          "reads": [
+            "Players",
+            "LifeState"
+          ],
+          "when": "count(Players) > 0 and count(where(LifeState, 'alive', false)) >= count(Players)"
+        }
+      ]
+    },
+    "payout-formula": {
+      "reads": [
+        "Guesses",
+        "Secret",
+        "ObjectiveState",
+        "Tallies",
+        "LifeState",
+        "Players",
+        "Difficulty"
+      ],
+      "currency": "Money",
+      "let": {
+        "guessReward": "30",
+        "objectiveReward": "10",
+        "right": "if(Guesses[row.playerId].guess == Secret.answer, 1, 0)",
+        "objectives": "count(where(ObjectiveState, 'done', true))",
+        "photo": "default(Tallies[row.playerId]['photoScore'].value, 0)",
+        "alive": "default(LifeState[Players[row.playerId].entityId].alive, true)",
+        "mult": "default(Difficulty.total, 1)"
+      },
+      "amount": "round((guessReward * right + objectiveReward * objectives + photo) * mult * if(alive, 1, 0.5))"
+    }
+  },
+  "lifetimes": {
+    "Wallets": "saved",
+    "Inventories": {
+      "default": "round",
+      "player": "saved"
+    },
+    "Tallies": "round",
+    "Difficulty": "round"
+  },
+  "eventOrder": {
+    "ScopeStarted": [
+      "mystery",
+      "haunt",
+      "equipment"
+    ]
+  },
+  "links": [
+    {
+      "id": "dark-on-enter",
+      "on": "ZoneEntered",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "ZoneState",
+          "Tags",
+          "ActiveEffects"
+        ],
+        "test": "hasTag(event.entityId, 'Investigator') and not default(where(ZoneState[event.zoneId].properties, 'property', 'lit').value, false) and not exists(ActiveEffects['DarkDrain'][event.entityId])"
+      },
+      "set": {
+        "effectId": "DarkDrain"
+      },
+      "map": {
+        "target": "event.entityId",
+        "source": "event.zoneId"
+      }
+    },
+    {
+      "id": "dark-on-leave",
+      "on": "ZoneLeft",
+      "send": "RemoveEffect",
+      "if": {
+        "reads": [
+          "Tags",
+          "ActiveEffects"
+        ],
+        "test": "hasTag(event.entityId, 'Investigator') and exists(ActiveEffects['DarkDrain'][event.entityId])"
+      },
+      "set": {
+        "effectId": "DarkDrain"
+      },
+      "map": {
+        "target": "event.entityId"
+      }
+    },
+    {
+      "id": "lights-off-drain",
+      "on": "ZoneChanged",
+      "send": "ApplyEffect",
+      "forEach": "Tags",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags",
+          "ZoneOccupancy",
+          "ActiveEffects"
+        ],
+        "test": "event.property == 'lit' and event.value == false and has(row.tags, 'Investigator') and has(ZoneOccupancy[event.zoneId].occupants, row.entityId) and not exists(ActiveEffects['DarkDrain'][row.entityId])"
+      },
+      "set": {
+        "effectId": "DarkDrain"
+      },
+      "map": {
+        "target": "row.entityId",
+        "source": "event.zoneId"
+      }
+    },
+    {
+      "id": "lights-on-clear",
+      "on": "ZoneChanged",
+      "send": "RemoveEffect",
+      "forEach": "Tags",
+      "order": 2,
+      "if": {
+        "reads": [
+          "Tags",
+          "ZoneOccupancy",
+          "ActiveEffects"
+        ],
+        "test": "event.property == 'lit' and event.value == true and has(row.tags, 'Investigator') and has(ZoneOccupancy[event.zoneId].occupants, row.entityId) and exists(ActiveEffects['DarkDrain'][row.entityId])"
+      },
+      "set": {
+        "effectId": "DarkDrain"
+      },
+      "map": {
+        "target": "row.entityId"
+      }
+    },
+    {
+      "id": "switch-lights",
+      "on": "ZoneChanged",
+      "send": "SetZoneProperty",
+      "order": 3,
+      "let": {
+        "lit": "event.value == true and default(Flags['power'].value, true)"
+      },
+      "if": {
+        "reads": [
+          "Flags"
+        ],
+        "test": "event.property == 'switchOn'"
+      },
+      "set": {
+        "property": "lit"
+      },
+      "map": {
+        "zoneId": "event.zoneId"
+      },
+      "expr": {
+        "value": "lit"
+      }
+    },
+    {
+      "id": "switch-toggle",
+      "on": "Interacted",
+      "send": "SetZoneProperty",
+      "forEach": "ZoneOccupancy",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags",
+          "ZoneOccupancy"
+        ],
+        "test": "hasTag(event.entityId, 'LightSwitch') and has(row.occupants, event.entityId)"
+      },
+      "set": {
+        "property": "switchOn"
+      },
+      "map": {
+        "zoneId": "row.zoneId"
+      },
+      "expr": {
+        "value": "not default(where(ZoneState[row.zoneId].properties, 'property', 'switchOn').value, false)"
+      }
+    },
+    {
+      "id": "fusebox-flip",
+      "on": "Interacted",
+      "send": "SetFixture",
+      "order": 2,
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'FuseBox')"
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "by": "event.playerId"
+      },
+      "expr": {
+        "state": "if(Fixtures[event.entityId].state == 'working', 'broken', 'working')"
+      }
+    },
+    {
+      "id": "truck-leave",
+      "on": "Interacted",
+      "send": "DeclareOutcome",
+      "order": 3,
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'TruckLever')"
+      },
+      "set": {
+        "winner": "investigators",
+        "reason": "left in the truck"
+      },
+      "copy": false
+    },
+    {
+      "id": "power-flag",
+      "on": "FixtureChanged",
+      "send": "SetFlag",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'FuseBox')"
+      },
+      "set": {
+        "key": "power"
+      },
+      "expr": {
+        "value": "event.state == 'working'"
+      }
+    },
+    {
+      "id": "power-lights",
+      "on": "FixtureChanged",
+      "send": "SetZoneProperty",
+      "forEach": "ZoneState",
+      "order": 2,
+      "let": {
+        "lit": "row.zoneId == 'truck' or (event.state == 'working' and default(where(row.properties, 'property', 'switchOn').value, false))"
+      },
+      "if": {
+        "reads": [
+          "Tags",
+          "ZoneState"
+        ],
+        "test": "hasTag(event.entityId, 'FuseBox')"
+      },
+      "set": {
+        "property": "lit"
+      },
+      "map": {
+        "zoneId": "row.zoneId"
+      },
+      "expr": {
+        "value": "lit"
+      }
+    },
+    {
+      "id": "manifest-drain",
+      "on": "Manifested",
+      "send": "ApplyEffect",
+      "forEach": "Tags",
+      "if": {
+        "reads": [
+          "Tags",
+          "ZoneOccupancy"
+        ],
+        "test": "has(row.tags, 'Investigator') and has(ZoneOccupancy[event.location].occupants, row.entityId)"
+      },
+      "set": {
+        "effectId": "GhostEventDrain"
+      },
+      "map": {
+        "target": "row.entityId",
+        "source": "event.entityId"
+      }
+    },
+    {
+      "id": "evidence-from-reading",
+      "on": "DeviceReading",
+      "send": "RevealClue",
+      "let": {
+        "clue": "if(event.kind == 'emf' and event.value >= 5, 'EMF5', if(event.kind == 'temperature' and event.value < 0, 'Freezing', if(event.kind == 'spirit-box' and exists(event.value), 'SpiritBox', if(event.kind == 'writing', 'Writing', ''))))"
+      },
+      "if": {
+        "reads": [
+          "Secret"
+        ],
+        "test": "has(Secret.clues, clue) and not has(Secret.revealed, clue)"
+      },
+      "map": {
+        "clueId": "clue",
+        "by": "event.holder"
+      }
+    },
+    {
+      "id": "hunt-starts",
+      "on": "IntensityChanged",
+      "forEach": "Tags",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.phase == 'strike' and has(row.tags, 'Ghost')"
+      },
+      "sends": [
+        {
+          "send": "AddTag",
+          "set": {
+            "tag": "Hunting"
+          },
+          "map": {
+            "entityId": "row.entityId"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "hunt"
+          },
+          "map": {
+            "for": "row.entityId"
+          },
+          "expr": {
+            "seconds": "20 + 20 * default(first(where(Difficulty.modifiers, 'id', 'huntDuration')).rank, 1)"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "hunt-ends",
+      "on": "IntensityChanged",
+      "forEach": "Tags",
+      "order": 2,
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.phase == 'relax' and has(row.tags, 'Hunting')"
+      },
+      "sends": [
+        {
+          "send": "RemoveTag",
+          "set": {
+            "tag": "Hunting"
+          },
+          "map": {
+            "entityId": "row.entityId"
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "hunt"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "hunt-timer-ends",
+      "on": "TimerExpired",
+      "send": "HoldDirector",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'hunt'"
+      },
+      "set": {
+        "seconds": 25,
+        "reason": "hunt cooldown"
+      },
+      "copy": false
+    },
+    {
+      "id": "hunt-locks-exit",
+      "on": "TagChanged",
+      "send": "SetFlag",
+      "if": {
+        "reads": [],
+        "test": "event.tag == 'Hunting'"
+      },
+      "set": {
+        "key": "exitLocked"
+      },
+      "map": {
+        "value": "event.added"
+      }
+    },
+    {
+      "id": "hunt-kill-a",
+      "on": "Collided",
+      "send": "Kill",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.a, 'Hunting') and hasTag(event.b, 'Investigator')"
+      },
+      "set": {
+        "cause": "ghost"
+      },
+      "map": {
+        "entityId": "event.b",
+        "by": "event.a"
+      }
+    },
+    {
+      "id": "hunt-kill-b",
+      "on": "Collided",
+      "send": "Kill",
+      "order": 2,
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.b, 'Hunting') and hasTag(event.a, 'Investigator')"
+      },
+      "set": {
+        "cause": "ghost"
+      },
+      "map": {
+        "entityId": "event.a",
+        "by": "event.b"
+      }
+    },
+    {
+      "id": "smudge-holds-hunt",
+      "on": "ItemUsed",
+      "send": "HoldDirector",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.itemId == 'SmudgeSticks' and hasTag(event.target, 'Ghost') and not hasTag(event.target, 'Hunting')"
+      },
+      "set": {
+        "reason": "smudge"
+      },
+      "expr": {
+        "seconds": "default(MysteryDefs[Secret.answer].behaviour.smudgeHoldSeconds, 90)"
+      },
+      "copy": false
+    },
+    {
+      "id": "gear-loss-slot-0",
+      "on": "Died",
+      "send": "RemoveItem",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags",
+          "Inventories",
+          "Players"
+        ],
+        "test": "hasTag(event.entityId, 'Investigator') and exists(Inventories[event.entityId].slots[0])"
+      },
+      "set": {
+        "count": 1
+      },
+      "map": {
+        "containerId": "where(Players, 'entityId', event.entityId).playerId",
+        "itemId": "Inventories[event.entityId].slots[0].itemId"
+      }
+    },
+    {
+      "id": "gear-loss-slot-1",
+      "on": "Died",
+      "send": "RemoveItem",
+      "order": 2,
+      "if": {
+        "reads": [
+          "Tags",
+          "Inventories",
+          "Players"
+        ],
+        "test": "hasTag(event.entityId, 'Investigator') and exists(Inventories[event.entityId].slots[1])"
+      },
+      "set": {
+        "count": 1
+      },
+      "map": {
+        "containerId": "where(Players, 'entityId', event.entityId).playerId",
+        "itemId": "Inventories[event.entityId].slots[1].itemId"
+      }
+    },
+    {
+      "id": "gear-loss-slot-2",
+      "on": "Died",
+      "send": "RemoveItem",
+      "order": 3,
+      "if": {
+        "reads": [
+          "Tags",
+          "Inventories",
+          "Players"
+        ],
+        "test": "hasTag(event.entityId, 'Investigator') and exists(Inventories[event.entityId].slots[2])"
+      },
+      "set": {
+        "count": 1
+      },
+      "map": {
+        "containerId": "where(Players, 'entityId', event.entityId).playerId",
+        "itemId": "Inventories[event.entityId].slots[2].itemId"
+      }
+    },
+    {
+      "id": "reveal-ghost-type",
+      "on": "OutcomeReached",
+      "send": "RevealTo",
+      "forEach": "player",
+      "order": 1,
+      "set": {
+        "what": "Secret.answer",
+        "summary": "value"
+      },
+      "map": {
+        "playerId": "row.playerId"
+      }
+    },
+    {
+      "id": "contract-xp",
+      "on": "OutcomeReached",
+      "send": "GrantXP",
+      "forEach": "player",
+      "order": 2,
+      "let": {
+        "right": "if(Guesses[row.playerId].guess == Secret.answer, 1, 0)",
+        "objectives": "count(where(ObjectiveState, 'done', true))"
+      },
+      "set": {
+        "reason": "contract"
+      },
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "expr": {
+        "amount": "round((50 * right + 25 * objectives) * default(Difficulty.total, 1))"
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Lights: a dark room drains an investigator who walks in (not the ghost); the switch lights the room it is in and the drain stops",
+      "state": {
+        "ZoneState": [
+          {
+            "zoneId": "kitchen",
+            "properties": [
+              {
+                "property": "lit",
+                "value": false
+              },
+              {
+                "property": "switchOn",
+                "value": false
+              }
+            ]
+          },
+          {
+            "zoneId": "hall",
+            "properties": [
+              {
+                "property": "lit",
+                "value": true
+              },
+              {
+                "property": "switchOn",
+                "value": true
+              }
+            ]
+          }
+        ],
+        "ZoneOccupancy": [
+          {
+            "zoneId": "kitchen",
+            "occupants": [
+              "inv1",
+              "ghost",
+              "switch-kitchen"
+            ]
+          },
+          {
+            "zoneId": "hall",
+            "occupants": []
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "inv1",
+            "tags": [
+              "Investigator"
+            ]
+          },
+          {
+            "entityId": "ghost",
+            "tags": [
+              "Ghost"
+            ]
+          },
+          {
+            "entityId": "switch-kitchen",
+            "tags": [
+              "LightSwitch"
+            ]
+          }
+        ],
+        "Flags": [
+          {
+            "key": "power",
+            "value": true
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "kitchen",
+            "entityId": "ghost"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "kitchen",
+            "entityId": "inv1"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "kitchen",
+            "entityId": "inv1"
+          }
+        },
+        {
+          "id": "Interacted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "switch-kitchen",
+            "state": "on"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "DarkDrain",
+            "target": "inv1"
+          }
+        },
+        {
+          "id": "ZoneChanged",
+          "payload": {
+            "zoneId": "kitchen",
+            "property": "switchOn",
+            "value": true
+          }
+        },
+        {
+          "id": "ZoneChanged",
+          "payload": {
+            "zoneId": "kitchen",
+            "property": "lit",
+            "value": true
+          }
+        },
+        {
+          "id": "EffectRemoved",
+          "payload": {
+            "effectId": "DarkDrain",
+            "target": "inv1"
+          }
+        }
+      ],
+      "expectState": [
+        "where(ZoneState['kitchen'].properties, 'property', 'switchOn').value == true",
+        "where(ZoneState['kitchen'].properties, 'property', 'lit').value == true",
+        "count(ActiveEffects) == 0"
+      ]
+    },
+    {
+      "name": "Power: a switch flipped while the fuse box is off sets the switch but not the light; turning the fuse box on lights every switched-on room (the truck is already lit) and stops both drains",
+      "state": {
+        "ZoneState": [
+          {
+            "zoneId": "kitchen",
+            "properties": [
+              {
+                "property": "lit",
+                "value": false
+              },
+              {
+                "property": "switchOn",
+                "value": true
+              }
+            ]
+          },
+          {
+            "zoneId": "hall",
+            "properties": [
+              {
+                "property": "lit",
+                "value": false
+              },
+              {
+                "property": "switchOn",
+                "value": false
+              }
+            ]
+          },
+          {
+            "zoneId": "truck",
+            "properties": [
+              {
+                "property": "lit",
+                "value": true
+              },
+              {
+                "property": "switchOn",
+                "value": true
+              }
+            ]
+          }
+        ],
+        "ZoneOccupancy": [
+          {
+            "zoneId": "kitchen",
+            "occupants": [
+              "inv1",
+              "switch-kitchen"
+            ]
+          },
+          {
+            "zoneId": "hall",
+            "occupants": [
+              "inv2",
+              "switch-hall",
+              "fusebox"
+            ]
+          },
+          {
+            "zoneId": "truck",
+            "occupants": []
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "inv1",
+            "tags": [
+              "Investigator"
+            ]
+          },
+          {
+            "entityId": "inv2",
+            "tags": [
+              "Investigator"
+            ]
+          },
+          {
+            "entityId": "switch-kitchen",
+            "tags": [
+              "LightSwitch"
+            ]
+          },
+          {
+            "entityId": "switch-hall",
+            "tags": [
+              "LightSwitch"
+            ]
+          },
+          {
+            "entityId": "fusebox",
+            "tags": [
+              "FuseBox"
+            ]
+          }
+        ],
+        "Fixtures": [
+          {
+            "entityId": "fusebox",
+            "state": "broken",
+            "brokenBy": "ghost"
+          }
+        ],
+        "Flags": [
+          {
+            "key": "power",
+            "value": false
+          }
+        ],
+        "ActiveEffects": [
+          {
+            "effectId": "DarkDrain",
+            "target": "inv1",
+            "source": "kitchen",
+            "stacks": 1
+          },
+          {
+            "effectId": "DarkDrain",
+            "target": "inv2",
+            "source": "hall",
+            "stacks": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Interacted",
+          "payload": {
+            "playerId": "p2",
+            "entityId": "switch-hall",
+            "state": "on"
+          }
+        },
+        {
+          "id": "Interacted",
+          "payload": {
+            "playerId": "p2",
+            "entityId": "fusebox",
+            "state": "on"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ZoneChanged",
+          "payload": {
+            "zoneId": "hall",
+            "property": "switchOn",
+            "value": true
+          }
+        },
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "fusebox",
+            "state": "working"
+          }
+        },
+        {
+          "id": "FlagChanged",
+          "payload": {
+            "key": "power",
+            "value": true
+          }
+        },
+        {
+          "id": "ZoneChanged",
+          "payload": {
+            "zoneId": "kitchen",
+            "property": "lit",
+            "value": true
+          }
+        },
+        {
+          "id": "ZoneChanged",
+          "payload": {
+            "zoneId": "hall",
+            "property": "lit",
+            "value": true
+          }
+        },
+        {
+          "id": "EffectRemoved",
+          "payload": {
+            "effectId": "DarkDrain",
+            "target": "inv1"
+          }
+        },
+        {
+          "id": "EffectRemoved",
+          "payload": {
+            "effectId": "DarkDrain",
+            "target": "inv2"
+          }
+        }
+      ],
+      "expectState": [
+        "Fixtures['fusebox'].state == 'working'",
+        "Flags['power'].value == true",
+        "where(ZoneState['hall'].properties, 'property', 'lit').value == true",
+        "where(ZoneState['truck'].properties, 'property', 'lit').value == true",
+        "count(ActiveEffects) == 0"
+      ]
+    },
+    {
+      "name": "Hunt, timed: the director strikes, the ghost is tagged Hunting, the exit locks and a hunt timer starts (40 s at medium hunt duration); ten seconds in, a touch kills an investigator once (the second touch is refused), their carried gear leaves their saved stash and the Teammate effect content trigger drains the survivor; when game time reaches 40 s the timer ends the hunt by HoldDirector (25 s cooldown), relax removes the tag and the exit unlocks",
+      "state": {
+        "Tags": [
+          {
+            "entityId": "ghost",
+            "tags": [
+              "Ghost"
+            ]
+          },
+          {
+            "entityId": "inv1",
+            "tags": [
+              "Investigator"
+            ]
+          },
+          {
+            "entityId": "inv2",
+            "tags": [
+              "Investigator"
+            ]
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "inv1"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "inv2"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "inv1",
+            "alive": true
+          },
+          {
+            "entityId": "inv2",
+            "alive": true
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "inv1",
+            "slots": [
+              {
+                "itemId": "EMF",
+                "count": 1
+              },
+              {
+                "itemId": "Crucifix",
+                "count": 1
+              }
+            ],
+            "selected": 0
+          },
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "EMF",
+                "count": 2
+              },
+              {
+                "itemId": "Crucifix",
+                "count": 1
+              },
+              {
+                "itemId": "Thermometer",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "scales": {},
+          "paused": false
+        },
+        "DirectorState": {
+          "intensity": 80,
+          "phase": "strike",
+          "nextAt": 0
+        },
+        "Difficulty": {
+          "level": "custom",
+          "modifiers": [
+            {
+              "id": "huntDuration",
+              "rank": 1
+            }
+          ],
+          "total": 1
+        },
+        "EffectDefs": [
+          {
+            "effectId": "Teammate",
+            "duration": "forever",
+            "triggers": [
+              {
+                "on": "Died",
+                "if": "event.entityId != holder and hasTag(event.entityId, 'Investigator') and default(LifeState[holder].alive, false)",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "TeammateDeathDrain"
+                },
+                "map": {
+                  "target": "holder",
+                  "source": "event.entityId"
+                }
+              }
+            ]
+          },
+          {
+            "effectId": "TeammateDeathDrain",
+            "duration": "instant",
+            "modifiers": [
+              {
+                "attribute": "Sanity",
+                "op": "add",
+                "value": -15
+              }
+            ]
+          }
+        ],
+        "ActiveEffects": [
+          {
+            "effectId": "Teammate",
+            "target": "inv1",
+            "stacks": 1
+          },
+          {
+            "effectId": "Teammate",
+            "target": "inv2",
+            "stacks": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "IntensityChanged",
+          "payload": {
+            "phase": "strike"
+          }
+        },
+        {
+          "wait": 10
+        },
+        {
+          "id": "Collided",
+          "payload": {
+            "a": "inv1",
+            "b": "ghost"
+          }
+        },
+        {
+          "id": "Collided",
+          "payload": {
+            "a": "ghost",
+            "b": "inv1"
+          }
+        },
+        {
+          "wait": 30
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "ghost",
+            "tag": "Hunting",
+            "added": true
+          }
+        },
+        {
+          "id": "FlagChanged",
+          "payload": {
+            "key": "exitLocked",
+            "value": true
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "inv1",
+            "by": "ghost",
+            "cause": "ghost"
+          }
+        },
+        {
+          "id": "ItemRemoved",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "EMF",
+            "count": 1
+          }
+        },
+        {
+          "id": "ItemRemoved",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "Crucifix",
+            "count": 1
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "TeammateDeathDrain",
+            "target": "inv2"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "hunt",
+            "for": "ghost"
+          }
+        },
+        {
+          "id": "IntensityChanged",
+          "payload": {
+            "phase": "relax"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "ghost",
+            "tag": "Hunting",
+            "added": false
+          }
+        },
+        {
+          "id": "FlagChanged",
+          "payload": {
+            "key": "exitLocked",
+            "value": false
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.now == 40",
+        "DirectorState.phase == 'relax'",
+        "DirectorState.nextAt == 65",
+        "count(Timers) == 0",
+        "LifeState['inv1'].alive == false",
+        "LifeState['inv2'].alive == true",
+        "count(where(LifeState, 'alive', false)) == 1",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'EMF').count) == 1",
+        "count(where(Inventories['p1'].slots, 'itemId', 'Crucifix')) == 0",
+        "count(where(Inventories['p1'].slots, 'itemId', 'Thermometer')) == 1",
+        "exists(ActiveEffects['TeammateDeathDrain']['inv2'])",
+        "not exists(ActiveEffects['TeammateDeathDrain']['inv1'])",
+        "Flags['exitLocked'].value == false",
+        "not hasTag('ghost', 'Hunting')"
+      ]
+    },
+    {
+      "name": "Contract won: a spirit box answer reveals real evidence once (a repeat and an EMF 3 do not); a manifestation drains whoever is in the room; a smudge outside a hunt holds the director for the type's time; pulling the truck lever declares the win, reveals the type to each player and pays money and XP by formula",
+      "state": {
+        "Secret": {
+          "answer": "Spirit",
+          "clues": [
+            "EMF5",
+            "SpiritBox",
+            "Writing"
+          ],
+          "revealed": []
+        },
+        "MysteryDefs": [
+          {
+            "answerId": "Demon",
+            "clues": [
+              "Fingerprints",
+              "Writing",
+              "Freezing"
+            ],
+            "behaviour": {
+              "smudgeHoldSeconds": 60
+            }
+          },
+          {
+            "answerId": "Spirit",
+            "clues": [
+              "EMF5",
+              "SpiritBox",
+              "Writing"
+            ],
+            "behaviour": {
+              "smudgeHoldSeconds": 180
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "ghost",
+            "tags": [
+              "Ghost"
+            ]
+          },
+          {
+            "entityId": "inv1",
+            "tags": [
+              "Investigator"
+            ]
+          },
+          {
+            "entityId": "inv2",
+            "tags": [
+              "Investigator"
+            ]
+          },
+          {
+            "entityId": "lever",
+            "tags": [
+              "TruckLever"
+            ]
+          }
+        ],
+        "ZoneOccupancy": [
+          {
+            "zoneId": "bedroom",
+            "occupants": [
+              "inv1",
+              "ghost"
+            ]
+          },
+          {
+            "zoneId": "truck",
+            "occupants": [
+              "inv2",
+              "lever"
+            ]
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "inv1"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "inv2"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "inv1",
+            "alive": true
+          },
+          {
+            "entityId": "inv2",
+            "alive": false
+          }
+        ],
+        "Guesses": [
+          {
+            "playerId": "p1",
+            "guess": "Spirit"
+          },
+          {
+            "playerId": "p2",
+            "guess": "Demon"
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "",
+            "objectiveId": "photo-ghost",
+            "done": true
+          },
+          {
+            "playerId": "",
+            "objectiveId": "smudge-ghost",
+            "done": true
+          },
+          {
+            "playerId": "",
+            "objectiveId": "witness-event",
+            "done": false
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "photoScore",
+            "key": "",
+            "value": 20
+          }
+        ],
+        "Difficulty": {
+          "level": "professional",
+          "modifiers": [],
+          "total": 1.5
+        },
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "Money",
+            "amount": 200
+          }
+        ],
+        "ClockState": {
+          "now": 300,
+          "scales": {},
+          "paused": false
+        },
+        "DirectorState": {
+          "intensity": 20,
+          "phase": "build",
+          "nextAt": 0
+        }
+      },
+      "events": [
+        {
+          "id": "DeviceReading",
+          "payload": {
+            "itemId": "SpiritBox",
+            "holder": "inv1",
+            "kind": "spirit-box",
+            "value": "behind you",
+            "source": "ghost"
+          }
+        },
+        {
+          "id": "DeviceReading",
+          "payload": {
+            "itemId": "EMF",
+            "holder": "inv1",
+            "kind": "emf",
+            "value": 3,
+            "source": "ghost"
+          }
+        },
+        {
+          "id": "DeviceReading",
+          "payload": {
+            "itemId": "SpiritBox",
+            "holder": "inv1",
+            "kind": "spirit-box",
+            "value": "here",
+            "source": "ghost"
+          }
+        },
+        {
+          "id": "Manifested",
+          "payload": {
+            "entityId": "ghost",
+            "kind": "appearance",
+            "location": "bedroom"
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "inv1",
+            "itemId": "SmudgeSticks",
+            "target": "ghost",
+            "consumed": true
+          }
+        },
+        {
+          "id": "Interacted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "lever",
+            "state": "pulled"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ClueRevealed",
+          "payload": {
+            "clueId": "SpiritBox"
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "GhostEventDrain",
+            "target": "inv1"
+          }
+        },
+        {
+          "id": "IntensityChanged",
+          "payload": {
+            "phase": "relax"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "investigators",
+            "loser": "",
+            "reason": "left in the truck"
+          }
+        },
+        {
+          "id": "Revealed",
+          "payload": {
+            "playerId": "p1",
+            "what": "Secret.answer"
+          }
+        },
+        {
+          "id": "Revealed",
+          "payload": {
+            "playerId": "p2",
+            "what": "Secret.answer"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "Money",
+            "amount": 305,
+            "previous": 200
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p2",
+            "currency": "Money",
+            "amount": 15,
+            "previous": 0
+          }
+        }
+      ],
+      "expectState": [
+        "has(Secret.revealed, 'SpiritBox')",
+        "count(Secret.revealed) == 1",
+        "DirectorState.phase == 'relax'",
+        "DirectorState.nextAt == 480",
+        "Outcome.winner == 'investigators'",
+        "Outcome.reason == 'left in the truck'",
+        "exists(Reveals['p1']['Secret.answer'])",
+        "exists(Reveals['p2']['Secret.answer'])",
+        "Wallets['p1']['Money'].amount == 305",
+        "Wallets['p2']['Money'].amount == 15",
+        "Profile['p1'].xp == 150",
+        "Profile['p2'].xp == 75",
+        "not exists(ActiveEffects['GhostEventDrain']['inv2'])"
+      ]
+    },
+    {
+      "name": "Contract lost: a smudge during a hunt does not end it (the smudge link only holds the director outside a hunt); the hunt kills the last living investigator, the Teammate trigger drains nobody (the other is already dead), the lose condition ends the contract once, and both players are paid at half for the objectives done",
+      "state": {
+        "Tags": [
+          {
+            "entityId": "ghost",
+            "tags": [
+              "Ghost",
+              "Hunting"
+            ]
+          },
+          {
+            "entityId": "inv1",
+            "tags": [
+              "Investigator"
+            ]
+          },
+          {
+            "entityId": "inv2",
+            "tags": [
+              "Investigator"
+            ]
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "inv1"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "inv2"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "inv1",
+            "alive": true
+          },
+          {
+            "entityId": "inv2",
+            "alive": false
+          }
+        ],
+        "Secret": {
+          "answer": "Demon",
+          "clues": [
+            "Fingerprints",
+            "Writing",
+            "Freezing"
+          ],
+          "revealed": []
+        },
+        "ObjectiveState": [
+          {
+            "playerId": "",
+            "objectiveId": "photo-ghost",
+            "done": true
+          }
+        ],
+        "DirectorState": {
+          "intensity": 90,
+          "phase": "strike",
+          "nextAt": 0
+        },
+        "EffectDefs": [
+          {
+            "effectId": "Teammate",
+            "duration": "forever",
+            "triggers": [
+              {
+                "on": "Died",
+                "if": "event.entityId != holder and hasTag(event.entityId, 'Investigator') and default(LifeState[holder].alive, false)",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "TeammateDeathDrain"
+                },
+                "map": {
+                  "target": "holder",
+                  "source": "event.entityId"
+                }
+              }
+            ]
+          },
+          {
+            "effectId": "TeammateDeathDrain",
+            "duration": "instant",
+            "modifiers": [
+              {
+                "attribute": "Sanity",
+                "op": "add",
+                "value": -15
+              }
+            ]
+          }
+        ],
+        "ActiveEffects": [
+          {
+            "effectId": "Teammate",
+            "target": "inv1",
+            "stacks": 1
+          },
+          {
+            "effectId": "Teammate",
+            "target": "inv2",
+            "stacks": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "inv1",
+            "itemId": "SmudgeSticks",
+            "target": "ghost",
+            "consumed": true
+          }
+        },
+        {
+          "id": "Collided",
+          "payload": {
+            "a": "ghost",
+            "b": "inv1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "inv1",
+            "by": "ghost",
+            "cause": "ghost"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "investigators"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "Money",
+            "amount": 5
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p2",
+            "currency": "Money",
+            "amount": 5
+          }
+        }
+      ],
+      "expectState": [
+        "DirectorState.phase == 'strike'",
+        "hasTag('ghost', 'Hunting')",
+        "count(where(ActiveEffects, 'effectId', 'TeammateDeathDrain')) == 0",
+        "Outcome.loser == 'investigators'",
+        "Wallets['p1']['Money'].amount == 5",
+        "Profile['p1'].xp == 25"
+      ]
+    }
+  ],
+  "tags": {
+    "data": {
+      "MysteryDefs": [
+        "menu"
+      ]
+    },
+    "events": {
+      "TagChanged": [
+        "hud"
+      ],
+      "ItemUsed": [
+        "progress"
+      ],
+      "Manifested": [
+        "progress",
+        "cue"
+      ],
+      "DeviceReading": [
+        "cue"
+      ]
+    }
+  },
+  "needs": [
+    "physics-ball"
+  ],
+  "content": [
+    {
+      "table": "MysteryDefs",
+      "rows": "One row per ghost type: answerId, its three evidence clues, and behaviour (smudgeHoldSeconds, roam and interaction rates, strengths and weaknesses). Tagged menu in this game, so the journal widget lists ghost types and their evidence. The smudge-holds-hunt link reads MysteryDefs[Secret.answer].behaviour.smudgeHoldSeconds."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "Per map: one zone per room with its volume and start properties as a list of { property, value } (lit false, switchOn false, temperature); the truck as a safe zone, always lit. Light switches and the fuse box are placed inside a room volume so ZoneOccupancy lists them (switch-toggle relies on that)."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "The maps (small houses, farmhouse, school, prison...) with zone list, fuse box and truck location"
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Equipment: EMF reader, spirit box, ghost writing book, thermometer, UV light, D.O.T.S., video camera, photo camera, crucifix (states: charges 2), smudge sticks (consumedOnUse), salt, sanity pills (useEffect Pills, consumedOnUse), walkie-talkie; price, states (battery, on/off, photos, written, charges) and worldEntity (the prop it becomes when dropped with DropItem) No item triggers: the smudge's HoldDirector is not a command the triggers system may send, and pills already have useEffect (but UseItem has no effect in the dry run)."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "One buy offer per equipment item, price per unit"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Investigator body (startTags Investigator; Players.entityId points at it) and ghost body (startTags Ghost, movementProfile walk, move-character); each equipment prop and throwable (movementProfile prop, move-physics, dataLifetime entity); doors (Fixture, startTags Door), light switches (startTags LightSwitch), fuse box (Fixture, startTags FuseBox), truck lever (startTags TruckLever)."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "walk (move-character): investigator walk and sprint with stamina, ghost walk and hunt speed; prop (move-physics) for thrown items"
+    },
+    {
+      "table": "AttributeDefs / EffectDefs",
+      "rows": "Sanity 0-100 (no Health: death is a Kill); DarkDrain (periodic, applied and removed by the dark and lights links), GhostEventDrain (instant, from manifest-drain), Pills (+40 instant), Teammate (forever, applied to each investigator at spawn; its triggers: on Died of another investigator while the holder lives, ApplyEffect TeammateDeathDrain to the holder), TeammateDeathDrain (-15 instant)."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Ghost behaviour: roam, interact, hunt-chase, with senses (sight, electronics, voice)"
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Optional objectives counted by event: ItemUsed (tagged progress by this game) with target the ghost (photo, smudge), Manifested (tagged progress by this game: witness a ghost event), PhraseHeard (ghost answers), ZoneEntered (find the ghost room), ItemDropped (place a motion sensor). Leaving is not an objective: the truck-leave link sets Flags leftHouse."
+    },
+    {
+      "table": "PhraseDefs",
+      "rows": "Spirit box and ghost phrases (\"where are you\", \"give us a sign\", the ghost's name) and their variants"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "Money, keptAcross: saved; the payout-formula rule grants it on OutcomeReached."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Equipment tiers and items unlocked by level"
+    },
+    {
+      "table": "FlowDef",
+      "rows": "mode rounds; scopes: round (one contract); eventOrder ScopeStarted: mystery, haunt, equipment; phases lobby, setup, investigation, results. Gear loss happens on Died. The contract ends with DeclareOutcome (lever) or the wipe condition."
+    },
+    {
+      "table": "GameRules",
+      "rows": "Setup time; respawnSeconds unused. Hunt length is not here: hunt-starts reads the huntDuration modifier's rank in Difficulty. The guess and objective rewards (30 and 10) are constants in the payout formula's let, because GameRules has no field for them."
+    },
+    {
+      "table": "DirectorDefs",
+      "rows": "One row: inputs = average current Sanity (AttributeState) over living investigators, plus ZoneOccupancy of the ghost room; threshold 50 for the strike phase after the setup time; actions strike = SetAiGoal chase. The Hunting tag, the hunt timer and the end of the hunt are links (hunt-starts, hunt-timer-ends, hunt-ends). perType keyed by Secret.answer: Demon 70, Shade 35, Banshee by its target's sanity, and so on, plus hunt speed per type."
+    },
+    {
+      "table": "DifficultyDefs",
+      "rows": "Phasmophobia's custom difficulty, one row per modifier with its ranks: starting sanity, sanity pill restore, sanity drain speed, player speed, sprinting, flashlights, ghost speed, roaming frequency, hunt duration, evidence given (0-3), setup time, fuse box at start, cursed possessions; costPerRank feeds Difficulty.total, the reward multiplier. Amateur to Insanity are preset ranks chosen with SetModifier from the lobby."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Secret ghost type",
+      "to": "Secret (mystery, server) from MysteryDefs",
+      "how": "mystery draws the ghost type when the round scope starts; Secret.answer and Secret.clues are server-only. eventOrder puts mystery first on ScopeStarted, so haunt and equipment read a Secret that is already drawn."
+    },
+    {
+      "concept": "Evidence appearing",
+      "to": "DeviceReading (inventory); link evidence-from-reading -> RevealClue -> ClueRevealed (mystery); equipment (extension)",
+      "how": "equipment works out what a device shows from the hidden type and distance and writes it on the device; inventory announces DeviceReading { kind, value }. evidence-from-reading names the clue with a let (emf >= 5 is EMF5, temperature < 0 is Freezing, any spirit box answer is SpiritBox) and sends RevealClue only if it is one of Secret.clues and not yet revealed."
+    },
+    {
+      "concept": "Journal and ghost guess",
+      "to": "Guesses (mystery, tagged menu); SubmitGuess; GuessJudged",
+      "how": "menus send SubmitGuess (choice) and read Guesses and MysteryDefs (tagged menu by this game); mystery judges it. Evidence marks are the player's own notes in the journal widget, as in the game."
+    },
+    {
+      "concept": "Rooms, lights, power and temperature",
+      "to": "ZoneState (properties as { property, value } entries), ZoneOccupancy (zones); Fixtures (interaction); Flags power; links switch-toggle, switch-lights, fusebox-flip, power-flag, power-lights",
+      "how": "a switch Interacted toggles switchOn on the zone whose occupancy holds the switch; SetZoneProperty announces ZoneChanged, and switch-lights sets lit to switchOn and power. A player flipping the fuse box is fusebox-flip (SetFixture); its FixtureChanged sets the power flag and sets lit on every ZoneState row (the truck always lit); SetZoneProperty announces ZoneChanged only for rooms whose lit really changes. haunt trips the fuse box with SetFixture by the ghost and sets temperature."
+    },
+    {
+      "concept": "Sanity draining in the dark",
+      "to": "AttributeState, ActiveEffects (attributes); links dark-on-enter, dark-on-leave, lights-off-drain, lights-on-clear",
+      "how": "dark-on-enter applies DarkDrain when an investigator enters a room whose lit entry is false; lights-off-drain and lights-on-clear fan a ZoneChanged out to the investigators in that room (forEach Tags, filtered by ZoneOccupancy). Each guards on exists(ActiveEffects['DarkDrain'][id]), because ApplyEffect adds a stack every time."
+    },
+    {
+      "concept": "Hunt pacing and per-type thresholds",
+      "to": "pacing, DirectorState, DirectorDefs (director); IntensityChanged; Tags (Hunting); Timers (clock); links hunt-starts, hunt-locks-exit, hunt-timer-ends, hunt-ends",
+      "how": "pacing reads average Sanity and Secret, so DirectorDefs.perType gives each ghost its own threshold and speed; it announces IntensityChanged strike. hunt-starts sends two commands under one condition (v0.9 sends): AddTag Hunting on the ghost and StartTimer hunt, 20 + 20 s per rank of the huntDuration modifier in Difficulty. TagChanged locks the exit (hunt-locks-exit). When game time reaches the timer's end, TimerExpired hunt sends HoldDirector for the 25 s cooldown; HoldDirector's effect sets DirectorState relax and announces IntensityChanged relax, and hunt-ends removes the tag and cancels the timer, which unlocks the exit."
+    },
+    {
+      "concept": "Smudge and crucifix",
+      "to": "HoldDirector, SetDirectorPhase (pacing); link smudge-holds-hunt; haunt (extension)",
+      "how": "smudging the ghost outside a hunt sends HoldDirector for MysteryDefs[Secret.answer].behaviour.smudgeHoldSeconds (Spirit 180, Demon 60, others 90); HoldDirector's effect now writes DirectorState.nextAt. During a hunt the link does nothing (in the game a smudge then only blinds the ghost for a few seconds). It stays a link, not an ItemDefs trigger, because the triggers system may not send HoldDirector. A crucifix in range when a hunt starts is haunt's: it spends a charge and sends SetDirectorPhase relax, because the range test needs positions."
+    },
+    {
+      "concept": "Ghost movement and chase",
+      "to": "AiState (ai), Paths (pathfinding), Awareness (perception), Motion (motion)",
+      "how": "ai takes goals by SetAiGoal (pacing: chase; haunt: roam to the favourite room), sends FindPath; pathfinding steers over the navmesh; while chasing, ai targets what perception reports."
+    },
+    {
+      "concept": "Ghost hears players speak",
+      "to": "ReportPhrase (input) -> PhraseHeard (speech); Awareness (perception)",
+      "how": "the speech-to-text plugin runs behind Controls' input port; Controls sends ReportPhrase. speech checks it and emits PhraseHeard; perception and haunt hear it, equipment answers on the spirit box."
+    },
+    {
+      "concept": "Ghost interactions and manifestations",
+      "to": "haunt (extension): SetFixture, ApplyForce, SetZoneProperty, SetAiGoal manifest; Manifested (ai); link manifest-drain",
+      "how": "haunt opens doors and trips the fuse box with SetFixture by the ghost, throws props, flicks switches and tells ai to manifest; ai announces Manifested { location: the room }, and manifest-drain applies GhostEventDrain to each investigator in that room."
+    },
+    {
+      "concept": "Death in a hunt",
+      "to": "Kill, LifeState (vitals); links hunt-kill-a / hunt-kill-b",
+      "how": "two ordered links, one per side of Collided, send Kill when a Hunting entity touches an Investigator; Kill refuses a dead target, so a second touch changes nothing. Kill announces Died; communication moves the player to the dead channel. Every investigator carries the forever effect Teammate, whose content trigger (EffectDefs.triggers, run by the triggers module) applies TeammateDeathDrain (-15 sanity) to its living holder when another investigator dies."
+    },
+    {
+      "concept": "Three-slot hand and devices",
+      "to": "Inventories slots with state, SelectSlot, UseItem (target), SetItemState, DropItem, PickUpItem, WorldItems (inventory)",
+      "how": "the hand is a 3-slot container on the investigator; UseItem carries the target; pills apply their useEffect; a placed camera's on/off, a written book or a crucifix's charges are SetItemState on its world entity, so the state lives in WorldItems and survives pick-up."
+    },
+    {
+      "concept": "Lost equipment on death",
+      "to": "links gear-loss-slot-0/1/2; Inventories (player: saved)",
+      "how": "on Died, one link per hand slot reads Inventories[event.entityId].slots[i].itemId and sends RemoveItem from the owning player's saved stash, found with where(Players, 'entityId', event.entityId).playerId. RemoveItem refuses an item the stash does not have and drops an emptied slot."
+    },
+    {
+      "concept": "Optional objectives and leaving",
+      "to": "ObjectiveState (objectives); link truck-leave -> DeclareOutcome; Outcome (win, win-conditions for the wipe)",
+      "how": "objectives hears progress events and counts them from ObjectiveDefs. Pulling the truck lever sends DeclareOutcome { winner: investigators } directly (no stand-in flag); the one remaining win condition, count(where(LifeState, 'alive', false)) >= count(Players), loses. DeclareOutcome refuses once an outcome is set, so the first decides."
+    },
+    {
+      "concept": "Difficulty, pay, XP and the reveal",
+      "to": "Difficulty, DifficultyDefs (difficulty); payout-formula (win) -> GrantCurrency; links reveal-ghost-type, contract-xp",
+      "how": "the lobby picks ranked modifiers (SetModifier); on OutcomeReached each player gets RevealTo Secret.answer, GrantXP from contract-xp (50 per right guess plus 25 per objective, times Difficulty.total), and Money from the payout formula (30 per right guess plus 10 per objective plus the photo tally, times Difficulty.total, halved if dead). RevealTo now writes a Reveals row per player (owner-only), though its value is the summary mode, not the type."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "data",
+      "id": "HauntState",
+      "lifetime": "round",
+      "authority": "server",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "favouriteRoom (zoneId)",
+        "activity",
+        "nextEventAt"
+      ],
+      "why": "The ghost's own per-type state: favourite room, how active it is, when it next acts. Owned by haunt; nothing in the model (AiState, Blackboard) is keyed and reset per ghost with these fields."
+    },
+    {
+      "kind": "system",
+      "id": "haunt",
+      "name": "Haunt",
+      "layer": "systems",
+      "pattern": "Hidden-state director",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "simulation",
+      "owns": [
+        "HauntState"
+      ],
+      "reads": [
+        "Secret",
+        "MysteryDefs",
+        "AttributeState",
+        "ZoneState",
+        "ZoneOccupancy",
+        "Tags",
+        "WorldItems",
+        "Motion",
+        "Difficulty",
+        "GameRules"
+      ],
+      "listens": [
+        "ScopeStarted",
+        "PhraseHeard",
+        "ZoneEntered",
+        "IntensityChanged"
+      ],
+      "sends": [
+        "SpawnEntity",
+        "SetAiGoal",
+        "SetFixture",
+        "ApplyForce",
+        "SetZoneProperty",
+        "SetItemState",
+        "SetDirectorPhase",
+        "HoldDirector"
+      ],
+      "emits": [],
+      "uses": [
+        "random",
+        "clock"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Spawns the ghost in its favourite room and runs, on its own clock and by its hidden type, what it does between hunts: opens doors and trips the fuse box (SetFixture by the ghost), throws props (ApplyForce), flicks a room's switchOn and sets its temperature (SetZoneProperty), and tells ai when to manifest (SetAiGoal manifest), so ai announces Manifested and the manifest-drain link drains whoever is in the room. When the director strikes near a crucifix with charges left, it spends a charge (SetItemState) and calls the hunt off (SetDirectorPhase relax, HoldDirector).",
+      "why": "Unchanged on v0.9. What is left is per-type ghost behaviour between hunts: ai reads AiDefs but not Secret, the crucifix needs a distance test (crucifix to ghost) the expression language has no function for, and most of what haunt sends still has no effect (SetAiGoal, ApplyForce, SetItemState, SetDirectorPhase). v0.9's timers and waits could carry a repeating 'ghost-event' timer as links, but choosing a favourite room, rolling the interaction by type and aiming it need state and positions, so haunt stays a system. A system carries no effect, so the dry run never runs it.",
+      "ticks": true
+    },
+    {
+      "kind": "system",
+      "id": "equipment",
+      "name": "Equipment",
+      "layer": "systems",
+      "pattern": "State per entity",
+      "instance": "game",
+      "role": "component",
+      "phase": "simulation",
+      "ticks": true,
+      "reads": [
+        "ItemDefs",
+        "Secret",
+        "MysteryDefs",
+        "HauntState",
+        "ZoneState",
+        "Inventories",
+        "WorldItems",
+        "Motion",
+        "Phrases",
+        "Tags",
+        "Difficulty"
+      ],
+      "handles": [],
+      "listens": [
+        "ScopeStarted",
+        "ItemUsed",
+        "Interacted",
+        "Manifested",
+        "TagChanged",
+        "PhraseHeard",
+        "ZoneChanged"
+      ],
+      "sends": [
+        "SetItemState",
+        "AddItem",
+        "AddTally",
+        {
+          "id": "SetChannel",
+          "optional": true
+        }
+      ],
+      "emits": [],
+      "uses": [
+        "clock",
+        "random"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Fills the truck with the loadout the players brought from their stash; works out each device's reading (in hand or placed) from the hidden type, distance and the ghost's last Manifested, with fewer evidence on difficulties that hide some; writes it on the device with SetItemState, which inventory announces as DeviceReading; the evidence-from-reading link turns real evidence into RevealClue. Scores photos (AddTally photoScore), flickers electronics while a ghost has the Hunting tag, keys the walkie channel.",
+      "why": "Unchanged on v0.9. inventory announces DeviceReading while reading only ItemDefs: nothing in the model computes the value from the secret and distance, and SetItemState still has no effect and announces nothing, so no modelled command lets a game system hand inventory a computed reading. The scenarios feed DeviceReading in. The truck loadout is still the players' choice from their stash, which startLoadout does not cover."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "mystery + Secret, haunt + HauntState",
+      "home": "Server-only: Secret in a UWorldSubsystem on the server; HauntState as a non-replicated component on BP_Ghost."
+    },
+    {
+      "thing": "pacing (director module) + DirectorState",
+      "home": "A server-only UWorldSubsystem ticking at a low rate, reading Sanity from each investigator ASC and Secret; DirectorState never replicated; IntensityChanged multicast as a cue only. HoldDirector and SetDirectorPhase are plain server calls. Kept apart from the composition root (the core Game director), which in UE is the AGameModeBase."
+    },
+    {
+      "thing": "Ghost body: ai + pathfinding + perception + motion",
+      "home": "ACharacter BP_Ghost with UCharacterMovementComponent (profile walk), an AAIController running StateTree; SetAiGoal writes StateTree parameters; MoveTo on the navmesh; UAIPerceptionComponent; PhraseHeard fed in as ReportNoiseEvent on the server."
+    },
+    {
+      "thing": "links system (lights, power, darkness, manifest drain, evidence, hunt start/timer/end, exit lock, kills, smudge, gear loss, leaving, reveal, XP), the payout and win rules, and the triggers module",
+      "home": "A server-only UWorldSubsystem bound to the event bus, with a FIFO event queue drained each tick; each link's expressions parsed once at load. Command effects are the owning component's server functions. Content triggers (the Teammate effect's) are best as a GAS Gameplay Cue or an ability task listening for the Died tag on each investigator's ASC rather than a generic table walk. forEach Tags walks every tagged entity, fine for a house of a few hundred actors; Collided comes from OnComponentHit on the ghost capsule. The hunt timer is an FTimerHandle stored as an end time in the replicated Timers."
+    },
+    {
+      "thing": "Sanity and drain effects",
+      "home": "GAS: UAbilitySystemComponent on APlayerState, a UAttributeSet with Sanity only; GE_DarkDrain periodic, GE_Pills instant. Death is the Kill command to the vitals component."
+    },
+    {
+      "thing": "Rooms (zones + ZoneState), switches and the fuse box (Fixtures)",
+      "home": "A room volume actor per room raising ZoneEntered/ZoneLeft; ZoneState replicated on AGameStateBase; ZoneOccupancy as a server-only map in a UWorldSubsystem, seeded at BeginPlay with the switches inside each volume. Doors and the fuse box are BP actors with a replicated Fixtures component."
+    },
+    {
+      "thing": "Hand slots and placed devices",
+      "home": "Inventories on a replicated component on the investigator pawn (3 slots, owner-only); DropItem spawns the device AActor with a replicated WorldItems component; SetItemState on that component for on/off and crucifix charges."
+    },
+    {
+      "thing": "Reveals (ghost type at the end)",
+      "home": "A per-player replicated array on APlayerState with COND_OwnerOnly; written by the server on OutcomeReached."
+    },
+    {
+      "thing": "Difficulty",
+      "home": "Replicated struct on AGameStateBase, set from the lobby widget by Server RPC (SetModifier); reset per contract (lifetime round in this game)."
+    },
+    {
+      "thing": "Proximity voice, radio, dead channel; voice recognition",
+      "home": "EOS Voice with positional talkers; radio and dead chat as server-set channels (partial). A speech-to-text plugin behind Enhanced Input sending ReportPhrase by Server RPC (partial)."
+    },
+    {
+      "thing": "Player stash, Wallets, Profile (saved)",
+      "home": "USaveGame per player on that player's own machine. On a listen-server host the host cannot write a client's local save, so the payouts and the gear-loss RemoveItem must reach each client to save itself (or use an online backend)."
+    }
+  ],
+  "review": {
+    "score": 8,
+    "fitPercent": 89,
+    "verdict": "fits with extensions",
+    "summary": "v0.9 closes the chains v0.8 left open for Phasmophobia: in all five scenarios no command is 'not modelled'. Evidence now reaches Secret.revealed and ClueRevealed once per clue, the smudge and the end of a hunt reach DirectorState and announce relax, the reveal writes a Reveals row per player, the lever declares the win itself, a hunt is timed in game time with a wait, and a teammate's death drains the survivor through a content trigger. The score stays 8 and the extensions stay at 3: the heart of the game is still the haunt and equipment systems, which the dry run never runs, and the strike itself and every device reading are still handed in, because the commands that would produce them (SetDirectorPhase, SetItemState) still have no effect.",
+    "fixed": [
+      "RevealClue has an effect: evidence-from-reading now ends in Secret.revealed and ClueRevealed, and a repeated spirit box answer reveals nothing twice (the scenario checks count(Secret.revealed) == 1).",
+      "HoldDirector has an effect: the smudge writes DirectorState relax with nextAt = now + the type's hold (300 + 180 = 480 in the won scenario) and announces IntensityChanged relax.",
+      "Game time and waits: hunt-starts starts a 'hunt' timer from the huntDuration modifier; a { wait } moves ClockState.now, the timer's TimerExpired sends HoldDirector for the 25 s cooldown, and relax ends the hunt. The v0.8 scenario handed in IntensityChanged relax; now it follows from time passing.",
+      "sends: hunt-starts adds the Hunting tag and starts the timer under one condition; hunt-ends removes the tag and cancels the timer.",
+      "DeclareOutcome: the truck lever declares the win directly; the Flags leftHouse stand-in and its win condition are gone. win-conditions keeps only the wipe.",
+      "Content triggers: the triggers module runs EffectDefs.triggers, so the teammate-death sanity drain (-15 to each living investigator) is a forever effect's trigger, not a link that tests ids. The lost scenario shows it does nothing when the other investigator is already dead.",
+      "RevealTo has an effect: the end-of-contract reveal writes a Reveals row per player and announces Revealed.",
+      "OutcomeReached ahead of ScopeEnded and the frame-end clear do not change this game's chains, but the outcome reason ('left in the truck') is now carried through to Outcome and checked.",
+      "Not modelled in v0.8 and now modelled, as this game's chains use them: RevealClue, HoldDirector, RevealTo, StartTimer by time, CancelTimer, DeclareOutcome. SubmitGuess also has an effect, but see the gaps: no scenario event can start it."
+    ],
+    "strengths": [
+      "Five scenarios, every chain run to the end with no 'not modelled' command: lights, power, a timed hunt with death, gear loss and a teammate trigger, a won contract with evidence, smudge, reveal and pay, and a lost contract.",
+      "The hunt reads like the game and is now driven by time: strike, tag, exit lock, timer, a kill ten seconds in, cooldown by HoldDirector, relax, unlock, with DirectorState and ClockState checked at the end.",
+      "The lights, power and darkness system is entirely links over model data, and the scenarios prove which rooms end lit and who is draining.",
+      "Secret (server), Guesses and MysteryDefs (menu), Reveals (owner) are exactly the shape of the game, and server-side links read the secret (smudge time, clue check).",
+      "Payout and XP are checked formulas over Guesses vs Secret, objectives, the photo tally, Difficulty.total and whether the player's character is alive; the difficulty module matches Phasmophobia's custom difficulty one to one.",
+      "Sanity as a GAS attribute, Reveals as COND_OwnerOnly replication and ZoneOccupancy as a server-only map map one to one onto Unreal."
+    ],
+    "gaps": [
+      "What the scenarios still do not prove: systems do not run. haunt, equipment, pacing's tick, mystery's draw, objectives and zones never act, so the strike (IntensityChanged strike) and every DeviceReading are handed in, and DirectorState, ZoneOccupancy, Secret, Guesses and ObjectiveState are seeded to match. pacing has no reactions, and SetDirectorPhase has no effect, so the director's own decision to hunt cannot be part of a chain.",
+      "Still not modelled, and they matter here even though no scenario reaches them: SetItemState (device readings, crucifix charges), SetAiGoal (the ghost's goals), SetDirectorPhase (the crucifix veto), ApplyForce (thrown props), UseItem and Interact (inputs), SetModifier (the lobby's difficulty). They are sent by haunt, equipment, ai and menus, which the dry run never runs, which is why the scenarios report none.",
+      "DeviceReading still has no producer that can compute it: inventory announces it but reads only ItemDefs, and SetItemState announces nothing. The evidence loop, the core of the game, is still the equipment extension.",
+      "Content triggers are not checked against the triggers system: its sends are ApplyEffect, AddItem, GrantCurrency, DrawCards, SpawnEntity and Kill, but a trigger in sample content that sends HoldDirector runs in the dry run without a word (tried on a copy of this file). Triggers live only in scenario state, so their expressions are checked only when they run, and a game file's content rows are free text. The smudge is kept as a link for that reason.",
+      "RevealTo writes Reveals.value = the summary mode ('value'), not the revealed value: after the reveal, Reveals['p1']['Secret.answer'].value is the string 'value', not 'Spirit'. The reveal is a row, but the type never lands in it.",
+      "ApplyEffect writes ActiveEffects but never AttributeState, so Sanity never moves in a chain: the drains, the teammate trigger and the pills are proven only as effects applied, and the director's input (average sanity) cannot be tested.",
+      "SubmitGuess has an effect, but a scenario can only give events, and the journal choice is a command from menus, so Guesses is still seeded and GuessJudged never fires in a chain.",
+      "win-last-standing cannot express a co-op wipe: its test is count($left) <= 1 with a fixed threshold, so a team that loses when none are left still needs win-conditions.",
+      "ApplyEffect adds a stack every time it is sent, so every drain link still guards on exists(ActiveEffects['DarkDrain'][id]); ZoneState.properties is still a list, so every lights link repeats default(where(ZoneState[z].properties, 'property', 'lit').value, false).",
+      "forEach still cannot walk a list field, so the room fan-out walks every Tags row and gear loss is still three fixed links for three slots; Collided is still unordered, so the kill is two mirrored links. No distance function for the crucifix.",
+      "GameRules has no field for the guess and objective rewards; pacing still does not read Difficulty; Fixtures has no zoneId; Manifested.location is still not said to be a zone.",
+      "Engine mapping: saved-per-player is 'yes' on UE, but a listen-server host cannot write a client's USaveGame, so payouts and gear loss must be saved by each client. The checker still does not warn."
+    ],
+    "recommendations": [
+      "Give SetItemState an effect on Inventories / WorldItems slot state that announces DeviceReading when a reading field changes (or add ReportReading { itemId, holder, kind, value, source } with an effect), so a game system or a link can produce evidence in a chain.",
+      "Give SetDirectorPhase an effect on DirectorState that announces IntensityChanged, and give pacing a reaction (on a 'director' timer, strike when a DirectorDefs threshold expression holds, unless DirectorDefs.vetoes says no), so the hunt can start inside a chain.",
+      "Check content triggers: validate their send against the triggers system's sends (or widen that list deliberately), and let a game file declare its content triggers in a checked form (content rows with triggers) so their expressions are checked before they run.",
+      "RevealTo: add a value field (or an expression) so Reveals.value holds what was revealed, not the summary mode.",
+      "Let ApplyEffect's effect apply instant modifiers to AttributeState (by the effect rule), so attribute-driven chains (sanity to the director) can be tested.",
+      "Let a scenario give a command as well as an event ({ send, fields }), for player choices such as SubmitGuess and SetModifier.",
+      "Give win-last-standing a threshold setting (left <= n, default 1), so a co-op wipe is the same rule with n = 0.",
+      "Carry over from v0.8: forEach over a list field, an either form for symmetric events, distance(a, b), a property function for ZoneState entries, GameRules.custom, Difficulty in pacing's readsIf, Fixtures.zoneId, and a checker warning for saved owner data written by a listen-server host on UE."
+    ]
+  },
+  "history": [
+    {
+      "modelVersion": "0.2.0-draft",
+      "score": 5,
+      "fitPercent": 50,
+      "verdict": "strains",
+      "extensions": 30
+    },
+    {
+      "modelVersion": "0.3.0-draft",
+      "score": 6,
+      "fitPercent": 58,
+      "verdict": "fits with extensions",
+      "extensions": 25
+    },
+    {
+      "modelVersion": "0.4.0-draft",
+      "score": 7,
+      "fitPercent": 67,
+      "verdict": "fits with extensions",
+      "extensions": 13
+    },
+    {
+      "modelVersion": "0.5.0-draft",
+      "score": 7,
+      "fitPercent": 73,
+      "verdict": "fits with extensions",
+      "extensions": 9
+    },
+    {
+      "modelVersion": "0.6.0-draft",
+      "score": 7,
+      "fitPercent": 79,
+      "verdict": "fits with extensions",
+      "extensions": 7
+    },
+    {
+      "modelVersion": "0.7.0-draft",
+      "score": 8,
+      "fitPercent": 84,
+      "verdict": "fits with extensions",
+      "extensions": 5
+    }
+  ],
+  "previous": {
+    "modelVersion": "0.8.0-draft",
+    "score": 8,
+    "fitPercent": 87,
+    "verdict": "fits with extensions",
+    "extensions": 3
+  },
+  "checker": {
+    "modelVersion": "0.9.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do voice and proximity chat you control (needed by Chat and pings). Check the limits before building.",
+        "ids": [
+          "voice-chat"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do recognising spoken phrases (needed by Voice commands). Check the limits before building.",
+        "ids": [
+          "speech-recognition"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "spawning",
+      "reveals",
+      "communication",
+      "speech",
+      "space",
+      "interaction",
+      "zones",
+      "levels",
+      "motion",
+      "attributes",
+      "vitals",
+      "ai",
+      "pathfinding",
+      "director",
+      "perception",
+      "inventory",
+      "economy",
+      "shop",
+      "triggers",
+      "objectives",
+      "mystery",
+      "tallies",
+      "win",
+      "difficulty",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "spawning",
+      "communication",
+      "space",
+      "interaction",
+      "levels",
+      "attributes",
+      "vitals",
+      "ai",
+      "perception",
+      "inventory",
+      "economy",
+      "shop",
+      "objectives",
+      "win",
+      "progression",
+      "motion",
+      "speech",
+      "pathfinding",
+      "zones",
+      "mystery",
+      "triggers",
+      "tallies",
+      "reveals",
+      "pacing",
+      "difficulty",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "haunt",
+      "equipment"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "Reveals",
+        "support": "yes"
+      },
+      {
+        "id": "voice-chat",
+        "name": "Voice and proximity chat you control",
+        "by": "Chat and pings",
+        "support": "partial"
+      },
+      {
+        "id": "text-input",
+        "name": "Typing free text",
+        "by": "Chat and pings",
+        "support": "yes"
+      },
+      {
+        "id": "speech-recognition",
+        "name": "Recognising spoken phrases",
+        "by": "Voice commands",
+        "support": "partial"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "physics-ball",
+        "name": "Responsive physics objects (balls, crates)",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 39,
+    "totalSystems": 69,
+    "usedPercent": 57,
+    "usedModules": 26,
+    "totalModules": 56,
+    "extensionCount": 3,
+    "extensionSystems": 2,
+    "scenarios": [
+      {
+        "name": "Lights: a dark room drains an investigator who walks in (not the ghost); the switch lights the room it is in and the drain stops",
+        "sent": [
+          {
+            "link": "dark-on-enter",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "DarkDrain",
+              "target": "inv1",
+              "source": "kitchen"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "switch-toggle",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "switchOn",
+              "zoneId": "kitchen",
+              "value": true
+            },
+            "on": "Interacted"
+          },
+          {
+            "link": "switch-lights",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "lit",
+              "zoneId": "kitchen",
+              "value": true
+            },
+            "on": "ZoneChanged"
+          },
+          {
+            "link": "lights-on-clear",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "DarkDrain",
+              "target": "inv1"
+            },
+            "on": "ZoneChanged"
+          }
+        ],
+        "events": [
+          "ZoneEntered",
+          "ZoneEntered",
+          "EffectApplied",
+          "ZoneEntered",
+          "Interacted",
+          "ZoneChanged",
+          "ZoneChanged",
+          "EffectRemoved"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Power: a switch flipped while the fuse box is off sets the switch but not the light; turning the fuse box on lights every switched-on room (the truck is already lit) and stops both drains",
+        "sent": [
+          {
+            "link": "switch-toggle",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "switchOn",
+              "zoneId": "hall",
+              "value": true
+            },
+            "on": "Interacted"
+          },
+          {
+            "link": "switch-lights",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "lit",
+              "zoneId": "hall",
+              "value": false
+            },
+            "on": "ZoneChanged"
+          },
+          {
+            "link": "fusebox-flip",
+            "send": "SetFixture",
+            "fields": {
+              "entityId": "fusebox",
+              "by": "p2",
+              "state": "working"
+            },
+            "on": "Interacted"
+          },
+          {
+            "link": "power-flag",
+            "send": "SetFlag",
+            "fields": {
+              "key": "power",
+              "value": true
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "power-lights",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "lit",
+              "zoneId": "kitchen",
+              "value": true
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "power-lights",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "lit",
+              "zoneId": "hall",
+              "value": true
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "power-lights",
+            "send": "SetZoneProperty",
+            "fields": {
+              "property": "lit",
+              "zoneId": "truck",
+              "value": true
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "lights-on-clear",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "DarkDrain",
+              "target": "inv1"
+            },
+            "on": "ZoneChanged"
+          },
+          {
+            "link": "lights-on-clear",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "DarkDrain",
+              "target": "inv2"
+            },
+            "on": "ZoneChanged"
+          }
+        ],
+        "events": [
+          "Interacted",
+          "ZoneChanged",
+          "Interacted",
+          "FixtureChanged",
+          "FlagChanged",
+          "ZoneChanged",
+          "ZoneChanged",
+          "EffectRemoved",
+          "EffectRemoved"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Hunt, timed: the director strikes, the ghost is tagged Hunting, the exit locks and a hunt timer starts (40 s at medium hunt duration); ten seconds in, a touch kills an investigator once (the second touch is refused), their carried gear leaves their saved stash and the Teammate effect content trigger drains the survivor; when game time reaches 40 s the timer ends the hunt by HoldDirector (25 s cooldown), relax removes the tag and the exit unlocks",
+        "sent": [
+          {
+            "link": "hunt-starts",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Hunting",
+              "entityId": "ghost"
+            },
+            "on": "IntensityChanged"
+          },
+          {
+            "link": "hunt-starts",
+            "send": "StartTimer",
+            "fields": {
+              "name": "hunt",
+              "for": "ghost",
+              "seconds": 40
+            },
+            "on": "IntensityChanged"
+          },
+          {
+            "link": "hunt-locks-exit",
+            "send": "SetFlag",
+            "fields": {
+              "key": "exitLocked",
+              "value": true
+            },
+            "on": "TagChanged"
+          },
+          {
+            "link": "hunt-kill-b",
+            "send": "Kill",
+            "fields": {
+              "cause": "ghost",
+              "entityId": "inv1",
+              "by": "ghost"
+            },
+            "on": "Collided"
+          },
+          {
+            "link": "gear-loss-slot-0",
+            "send": "RemoveItem",
+            "fields": {
+              "count": 1,
+              "containerId": "p1",
+              "itemId": "EMF"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "gear-loss-slot-1",
+            "send": "RemoveItem",
+            "fields": {
+              "count": 1,
+              "containerId": "p1",
+              "itemId": "Crucifix"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "trigger:EffectDefs.Teammate",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "TeammateDeathDrain",
+              "target": "inv2",
+              "source": "inv1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "hunt-kill-a",
+            "send": "Kill",
+            "fields": {
+              "cause": "ghost",
+              "entityId": "inv1",
+              "by": "ghost"
+            },
+            "on": "Collided",
+            "refused": true
+          },
+          {
+            "link": "hunt-timer-ends",
+            "send": "HoldDirector",
+            "fields": {
+              "seconds": 25,
+              "reason": "hunt cooldown"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "hunt-ends",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "Hunting",
+              "entityId": "ghost"
+            },
+            "on": "IntensityChanged"
+          },
+          {
+            "link": "hunt-ends",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "hunt"
+            },
+            "on": "IntensityChanged"
+          },
+          {
+            "link": "hunt-locks-exit",
+            "send": "SetFlag",
+            "fields": {
+              "key": "exitLocked",
+              "value": false
+            },
+            "on": "TagChanged"
+          }
+        ],
+        "events": [
+          "IntensityChanged",
+          "TagChanged",
+          "FlagChanged",
+          "Collided",
+          "Died",
+          "ItemRemoved",
+          "ItemRemoved",
+          "EffectApplied",
+          "Collided",
+          "TimerExpired",
+          "IntensityChanged",
+          "TagChanged",
+          "FlagChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Contract won: a spirit box answer reveals real evidence once (a repeat and an EMF 3 do not); a manifestation drains whoever is in the room; a smudge outside a hunt holds the director for the type's time; pulling the truck lever declares the win, reveals the type to each player and pays money and XP by formula",
+        "sent": [
+          {
+            "link": "evidence-from-reading",
+            "send": "RevealClue",
+            "fields": {
+              "clueId": "SpiritBox",
+              "by": "inv1"
+            },
+            "on": "DeviceReading"
+          },
+          {
+            "link": "manifest-drain",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "GhostEventDrain",
+              "target": "inv1",
+              "source": "ghost"
+            },
+            "on": "Manifested"
+          },
+          {
+            "link": "smudge-holds-hunt",
+            "send": "HoldDirector",
+            "fields": {
+              "reason": "smudge",
+              "seconds": 180
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "truck-leave",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "investigators",
+              "reason": "left in the truck"
+            },
+            "on": "Interacted"
+          },
+          {
+            "link": "reveal-ghost-type",
+            "send": "RevealTo",
+            "fields": {
+              "what": "Secret.answer",
+              "summary": "value",
+              "playerId": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "reveal-ghost-type",
+            "send": "RevealTo",
+            "fields": {
+              "what": "Secret.answer",
+              "summary": "value",
+              "playerId": "p2"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "contract-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "contract",
+              "playerId": "p1",
+              "amount": 150
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "contract-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "contract",
+              "playerId": "p2",
+              "amount": 75
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "Money",
+              "playerId": "p1",
+              "amount": 105
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "Money",
+              "playerId": "p2",
+              "amount": 15
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "DeviceReading",
+          "ClueRevealed",
+          "DeviceReading",
+          "DeviceReading",
+          "Manifested",
+          "EffectApplied",
+          "ItemUsed",
+          "IntensityChanged",
+          "Interacted",
+          "OutcomeReached",
+          "Revealed",
+          "Revealed",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Contract lost: a smudge during a hunt does not end it (the smudge link only holds the director outside a hunt); the hunt kills the last living investigator, the Teammate trigger drains nobody (the other is already dead), the lose condition ends the contract once, and both players are paid at half for the objectives done",
+        "sent": [
+          {
+            "link": "hunt-kill-a",
+            "send": "Kill",
+            "fields": {
+              "cause": "ghost",
+              "entityId": "inv1",
+              "by": "ghost"
+            },
+            "on": "Collided"
+          },
+          {
+            "link": "reveal-ghost-type",
+            "send": "RevealTo",
+            "fields": {
+              "what": "Secret.answer",
+              "summary": "value",
+              "playerId": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "reveal-ghost-type",
+            "send": "RevealTo",
+            "fields": {
+              "what": "Secret.answer",
+              "summary": "value",
+              "playerId": "p2"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "contract-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "contract",
+              "playerId": "p1",
+              "amount": 25
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "contract-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "contract",
+              "playerId": "p2",
+              "amount": 25
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "Money",
+              "playerId": "p1",
+              "amount": 5
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "Money",
+              "playerId": "p2",
+              "amount": 5
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "ItemUsed",
+          "Collided",
+          "Died",
+          "OutcomeReached",
+          "Revealed",
+          "Revealed",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

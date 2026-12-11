@@ -28,6 +28,7 @@ import { effectiveLayoutTip } from './guide/data.js';
 import { coverArt } from './gdd-pro-art.js';
 import { technicalBreakdown, scaleOf, SCALE, levelCount } from './gdd-pro-tech.js';
 import { buildMockups, widgetRows } from './gdd-mockups.js';
+import { purposeOf, timelineOf, depthOf, depthFor, dropsSection } from './project-scope.js';
 import { coverPiece, chooseCover, toneColours } from './gdd-covers.js';
 
 const clip = (s, n) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, n);
@@ -60,6 +61,10 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
   const bizSrc = record.business ? record.business.src || {} : {};
   const time = record.timeAvailable || 'a-weekend';
   const sc = scaleOf(time);
+  /* The project scope (project-scope.js, 2026-12-10): why it is made, how long there is, and how deep the document goes. */
+  const why = purposeOf(record.purpose);
+  const span = timelineOf(record.timeline);
+  const depth = depthOf(depthFor(record));
   const aiOn = (k) => Boolean(ai && typeof ai[k] === 'string' && ai[k].trim());
   const sectionOf = (id) => base.sections.find((s) => s.id === id);
   const blocksOf = (id) => (sectionOf(id) ? sectionOf(id).blocks : []);
@@ -89,7 +94,8 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
   const audLabels = (biz.audience || []).map((a) => ((lib.business.audiences.find((x) => x.id === a) || {}).label || a));
   const money = moneyLine(biz.money || [], lib);
   const sections = [];
-  const section = (id, title, lead, blocks, parts) => sections.push({ id, number: sections.length + 1, title, lead, blocks: blocks.filter(Boolean), parts });
+  /* A chapter the depth leaves out is not written at all; the numbers close up. */
+  const section = (id, title, lead, blocks, parts) => dropsSection(record, id) || sections.push({ id, number: sections.length + 1, title, lead, blocks: blocks.filter(Boolean), parts });
   const tally = (list) => list.reduce((p, o) => ({ ...p, [o]: (p[o] || 0) + 1 }), { answers: 0, rules: 0, ai: 0, missing: 0 });
 
   /* ================= 1. Executive summary ================= */
@@ -97,13 +103,15 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     { type: 'facts', items: [
       { label: 'Game type', value: base.meta.typeLabel }, { label: 'Players', value: [facts.playerCount, facts.players].filter(Boolean).join(', ') || 'Not chosen' },
       { label: 'Session', value: facts.session || 'Not chosen' }, { label: 'Age range', value: facts.ageLabel || 'Not chosen' },
-      { label: 'Made for', value: `${sc.label[0].toUpperCase()}${sc.label.slice(1)}` }
+      { label: 'Made for', value: `${sc.label[0].toUpperCase()}${sc.label.slice(1)}` },
+      ...(why ? [{ label: 'Why it is made', value: why.label }] : []),
+      ...(depth ? [{ label: 'Document depth', value: `${depth.label}: ${depth.short.toLowerCase()}` }] : [])
     ] },
     para('pro_exec_overview', 'What the game is', clip(overview, 620), { ai: aiOn('overview') }),
     { type: 'titled', title: 'At a glance', items: [
       { title: 'The pitch', line: clip(biz.pitch || biz.description || strapline, 230) },
       { title: 'Who it is for', line: clip(`${audLabels.length ? audLabels.join(', ') : facts.ageLabel}. ${biz.audienceWhy || ''}`, 230) },
-      { title: 'The business case', line: clip(`${money.text} Similar games: ${(biz.similar || []).slice(0, 3).join(', ') || 'none named yet'}.`, 260) },
+      ...(dropsSection(record, 'business') ? [] : [{ title: 'The business case', line: clip(`${money.text} Similar games: ${(biz.similar || []).slice(0, 3).join(', ') || 'none named yet'}.`, 260) }]),
       { title: 'What is fun', line: clip(pillars.slice(0, 3).map((p) => `${p.title}: ${p.line}`).join(' '), 330) }
     ] },
     pillars.length ? { type: 'cards', title: 'The three pillars', items: pillars.slice(0, 3) } : null,
@@ -186,12 +194,13 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     ['Publish', 0.05, 'Final checks against Epic\'s current publishing rules, then publish.']
   ];
   let at = 0;
-  const unitName = time === 'a-weekend' ? 'hours' : 'weeks';
-  const total = time === 'a-weekend' ? 16 : sc.days / 7;
+  /* The scope's timeline sizes the chart when there is one (a few hours to several years); otherwise the older three-way time. */
+  const unitName = span ? span.unit : time === 'a-weekend' ? 'hours' : 'weeks';
+  const total = span ? span.total : time === 'a-weekend' ? 16 : sc.days / 7;
   const timeline = phases.map(([label, share, detail]) => {
     const from = at; at += share;
     const f = (x) => (Math.round(x * total * 2) / 2).toString().replace(/\.0$/, '');
-    return { label, from, to: at, when: `${unitName === 'hours' ? 'Hour' : 'Week'} ${f(from)} to ${f(at)}`, detail };
+    return { label, from, to: at, when: `${{ hours: 'Hour', days: 'Day', months: 'Month' }[unitName] || 'Week'} ${f(from)} to ${f(at)}`, detail };
   });
   const props = sc.props, ui = Math.max(4, ((record.hudContents && record.hudContents.length) || 0) + 3);
   const source = { fortnite: 'Fortnite library', bought: 'Bought or imported', 'fortnite-plus': 'Fortnite library, some bought', ai: 'AI-created', 'mix-ai': 'AI-created and Fortnite library' }[record.assetsBy] || 'To be decided';
@@ -205,7 +214,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     ['Thumbnail and screenshots', '3 (target)', 'Captured in the editor', 'Check Epic\'s current publishing requirements for sizes']
   ];
   section('production', 'Team, timeline and assets', `Who builds it, how long it could take, and what has to be made. Sized for ${sc.label}; every number is an estimate.`, [
-    { type: 'facts', items: [{ label: 'Team', value: teamLabel }, { label: 'Time available', value: valueLabel('timeAvailable', record.timeAvailable) || 'Not given' }, { label: 'Game logic', value: logicLabel }, { label: 'Assets', value: assetsLabel }, { label: 'Experience', value: valueLabel('experienceLevel', record.experienceLevel) || 'Not given' }] },
+    { type: 'facts', items: [{ label: 'Team', value: teamLabel }, { label: 'Time available', value: (span && span.label) || valueLabel('timeAvailable', record.timeAvailable) || 'Not given' }, { label: 'Game logic', value: logicLabel }, { label: 'Assets', value: assetsLabel }, { label: 'Experience', value: valueLabel('experienceLevel', record.experienceLevel) || 'Not given' }] },
     { type: 'table', title: 'Who does what', head: ['Role', 'Who', 'Covers'], rows: [
       ['Design lead', 'The creator', 'The rules, the loop and the final say'],
       ['Level builder', soloish ? 'The creator' : 'The creator and the team', 'Placing devices and building the space'],
@@ -229,6 +238,37 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     { type: 'table', title: 'Patterns used and why', head: ['Pattern', 'Where', 'Why'], rows: tech.patterns },
     { type: 'callout', text: 'Class and interface names are proposals using Forge\'s fg_ prefix. Device names come from Forge\'s UEFN device data; anything marked unverified must be checked in the editor before it is relied on. Counts are targets or estimates.' }
   ], tally(['rules', 'rules', typeAnswers, origin('logicBy'), aiOr('devicesVerse')]));
+
+  /* ================= Production plan (production depth only) ================= */
+  if (depth && depth.plan) {
+    section('plan', 'Production plan', 'What a production of this size has to plan beyond the design: the people, the platforms, and keeping it running. Each line is a starting point to fill in.', [
+      { type: 'table', title: 'Milestones', head: ['Milestone', 'When (estimate)', 'Done when'], rows: [
+        ['Concept and pitch', `${{ days: 'Day', months: 'Month' }[unitName] || 'Week'} 1`, 'This document is signed off and the core loop is agreed'],
+        ['Vertical slice', `About ${Math.max(1, Math.round(total * 0.25))} ${unitName}`, 'One level plays start to finish at the final quality'],
+        ['Alpha', `About ${Math.max(1, Math.round(total * 0.6))} ${unitName}`, 'Every feature is in; content is still rough'],
+        ['Beta', `About ${Math.max(1, Math.round(total * 0.85))} ${unitName}`, 'Content complete; only fixing and tuning from here'],
+        ['Launch', `About ${total} ${unitName}`, 'Published, with the first update planned']
+      ] },
+      { type: 'table', title: 'Team roles to fill', head: ['Role', 'Covers'], rows: [
+        ['Producer', 'Schedule, budget, risks and the milestones above'],
+        ['Game director and designers', 'The rules, the systems, the levels and the balance'],
+        ['Programmers (Verse)', 'The classes and interfaces in the technical breakdown'],
+        ['Artists', 'Characters, environments, effects and UI'],
+        ['Audio', 'Sound effects, music and voice'],
+        ['QA and playtest', 'Test plans, bug tracking and player sessions'],
+        ['Community and live operations', 'Updates, events, player feedback and moderation']
+      ] },
+      { type: 'titled', title: 'Still to plan', items: [
+        { title: 'Platforms', line: 'Which devices it must run well on (PC, console, mobile), and the memory and performance budget for each.' },
+        { title: 'Accessibility', line: 'Readable text, colour-blind safe colours, subtitles, remappable controls and difficulty options.' },
+        { title: 'Localisation', line: 'Which languages at launch, and keeping on-screen text out of pictures so it can be translated.' },
+        { title: 'Live operations', line: 'The update rhythm after launch: new content, events, seasons and how players hear about them.' },
+        { title: 'Testing', line: 'Internal playtests each milestone, outside playtests from the vertical slice, and a bug-tracking routine.' },
+        { title: 'Analytics', line: 'What to measure from day one: retention, session length, where players quit, and what they play most.' },
+        { title: 'Rating and compliance', line: 'Confirm the age rating, and check Epic\'s current rules for publishing and earning before launch.' }
+      ] }
+    ], tally(['rules', 'rules', 'rules']));
+  }
 
   /* ================= 8. Appendix ================= */
   const risks = (blocksOf('scope').find((b) => b.type === 'titled' && b.title === 'Risks') || { items: [] }).items;
@@ -273,7 +313,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
   cover.why = chosen.why;
   cover.pic = chosen.id === 'shapes' ? null : coverPiece(chosen.id);
   cover.tones = toneColours(colours);
-  const meta = { ...base.meta, pro: true, category, completeness: completeness.overall };
+  const meta = { ...base.meta, pro: true, category, completeness: completeness.overall, depth: depth ? depth.id : null, purpose: why ? why.id : null };
 
   return { pro: true, meta, cover, brief: base.brief, sections, completeness, editable, timeline, tech, mock };
 }

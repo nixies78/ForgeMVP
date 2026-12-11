@@ -17,6 +17,7 @@ import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle } from '../render/ui.js';
 import { profileIcon } from '../choice-icon.js';
 import { VALUE_LABELS } from '../../design-record.js';
+import { TEAM_CHOICES } from '../../project-scope.js';
 
 export const PROFILE_SCREENS = {
   team: {
@@ -27,8 +28,7 @@ export const PROFILE_SCREENS = {
     prompt: 'Pick the one that fits.',
     lines: {
       solo: "You're building it on your own.",
-      '2-3': 'A small team, sharing the work.',
-      '4-or-more': 'A bigger team, with the jobs split up.'
+      '2-3': 'A team, with the jobs split up and shared source control.'
     }
   },
   logic: {
@@ -73,7 +73,7 @@ function renderProfile(ctx, screen) {
   const value = d[field] || null;
   const chosen = confirmed ? value : null;
   const guess = confirmed ? null : value;
-  const options = Object.entries(VALUE_LABELS[field]).map(([id, label]) => ({ id, label, line: screen.lines[id] || '' }));
+  const options = Object.entries(VALUE_LABELS[field]).filter(([id]) => field !== 'team' || TEAM_CHOICES.includes(id)).map(([id, label]) => ({ id, label, line: screen.lines[id] || '' }));
   const explain = (o) => `${o.label}: ${o.line}`;
   const current = options.find((o) => o.id === chosen) || null;
 

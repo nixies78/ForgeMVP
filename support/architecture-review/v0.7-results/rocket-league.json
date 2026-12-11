@@ -1,0 +1,1621 @@
+{
+  "id": "rocket-league",
+  "name": "Rocket League",
+  "type": "Sports: online vehicular soccer",
+  "preset": "sports_racing",
+  "engine": "ue",
+  "players": "2-8 online (1v1, 2v2, 3v3, 4v4)",
+  "summary": "Two teams of rocket cars hit a physics ball into goals over a 5-minute match with golden-goal overtime; cars boost, jump, dodge and fly, collect boost pads and demolish each other, with client-predicted car and ball physics and ranked MMR kept between seasons.",
+  "modules": [
+    "online",
+    "teams",
+    "spawning",
+    "space",
+    "zones",
+    "motion",
+    "vitals",
+    "tallies",
+    "scoring",
+    "win",
+    "progression"
+  ],
+  "strategies": [
+    "teams-balanced",
+    "spawn-kickoff-mirrored",
+    "points-zone",
+    "win-conditions",
+    "payout-formula",
+    "move-physics",
+    "move-rocket-car",
+    "net-predicted"
+  ],
+  "ruleSettings": {
+    "points-zone": {
+      "tracked": "ball",
+      "credit": "last toucher (Motion.lastTouchedBy), counted in the goals tally of that player"
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "blue",
+          "reads": [
+            "MatchClock",
+            "Scores"
+          ],
+          "when": "MatchClock.regulationOver and Scores['blue'].points > Scores['orange'].points"
+        },
+        {
+          "side": "orange",
+          "reads": [
+            "MatchClock",
+            "Scores"
+          ],
+          "when": "MatchClock.regulationOver and Scores['orange'].points > Scores['blue'].points"
+        }
+      ]
+    },
+    "net-predicted": {
+      "predicts": [
+        "Motion",
+        "Tags"
+      ]
+    },
+    "payout-formula": {
+      "reads": [
+        "Tallies",
+        "Outcome"
+      ],
+      "formula": "Tallies[player]['points'].value / 10 + if(Teams[player].teamId == Outcome.winner, 50, 0): the match XP (written as an expression, but the checker does not parse rule formulas)"
+    }
+  },
+  "lifetimes": {
+    "Timers": "match",
+    "EntityRegistry": "match",
+    "Motion": "match"
+  },
+  "needs": [
+    "physics-ball",
+    "cloud-saves"
+  ],
+  "tags": {
+    "data": {
+      "Motion": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "demolition-a",
+      "on": "Collided",
+      "send": "Kill",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Motion",
+          "Teams",
+          "EntityRegistry"
+        ],
+        "test": "EntityRegistry[event.a].defId == 'car' and EntityRegistry[event.b].defId == 'car' and Teams[EntityRegistry[event.a].owner].teamId != Teams[EntityRegistry[event.b].owner].teamId and Motion[event.a].moveState == 'supersonic'"
+      },
+      "map": {
+        "entityId": "event.b",
+        "by": "event.a"
+      },
+      "set": {
+        "cause": "demolition"
+      }
+    },
+    {
+      "id": "demolition-b",
+      "on": "Collided",
+      "send": "Kill",
+      "order": 2,
+      "if": {
+        "reads": [
+          "Motion",
+          "Teams",
+          "EntityRegistry"
+        ],
+        "test": "EntityRegistry[event.a].defId == 'car' and EntityRegistry[event.b].defId == 'car' and Teams[EntityRegistry[event.a].owner].teamId != Teams[EntityRegistry[event.b].owner].teamId and Motion[event.b].moveState == 'supersonic'"
+      },
+      "map": {
+        "entityId": "event.a",
+        "by": "event.b"
+      },
+      "set": {
+        "cause": "demolition"
+      }
+    },
+    {
+      "id": "demo-wreck",
+      "on": "Died",
+      "send": "DespawnEntity",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'car'"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      }
+    },
+    {
+      "use": "spawning.respawn",
+      "order": 2,
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'car'"
+      }
+    },
+    {
+      "id": "demo-tally",
+      "on": "Died",
+      "send": "AddTally",
+      "order": 3,
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "event.defId == 'car' and exists(event.by)"
+      },
+      "map": {
+        "for": "EntityRegistry[event.by].owner"
+      },
+      "set": {
+        "name": "demos",
+        "amount": 1
+      }
+    },
+    {
+      "id": "demo-points",
+      "on": "Died",
+      "send": "AddTally",
+      "order": 4,
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "event.defId == 'car' and exists(event.by)"
+      },
+      "map": {
+        "for": "EntityRegistry[event.by].owner"
+      },
+      "set": {
+        "name": "points",
+        "amount": 25
+      }
+    },
+    "progression.payout-xp",
+    {
+      "id": "pad-grant",
+      "on": "TriggerEntered",
+      "send": "SetMoveResource",
+      "order": 1,
+      "if": {
+        "reads": [
+          "PadDefs",
+          "EntityRegistry",
+          "Motion"
+        ],
+        "test": "exists(PadDefs[event.volumeId]) and EntityRegistry[event.entityId].defId == 'car' and Motion[event.entityId].resources.boost < 100"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "set": {
+        "resource": "boost"
+      },
+      "expr": {
+        "value": "min(100, Motion[event.entityId].resources.boost + PadDefs[event.volumeId].amount)"
+      }
+    },
+    {
+      "id": "pad-off",
+      "on": "TriggerEntered",
+      "send": "SetVolumeActive",
+      "order": 2,
+      "if": {
+        "reads": [
+          "PadDefs",
+          "EntityRegistry",
+          "Motion"
+        ],
+        "test": "exists(PadDefs[event.volumeId]) and EntityRegistry[event.entityId].defId == 'car' and Motion[event.entityId].resources.boost < 100"
+      },
+      "map": {
+        "volumeId": "event.volumeId"
+      },
+      "set": {
+        "active": false
+      }
+    },
+    {
+      "id": "pad-timer",
+      "on": "TriggerEntered",
+      "send": "StartTimer",
+      "order": 3,
+      "if": {
+        "reads": [
+          "PadDefs",
+          "EntityRegistry",
+          "Motion"
+        ],
+        "test": "exists(PadDefs[event.volumeId]) and EntityRegistry[event.entityId].defId == 'car' and Motion[event.entityId].resources.boost < 100"
+      },
+      "map": {
+        "name": "'pad-' + event.volumeId",
+        "seconds": "PadDefs[event.volumeId].respawnSeconds",
+        "data": "event.volumeId"
+      }
+    },
+    {
+      "id": "pad-back",
+      "on": "TimerExpired",
+      "send": "SetVolumeActive",
+      "if": {
+        "reads": [
+          "PadDefs"
+        ],
+        "test": "startsWith(event.name, 'pad-') and exists(PadDefs[event.data])"
+      },
+      "map": {
+        "volumeId": "event.data"
+      },
+      "set": {
+        "active": true
+      }
+    }
+  ],
+  "eventOrder": {
+    "ZoneEntered": [
+      "scoring",
+      "credit"
+    ]
+  },
+  "content": [
+    {
+      "table": "EntityDefs",
+      "rows": "car (per body, movementProfile car) and ball (movementProfile ball, the tracked thing for points-zone), with pool sizes and startTags"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "Two profiles: car (rule move-rocket-car, the game's own extension rule, which v0.7 lets a profile name; actions jump, boost, powerslide, airRoll; tuning: max speed 2300 uu/s, supersonic 2200, throttle and boost acceleration, boostDrain 33.3/s, jump and dodge impulses, airControl and air-roll torque; one flip as a dashes resource) and ball (rule move-physics; tuning: max speed 6000 uu/s, mass, restitution)"
+    },
+    {
+      "table": "VehicleDefs",
+      "rows": "Car bodies by hitbox preset (Octane, Dominus, Plank, Breakout, Hybrid, Merc): hitbox size and offset, handling. Read through the car profile; the vehicles module stays off, since cars are never entered or left"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Arenas (standard, wasteland, hoops...): map, goal volume positions, spawn slots. Read by session travel; the levels module stays off"
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "Two goal zones per arena: the volume behind each goal line (so entering it means the ball is fully over the line), scores = the team that attacks that goal"
+    },
+    {
+      "table": "FlowDef",
+      "rows": "mode rounds, scopes [round] (one round per kickoff), roundsToPlay unlimited: the match ends on the outcome, not a round count"
+    },
+    {
+      "table": "GameRules",
+      "rows": "roundSeconds 300, teamCount 2, respawnSeconds 3 (read by spawning.respawn after a demo); plus tuning the fixed field list lacks: kickoff countdown 3 s, kickoff boost 33, goal replay seconds, physics tick 120 Hz, scoreboard points per goal/assist/save/shot (demo points are fixed at 25 in the demo-points link)"
+    },
+    {
+      "table": "CueDefs",
+      "rows": "goal explosion, demo explosion, ball hit (Collided by impulse), jump/dodge/supersonic/boost (MoveStateChanged), landing, pad pickup and pad respawn (VolumeChanged, tagged cue in v0.7), countdown beeps, overtime horn"
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "XP level rewards and cosmetic drops (wheels, decals, goal explosions)"
+    },
+    {
+      "table": "PadDefs (extension, owned by content)",
+      "rows": "34 pads per standard arena, keyed by the volume id of the pad's trigger volume (the first field, so PadDefs[event.volumeId] finds the row): 6 big (100 boost, 10 s respawn) and 28 small (12 boost, 4 s respawn), position"
+    },
+    {
+      "table": "RankDefs (extension, owned by content)",
+      "rows": "Tiers Bronze I to Supersonic Legend, 4 divisions each, MMR thresholds per playlist, placement match count, season rewards"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Car and ball bodies: position, rotation, velocity, spin, on-ground",
+      "to": "Motion (motion) in the physics-body port; EntityDefs.movementProfile picks car or ball in MovementDefs",
+      "how": "The car steps with move-rocket-car, the ball with move-physics, in one game. Motion and EntityRegistry are kept for the match (lifetimes) so the round reset at each kickoff no longer despawns them"
+    },
+    {
+      "concept": "Driving, jump, double jump, dodge/flip, air control",
+      "to": "Controls sends MoveEntity (stick and throttle) and MoveAction(jump, phase) with a frame; move-rocket-car",
+      "how": "A second jump with a stick direction while airborne is a dodge, spending the flip (a dashes resource) inside its timer window"
+    },
+    {
+      "concept": "Boost, powerslide, air roll buttons",
+      "to": "MoveAction with action boost / powerslide / airRoll, named in the car profile's MovementDefs.actions",
+      "how": "v0.6 opens MoveAction to any profile action, so held boost is a frame-stamped MoveAction(boost, pressed/released) the rule reads directly. CarHold, carholds and the Boosting/Powersliding tags are gone"
+    },
+    {
+      "concept": "Client prediction and correction of cars and ball together",
+      "to": "sync with net-predicted, ruleSettings predicts [Motion, Tags]",
+      "how": "Cars and ball are resimulated together; Tags stays predicted for the Frozen kickoff tag"
+    },
+    {
+      "concept": "Goals and team score",
+      "to": "zones (two goal zones, ZoneDefs.scores) + scoring with points-zone (tracked: ball); Scores keyed by team",
+      "how": "The ball entering a goal zone scores for the attacking team and, with credit set to the last toucher, adds a goal to that player's tally; ScoreChanged makes win re-check and drives kickoff and matchclock"
+    },
+    {
+      "concept": "Touch credit: assist, shots, saves",
+      "to": "credit (extension) owning BallState; hears Collided and ZoneEntered; AddTally to tallies",
+      "how": "Keeps the last touchers and the predicted path; on a goal zone entry credits the assist; shots and saves from touches. Goals come from points-zone and demos from the demo links"
+    },
+    {
+      "concept": "Player scoreboard (goals, assists, saves, shots, demos, points)",
+      "to": "Tallies (tallies module), per player, tagged hud and menu",
+      "how": "points-zone adds goals, the demo links add demos and 25 points, credit adds assists, shots, saves and their points; the HUD and the end screen read Tallies by tag"
+    },
+    {
+      "concept": "Demolitions",
+      "to": "links demolition-a / demolition-b (Collided to Kill with by, conditions over EntityRegistry, Teams and Motion by row), demo-wreck, spawning.respawn, demo-tally and demo-points (Died with by to AddTally for the demolisher's owner)",
+      "how": "Two ordered links pick the victim from the unordered pair; Kill.by reaches Died.by, so the demolisher's demos and points are links too. Three scenarios play this chain"
+    },
+    {
+      "concept": "Kickoff after each goal",
+      "to": "flow rounds (round scope) + kickoff (extension) sending Teleport and SetMoveResource",
+      "how": "RoundStarted: kickoff Teleports cars to mirrored slots and the ball to centre with resetVelocity, sets boost 33, tags Frozen, 3 s timer, KickoffGo; pads come back with the round reset of Volumes"
+    },
+    {
+      "concept": "5-minute clock that stops between goals, zero-second rule",
+      "to": "clock timer \"regulation\" (Timers kept for the match) paused with PauseTimer by matchclock (extension)",
+      "how": "Runs from the first Go, paused on a goal, resumed on Go; at 0 matchclock waits for the ball's Landed, then sets MatchClock.regulationOver and emits RegulationEnded (tag outcome)"
+    },
+    {
+      "concept": "Full time and golden-goal overtime",
+      "to": "win with win-conditions (ruleSettings)",
+      "how": "Each side wins when regulation is over and it leads; tied at full time, play goes on and the first overtime goal decides"
+    },
+    {
+      "concept": "Boost pads",
+      "to": "pad trigger volumes in space (Volumes.active, replicated in v0.7, with VolumeChanged for the glow and sound) + links pad-grant, pad-off, pad-timer, pad-back; PadDefs keyed by volume id",
+      "how": "TriggerEntered by a car under 100 boost: SetMoveResource boost = min(100, Motion[car].resources.boost + PadDefs[pad].amount), SetVolumeActive false, StartTimer 'pad-<id>' carrying the pad id as data; TimerExpired sets it active again from event.data. Two scenarios play this"
+    },
+    {
+      "concept": "Teams",
+      "to": "teams (teams-balanced)",
+      "how": "Matchmaker fills Blue and Orange; Teams keyed by player"
+    },
+    {
+      "concept": "XP and ranked MMR",
+      "to": "win with payout-formula (reads Tallies, Outcome) + progression.payout-xp; ranked (extension) owning Ratings (saved, server)",
+      "how": "Each player's match XP is their payout in OutcomeReached.results, granted by the model link; ranked updates the playlist rating at MatchEnded and announces RankChanged (tag menu)"
+    },
+    {
+      "concept": "HUD, boost gauge, ball cam, effects",
+      "to": "model HUD via readsAny hud (Motion tagged hud); ballcam (replaces camera); audio and feedback via cue",
+      "how": "The boost gauge reads Motion.resources.boost. The camera still reads nothing, so ball cam replaces it"
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "data",
+      "id": "PadDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "volumeId",
+        "arena",
+        "position",
+        "big",
+        "amount",
+        "respawnSeconds"
+      ],
+      "why": "No table for boost pads; owned by content automatically. Its first field is the pad's volume id, so the pad links read PadDefs[event.volumeId]."
+    },
+    {
+      "kind": "data",
+      "id": "RankDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "playlist",
+        "tier",
+        "division",
+        "mmrMin",
+        "mmrMax",
+        "placementMatches",
+        "seasonReward"
+      ],
+      "why": "Progression's UnlockDefs is XP and unlocks, not competitive tiers. Owned by content automatically in v0.4."
+    },
+    {
+      "kind": "strategy",
+      "id": "move-rocket-car",
+      "name": "Rocket car",
+      "implements": "movementrule",
+      "line": "Arcade car step on Motion: sticky-wheel ground force from throttle and steer, jump and double jump, dodge impulse and flip cancel (the flip is a dashes resource with a timer window), air control and air roll, boost force draining the boost resource while the boost action is held, powerslide, supersonic as a move state. Reads its numbers from MovementDefs.tuning, its actions from MoveAction, and honours the Frozen tag.",
+      "why": "move-physics is a plain rigid body; a rocket car is its own step. v0.7 lets the car profile name this rule and carry its numbers in MovementDefs.tuning, so only the step itself is the game's own."
+    },
+    {
+      "kind": "data",
+      "id": "BallState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "ballEntity",
+        "touchHistory",
+        "predictedPath"
+      ],
+      "why": "The last two distinct touchers (for the assist) and the ball's predicted path (for shots, saves and ball cam). Motion.lastTouchedBy holds only the last toucher, which is enough for the goal itself but not an assist, shot or save."
+    },
+    {
+      "kind": "system",
+      "id": "credit",
+      "name": "Touch credit",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [
+        "BallState"
+      ],
+      "handles": [],
+      "listens": [
+        "Collided",
+        "ZoneEntered"
+      ],
+      "sends": [
+        "AddTally"
+      ],
+      "emits": [],
+      "reads": [
+        "EntityRegistry",
+        "Teams",
+        "Motion",
+        "ZoneDefs",
+        "GameRules"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Keeps the ball's touch history from car-ball contacts; on a goal zone entry credits the assist (the previous teammate toucher within the window); counts shots and saves from touches that put the ball on target or turn it away; sends each as AddTally (assists, saves, shots and their points) per player. The goal itself is credited by points-zone.",
+      "why": "v0.7's points-zone credits the last toucher with the goal, and Kill.by plus two links credit demos, but nothing turns a touch history into assists, shots or saves."
+    },
+    {
+      "kind": "data",
+      "id": "KickoffState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "tags": [
+        "hud"
+      ],
+      "fields": [
+        "stage (countdown | live | goalReplay)"
+      ],
+      "why": "Kickoff countdown and goal replay per round; tagged hud for the 3-2-1."
+    },
+    {
+      "kind": "event",
+      "id": "KickoffGo",
+      "payload": [
+        "round"
+      ],
+      "tags": [
+        "cue",
+        "hud"
+      ],
+      "why": "Starts the clock and releases the cars."
+    },
+    {
+      "kind": "system",
+      "instance": "game",
+      "handles": [],
+      "listens": [
+        "RoundStarted",
+        "TimerExpired",
+        "ScoreChanged"
+      ],
+      "sends": [
+        "Teleport",
+        "SetMoveResource",
+        "StartTimer",
+        "AddTag",
+        "RemoveTag",
+        "AdvancePhase",
+        "SetTimeScale"
+      ],
+      "emits": [
+        "KickoffGo"
+      ],
+      "reads": [
+        "Outcome",
+        "EntityRegistry",
+        "SpawnPoints",
+        "GameRules"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "id": "kickoff",
+      "name": "Kickoff",
+      "layer": "systems",
+      "pattern": "State machine",
+      "role": "rules-authority",
+      "phase": "outcome",
+      "owns": [
+        "KickoffState"
+      ],
+      "purpose": "On RoundStarted picks mirrored kickoff slots, Teleports every car there (resetVelocity) and the ball to centre, sets boost to 33 and tags the cars Frozen for the 3-2-1, releasing them on Go. After a goal (ScoreChanged) it slows the world time-scale layer briefly (SetTimeScale) for the explosion, waits out the replay, then asks flow for the next round unless the match is decided.",
+      "why": "Flow has rounds but no frozen countdown or post-goal replay stage. v0.6's Teleport removes the despawn-and-respawn at every kickoff, but the kickoff slot choice (mirrored random) has to be made here, because the spawn rule only acts when something spawns."
+    },
+    {
+      "kind": "data",
+      "id": "MatchClock",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "tags": [
+        "hud"
+      ],
+      "fields": [
+        "zeroReached",
+        "regulationOver",
+        "overtime",
+        "overtimeStartedAt"
+      ],
+      "why": "The zero-second rule and the overtime flag; the countdown itself is now a pausable model timer."
+    },
+    {
+      "kind": "event",
+      "id": "OvertimeStarted",
+      "payload": [],
+      "tags": [
+        "cue",
+        "hud"
+      ],
+      "why": "Overtime horn and banner."
+    },
+    {
+      "kind": "event",
+      "id": "RegulationEnded",
+      "payload": [
+        "tied"
+      ],
+      "tags": [
+        "outcome",
+        "cue"
+      ],
+      "why": "Tagged outcome so win re-checks its conditions the moment regulation is over (ball landed after zero)."
+    },
+    {
+      "kind": "system",
+      "instance": "game",
+      "handles": [],
+      "listens": [
+        "KickoffGo",
+        "ScoreChanged",
+        "TimerExpired",
+        "Landed"
+      ],
+      "sends": [
+        "StartTimer",
+        "PauseTimer"
+      ],
+      "emits": [
+        "OvertimeStarted",
+        "RegulationEnded"
+      ],
+      "reads": [
+        "Scores",
+        "GameRules",
+        "BallState"
+      ],
+      "uses": [],
+      "implements": [],
+      "id": "matchclock",
+      "name": "Match clock",
+      "layer": "systems",
+      "pattern": "State machine",
+      "role": "match-state",
+      "phase": "rules",
+      "owns": [
+        "MatchClock"
+      ],
+      "purpose": "Starts the regulation timer at the first Go and pauses and resumes it around goals with PauseTimer. At zero it waits for the ball to land (or a goal), then sets regulationOver and announces RegulationEnded; if tied, overtime.",
+      "why": "PauseTimer handles the stoppage; nothing models the zero-second rule (wait for the ball to land), and RegulationEnded is what win re-checks on. Tallies timers count up and cannot replace a pausable countdown with this rule."
+    },
+    {
+      "kind": "data",
+      "id": "Ratings",
+      "lifetime": "saved",
+      "authority": "server",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "playlist",
+        "mmr",
+        "uncertainty",
+        "tier",
+        "division",
+        "placementLeft",
+        "season",
+        "winStreak"
+      ],
+      "why": "Competitive rating per playlist, written by the server, hidden from clients except the tier. Not tagged menu: a screen reading server-only data is an error."
+    },
+    {
+      "kind": "event",
+      "id": "RankChanged",
+      "payload": [
+        "playerId",
+        "playlist",
+        "tier",
+        "division"
+      ],
+      "tags": [
+        "menu"
+      ],
+      "why": "Post-match rank screen; the event carries the visible tier, since Ratings itself is server-only."
+    },
+    {
+      "kind": "system",
+      "instance": "game",
+      "handles": [],
+      "listens": [
+        "MatchEnded",
+        "ProfileLoaded",
+        "PlayerLeft"
+      ],
+      "sends": [],
+      "emits": [
+        "RankChanged"
+      ],
+      "reads": [
+        "RankDefs",
+        "Teams",
+        "Outcome",
+        "Players"
+      ],
+      "uses": [],
+      "implements": [
+        "serializable"
+      ],
+      "id": "ranked",
+      "name": "Ranked",
+      "layer": "systems",
+      "pattern": "Observer",
+      "role": "saved",
+      "phase": "persistence",
+      "owns": [
+        "Ratings"
+      ],
+      "purpose": "Updates each player's playlist rating after a ranked match (with an abandon penalty for leavers) and maps it to a tier and division.",
+      "why": "Progression is XP and unlocks; competitive rating is server-written, per playlist and seasonal. Nothing in v0.7 touches it (payout rules grade one match, not a rating across matches)."
+    },
+    {
+      "kind": "strategy",
+      "id": "spawn-kickoff-mirrored",
+      "name": "Mirrored kickoff slots",
+      "implements": "spawnrule",
+      "line": "A car's first spawn takes a kickoff slot from the five positions, mirrored for the other team; a respawn after a demo takes a free point on your own half. Kickoff resets after a goal are Teleports by kickoff, not spawns.",
+      "why": "spawn-fixed is never random; spawn-random is never mirrored; none picks by own half."
+    },
+    {
+      "kind": "system",
+      "instance": "player",
+      "handles": [],
+      "listens": [],
+      "sends": [],
+      "emits": [],
+      "reads": [
+        "Motion",
+        "BallState",
+        "Players"
+      ],
+      "uses": [
+        "input",
+        "world"
+      ],
+      "implements": [],
+      "id": "ballcam",
+      "name": "Ball cam",
+      "layer": "presentation",
+      "pattern": "Follow",
+      "role": "camera",
+      "phase": "presentation",
+      "replaces": "camera",
+      "hears": [
+        "camera"
+      ],
+      "purpose": "Chase camera behind the car that can lock onto the ball; spectates a teammate while demolished (hears Died).",
+      "why": "v0.7 still leaves the camera with neither reads nor readsAny and only the character port, so tagging BallState or Motion for the camera does nothing; ball cam needs both bodies' Motion and the ball's predicted path."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "motion + Motion (cars and ball)",
+      "home": "The physics-body port is right for UE: a car APawn and a ball actor with simulating Chaos primitives, stepped on the async physics tick at a fixed 120 Hz, with the Network Physics Component for resimulation. Motion.resources and timers go in the predicted state struct."
+    },
+    {
+      "thing": "move-rocket-car and move-physics",
+      "home": "Two step functions selected by the profile, run as async physics callbacks on the pawn and the ball."
+    },
+    {
+      "thing": "Controls / MoveEntity, MoveAction (jump, boost, powerslide, airRoll)",
+      "home": "Enhanced Input on APlayerController, packed into the Network Physics Component's input struct each physics frame with its frame number. The network port still says \"Server RPCs\", which is not how predicted input travels."
+    },
+    {
+      "thing": "sync with net-predicted (Motion, Tags)",
+      "home": "Chaos networked physics resimulation of cars and ball together. The Frozen tag must live in the same rewindable state (a bitmask in the state struct, not a GAS tag container) to be predicted. \"partial\" support for UE is right."
+    },
+    {
+      "thing": "zones, scoring (points-zone), Tallies",
+      "home": "Goal zones as trigger box components on the arena actor; Scores (team) and Tallies on AGameStateBase / APlayerState as replicated properties."
+    },
+    {
+      "thing": "flow, kickoff, credit, matchclock, links (demolition, demo tallies, pads, respawn, XP), vitals",
+      "home": "An AGameModeBase subclass with these as components or UWorldSubsystems; the roles table puts every rules-authority on AGameModeBase itself, which would make one huge class. The pad links run on the server only."
+    },
+    {
+      "thing": "MatchState, Timers, MatchClock, KickoffState, BallState, Scores, Volumes (pads)",
+      "home": "AGameStateBase replicated properties. Volumes is replicated in v0.7, so the 34 pad states can go out as one replicated bitfield on the game state, with VolumeChanged driving the glow locally."
+    },
+    {
+      "thing": "Teams, Tallies per player, LifeState",
+      "home": "APlayerState replicated properties (LifeState can be a flag on the car pawn); team tallies on AGameStateBase."
+    },
+    {
+      "thing": "Ratings, Profile",
+      "home": "Online backend (EOS stats or a custom service) written by the dedicated server. The homes table still sends every saved item to USaveGame; the saved role's \"(or an online backend)\" is the only hint."
+    },
+    {
+      "thing": "HUD, ballcam, audio, feedback",
+      "home": "UMG HUD reading the local pawn's Motion for boost; a custom APlayerCameraManager for ball cam; Niagara and MetaSounds from CueDefs via the cue tag."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "A supersonic car demolishes an opponent (the victim is picked from the unordered pair, the demolisher is credited)",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "car1",
+            "defId": "car",
+            "owner": "p1"
+          },
+          {
+            "entityId": "car2",
+            "defId": "car",
+            "owner": "p2"
+          },
+          {
+            "entityId": "car3",
+            "defId": "car",
+            "owner": "p3"
+          },
+          {
+            "entityId": "ball",
+            "defId": "ball",
+            "owner": null
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "orange"
+          },
+          {
+            "playerId": "p3",
+            "teamId": "blue"
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "car1",
+            "moveState": "supersonic",
+            "resources": {
+              "boost": 40
+            }
+          },
+          {
+            "entityId": "car2",
+            "moveState": "driving",
+            "resources": {
+              "boost": 60
+            }
+          },
+          {
+            "entityId": "car3",
+            "moveState": "driving",
+            "resources": {
+              "boost": 50
+            }
+          },
+          {
+            "entityId": "ball",
+            "moveState": "rolling",
+            "resources": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Collided",
+          "payload": {
+            "a": "car2",
+            "b": "car1",
+            "impulse": 900
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "car2",
+            "by": "car1",
+            "cause": "demolition"
+          }
+        }
+      ],
+      "exact": true
+    },
+    {
+      "name": "A supersonic bump on a teammate demolishes nobody",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "car1",
+            "defId": "car",
+            "owner": "p1"
+          },
+          {
+            "entityId": "car2",
+            "defId": "car",
+            "owner": "p2"
+          },
+          {
+            "entityId": "car3",
+            "defId": "car",
+            "owner": "p3"
+          },
+          {
+            "entityId": "ball",
+            "defId": "ball",
+            "owner": null
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "orange"
+          },
+          {
+            "playerId": "p3",
+            "teamId": "blue"
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "car1",
+            "moveState": "supersonic",
+            "resources": {
+              "boost": 40
+            }
+          },
+          {
+            "entityId": "car2",
+            "moveState": "driving",
+            "resources": {
+              "boost": 60
+            }
+          },
+          {
+            "entityId": "car3",
+            "moveState": "driving",
+            "resources": {
+              "boost": 50
+            }
+          },
+          {
+            "entityId": "ball",
+            "moveState": "rolling",
+            "resources": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Collided",
+          "payload": {
+            "a": "car1",
+            "b": "car3",
+            "impulse": 900
+          }
+        }
+      ],
+      "expect": [],
+      "exact": true
+    },
+    {
+      "name": "A demolished car is wrecked, respawns, and the demolisher's demos and points go up",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "car1",
+            "defId": "car",
+            "owner": "p1"
+          },
+          {
+            "entityId": "car2",
+            "defId": "car",
+            "owner": "p2"
+          },
+          {
+            "entityId": "car3",
+            "defId": "car",
+            "owner": "p3"
+          },
+          {
+            "entityId": "ball",
+            "defId": "ball",
+            "owner": null
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "orange"
+          },
+          {
+            "playerId": "p3",
+            "teamId": "blue"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "car2",
+            "by": "car1",
+            "defId": "car"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "car2"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "car"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "demos",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "points",
+            "amount": 25
+          }
+        }
+      ],
+      "exact": true
+    },
+    {
+      "name": "A small pad at 95 boost tops the car up to 100 (not 107), goes down and starts its 4 s timer",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "car1",
+            "defId": "car",
+            "owner": "p1"
+          },
+          {
+            "entityId": "car2",
+            "defId": "car",
+            "owner": "p2"
+          },
+          {
+            "entityId": "car3",
+            "defId": "car",
+            "owner": "p3"
+          },
+          {
+            "entityId": "ball",
+            "defId": "ball",
+            "owner": null
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "car1",
+            "moveState": "driving",
+            "resources": {
+              "boost": 95
+            }
+          },
+          {
+            "entityId": "car2",
+            "moveState": "driving",
+            "resources": {
+              "boost": 60
+            }
+          },
+          {
+            "entityId": "car3",
+            "moveState": "driving",
+            "resources": {
+              "boost": 50
+            }
+          },
+          {
+            "entityId": "ball",
+            "moveState": "rolling",
+            "resources": {}
+          }
+        ],
+        "PadDefs": [
+          {
+            "volumeId": "p12",
+            "arena": "standard",
+            "position": [
+              0,
+              -2816,
+              70
+            ],
+            "big": false,
+            "amount": 12,
+            "respawnSeconds": 4
+          },
+          {
+            "volumeId": "b3",
+            "arena": "standard",
+            "position": [
+              3584,
+              0,
+              73
+            ],
+            "big": true,
+            "amount": 100,
+            "respawnSeconds": 10
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "p12",
+            "entityId": "car1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "entityId": "car1",
+            "resource": "boost",
+            "value": 100
+          }
+        },
+        {
+          "send": "SetVolumeActive",
+          "fields": {
+            "volumeId": "p12",
+            "active": false
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "pad-p12",
+            "seconds": 4,
+            "data": "p12"
+          }
+        }
+      ],
+      "exact": true
+    },
+    {
+      "name": "A full car and the ball leave a big pad alone; a pad's timer brings it back",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "car1",
+            "defId": "car",
+            "owner": "p1"
+          },
+          {
+            "entityId": "car2",
+            "defId": "car",
+            "owner": "p2"
+          },
+          {
+            "entityId": "car3",
+            "defId": "car",
+            "owner": "p3"
+          },
+          {
+            "entityId": "ball",
+            "defId": "ball",
+            "owner": null
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "car1",
+            "moveState": "driving",
+            "resources": {
+              "boost": 100
+            }
+          },
+          {
+            "entityId": "car2",
+            "moveState": "driving",
+            "resources": {
+              "boost": 60
+            }
+          },
+          {
+            "entityId": "car3",
+            "moveState": "driving",
+            "resources": {
+              "boost": 50
+            }
+          },
+          {
+            "entityId": "ball",
+            "moveState": "rolling",
+            "resources": {}
+          }
+        ],
+        "PadDefs": [
+          {
+            "volumeId": "p12",
+            "arena": "standard",
+            "position": [
+              0,
+              -2816,
+              70
+            ],
+            "big": false,
+            "amount": 12,
+            "respawnSeconds": 4
+          },
+          {
+            "volumeId": "b3",
+            "arena": "standard",
+            "position": [
+              3584,
+              0,
+              73
+            ],
+            "big": true,
+            "amount": 100,
+            "respawnSeconds": 10
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "b3",
+            "entityId": "car1"
+          }
+        },
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "b3",
+            "entityId": "ball"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "pad-p12",
+            "data": "p12"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetVolumeActive",
+          "fields": {
+            "volumeId": "p12",
+            "active": true
+          }
+        }
+      ],
+      "exact": true
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 76,
+    "verdict": "fits with extensions",
+    "summary": "v0.7 fixes most of what v0.6's links could only imply. Expressions now read rows (Motion[event.a].moveState, Teams[EntityRegistry[event.a].owner].teamId, PadDefs[event.volumeId].amount) and the checker verifies each field, Kill carries by, points-zone credits the last toucher, Volumes are replicated with VolumeChanged, and the car profile can name the game's own movement rule with free tuning numbers. Five scenarios pass, playing the demolition and boost-pad chains through the links. Extensions fall from 18 to 17 (GoalScored goes), and the ones left are slimmer: credit no longer credits goals or demos, and move-rocket-car is now a named profile rule with its numbers in tuning. Still the game's own: touch credit for assists, shots and saves, the kickoff stages, the zero-second rule, ranked, the rocket-car step, and a camera that still reads nothing.",
+    "fixed": [
+      "Row lookups in expressions: the demolition, pad and demo links now read Motion[event.a].moveState, Teams[EntityRegistry[event.a].owner].teamId and PadDefs[event.volumeId].amount, and the checker checks each field (the v0.6 pad conditions no longer parse, so they were rewritten with exists(...)).",
+      "Kill has by: the demolition links pass the demolisher, Died.by carries it, and two links (demo-tally, demo-points) credit demos and their 25 points, so credit no longer re-derives the demolisher from Collided.",
+      "points-zone credits the last toucher (Motion.lastTouchedBy) in a goals tally, so credit no longer credits the scorer and GoalScored is gone (kickoff and matchclock listen to ScoreChanged).",
+      "Volumes are replicated and announce VolumeChanged (tagged cue and hud), so clients can draw pads up or down and the pickup sound has an event.",
+      "TimerExpired carries data: each pad timer carries its pad id, so pad-back no longer depends on matching the timer name back to PadDefs.",
+      "MovementDefs.rule accepts the game's own rule and MovementDefs.tuning holds torque, boost drain and air control, so the car profile names move-rocket-car directly.",
+      "SetTimeScale takes a layer, so the goal slow-motion can slow the world without the UI.",
+      "Scenarios: five dry runs prove the demolition chain (victim, same-team, aftermath) and the pad chain (capped grant, full car and ball ignored, respawn)."
+    ],
+    "strengths": [
+      "A goal is model data end to end, now including who scored: zone volume, points-zone with last-toucher credit, Scores, Tallies, ScoreChanged, win-conditions.",
+      "Demolition and boost pads are pure links over model data with row lookups the checker verifies field by field, and the scenarios show they send the right commands with the right values (boost capped at 100, the victim not the attacker, nothing on a teammate).",
+      "Input is right: every car button is a frame-stamped MoveAction the profile's own rule reads, with its numbers in MovementDefs.tuning.",
+      "Teleport plus match-kept Motion matches how a kickoff really works: same pawns, new positions.",
+      "Pads now work on clients: replicated Volumes and VolumeChanged give the glow and the pickup sound.",
+      "The physics-body port and the predicts setting match a rollback car-and-ball game in UE."
+    ],
+    "gaps": [
+      "The scenarios prove the links in isolation, not the game: the dry run plays one event at a time through links only, so it does not follow Kill to Died, does not run points-zone, win-conditions or any extension system, and does not check that motion actually writes Motion.lastTouchedBy or the boost resource. The goal, kickoff and clock chains are untested.",
+      "Rule settings are still free text: the win-conditions 'when' and the payout formula are written as expressions here but the checker does not parse them, unlike link tests.",
+      "Motion.lastTouchedBy keeps one toucher; an assist needs the previous teammate toucher within a window, and shots and saves need the ball's predicted path, so credit and BallState remain.",
+      "A link cannot read a fact that is not an event field or data: the demo links tally Died with a by, which would also credit a future non-demo kill with a by (Died has no cause). Fine for Rocket League, but cause is dropped between Kill and Died.",
+      "The pad links repeat the same three-part condition on three links; there is no way to send several commands from one link or share a condition.",
+      "Demo points (25) are a literal in a link; GameRules has no place for per-stat scoreboard points.",
+      "The camera still has neither reads nor readsAny and uses only the character port; ball cam replaces it.",
+      "Spawning still hears RoundStarted; nothing says a spawn rule may decline to spawn at a round start, so keeping cars across rounds relies on the custom spawn rule (spawn-kickoff-mirrored).",
+      "Nothing models the zero-second rule or a frozen kickoff countdown and post-goal replay stage, so matchclock and kickoff stay.",
+      "Timers has one lifetime for every timer: keeping the regulation timer for the match also keeps pad timers.",
+      "Server-written saved data (Ratings) still maps to USaveGame; cloud-saves (partial on UE) means player saves across devices, not a competitive backend.",
+      "No matchmaking, playlists, replays, bots for leavers, forfeit vote or quick chat."
+    ],
+    "recommendations": [
+      "Let the dry run follow chains: handle a sent command with the model's own effects (Kill emits Died with by) and run scoring and win rules, so a scenario can test goal to score to win.",
+      "Parse ruleSettings conditions ('when') and formulas with the same expression checker as links.",
+      "Give points-zone an assist setting (previous teammate toucher within N seconds) and keep a short touch history on Motion, so credit shrinks to shots and saves.",
+      "Carry Kill.cause into Died, so a link can test event.cause == 'demolition'.",
+      "Let one link send several commands under one condition (a 'then' list), so the pad grant, pad off and pad timer share their test.",
+      "Give camera readsAny [\"camera\"] and the physics-body port, so a ball cam is tagged data, not a replacement.",
+      "Let a spawn rule say it keeps entities across rounds, so spawning skips RoundStarted.",
+      "Add a kickoff stage to flow (frozen countdown before a round, replay stage after a scoring event) and a 'wait for a condition at zero' option on timers.",
+      "Let lifetimes be set per named timer, not for all of Timers.",
+      "Add a saved+server home (UE: online backend) and a server-persistence capability, then matchmaking and replays modules."
+    ]
+  },
+  "previous": {
+    "modelVersion": "0.6.0-draft",
+    "score": 7,
+    "fitPercent": 72,
+    "verdict": "fits with extensions",
+    "extensions": 18
+  },
+  "history": [
+    {
+      "modelVersion": "0.2.0-draft",
+      "score": 4,
+      "fitPercent": 35,
+      "verdict": "strains",
+      "extensions": 41
+    },
+    {
+      "modelVersion": "0.3.0-draft",
+      "score": 5,
+      "fitPercent": 45,
+      "verdict": "strains",
+      "extensions": 37
+    },
+    {
+      "modelVersion": "0.4.0-draft",
+      "score": 6,
+      "fitPercent": 55,
+      "verdict": "fits with extensions",
+      "extensions": 32
+    },
+    {
+      "modelVersion": "0.5.0-draft",
+      "score": 7,
+      "fitPercent": 65,
+      "verdict": "fits with extensions",
+      "extensions": 23
+    }
+  ],
+  "checker": {
+    "modelVersion": "0.7.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do saves kept online across devices (needed by this game). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do client prediction and rollback (needed by the Predict and roll back rule). Check the limits before building.",
+        "ids": [
+          "prediction"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "space",
+      "zones",
+      "motion",
+      "vitals",
+      "tallies",
+      "scoring",
+      "win",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "space",
+      "vitals",
+      "scoring",
+      "win",
+      "progression",
+      "motion",
+      "zones",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "audio",
+      "feedback",
+      "credit",
+      "kickoff",
+      "matchclock",
+      "ranked",
+      "ballcam"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "physics-ball",
+        "name": "Responsive physics objects (balls, crates)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "this game",
+        "support": "partial"
+      },
+      {
+        "id": "prediction",
+        "name": "Client prediction and rollback",
+        "by": "the Predict and roll back rule",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 24,
+    "totalSystems": 69,
+    "usedPercent": 35,
+    "usedModules": 11,
+    "totalModules": 56,
+    "extensionCount": 17,
+    "extensionSystems": 5,
+    "scenarios": [
+      {
+        "name": "A supersonic car demolishes an opponent (the victim is picked from the unordered pair, the demolisher is credited)",
+        "sent": [
+          {
+            "link": "demolition-b",
+            "send": "Kill",
+            "fields": {
+              "cause": "demolition",
+              "entityId": "car2",
+              "by": "car1"
+            }
+          }
+        ],
+        "passed": true
+      },
+      {
+        "name": "A supersonic bump on a teammate demolishes nobody",
+        "sent": [],
+        "passed": true
+      },
+      {
+        "name": "A demolished car is wrecked, respawns, and the demolisher's demos and points go up",
+        "sent": [
+          {
+            "link": "demo-wreck",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "car2"
+            }
+          },
+          {
+            "link": "spawning.respawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "car"
+            }
+          },
+          {
+            "link": "demo-tally",
+            "send": "AddTally",
+            "fields": {
+              "name": "demos",
+              "amount": 1,
+              "for": "p1"
+            }
+          },
+          {
+            "link": "demo-points",
+            "send": "AddTally",
+            "fields": {
+              "name": "points",
+              "amount": 25,
+              "for": "p1"
+            }
+          }
+        ],
+        "passed": true
+      },
+      {
+        "name": "A small pad at 95 boost tops the car up to 100 (not 107), goes down and starts its 4 s timer",
+        "sent": [
+          {
+            "link": "pad-grant",
+            "send": "SetMoveResource",
+            "fields": {
+              "resource": "boost",
+              "entityId": "car1",
+              "value": 100
+            }
+          },
+          {
+            "link": "pad-off",
+            "send": "SetVolumeActive",
+            "fields": {
+              "active": false,
+              "volumeId": "p12"
+            }
+          },
+          {
+            "link": "pad-timer",
+            "send": "StartTimer",
+            "fields": {
+              "name": "pad-p12",
+              "seconds": 4,
+              "data": "p12"
+            }
+          }
+        ],
+        "passed": true
+      },
+      {
+        "name": "A full car and the ball leave a big pad alone; a pad's timer brings it back",
+        "sent": [
+          {
+            "link": "pad-back",
+            "send": "SetVolumeActive",
+            "fields": {
+              "active": true,
+              "volumeId": "p12"
+            }
+          }
+        ],
+        "passed": true
+      }
+    ]
+  }
+}

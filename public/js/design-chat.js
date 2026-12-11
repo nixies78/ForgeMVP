@@ -33,7 +33,8 @@ import {
 import { settingName } from './gdd-library.js';
 import { LOOK_FIELDS, familiesFor, stylesIn } from './design-looks.js';
 import { panelModel, optionsFor, editValue, applyEdit } from './design-fields.js';
-import { next as directorNext, choose as directorChoose, presume, summary as directorSummary, typeFromText, typeChoices, settingChoices, toneChoices, playerChoices, LOOK_PICTURE_DIR, STAGES, stageAfter, startStage, isYes, matchChoice, descriptionIdea } from './design-chat-director.js';
+import { next as directorNext, choose as directorChoose, presume, summary as directorSummary, typeFromText, typeChoices, settingChoices, toneChoices, playerChoices, LOOK_PICTURE_DIR, STAGES, stageAfter, startStage, isYes, matchChoice, descriptionIdea, purposeChoices } from './design-chat-director.js';
+import { applyScope, purposeFromText, purposeOf, depthOf, depthFor } from './project-scope.js';
 import { completeRecord } from './guide/quick-fill.js';
 import { rulesFill } from './business/engine.js';
 import { lookEntry } from './design-looks.js';
@@ -244,8 +245,21 @@ export function greeting() {
     kind: 'assistant',
     text:
       "Hi! I'm Forge's design assistant. I'll help you plan a game for a Fortnite island, built in UEFN, " +
-      'and fill in your game on the right as we talk.\n\nTo start, describe the game in your own words. ' +
-      'You can name other games to point at what you mean, like "Zelda, but in a style for kids".',
+      'and fill in your game on the right as we talk.\n\nFirst, why are you making this game? It decides how many ' +
+      'questions I ask: a game jam gets a few, a full production gets the lot. Pick one, or tell me in your own words.',
+    chips: purposeChoices().map((c) => c.label),
+    ask: 'purpose'
+  };
+}
+
+/** After the purpose (2026-12-10): what that means for the questions, then the old opening, describe the game. */
+export function describePrompt(record) {
+  const p = purposeOf(record.purpose);
+  const d = depthOf(depthFor(record));
+  const lead = p && d ? `${p.label}: I will plan it as ${d.label.toLowerCase()} (${d.short.toLowerCase()}), and fill in the rest as best guesses you can change.\n\n` : '';
+  return {
+    kind: 'assistant',
+    text: `${lead}Now describe the game in your own words. You can name other games to point at what you mean, like "Zelda, but in a style for kids".`,
     chips: EXAMPLE_PROMPTS.slice()
   };
 }
@@ -410,7 +424,7 @@ async function boot() {
   }
 
   /* ---------- state ---------- */
-  const fresh = () => ({ log: [greeting()], record: emptyRecord(), ready: false, stage: 'core', family: null, script: false });
+  const fresh = () => ({ log: [greeting()], record: emptyRecord(), ready: false, stage: 'why', family: null, script: false });
   const chat = { ...fresh(), ...(readSaved(store.get()) || {}) };
   let pending = false;
   let controller = null;
@@ -905,6 +919,8 @@ async function boot() {
     const r = completeRecord({ ...chat.record, sure: { ...(chat.record.sure || {}) } }, { lib, dataset, nameBanks });
     /* The profile guesses (who builds it, the time) must not undo what the creator said. */
     if ((chat.record.sure || {}).team) r.team = chat.record.team;
+    /* The project scope's guesses (the time, the team, the depth) stand over the profile's. */
+    if (r.purpose) applyScope(r);
     if (!r.desc) r.desc = directorSummary(r, { lib, dataset })[0];
     if (!r.ageBand) r.ageBand = ['playful', 'cosy', 'curious'].some((w) => String(tone || '').includes(w)) ? 'pegi7' : 'pegi12';
     r.ageBand = ratingId(r.ageBand) || 'pegi12';
@@ -1036,6 +1052,28 @@ async function boot() {
   function answer(text) {
     const stage = chat.stage;
     const choices = (kind) => { const s = directorNext(chat.record, { ...stepCtx(), stage: kind }); return (s.chips || []).slice(); };
+    if (stage === 'why') {
+      /* A button, words that name a purpose, or (typed straight in) a description of the game: then the purpose is a guess
+       * from its words, "for fun" when they say none, and the description goes on to the AI as the first answer. */
+      const hit = matchChoice(text, purposeChoices());
+      const id = (text.length < 40 && hit && hit.value) || purposeFromText(text) || (hit && hit.value) || 'fun';
+      const isDescription = !hit && text.length >= 40;
+      chat.record = applyScope({ ...chat.record, purpose: id, confirmed: { ...chat.record.confirmed } });
+      changed = new Set(['purpose']);
+      chat.stage = 'core';
+      if (isDescription) {
+        const p = purposeOf(id);
+        sayAi(`I will plan it as ${p.label.toLowerCase()}; you can change that in the document.`);
+        if (!chat.record.desc) chat.record.desc = text.slice(0, 600);
+        if (chat.script && dataset) { goScripted(text); return; }
+        ask();
+        return;
+      }
+      chat.log.push(describePrompt(chat.record));
+      save();
+      render();
+      return;
+    }
     if (stage === 'core') { if (chat.script && dataset) scriptCore(text); else ask(); return; }
     if (!lib || !dataset) { ask(); return; }
     if (stage === 'confirm') {
@@ -1105,7 +1143,7 @@ async function boot() {
       return;
     }
     if (stage === 'team') {
-      const hit = matchChoice(text, choices('team')) || (/\b(alone|myself|solo|just me|on my own)\b/i.test(text) ? { value: 'solo' } : /\b(two|three|2|3|small|few|friends)\b/i.test(text) ? { value: '2-3' } : /\b(four|4|big|studio|many|large)\b/i.test(text) ? { value: '4-or-more' } : null);
+      const hit = matchChoice(text, choices('team')) || (/\b(alone|myself|solo|just me|on my own)\b/i.test(text) ? { value: 'solo' } : /\b(team|two|three|four|2|3|4|small|few|friends|big|many|large|studio|aaa)\b/i.test(text) ? { value: '2-3' } : null);
       if (hit) edit('team', hit.value); else sayAi('I will note it as just you for now. You can change it in the document.');
       nextStage();
       return;

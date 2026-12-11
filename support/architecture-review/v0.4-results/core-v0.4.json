@@ -1,0 +1,6894 @@
+{
+  "_note": "Forge's engine-neutral game architecture, DRAFT v0.4 (2026-12-10), for review. A small core every game has, plus modules a game switches on: a game that uses 1% of it is fine, as long as it can be tailored (per-game lifetimes and scopes, extra systems, extra rules, events and commands that plug into open categories). Only the ports, capabilities, roles and homes sections name engines; those mappings are Forge's reading of Unreal Engine, Unity, Godot and UEFN, to check against current docs, not Epic facts. Read by public/architecture.html, checked by public/js/architecture/check.js, and used by the per-game tests in public/data/architecture/tests/.",
+  "version": "0.4.0-draft",
+  "status": "draft",
+  "rules": [
+    {
+      "id": "one-owner",
+      "text": "One owner writes each piece of data, and only when asked by a command or told by an event. Anyone may read it."
+    },
+    {
+      "id": "messages",
+      "text": "Commands ask the one owner to change something, and a refused command says so. Events report what already happened, to any number of listeners. Systems never call each other."
+    },
+    {
+      "id": "content-is-data",
+      "text": "Content is data: items, enemies, cards and levels are rows in tables, not code."
+    },
+    {
+      "id": "ports",
+      "text": "Only the ports know the engine. Each says what each engine can do, and a game that needs something its engine cannot do is refused before it is built."
+    },
+    {
+      "id": "state",
+      "text": "Every piece of state says how long it lives (content, match, a scope the game defines such as run, day, encounter or round, or saved) and who sees it (server, everyone, a group, its owner, or this screen). A reset clears only the data of the scope that ended."
+    },
+    {
+      "id": "layers",
+      "text": "A layer only uses the layers below it. Presentation shows the game and sends commands; it never owns game data."
+    },
+    {
+      "id": "phases",
+      "text": "Each frame runs in fixed phases. Events wait in a queue and are handled in phase order, so nothing reacts in the middle of another change."
+    },
+    {
+      "id": "modules",
+      "text": "The core is in every game. Everything else is a module the game switches on, and a module brings in the modules it needs."
+    },
+    {
+      "id": "open",
+      "text": "Screens, scoring, objectives, win and saving react to categories of events, commands and data, not fixed lists, so a game's own additions plug in without copies."
+    },
+    {
+      "id": "configurable",
+      "text": "Swappable rules take settings from the game file (which rules to combine, a score formula, win conditions over named data), so a rule is data, not code."
+    }
+  ],
+  "phases": [
+    {
+      "id": "input",
+      "line": "Read controls and network messages; turn them into commands."
+    },
+    {
+      "id": "commands",
+      "line": "Owners handle the queued commands."
+    },
+    {
+      "id": "abilities",
+      "line": "Abilities start, run and end."
+    },
+    {
+      "id": "effects",
+      "line": "Effects change attributes; expired effects come off."
+    },
+    {
+      "id": "simulation",
+      "line": "Movement, AI, machines and the world step forward."
+    },
+    {
+      "id": "triggers",
+      "line": "Overlaps and contacts become events."
+    },
+    {
+      "id": "rules",
+      "line": "Scores, objectives and other rules react."
+    },
+    {
+      "id": "outcome",
+      "line": "Check for a winner; advance the flow."
+    },
+    {
+      "id": "persistence",
+      "line": "Save what changed, at safe points."
+    },
+    {
+      "id": "presentation",
+      "line": "Draw, play sounds and effects from this frame's events."
+    }
+  ],
+  "layers": [
+    {
+      "id": "presentation",
+      "name": "Presentation",
+      "rank": 4,
+      "line": "What the player sees and hears. Listens, shows, sends commands."
+    },
+    {
+      "id": "systems",
+      "name": "Modules",
+      "rank": 3,
+      "line": "Switchable gameplay. Each module's systems own their data and announce changes."
+    },
+    {
+      "id": "core",
+      "name": "Core",
+      "rank": 2,
+      "line": "In every game: director, flow, time, players, entities, tags, flags, save and the message bus."
+    },
+    {
+      "id": "data",
+      "name": "Content",
+      "rank": 1,
+      "line": "The content tables designers fill in."
+    },
+    {
+      "id": "platform",
+      "name": "Ports",
+      "rank": 0,
+      "line": "The only engine-specific part. One adapter per engine."
+    }
+  ],
+  "lifetimes": [
+    {
+      "id": "content",
+      "line": "Written by designers, read by the game. Never changes while playing."
+    },
+    {
+      "id": "match",
+      "line": "Lives for the whole session or match."
+    },
+    {
+      "id": "run",
+      "scope": true,
+      "line": "Reset when a run ends (a roguelike run, a campaign attempt)."
+    },
+    {
+      "id": "day",
+      "scope": true,
+      "line": "Reset when a day ends (life sims, survival)."
+    },
+    {
+      "id": "round",
+      "scope": true,
+      "line": "Reset at the start of every round, level attempt or room attempt."
+    },
+    {
+      "id": "encounter",
+      "scope": true,
+      "line": "Reset when a fight or encounter ends, inside a run or round."
+    },
+    {
+      "id": "entity",
+      "scope": true,
+      "line": "Lives as long as its entity; cleared when it despawns."
+    },
+    {
+      "id": "saved",
+      "line": "Kept between sessions."
+    }
+  ],
+  "authorities": [
+    {
+      "id": "server",
+      "line": "Only the authority (server or host) sees it."
+    },
+    {
+      "id": "replicated",
+      "line": "The authority writes it; every player sees it."
+    },
+    {
+      "id": "group",
+      "line": "The authority writes it; only a group sees it (a team, a role, the living or the dead)."
+    },
+    {
+      "id": "owner",
+      "line": "The authority writes it; only the player it belongs to sees it."
+    },
+    {
+      "id": "local",
+      "line": "Exists on one screen only (presentation)."
+    }
+  ],
+  "keys": [
+    {
+      "id": "game",
+      "line": "One per game."
+    },
+    {
+      "id": "player",
+      "line": "One per player."
+    },
+    {
+      "id": "entity",
+      "line": "One per entity (character, enemy, prop, piece)."
+    }
+  ],
+  "modules": [
+    {
+      "id": "online",
+      "name": "Online play",
+      "group": "People",
+      "requires": [],
+      "needs": [
+        "replication"
+      ],
+      "line": "More than one machine. Turns on replication by each data's authority mark."
+    },
+    {
+      "id": "teams",
+      "name": "Teams",
+      "group": "People",
+      "requires": [],
+      "needs": [],
+      "line": "Players on sides, picked by a swappable team rule."
+    },
+    {
+      "id": "spawning",
+      "name": "Spawning",
+      "group": "People",
+      "requires": [
+        "space"
+      ],
+      "needs": [],
+      "line": "Where players and things appear, by a swappable spawn rule."
+    },
+    {
+      "id": "roles",
+      "name": "Hidden roles",
+      "group": "People",
+      "requires": [],
+      "needs": [
+        "hidden-info"
+      ],
+      "line": "Secret roles only their owner sees."
+    },
+    {
+      "id": "voting",
+      "name": "Voting",
+      "group": "People",
+      "requires": [],
+      "needs": [],
+      "line": "Call a vote, cast votes, resolve on a timer."
+    },
+    {
+      "id": "communication",
+      "name": "Chat and pings",
+      "group": "People",
+      "requires": [
+        "online"
+      ],
+      "needs": [
+        "voice-chat"
+      ],
+      "line": "Channels, proximity chat and pings."
+    },
+    {
+      "id": "speech",
+      "name": "Voice commands",
+      "group": "People",
+      "requires": [
+        "communication"
+      ],
+      "needs": [
+        "speech-recognition"
+      ],
+      "line": "Phrases players say out loud, recognised and passed to the game."
+    },
+    {
+      "id": "dialogue",
+      "name": "Dialogue",
+      "group": "People",
+      "requires": [],
+      "needs": [],
+      "line": "Conversations with choices, driven by tables."
+    },
+    {
+      "id": "space",
+      "name": "Physical world",
+      "group": "World",
+      "requires": [],
+      "needs": [],
+      "line": "Trigger volumes, overlaps and contacts in 2D or 3D space. Movement itself is the Movement module."
+    },
+    {
+      "id": "grid",
+      "name": "Grid or board",
+      "group": "World",
+      "requires": [],
+      "needs": [],
+      "line": "Cells on a board, with a swappable grid rule (lines, matches, free placement)."
+    },
+    {
+      "id": "interaction",
+      "name": "Interaction",
+      "group": "World",
+      "requires": [
+        "space"
+      ],
+      "needs": [],
+      "line": "Doors, switches, levers, things to use or carry."
+    },
+    {
+      "id": "zones",
+      "name": "Rooms and zones",
+      "group": "World",
+      "requires": [
+        "space"
+      ],
+      "needs": [],
+      "line": "Named areas with properties (dark, safe, cold) and who is in them."
+    },
+    {
+      "id": "tilemap",
+      "name": "Tile map",
+      "group": "World",
+      "requires": [],
+      "needs": [],
+      "line": "A persistent map of tiles with state (tilled, watered, built on), for farms, colonies and dungeons."
+    },
+    {
+      "id": "levels",
+      "name": "Levels",
+      "group": "World",
+      "requires": [],
+      "needs": [],
+      "line": "Several levels or areas, loaded and completed in turn."
+    },
+    {
+      "id": "lanes",
+      "name": "Lanes and paths",
+      "group": "World",
+      "requires": [
+        "motion"
+      ],
+      "needs": [],
+      "line": "Fixed paths that things follow (tower-defence lanes, rails, patrol routes), with no pathfinding."
+    },
+    {
+      "id": "procgen",
+      "name": "Generated layouts",
+      "group": "World",
+      "requires": [],
+      "needs": [
+        "procedural-geometry"
+      ],
+      "line": "Layouts built from a seed at the start of a round or run."
+    },
+    {
+      "id": "building",
+      "name": "Building",
+      "group": "World",
+      "requires": [],
+      "needs": [
+        "runtime-spawn",
+        "world-pointer"
+      ],
+      "line": "Players place and remove structures."
+    },
+    {
+      "id": "vehicles",
+      "name": "Vehicles",
+      "group": "World",
+      "requires": [
+        "motion"
+      ],
+      "needs": [
+        "vehicle-physics"
+      ],
+      "line": "Things to enter, drive and leave."
+    },
+    {
+      "id": "calendar",
+      "name": "Calendar",
+      "group": "World",
+      "requires": [],
+      "needs": [],
+      "line": "Days, time of day and seasons."
+    },
+    {
+      "id": "motion",
+      "name": "Movement",
+      "group": "Characters",
+      "requires": [
+        "space"
+      ],
+      "needs": [],
+      "line": "How bodies move: walking, jumping, dashing, climbing, forces, with the feel set in tables and a swappable movement rule. Owns position and velocity, so they can be predicted and replayed."
+    },
+    {
+      "id": "vision",
+      "name": "Line of sight",
+      "group": "Characters",
+      "requires": [
+        "space"
+      ],
+      "needs": [
+        "per-player-vision"
+      ],
+      "line": "What each player can see: sight radius, walls, darkness, fog of war."
+    },
+    {
+      "id": "attributes",
+      "name": "Stats and effects",
+      "group": "Characters",
+      "requires": [],
+      "needs": [
+        "ability-system"
+      ],
+      "line": "Numbers on entities (health, speed, mana) changed only by effects, with cues for sound and visuals."
+    },
+    {
+      "id": "abilities",
+      "name": "Abilities",
+      "group": "Characters",
+      "requires": [
+        "attributes"
+      ],
+      "needs": [
+        "ability-system"
+      ],
+      "line": "Actions an entity can take, with costs, cooldowns and tags that block them."
+    },
+    {
+      "id": "vitals",
+      "name": "Health and death",
+      "group": "Characters",
+      "requires": [
+        "attributes"
+      ],
+      "needs": [],
+      "line": "Alive, downed, dead and lives, read from the health attribute."
+    },
+    {
+      "id": "combat",
+      "name": "Weapons and attacks",
+      "group": "Characters",
+      "requires": [
+        "abilities",
+        "vitals"
+      ],
+      "needs": [],
+      "line": "Loadouts and hits. Attacks are abilities; damage is an effect."
+    },
+    {
+      "id": "hazards",
+      "name": "Hazards",
+      "group": "Characters",
+      "requires": [
+        "space"
+      ],
+      "needs": [],
+      "line": "Traps and zones: apply an effect to whatever enters, or end the attempt outright (spikes in a platformer)."
+    },
+    {
+      "id": "ai",
+      "name": "AI",
+      "group": "Characters",
+      "requires": [],
+      "needs": [],
+      "line": "Computer-controlled entities that decide and act, in real time or per turn."
+    },
+    {
+      "id": "pathfinding",
+      "name": "Pathfinding",
+      "group": "Characters",
+      "requires": [
+        "ai",
+        "motion"
+      ],
+      "needs": [
+        "navmesh"
+      ],
+      "line": "Finding a way through the level for computer-controlled entities."
+    },
+    {
+      "id": "perception",
+      "name": "Perception",
+      "group": "Characters",
+      "requires": [
+        "ai"
+      ],
+      "needs": [],
+      "line": "What AI can see and hear, and how aware it is."
+    },
+    {
+      "id": "inventory",
+      "name": "Inventory and containers",
+      "group": "Things",
+      "requires": [],
+      "needs": [],
+      "line": "Items held by players, chests and machines, in slots and stacks, with transfers between them."
+    },
+    {
+      "id": "pickups",
+      "name": "Pickups and loot",
+      "group": "Things",
+      "requires": [
+        "inventory",
+        "space"
+      ],
+      "needs": [
+        "runtime-spawn"
+      ],
+      "line": "Items in the world, dropped from loot tables."
+    },
+    {
+      "id": "economy",
+      "name": "Currency",
+      "group": "Things",
+      "requires": [],
+      "needs": [],
+      "line": "Wallets: grant and spend, never below zero."
+    },
+    {
+      "id": "shop",
+      "name": "Shop",
+      "group": "Things",
+      "requires": [
+        "economy",
+        "inventory"
+      ],
+      "needs": [
+        "custom-ui"
+      ],
+      "line": "Buy offers: pay and receive as one step."
+    },
+    {
+      "id": "production",
+      "name": "Production",
+      "group": "Things",
+      "requires": [
+        "building",
+        "inventory"
+      ],
+      "needs": [],
+      "line": "Machines that turn inputs into outputs over time."
+    },
+    {
+      "id": "bulk",
+      "name": "Bulk simulation",
+      "group": "Things",
+      "requires": [],
+      "needs": [
+        "many-entities"
+      ],
+      "line": "Huge numbers of moving items, fluids and power in networks, stepped in bulk off the message bus."
+    },
+    {
+      "id": "cards",
+      "name": "Cards",
+      "group": "Things",
+      "requires": [],
+      "needs": [
+        "custom-ui"
+      ],
+      "line": "Decks, hands and discard piles."
+    },
+    {
+      "id": "offers",
+      "name": "Offers and rewards",
+      "group": "Rules",
+      "requires": [],
+      "needs": [],
+      "line": "Choices drawn from pools: doors with rewards, card rewards, upgrades to pick from. Picking grants the reward."
+    },
+    {
+      "id": "objectives",
+      "name": "Objectives",
+      "group": "Rules",
+      "requires": [],
+      "needs": [],
+      "line": "Goals and quests that track events until they are done."
+    },
+    {
+      "id": "mystery",
+      "name": "Hidden answer",
+      "group": "Rules",
+      "requires": [],
+      "needs": [],
+      "line": "A secret drawn at the start (a ghost type, a culprit), clues that reveal it, and a guess that is judged."
+    },
+    {
+      "id": "scoring",
+      "name": "Scoring",
+      "group": "Rules",
+      "requires": [],
+      "needs": [],
+      "line": "Points, by a swappable score rule."
+    },
+    {
+      "id": "win",
+      "name": "Win and lose",
+      "group": "Rules",
+      "requires": [],
+      "needs": [],
+      "line": "Decides the outcome, by a swappable win rule."
+    },
+    {
+      "id": "waves",
+      "name": "Waves",
+      "group": "Rules",
+      "requires": [
+        "spawning"
+      ],
+      "needs": [
+        "runtime-spawn"
+      ],
+      "line": "Groups of enemies sent in order."
+    },
+    {
+      "id": "turns",
+      "name": "Turns",
+      "group": "Rules",
+      "requires": [],
+      "needs": [],
+      "line": "Whose turn it is, by a swappable turn rule."
+    },
+    {
+      "id": "racing",
+      "name": "Racing",
+      "group": "Rules",
+      "requires": [
+        "space"
+      ],
+      "needs": [],
+      "line": "Checkpoints, laps and finishing order."
+    },
+    {
+      "id": "progression",
+      "name": "Progression",
+      "group": "Rules",
+      "requires": [],
+      "needs": [
+        "saved-per-player"
+      ],
+      "line": "Experience and unlocks kept between sessions."
+    }
+  ],
+  "presets": [
+    {
+      "id": "combat",
+      "name": "Combat",
+      "modules": [
+        "motion",
+        "online",
+        "teams",
+        "spawning",
+        "combat",
+        "pickups",
+        "hazards",
+        "scoring",
+        "win"
+      ]
+    },
+    {
+      "id": "survival_horror",
+      "name": "Survival and horror",
+      "modules": [
+        "motion",
+        "vitals",
+        "ai",
+        "perception",
+        "pickups",
+        "interaction",
+        "objectives",
+        "hazards",
+        "win",
+        "pathfinding"
+      ]
+    },
+    {
+      "id": "adventure_rpg",
+      "name": "Adventure and RPG",
+      "modules": [
+        "motion",
+        "combat",
+        "ai",
+        "pickups",
+        "interaction",
+        "dialogue",
+        "objectives",
+        "levels",
+        "shop",
+        "progression",
+        "win",
+        "pathfinding"
+      ]
+    },
+    {
+      "id": "social_roleplay",
+      "name": "Social and roleplay",
+      "modules": [
+        "online",
+        "interaction",
+        "inventory",
+        "economy",
+        "communication"
+      ]
+    },
+    {
+      "id": "sim_tycoon",
+      "name": "Sim and tycoon",
+      "modules": [
+        "production",
+        "economy",
+        "inventory",
+        "calendar",
+        "progression",
+        "space"
+      ]
+    },
+    {
+      "id": "platforming",
+      "name": "Platforming",
+      "modules": [
+        "motion",
+        "hazards",
+        "pickups",
+        "levels",
+        "spawning",
+        "win"
+      ]
+    },
+    {
+      "id": "puzzle_mystery",
+      "name": "Puzzle and mystery",
+      "modules": [
+        "grid",
+        "interaction",
+        "objectives",
+        "levels",
+        "inventory",
+        "win"
+      ]
+    },
+    {
+      "id": "party_minigames",
+      "name": "Party and mini-games",
+      "modules": [
+        "online",
+        "teams",
+        "levels",
+        "objectives",
+        "scoring",
+        "win",
+        "space"
+      ]
+    },
+    {
+      "id": "sports_racing",
+      "name": "Sports and racing",
+      "modules": [
+        "online",
+        "teams",
+        "racing",
+        "vehicles",
+        "scoring",
+        "spawning",
+        "win"
+      ]
+    },
+    {
+      "id": "strategy_defense",
+      "name": "Strategy and defence",
+      "modules": [
+        "vitals",
+        "ai",
+        "waves",
+        "economy",
+        "building",
+        "hazards",
+        "levels",
+        "win",
+        "lanes"
+      ]
+    },
+    {
+      "id": "card_board",
+      "name": "Card and board",
+      "modules": [
+        "turns",
+        "cards",
+        "attributes",
+        "scoring",
+        "win"
+      ]
+    }
+  ],
+  "systems": [
+    {
+      "id": "director",
+      "name": "Game director",
+      "layer": "core",
+      "pattern": "Composition root",
+      "instance": "game",
+      "role": "service",
+      "purpose": "Starts the game: creates each system once, in order, for the modules this game has, and hands each the services it needs. Nothing else creates systems.",
+      "uses": [
+        "flow",
+        "clock",
+        "bus",
+        "rules",
+        "content",
+        "random",
+        "entities"
+      ]
+    },
+    {
+      "id": "bus",
+      "name": "Message bus",
+      "layer": "core",
+      "pattern": "Command router + deferred event queue",
+      "instance": "game",
+      "role": "event",
+      "purpose": "Delivers each command to its one owner and queues events for every listener, handled in phase order. Each event carries the round it belongs to, so a late event from an old round is dropped. A command the owner refuses comes back as CommandRefused with the request id, so the sender knows.",
+      "emits": [
+        "CommandRefused"
+      ]
+    },
+    {
+      "id": "flow",
+      "name": "Game flow",
+      "layer": "core",
+      "pattern": "State machine",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "outcome",
+      "purpose": "Lobby, intro, playing, results, in the mode the flow table names, and the nested scopes the game uses. A scope can be for everyone or for one player or entity. When a scope ends, the systems that settle it run first, in the order the flow table gives (grow crops, pay out, then reset, then save), and only then is that scope's data reset.",
+      "owns": [
+        "MatchState"
+      ],
+      "reads": [
+        "FlowDef",
+        "GameRules",
+        "Players"
+      ],
+      "handles": [
+        "AdvancePhase",
+        "StartScope",
+        "EndScope"
+      ],
+      "emits": [
+        "PhaseChanged",
+        "RoundStarted",
+        "RoundEnded",
+        "MatchEnded",
+        "ScopeStarted",
+        "ScopeEnded"
+      ],
+      "listens": [
+        "PlayerReady",
+        "OutcomeReached",
+        "TimerExpired",
+        "LevelCompleted"
+      ],
+      "uses": [
+        "clock",
+        "resettable",
+        {
+          "id": "settles",
+          "optional": true
+        }
+      ],
+      "implements": []
+    },
+    {
+      "id": "clock",
+      "name": "Clock and timers",
+      "layer": "core",
+      "pattern": "Service",
+      "instance": "game",
+      "role": "timer",
+      "phase": "simulation",
+      "ticks": true,
+      "purpose": "Named timers stored as end times, so they survive a reconnect, that can pause (a clock stopped after a goal), and the game's time scale (slow motion, hit-stop).",
+      "owns": [
+        "Timers",
+        "ClockState"
+      ],
+      "handles": [
+        "StartTimer",
+        "CancelTimer",
+        "SetTimeScale",
+        "PauseTimer"
+      ],
+      "emits": [
+        "TimerExpired"
+      ],
+      "uses": [
+        "time"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "rules",
+      "name": "Game rules",
+      "layer": "core",
+      "pattern": "Configuration",
+      "instance": "game",
+      "role": "definition",
+      "purpose": "The tuning numbers in one place: round length, score to win, lives, team count, seed. Changing a rule never means changing code.",
+      "owns": [
+        "GameRules"
+      ]
+    },
+    {
+      "id": "random",
+      "name": "Seeded random",
+      "layer": "core",
+      "pattern": "Service",
+      "instance": "game",
+      "role": "service",
+      "purpose": "Named random streams from one seed, so a run can be replayed and loot rolls do not change AI choices.",
+      "owns": [
+        "RandomStreams"
+      ],
+      "reads": [
+        "GameRules"
+      ],
+      "listens": [
+        "RoundStarted"
+      ],
+      "implements": [
+        "serializable"
+      ]
+    },
+    {
+      "id": "players",
+      "name": "Players",
+      "layer": "core",
+      "pattern": "Registry",
+      "instance": "game",
+      "role": "player",
+      "phase": "input",
+      "purpose": "Who is playing: join, leave, ready. One record per player, whether there is one player or a hundred.",
+      "owns": [
+        "Players"
+      ],
+      "handles": [
+        "SetReady"
+      ],
+      "emits": [
+        "PlayerJoined",
+        "PlayerLeft",
+        "PlayerReady"
+      ],
+      "uses": [
+        "session"
+      ]
+    },
+    {
+      "id": "entities",
+      "name": "Entities",
+      "layer": "core",
+      "pattern": "Entity registry + pools",
+      "instance": "game",
+      "role": "entity",
+      "phase": "commands",
+      "purpose": "Every character, enemy, prop and piece has an id and a definition row. Spawning and despawning go through here, reusing pooled entities where it can.",
+      "owns": [
+        "EntityRegistry"
+      ],
+      "reads": [
+        "EntityDefs"
+      ],
+      "handles": [
+        "SpawnEntity",
+        "DespawnEntity"
+      ],
+      "emits": [
+        "EntitySpawned",
+        "EntityDespawned"
+      ],
+      "uses": [
+        "world"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ]
+    },
+    {
+      "id": "tags",
+      "name": "Tags",
+      "layer": "core",
+      "pattern": "Tag container",
+      "instance": "game",
+      "role": "tags",
+      "phase": "commands",
+      "purpose": "Named states on entities (stunned, invisible, on-fire, carrying) that other rules check, instead of many yes/no fields.",
+      "owns": [
+        "Tags"
+      ],
+      "reads": [
+        "TagDefs"
+      ],
+      "handles": [
+        "AddTag",
+        "RemoveTag"
+      ],
+      "emits": [
+        "TagChanged"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "blackboard",
+      "name": "Game flags",
+      "layer": "core",
+      "pattern": "Blackboard",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "commands",
+      "purpose": "Named values for the game as a whole: door 3 open, boss met, lights on. Puzzles and quests read them.",
+      "owns": [
+        "Flags"
+      ],
+      "handles": [
+        "SetFlag"
+      ],
+      "emits": [
+        "FlagChanged"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ]
+    },
+    {
+      "id": "save",
+      "name": "Save",
+      "layer": "core",
+      "pattern": "Memento",
+      "instance": "game",
+      "role": "saved",
+      "phase": "persistence",
+      "purpose": "The one system that talks to storage. At save points it asks every serializable owner for its saved data: per player (profiles) and for the world (placed things, the map, the seed), each with a version number so old saves can be upgraded.",
+      "owns": [
+        "SaveSlots",
+        "WorldSave"
+      ],
+      "handles": [
+        "SaveNow",
+        "LoadProfile",
+        "SaveWorld",
+        "LoadWorld"
+      ],
+      "emits": [
+        "ProfileLoaded",
+        "Saved",
+        "WorldLoaded"
+      ],
+      "listens": [],
+      "uses": [
+        "persistence",
+        "serializable"
+      ],
+      "implements": [
+        "serializable"
+      ],
+      "hears": [
+        "savepoint"
+      ]
+    },
+    {
+      "id": "content",
+      "name": "Content tables",
+      "layer": "data",
+      "pattern": "Data tables",
+      "instance": "game",
+      "role": "definition",
+      "purpose": "Every table designers fill in: entity definitions, effects, abilities, items, cards, levels, waves. Read-only while playing.",
+      "owns": [
+        "FlowDef",
+        "EntityDefs",
+        "TagDefs",
+        "GridDefs",
+        "AttributeDefs",
+        "EffectDefs",
+        "CueDefs",
+        "AbilityDefs",
+        "WeaponDefs",
+        "HazardDefs",
+        "ItemDefs",
+        "LootTables",
+        "AiDefs",
+        "ObjectiveDefs",
+        "LevelDefs",
+        "UnlockDefs",
+        "CurrencyDefs",
+        "ShopDefs",
+        "DialogueDefs",
+        "TrackDefs",
+        "VehicleDefs",
+        "StructureDefs",
+        "RecipeDefs",
+        "WaveDefs",
+        "CardDefs",
+        "RoleDefs",
+        "GenDefs",
+        "MovementDefs",
+        "PhraseDefs",
+        "RewardPools",
+        "PathDefs",
+        "NetworkDefs",
+        "ZoneDefs",
+        "TileDefs",
+        "MysteryDefs"
+      ]
+    },
+    {
+      "id": "sync",
+      "name": "Replication policy",
+      "layer": "systems",
+      "pattern": "Policy",
+      "instance": "game",
+      "role": "service",
+      "when": [
+        "online"
+      ],
+      "purpose": "Decides what each machine receives from each piece of data's authority mark, and how machines agree, by the network model.",
+      "reads": [
+        "Players"
+      ],
+      "uses": [
+        "network",
+        "netmodel"
+      ]
+    },
+    {
+      "id": "teams",
+      "name": "Teams",
+      "layer": "systems",
+      "pattern": "Strategy",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "commands",
+      "when": [
+        "teams"
+      ],
+      "purpose": "Which side each player is on, chosen by the team rule (balanced, fixed, solo).",
+      "owns": [
+        "Teams"
+      ],
+      "reads": [
+        "Players",
+        "GameRules"
+      ],
+      "handles": [
+        "ChooseTeam"
+      ],
+      "emits": [
+        "TeamChanged"
+      ],
+      "listens": [
+        "PlayerJoined",
+        "PlayerLeft"
+      ],
+      "uses": [
+        "teamrule"
+      ]
+    },
+    {
+      "id": "spawning",
+      "name": "Spawning",
+      "layer": "systems",
+      "pattern": "Strategy",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "simulation",
+      "when": [
+        "spawning"
+      ],
+      "purpose": "Picks where players and things appear, by the spawn rule (including the last checkpoint touched), and asks Entities to spawn them.",
+      "owns": [
+        "SpawnPoints"
+      ],
+      "reads": [],
+      "sends": [
+        "SpawnEntity"
+      ],
+      "listens": [
+        "RoundStarted",
+        "PlayerJoined",
+        "Died",
+        "HazardTriggered",
+        "TriggerEntered"
+      ],
+      "uses": [
+        "spawnrule",
+        "random"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "readsIf": [
+        "Teams"
+      ]
+    },
+    {
+      "id": "roles",
+      "name": "Hidden roles",
+      "layer": "systems",
+      "pattern": "Strategy",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "when": [
+        "roles"
+      ],
+      "purpose": "Deals secret roles at the start of a match. Each player sees only their own.",
+      "owns": [
+        "Roles"
+      ],
+      "reads": [
+        "RoleDefs",
+        "Players"
+      ],
+      "handles": [
+        "AssignRoles"
+      ],
+      "emits": [
+        "RoleAssigned"
+      ],
+      "listens": [
+        "RoundStarted"
+      ],
+      "uses": [
+        "random"
+      ]
+    },
+    {
+      "id": "voting",
+      "name": "Voting",
+      "layer": "systems",
+      "pattern": "State machine",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "rules",
+      "when": [
+        "voting"
+      ],
+      "purpose": "Opens a vote, collects one vote per player, and resolves it when everyone has voted or the timer runs out.",
+      "owns": [
+        "Votes"
+      ],
+      "reads": [
+        "Players"
+      ],
+      "handles": [
+        "CallVote",
+        "CastVote"
+      ],
+      "sends": [
+        "StartTimer"
+      ],
+      "emits": [
+        "VoteStarted",
+        "VoteResolved"
+      ],
+      "listens": [
+        "TimerExpired"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "communication",
+      "name": "Chat and pings",
+      "layer": "systems",
+      "pattern": "Mediator",
+      "instance": "game",
+      "role": "service",
+      "phase": "input",
+      "when": [
+        "communication"
+      ],
+      "purpose": "Which channel each player talks on (team, proximity, dead, meeting) and pings on the map.",
+      "owns": [
+        "Channels"
+      ],
+      "reads": [],
+      "handles": [
+        "SetChannel",
+        "SendPing"
+      ],
+      "emits": [
+        "Pinged"
+      ],
+      "listens": [
+        "PhaseChanged",
+        "Died"
+      ],
+      "uses": [
+        "session"
+      ],
+      "readsIf": [
+        "Teams"
+      ]
+    },
+    {
+      "id": "dialogue",
+      "name": "Dialogue",
+      "layer": "systems",
+      "pattern": "Graph runner",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "when": [
+        "dialogue"
+      ],
+      "purpose": "Runs a conversation from the dialogue table, with choices that can set flags.",
+      "owns": [
+        "Conversations"
+      ],
+      "reads": [
+        "DialogueDefs",
+        "Flags"
+      ],
+      "handles": [
+        "StartDialogue",
+        "ChooseLine"
+      ],
+      "sends": [
+        {
+          "id": "SetFlag",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "DialogueLine",
+        "DialogueEnded"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ]
+    },
+    {
+      "id": "space",
+      "name": "Physical world",
+      "layer": "systems",
+      "pattern": "Facade",
+      "instance": "game",
+      "role": "service",
+      "phase": "triggers",
+      "when": [
+        "space"
+      ],
+      "purpose": "Trigger volumes and contacts: turns overlaps and collisions into events. The engine does the physics; this is the one place that hears it.",
+      "owns": [
+        "Volumes"
+      ],
+      "reads": [
+        "EntityRegistry"
+      ],
+      "handles": [
+        "SetVolumeActive"
+      ],
+      "emits": [
+        "TriggerEntered",
+        "TriggerExited",
+        "Collided"
+      ],
+      "uses": [
+        "world",
+        "character"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "grid",
+      "name": "Grid or board",
+      "layer": "systems",
+      "pattern": "Strategy",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "simulation",
+      "when": [
+        "grid"
+      ],
+      "purpose": "The board: cells, the active piece and what comes next. Pieces spawn, step down on their own at the board's speed, lock after a delay, and the grid rule settles the board.",
+      "owns": [
+        "GridState"
+      ],
+      "reads": [
+        "GridDefs"
+      ],
+      "handles": [
+        "PlaceOnGrid",
+        "MoveOnGrid",
+        "ClearCells",
+        "SpawnPiece",
+        "LockPiece"
+      ],
+      "emits": [
+        "CellsChanged",
+        "CellsCleared",
+        "PieceLocked",
+        "BoardFull"
+      ],
+      "uses": [
+        "gridrule",
+        "random"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "ticks": true
+    },
+    {
+      "id": "interaction",
+      "name": "Interaction",
+      "layer": "systems",
+      "pattern": "State per entity",
+      "instance": "game",
+      "role": "component",
+      "phase": "commands",
+      "when": [
+        "interaction"
+      ],
+      "purpose": "Things a player can use, open or carry, and who is holding what.",
+      "owns": [
+        "InteractState"
+      ],
+      "reads": [
+        "Tags"
+      ],
+      "handles": [
+        "Interact"
+      ],
+      "sends": [
+        {
+          "id": "SetFlag",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "Interacted"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "levels",
+      "name": "Levels",
+      "layer": "systems",
+      "pattern": "Sequence",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "outcome",
+      "when": [
+        "levels"
+      ],
+      "purpose": "Which level or area is loaded, which are done, and what comes next: a fixed next level, or a choice of doors with their rewards.",
+      "owns": [
+        "LevelState"
+      ],
+      "reads": [
+        "LevelDefs"
+      ],
+      "handles": [
+        "LoadLevel",
+        "CompleteLevel",
+        "ChooseNext"
+      ],
+      "emits": [
+        "LevelLoaded",
+        "LevelCompleted",
+        "ChoicesOffered"
+      ],
+      "listens": [
+        "OutcomeReached"
+      ],
+      "uses": [
+        "world"
+      ],
+      "implements": [
+        "serializable",
+        "resettable"
+      ],
+      "sends": [
+        {
+          "id": "MakeOffer",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "id": "procgen",
+      "name": "Generated layouts",
+      "layer": "systems",
+      "pattern": "Builder",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "simulation",
+      "when": [
+        "procgen"
+      ],
+      "purpose": "Builds a layout from the seed and the generation tables at the start of a round or run.",
+      "owns": [
+        "Layout"
+      ],
+      "reads": [
+        "GenDefs"
+      ],
+      "handles": [
+        "Generate"
+      ],
+      "sends": [
+        {
+          "id": "SpawnEntity",
+          "optional": false
+        }
+      ],
+      "emits": [
+        "LayoutGenerated"
+      ],
+      "listens": [
+        "RoundStarted"
+      ],
+      "uses": [
+        "random",
+        "world"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "building",
+      "name": "Building",
+      "layer": "systems",
+      "pattern": "Command",
+      "instance": "game",
+      "role": "entity",
+      "phase": "commands",
+      "when": [
+        "building"
+      ],
+      "purpose": "Places, upgrades and sells structures, on free ground or on fixed plots. Each structure is an entity, so it can have stats, abilities and containers.",
+      "owns": [
+        "Structures",
+        "Plots"
+      ],
+      "reads": [
+        "StructureDefs"
+      ],
+      "handles": [
+        "PlaceStructure",
+        "RemoveStructure",
+        "UpgradeStructure",
+        "SellStructure"
+      ],
+      "sends": [
+        "SpawnEntity",
+        "DespawnEntity",
+        {
+          "id": "SpendCurrency",
+          "optional": true
+        },
+        {
+          "id": "GrantCurrency",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "StructurePlaced",
+        "StructureRemoved"
+      ],
+      "uses": [
+        "world"
+      ],
+      "implements": [
+        "serializable",
+        "resettable"
+      ],
+      "readsIf": [
+        "Wallets"
+      ]
+    },
+    {
+      "id": "vehicles",
+      "name": "Vehicles",
+      "layer": "systems",
+      "pattern": "State per entity",
+      "instance": "game",
+      "role": "component",
+      "phase": "simulation",
+      "ticks": true,
+      "when": [
+        "vehicles"
+      ],
+      "purpose": "Who is driving what, and the driving input passed to the engine's vehicle physics.",
+      "owns": [
+        "VehicleState"
+      ],
+      "reads": [
+        "VehicleDefs"
+      ],
+      "handles": [
+        "EnterVehicle",
+        "ExitVehicle",
+        "DriveIntent"
+      ],
+      "emits": [
+        "VehicleEntered",
+        "VehicleExited"
+      ],
+      "uses": [
+        "character",
+        "world"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "calendar",
+      "name": "Calendar",
+      "layer": "systems",
+      "pattern": "Clock",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "simulation",
+      "ticks": true,
+      "when": [
+        "calendar"
+      ],
+      "purpose": "Time of day, days and seasons. When every player has gone to sleep (or time runs out) the day ends: a day scope closes, saving happens, and a new day starts.",
+      "owns": [
+        "Calendar"
+      ],
+      "handles": [
+        "SkipTo",
+        "RequestSleep"
+      ],
+      "emits": [
+        "DayStarted",
+        "SeasonChanged",
+        "DayEnded"
+      ],
+      "uses": [
+        "clock"
+      ],
+      "implements": [
+        "serializable"
+      ],
+      "sends": [
+        "StartScope",
+        "EndScope"
+      ]
+    },
+    {
+      "id": "attributes",
+      "name": "Stats and effects",
+      "layer": "systems",
+      "pattern": "Attributes + effects",
+      "instance": "game",
+      "role": "attributes",
+      "phase": "effects",
+      "ticks": true,
+      "when": [
+        "attributes"
+      ],
+      "purpose": "Numbers on entities change only through effects (instant, timed or permanent), worked out by the effect rule. Each change can raise a cue for sound and visuals. Effects can last seconds, turns or forever.",
+      "owns": [
+        "AttributeState",
+        "ActiveEffects"
+      ],
+      "reads": [
+        "AttributeDefs",
+        "EffectDefs",
+        "CueDefs",
+        "Tags"
+      ],
+      "handles": [
+        "ApplyEffect",
+        "RemoveEffect"
+      ],
+      "emits": [
+        "AttributeChanged",
+        "EffectApplied",
+        "EffectRemoved",
+        "CueTriggered"
+      ],
+      "uses": [
+        "effectcalc",
+        "clock"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "listens": [
+        "TurnEnded"
+      ]
+    },
+    {
+      "id": "abilities",
+      "name": "Abilities",
+      "layer": "systems",
+      "pattern": "Command objects",
+      "instance": "game",
+      "role": "abilities",
+      "phase": "abilities",
+      "when": [
+        "abilities"
+      ],
+      "purpose": "What each entity can do. Activating checks cost, cooldown and blocking tags, then applies effects and tags.",
+      "owns": [
+        "GrantedAbilities"
+      ],
+      "reads": [
+        "AbilityDefs",
+        "AttributeState",
+        "Tags"
+      ],
+      "handles": [
+        "GrantAbility",
+        "ActivateAbility",
+        "CancelAbility",
+        "RevokeAbility"
+      ],
+      "sends": [
+        "ApplyEffect",
+        "AddTag",
+        "RemoveTag"
+      ],
+      "emits": [
+        "AbilityActivated",
+        "AbilityEnded",
+        "AbilityFailed"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "vitals",
+      "name": "Health and death",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "component",
+      "phase": "rules",
+      "when": [
+        "vitals"
+      ],
+      "purpose": "Watches the health attribute: downed, dead, lives left, revived.",
+      "owns": [
+        "LifeState",
+        "Lives"
+      ],
+      "reads": [
+        "GameRules"
+      ],
+      "handles": [
+        "Revive",
+        "LoseLife",
+        "SetLives"
+      ],
+      "emits": [
+        "Died",
+        "Revived",
+        "LivesOut"
+      ],
+      "listens": [
+        "AttributeChanged"
+      ],
+      "sends": [
+        {
+          "id": "AddTag",
+          "optional": false
+        }
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "combat",
+      "name": "Weapons and attacks",
+      "layer": "systems",
+      "pattern": "Strategy",
+      "instance": "game",
+      "role": "component",
+      "phase": "abilities",
+      "when": [
+        "combat"
+      ],
+      "purpose": "Loadouts, and turning an attack ability into hits: traces in the world, then a damage effect on what was hit.",
+      "owns": [
+        "Loadouts"
+      ],
+      "reads": [
+        "WeaponDefs"
+      ],
+      "handles": [
+        "EquipWeapon"
+      ],
+      "listens": [
+        "AbilityActivated"
+      ],
+      "sends": [
+        "ApplyEffect",
+        "GrantAbility"
+      ],
+      "emits": [
+        "Hit"
+      ],
+      "uses": [
+        "world"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "hazards",
+      "name": "Hazards",
+      "layer": "systems",
+      "pattern": "Data-driven trigger",
+      "instance": "game",
+      "role": "component",
+      "phase": "triggers",
+      "when": [
+        "hazards"
+      ],
+      "purpose": "Traps and zones from the hazard table. Whatever enters gets the hazard's effect if there are stats, or the hazard is announced so the attempt can end (instant death in a platformer).",
+      "owns": [
+        "HazardState"
+      ],
+      "reads": [
+        "HazardDefs"
+      ],
+      "handles": [
+        "SetHazardActive"
+      ],
+      "listens": [
+        "TriggerEntered",
+        "TimerExpired",
+        "TriggerExited"
+      ],
+      "sends": [
+        {
+          "id": "ApplyEffect",
+          "optional": true
+        },
+        {
+          "id": "RemoveEffect",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "HazardTriggered"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "ai",
+      "name": "AI",
+      "layer": "systems",
+      "pattern": "Behaviour tree / utility",
+      "instance": "game",
+      "role": "controller",
+      "phase": "simulation",
+      "ticks": true,
+      "when": [
+        "ai"
+      ],
+      "purpose": "Decides what computer-controlled entities do, using the AI table: on its own clock in real time, or once per turn in a turn-based game (choosing and showing an intent). It sends the same commands a player would.",
+      "owns": [
+        "AiState"
+      ],
+      "reads": [
+        "AiDefs",
+        "Tags"
+      ],
+      "listens": [
+        "EntitySpawned",
+        "Perceived",
+        "TurnStarted"
+      ],
+      "sends": [
+        {
+          "id": "MoveEntity",
+          "optional": true
+        },
+        {
+          "id": "ActivateAbility",
+          "optional": true
+        },
+        {
+          "id": "FindPath",
+          "optional": true
+        },
+        {
+          "id": "FollowLane",
+          "optional": true
+        }
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "readsIf": [
+        "Awareness"
+      ],
+      "emits": [
+        "IntentChosen"
+      ]
+    },
+    {
+      "id": "perception",
+      "name": "Perception",
+      "layer": "systems",
+      "pattern": "Sensor",
+      "instance": "game",
+      "role": "component",
+      "phase": "simulation",
+      "ticks": true,
+      "when": [
+        "perception"
+      ],
+      "purpose": "What each AI can see and hear, and how aware it is of each target.",
+      "owns": [
+        "Awareness"
+      ],
+      "reads": [
+        "Tags"
+      ],
+      "listens": [
+        "TriggerEntered",
+        "PhraseHeard"
+      ],
+      "emits": [
+        "Perceived",
+        "LostSight"
+      ],
+      "uses": [
+        "world"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "inventory",
+      "name": "Inventory and containers",
+      "layer": "systems",
+      "pattern": "Container",
+      "instance": "game",
+      "role": "component",
+      "phase": "commands",
+      "when": [
+        "inventory"
+      ],
+      "purpose": "Items held by any entity: a player's bag, a chest, a machine's input and output. Moving items between two containers is one step that either fully happens or is refused.",
+      "owns": [
+        "Inventories"
+      ],
+      "reads": [
+        "ItemDefs"
+      ],
+      "handles": [
+        "AddItem",
+        "RemoveItem",
+        "UseItem",
+        "TransferItems",
+        "SetItemState",
+        "SelectSlot"
+      ],
+      "sends": [
+        {
+          "id": "ApplyEffect",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "ItemAdded",
+        "ItemRemoved",
+        "ItemUsed",
+        "ItemsTransferred"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ]
+    },
+    {
+      "id": "pickups",
+      "name": "Pickups and loot",
+      "layer": "systems",
+      "pattern": "Data-driven trigger",
+      "instance": "game",
+      "role": "entity",
+      "phase": "triggers",
+      "when": [
+        "pickups"
+      ],
+      "purpose": "Items lying in the world. Touch one and it goes into the inventory. Drops are rolled from loot tables.",
+      "owns": [
+        "PickupState"
+      ],
+      "reads": [
+        "LootTables"
+      ],
+      "handles": [
+        "SpawnPickup"
+      ],
+      "listens": [
+        "TriggerEntered",
+        "Died"
+      ],
+      "sends": [
+        "AddItem",
+        "SpawnEntity",
+        "DespawnEntity"
+      ],
+      "emits": [
+        "PickedUp"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "economy",
+      "name": "Currency",
+      "layer": "systems",
+      "pattern": "Ledger",
+      "instance": "game",
+      "role": "player",
+      "phase": "commands",
+      "when": [
+        "economy"
+      ],
+      "purpose": "Each player's wallet. Grant and spend; a spend that would go below zero is refused.",
+      "owns": [
+        "Wallets"
+      ],
+      "reads": [
+        "CurrencyDefs"
+      ],
+      "handles": [
+        "GrantCurrency",
+        "SpendCurrency"
+      ],
+      "emits": [
+        "CurrencyChanged"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ]
+    },
+    {
+      "id": "shop",
+      "name": "Shop",
+      "layer": "systems",
+      "pattern": "Transaction",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "commands",
+      "when": [
+        "shop"
+      ],
+      "purpose": "Offers and stock. A purchase checks the wallet, spends and gives the item as one step, or fails cleanly.",
+      "owns": [
+        "ShopStock"
+      ],
+      "reads": [
+        "ShopDefs",
+        "Wallets"
+      ],
+      "handles": [
+        "Purchase"
+      ],
+      "sends": [
+        "SpendCurrency",
+        "AddItem"
+      ],
+      "emits": [
+        "Purchased",
+        "PurchaseFailed"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "listens": [
+        "ScopeStarted"
+      ]
+    },
+    {
+      "id": "production",
+      "name": "Production",
+      "layer": "systems",
+      "pattern": "Simulation",
+      "instance": "game",
+      "role": "component",
+      "phase": "simulation",
+      "ticks": true,
+      "when": [
+        "production"
+      ],
+      "purpose": "Machines with a recipe pull inputs from their input container, work over time, and push outputs to their output container, so belts and arms can move items on.",
+      "owns": [
+        "Machines"
+      ],
+      "reads": [
+        "RecipeDefs",
+        "Structures",
+        "Inventories"
+      ],
+      "handles": [
+        "SetRecipe"
+      ],
+      "listens": [
+        "StructurePlaced",
+        "StructureRemoved"
+      ],
+      "sends": [
+        "TransferItems",
+        "RemoveItem",
+        "AddItem"
+      ],
+      "emits": [
+        "ItemProduced"
+      ],
+      "implements": [
+        "serializable"
+      ],
+      "readsIf": [
+        "Networks"
+      ]
+    },
+    {
+      "id": "cards",
+      "name": "Cards",
+      "layer": "systems",
+      "pattern": "Piles",
+      "instance": "game",
+      "role": "player",
+      "phase": "commands",
+      "when": [
+        "cards"
+      ],
+      "purpose": "Each player's deck for the run, and the piles in a fight: draw, hand, discard, exhaust. Playing a card checks its cost (an attribute such as energy) and applies its effects.",
+      "owns": [
+        "Decks",
+        "DeckList"
+      ],
+      "reads": [
+        "CardDefs"
+      ],
+      "handles": [
+        "DrawCards",
+        "PlayCard",
+        "ShuffleDeck",
+        "AddCard",
+        "ExhaustCard",
+        "DiscardHand",
+        "UpgradeCard",
+        "RemoveCard"
+      ],
+      "sends": [
+        {
+          "id": "ApplyEffect",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "CardDrawn",
+        "CardPlayed"
+      ],
+      "listens": [
+        "TurnStarted",
+        "TurnEnded"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ]
+    },
+    {
+      "id": "objectives",
+      "name": "Objectives",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "rules",
+      "when": [
+        "objectives"
+      ],
+      "purpose": "Goals from the objective table, each counting the events it cares about until it is done.",
+      "owns": [
+        "ObjectiveState"
+      ],
+      "reads": [
+        "ObjectiveDefs"
+      ],
+      "handles": [
+        "CompleteObjective"
+      ],
+      "listens": [],
+      "emits": [
+        "ObjectiveUpdated",
+        "ObjectiveCompleted"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "hears": [
+        "progress"
+      ]
+    },
+    {
+      "id": "scoring",
+      "name": "Scoring",
+      "layer": "systems",
+      "pattern": "Strategy",
+      "instance": "game",
+      "role": "player",
+      "phase": "rules",
+      "when": [
+        "scoring"
+      ],
+      "purpose": "Points for players or teams. What earns points is the score rule, swapped without touching this system.",
+      "owns": [
+        "Scores"
+      ],
+      "reads": [],
+      "handles": [
+        "AwardPoints"
+      ],
+      "listens": [],
+      "emits": [
+        "ScoreChanged"
+      ],
+      "uses": [
+        "scorerule"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "hears": [
+        "progress"
+      ],
+      "readsIf": [
+        "Teams"
+      ]
+    },
+    {
+      "id": "win",
+      "name": "Win and lose",
+      "layer": "systems",
+      "pattern": "Strategy",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "outcome",
+      "when": [
+        "win"
+      ],
+      "purpose": "Decides who has won or lost, by the win rule, and says so once.",
+      "owns": [
+        "Outcome"
+      ],
+      "reads": [
+        "GameRules",
+        "Players"
+      ],
+      "listens": [],
+      "emits": [
+        "OutcomeReached"
+      ],
+      "uses": [
+        "winrule"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "hears": [
+        "outcome"
+      ],
+      "readsIf": [
+        "Scores",
+        "LifeState",
+        "ObjectiveState",
+        "Roles"
+      ]
+    },
+    {
+      "id": "waves",
+      "name": "Waves",
+      "layer": "systems",
+      "pattern": "Sequence",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "when": [
+        "waves"
+      ],
+      "purpose": "Sends the groups in the wave table, in order, and says when a wave is cleared.",
+      "owns": [
+        "WaveState"
+      ],
+      "reads": [
+        "WaveDefs"
+      ],
+      "handles": [
+        "StartWave"
+      ],
+      "listens": [
+        "RoundStarted",
+        "TimerExpired",
+        "Died",
+        "EntityDespawned"
+      ],
+      "sends": [
+        "SpawnEntity",
+        "StartTimer"
+      ],
+      "emits": [
+        "WaveStarted",
+        "WaveCleared"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "turns",
+      "name": "Turns",
+      "layer": "systems",
+      "pattern": "Strategy",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "outcome",
+      "when": [
+        "turns"
+      ],
+      "purpose": "Whose turn it is among players and entities, and the order, by the turn rule. Turns can start with a round or mid-run when a fight starts.",
+      "owns": [
+        "TurnState"
+      ],
+      "reads": [
+        "Players"
+      ],
+      "handles": [
+        "EndTurn",
+        "StartTurns"
+      ],
+      "emits": [
+        "TurnStarted",
+        "TurnEnded"
+      ],
+      "listens": [
+        "RoundStarted",
+        "ScopeStarted"
+      ],
+      "uses": [
+        "turnrule"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "racing",
+      "name": "Racing",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "player",
+      "phase": "rules",
+      "when": [
+        "racing"
+      ],
+      "purpose": "Checkpoints and laps for each racer, in order, and the finishing order.",
+      "owns": [
+        "RaceState"
+      ],
+      "reads": [
+        "TrackDefs"
+      ],
+      "listens": [
+        "TriggerEntered",
+        "RoundStarted"
+      ],
+      "emits": [
+        "CheckpointPassed",
+        "RaceFinished"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "progression",
+      "name": "Progression",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "saved",
+      "phase": "persistence",
+      "when": [
+        "progression"
+      ],
+      "purpose": "Experience and unlocks that stay between sessions.",
+      "owns": [
+        "Profile"
+      ],
+      "reads": [
+        "UnlockDefs"
+      ],
+      "handles": [
+        "GrantUnlock",
+        "GrantXP"
+      ],
+      "listens": [
+        "ScoreChanged",
+        "LevelCompleted",
+        "MatchEnded",
+        "ProfileLoaded"
+      ],
+      "emits": [
+        "Unlocked"
+      ],
+      "implements": [
+        "serializable"
+      ]
+    },
+    {
+      "id": "motion",
+      "name": "Movement",
+      "layer": "systems",
+      "pattern": "Strategy + state per entity",
+      "instance": "game",
+      "role": "component",
+      "phase": "simulation",
+      "ticks": true,
+      "when": [
+        "motion"
+      ],
+      "purpose": "Moves bodies by their movement profile: each entity definition names its profile and movement rule, so a car, a ball and a character can move differently in one game. Owns position, rotation, velocities, movement resources (dashes, stamina, boost) and timers, so they can be snapshotted, predicted, rolled back and saved.",
+      "owns": [
+        "Motion"
+      ],
+      "reads": [
+        "MovementDefs",
+        "Tags"
+      ],
+      "handles": [
+        "MoveEntity",
+        "MoveAction",
+        "ApplyForce",
+        "SetMoveResource"
+      ],
+      "emits": [
+        "Landed",
+        "MoveStateChanged"
+      ],
+      "uses": [
+        "movementrule",
+        "character"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ]
+    },
+    {
+      "id": "vision",
+      "name": "Line of sight",
+      "layer": "systems",
+      "pattern": "Sensor per player",
+      "instance": "game",
+      "role": "service",
+      "phase": "simulation",
+      "ticks": true,
+      "when": [
+        "vision"
+      ],
+      "purpose": "Works out which entities each player can see (radius, walls, lights, tags such as hidden), and limits what is sent to them.",
+      "owns": [
+        "Visibility"
+      ],
+      "reads": [
+        "Tags",
+        "GameRules"
+      ],
+      "handles": [
+        "SetSightRadius"
+      ],
+      "uses": [
+        "world"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "speech",
+      "name": "Voice commands",
+      "layer": "systems",
+      "pattern": "Recogniser",
+      "instance": "game",
+      "role": "service",
+      "phase": "input",
+      "when": [
+        "speech"
+      ],
+      "purpose": "Takes phrases a player's machine recognised from the phrase table, checks them, and announces them. The recognising happens on the player's machine, so the server treats it as a claim.",
+      "owns": [
+        "Phrases"
+      ],
+      "reads": [
+        "PhraseDefs",
+        "Channels"
+      ],
+      "handles": [
+        "ReportPhrase"
+      ],
+      "emits": [
+        "PhraseHeard"
+      ],
+      "uses": [
+        "session"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "offers",
+      "name": "Offers and rewards",
+      "layer": "systems",
+      "pattern": "Weighted draw",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "when": [
+        "offers"
+      ],
+      "purpose": "Draws a set of choices from a reward pool (seeded, weighted, without repeats), shows them to a player, and grants the one picked: an item, currency, a card, an ability, an effect or an unlock.",
+      "owns": [
+        "Offers"
+      ],
+      "reads": [
+        "RewardPools"
+      ],
+      "handles": [
+        "MakeOffer",
+        "PickOffer"
+      ],
+      "sends": [
+        {
+          "id": "AddItem",
+          "optional": true
+        },
+        {
+          "id": "GrantCurrency",
+          "optional": true
+        },
+        {
+          "id": "AddCard",
+          "optional": true
+        },
+        {
+          "id": "GrantAbility",
+          "optional": true
+        },
+        {
+          "id": "ApplyEffect",
+          "optional": true
+        },
+        {
+          "id": "GrantUnlock",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "OfferMade",
+        "OfferPicked"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "pathfinding",
+      "name": "Pathfinding",
+      "layer": "systems",
+      "pattern": "Service per entity",
+      "instance": "game",
+      "role": "component",
+      "phase": "simulation",
+      "ticks": true,
+      "when": [
+        "pathfinding"
+      ],
+      "purpose": "Finds a path through the level on request and steers the entity along it.",
+      "owns": [
+        "Paths"
+      ],
+      "handles": [
+        "FindPath"
+      ],
+      "sends": [
+        "MoveEntity"
+      ],
+      "emits": [
+        "PathEnded"
+      ],
+      "uses": [
+        "navigation"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "lanes",
+      "name": "Lanes and paths",
+      "layer": "systems",
+      "pattern": "Path follower",
+      "instance": "game",
+      "role": "component",
+      "phase": "simulation",
+      "ticks": true,
+      "when": [
+        "lanes"
+      ],
+      "purpose": "Moves entities along fixed paths from the path table and says when one reaches the end (a leak, a lap, the end of a patrol).",
+      "owns": [
+        "LaneProgress"
+      ],
+      "reads": [
+        "PathDefs"
+      ],
+      "handles": [
+        "FollowLane",
+        "StopLane"
+      ],
+      "sends": [
+        "MoveEntity",
+        {
+          "id": "LoseLife",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "LaneEnded"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "bulk",
+      "name": "Bulk simulation",
+      "layer": "systems",
+      "pattern": "Data-oriented step",
+      "instance": "game",
+      "role": "service",
+      "phase": "simulation",
+      "ticks": true,
+      "when": [
+        "bulk"
+      ],
+      "purpose": "Steps belts, pipes, power and other networks in one pass per frame, moving items between containers directly instead of one command per move, and announces only summaries (a network starved, a belt full).",
+      "owns": [
+        "Networks"
+      ],
+      "reads": [
+        "NetworkDefs"
+      ],
+      "readsIf": [
+        "Inventories"
+      ],
+      "handles": [
+        "ConnectNetwork",
+        "DisconnectNetwork"
+      ],
+      "emits": [
+        "NetworkChanged"
+      ],
+      "implements": [
+        "serializable"
+      ]
+    },
+    {
+      "id": "zones",
+      "name": "Rooms and zones",
+      "layer": "systems",
+      "pattern": "Area registry",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "triggers",
+      "when": [
+        "zones"
+      ],
+      "purpose": "Which named area each entity is in, and each area's properties (lights off, safe room, cold). Entering and leaving are events, so effects can start and stop with the area.",
+      "owns": [
+        "ZoneState"
+      ],
+      "reads": [
+        "ZoneDefs"
+      ],
+      "handles": [
+        "SetZoneProperty"
+      ],
+      "listens": [
+        "TriggerEntered",
+        "TriggerExited"
+      ],
+      "emits": [
+        "ZoneEntered",
+        "ZoneLeft",
+        "ZoneChanged"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "tilemap",
+      "name": "Tile map",
+      "layer": "systems",
+      "pattern": "Layered grid",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "commands",
+      "when": [
+        "tilemap"
+      ],
+      "purpose": "Layers of tiles across the world, each with a type and state (tilled, watered, crop stage, ore). Unlike the board in the grid module it is big, persistent and edited by players.",
+      "owns": [
+        "Tiles"
+      ],
+      "reads": [
+        "TileDefs"
+      ],
+      "handles": [
+        "SetTile",
+        "SetTileState"
+      ],
+      "emits": [
+        "TileChanged"
+      ],
+      "implements": [
+        "serializable",
+        "settles"
+      ]
+    },
+    {
+      "id": "mystery",
+      "name": "Hidden answer",
+      "layer": "systems",
+      "pattern": "Secret + clues",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "when": [
+        "mystery"
+      ],
+      "purpose": "Draws the secret from the mystery table when a scope starts, reveals clues when the game says they are found, and judges the players' guess.",
+      "owns": [
+        "Secret",
+        "Guesses"
+      ],
+      "reads": [
+        "MysteryDefs"
+      ],
+      "handles": [
+        "RevealClue",
+        "SubmitGuess"
+      ],
+      "listens": [
+        "ScopeStarted"
+      ],
+      "emits": [
+        "ClueRevealed",
+        "GuessJudged"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable"
+      ]
+    },
+    {
+      "id": "controller",
+      "name": "Controls",
+      "layer": "presentation",
+      "pattern": "Input mapping",
+      "instance": "player",
+      "role": "controller",
+      "phase": "input",
+      "purpose": "Turns this player's buttons into commands. The same commands come from AI or the network, so the game cannot tell them apart.",
+      "reads": [
+        "Players"
+      ],
+      "sends": [],
+      "uses": [
+        "input"
+      ],
+      "sendsAny": [
+        "input"
+      ]
+    },
+    {
+      "id": "hud",
+      "name": "HUD",
+      "layer": "presentation",
+      "pattern": "View (observer)",
+      "instance": "player",
+      "role": "widget",
+      "phase": "presentation",
+      "purpose": "Shows this player what they need: timer, score, health, items, money, objectives, turn, role.",
+      "reads": [],
+      "listens": [],
+      "uses": [
+        "ui"
+      ],
+      "hears": [
+        "hud"
+      ],
+      "readsAny": [
+        "hud"
+      ]
+    },
+    {
+      "id": "menus",
+      "name": "Menus",
+      "layer": "presentation",
+      "pattern": "View + intents",
+      "instance": "player",
+      "role": "widget",
+      "phase": "presentation",
+      "purpose": "Lobby, team pick, shop, dialogue choices, votes, hand of cards, results. Every button sends a command.",
+      "reads": [],
+      "sends": [
+        "SetReady"
+      ],
+      "listens": [],
+      "uses": [
+        "ui"
+      ],
+      "hears": [
+        "menu"
+      ],
+      "sendsAny": [
+        "choice"
+      ],
+      "readsAny": [
+        "menu"
+      ]
+    },
+    {
+      "id": "camera",
+      "name": "Camera",
+      "layer": "presentation",
+      "pattern": "Follow",
+      "instance": "player",
+      "role": "camera",
+      "phase": "presentation",
+      "purpose": "What this player's view follows, and how it moves.",
+      "listens": [],
+      "uses": [
+        "character"
+      ],
+      "hears": [
+        "camera"
+      ]
+    },
+    {
+      "id": "audio",
+      "name": "Audio",
+      "layer": "presentation",
+      "pattern": "Observer",
+      "instance": "player",
+      "role": "cue",
+      "phase": "presentation",
+      "purpose": "Plays sounds for cues and events.",
+      "listens": [],
+      "uses": [
+        "sound"
+      ],
+      "hears": [
+        "cue"
+      ]
+    },
+    {
+      "id": "feedback",
+      "name": "Visual feedback",
+      "layer": "presentation",
+      "pattern": "Observer",
+      "instance": "player",
+      "role": "cue",
+      "phase": "presentation",
+      "purpose": "Particles, flashes and shakes for cues and events.",
+      "listens": [],
+      "uses": [
+        "effects"
+      ],
+      "hears": [
+        "cue"
+      ]
+    }
+  ],
+  "interfaces": [
+    {
+      "id": "resettable",
+      "name": "Resettable",
+      "methods": [
+        "reset(scope)"
+      ],
+      "line": "Clears its data of the scope that ended, and only that."
+    },
+    {
+      "id": "serializable",
+      "name": "Serializable",
+      "methods": [
+        "save()",
+        "load(data, version)"
+      ],
+      "line": "Can write its saved data and read it back, upgrading old versions."
+    },
+    {
+      "id": "movementrule",
+      "name": "Movement rule",
+      "methods": [
+        "step(motion, intent, dt)"
+      ],
+      "line": "How a body moves each step."
+    },
+    {
+      "id": "effectcalc",
+      "name": "Effect rule",
+      "methods": [
+        "apply(effect, source, target)"
+      ],
+      "line": "Works out how an effect changes attributes, seeing both the source and the target (strength, weakness, block absorbs first)."
+    },
+    {
+      "id": "teamrule",
+      "name": "Team rule",
+      "methods": [
+        "assign(players)"
+      ],
+      "line": "Decides which side each player is on."
+    },
+    {
+      "id": "spawnrule",
+      "name": "Spawn rule",
+      "methods": [
+        "pick(points, who)"
+      ],
+      "line": "Picks where something appears."
+    },
+    {
+      "id": "gridrule",
+      "name": "Grid rule",
+      "methods": [
+        "settle(grid)"
+      ],
+      "line": "Decides what happens to the board after a move."
+    },
+    {
+      "id": "turnrule",
+      "name": "Turn rule",
+      "methods": [
+        "next(state)"
+      ],
+      "line": "Decides who acts next."
+    },
+    {
+      "id": "scorerule",
+      "name": "Score rule",
+      "methods": [
+        "pointsFor(event, state)"
+      ],
+      "line": "Decides how many points an event is worth."
+    },
+    {
+      "id": "winrule",
+      "name": "Win rule",
+      "methods": [
+        "check(state, settings)"
+      ],
+      "line": "Decides whether someone has won or lost."
+    },
+    {
+      "id": "netmodel",
+      "name": "Network model",
+      "methods": [
+        "sync(state, inputs)"
+      ],
+      "line": "How machines agree: the server decides, clients predict and roll back, or everyone simulates the same inputs."
+    },
+    {
+      "id": "settles",
+      "name": "Settles a scope",
+      "methods": [
+        "settle(scope)"
+      ],
+      "line": "Does its end-of-scope work (pay out, grow, tally) before the scope's data is reset."
+    }
+  ],
+  "strategies": [
+    {
+      "id": "calc-add-multiply",
+      "name": "Add then multiply",
+      "implements": "effectcalc",
+      "when": [
+        "attributes"
+      ],
+      "line": "Base value, plus additions, times multipliers."
+    },
+    {
+      "id": "move-character",
+      "name": "Walk and jump",
+      "implements": "movementrule",
+      "when": [
+        "motion"
+      ],
+      "line": "Ground movement with a jump; the engine's character movement underneath."
+    },
+    {
+      "id": "move-platformer",
+      "name": "Precision platformer",
+      "implements": "movementrule",
+      "when": [
+        "motion"
+      ],
+      "line": "Coyote time, input buffering, dash and climb, at a fixed step."
+    },
+    {
+      "id": "move-physics",
+      "name": "Physics body",
+      "implements": "movementrule",
+      "when": [
+        "motion"
+      ],
+      "line": "Forces and impulses on a physics body (cars, balls, crates)."
+    },
+    {
+      "id": "move-steps",
+      "name": "Tile steps",
+      "implements": "movementrule",
+      "when": [
+        "motion"
+      ],
+      "line": "One tile per step, on a grid or a path."
+    },
+    {
+      "id": "teams-balanced",
+      "name": "Balanced teams",
+      "implements": "teamrule",
+      "when": [
+        "teams"
+      ],
+      "line": "Fill the smallest team."
+    },
+    {
+      "id": "teams-chosen",
+      "name": "Players choose",
+      "implements": "teamrule",
+      "when": [
+        "teams"
+      ],
+      "line": "Players pick, within a size limit."
+    },
+    {
+      "id": "teams-solo",
+      "name": "Everyone alone",
+      "implements": "teamrule",
+      "when": [
+        "teams"
+      ],
+      "line": "One player per side."
+    },
+    {
+      "id": "spawn-fixed",
+      "name": "Fixed points",
+      "implements": "spawnrule",
+      "when": [
+        "spawning"
+      ],
+      "line": "Each team or player has set points."
+    },
+    {
+      "id": "spawn-random",
+      "name": "Random point",
+      "implements": "spawnrule",
+      "when": [
+        "spawning"
+      ],
+      "line": "Any free point, from the seeded stream."
+    },
+    {
+      "id": "spawn-farthest",
+      "name": "Farthest from danger",
+      "implements": "spawnrule",
+      "when": [
+        "spawning"
+      ],
+      "line": "The point farthest from enemies."
+    },
+    {
+      "id": "spawn-checkpoint",
+      "name": "Last checkpoint",
+      "implements": "spawnrule",
+      "when": [
+        "spawning"
+      ],
+      "line": "Where the player last reached a checkpoint."
+    },
+    {
+      "id": "grid-lines",
+      "name": "Clear full lines",
+      "implements": "gridrule",
+      "when": [
+        "grid"
+      ],
+      "line": "A full row clears; rows above fall."
+    },
+    {
+      "id": "grid-groups",
+      "name": "Match groups",
+      "implements": "gridrule",
+      "when": [
+        "grid"
+      ],
+      "line": "Groups of the same kind clear."
+    },
+    {
+      "id": "grid-free",
+      "name": "Free placement",
+      "implements": "gridrule",
+      "when": [
+        "grid"
+      ],
+      "line": "Cells only change when told to."
+    },
+    {
+      "id": "turns-alternate",
+      "name": "Take turns",
+      "implements": "turnrule",
+      "when": [
+        "turns"
+      ],
+      "line": "Players act one after another."
+    },
+    {
+      "id": "turns-player-then-world",
+      "name": "Player, then the world",
+      "implements": "turnrule",
+      "when": [
+        "turns"
+      ],
+      "line": "The player acts, then every enemy."
+    },
+    {
+      "id": "turns-simultaneous",
+      "name": "All at once",
+      "implements": "turnrule",
+      "when": [
+        "turns"
+      ],
+      "line": "Everyone commits; then all resolve."
+    },
+    {
+      "id": "points-direct",
+      "name": "Points when told",
+      "implements": "scorerule",
+      "when": [
+        "scoring"
+      ],
+      "line": "Only AwardPoints commands score."
+    },
+    {
+      "id": "points-elimination",
+      "name": "Points per knockout",
+      "implements": "scorerule",
+      "when": [
+        "vitals"
+      ],
+      "line": "A point for each opponent knocked out."
+    },
+    {
+      "id": "points-objective",
+      "name": "Points per objective",
+      "implements": "scorerule",
+      "when": [
+        "objectives"
+      ],
+      "line": "Points for each objective done."
+    },
+    {
+      "id": "points-pickup",
+      "name": "Points per pickup",
+      "implements": "scorerule",
+      "when": [
+        "pickups"
+      ],
+      "line": "Points for collecting."
+    },
+    {
+      "id": "points-lines",
+      "name": "Points per clear",
+      "implements": "scorerule",
+      "when": [
+        "grid"
+      ],
+      "line": "More points for more cells cleared at once."
+    },
+    {
+      "id": "points-race",
+      "name": "Points by position",
+      "implements": "scorerule",
+      "when": [
+        "racing"
+      ],
+      "line": "Points by finishing place."
+    },
+    {
+      "id": "win-timer",
+      "name": "Best when time runs out",
+      "implements": "winrule",
+      "when": [
+        "win"
+      ],
+      "line": "Highest score when the timer ends; or survive until it does."
+    },
+    {
+      "id": "win-first-to",
+      "name": "First to a score",
+      "implements": "winrule",
+      "when": [
+        "scoring"
+      ],
+      "line": "First to the target score."
+    },
+    {
+      "id": "win-last-standing",
+      "name": "Last standing",
+      "implements": "winrule",
+      "when": [
+        "vitals"
+      ],
+      "line": "The last player or team alive."
+    },
+    {
+      "id": "win-objectives",
+      "name": "Objectives done",
+      "implements": "winrule",
+      "when": [
+        "objectives"
+      ],
+      "line": "Win when every required objective is done."
+    },
+    {
+      "id": "win-final-level",
+      "name": "Finish the last level",
+      "implements": "winrule",
+      "when": [
+        "levels"
+      ],
+      "line": "Win by completing the final level."
+    },
+    {
+      "id": "win-waves",
+      "name": "Survive every wave",
+      "implements": "winrule",
+      "when": [
+        "waves"
+      ],
+      "line": "Win when the last wave is cleared."
+    },
+    {
+      "id": "win-race",
+      "name": "First across the line",
+      "implements": "winrule",
+      "when": [
+        "racing"
+      ],
+      "line": "Finishing order decides."
+    },
+    {
+      "id": "win-vote",
+      "name": "Decided by vote",
+      "implements": "winrule",
+      "when": [
+        "voting"
+      ],
+      "line": "A vote result can end the game."
+    },
+    {
+      "id": "net-authoritative",
+      "name": "Server decides",
+      "implements": "netmodel",
+      "when": [
+        "online"
+      ],
+      "line": "The server runs the game; clients send commands and see results."
+    },
+    {
+      "id": "net-predicted",
+      "name": "Predict and roll back",
+      "implements": "netmodel",
+      "when": [
+        "online"
+      ],
+      "needs": [
+        "prediction"
+      ],
+      "line": "Clients run their own movement ahead and correct from the server (fast physics games)."
+    },
+    {
+      "id": "net-lockstep",
+      "name": "Deterministic lockstep",
+      "implements": "netmodel",
+      "when": [
+        "online"
+      ],
+      "needs": [
+        "lockstep"
+      ],
+      "line": "Every machine runs the same simulation from the same inputs (huge simulations)."
+    },
+    {
+      "id": "win-board-full",
+      "name": "Lose when the board fills",
+      "implements": "winrule",
+      "when": [
+        "grid"
+      ],
+      "line": "Game over when a new piece cannot spawn."
+    },
+    {
+      "id": "win-any",
+      "name": "Any of several rules",
+      "implements": "winrule",
+      "when": [
+        "win"
+      ],
+      "line": "Combine win rules named in the game file; the first one met decides.",
+      "params": [
+        {
+          "id": "rules",
+          "kind": "rules",
+          "of": "winrule",
+          "line": "The win rules to combine; the first one met decides."
+        }
+      ]
+    },
+    {
+      "id": "win-roles",
+      "name": "Side conditions",
+      "implements": "winrule",
+      "when": [
+        "roles"
+      ],
+      "line": "Each side wins when its own condition holds.",
+      "params": [
+        {
+          "id": "conditions",
+          "kind": "conditions",
+          "line": "One condition per side, over named data."
+        }
+      ]
+    },
+    {
+      "id": "win-conditions",
+      "name": "Conditions over data",
+      "implements": "winrule",
+      "when": [
+        "win"
+      ],
+      "params": [
+        {
+          "id": "conditions",
+          "kind": "conditions",
+          "line": "Each condition names a side, the data it reads and when it is met (for example: lose when Lives.left is 0)."
+        }
+      ],
+      "line": "Win or lose when a condition over named data holds, written in the game file."
+    },
+    {
+      "id": "points-formula",
+      "name": "Points by formula",
+      "implements": "scorerule",
+      "when": [
+        "scoring"
+      ],
+      "params": [
+        {
+          "id": "formula",
+          "kind": "text",
+          "line": "For example: 100 * cleared^2 * level."
+        },
+        {
+          "id": "reads",
+          "kind": "data",
+          "line": "Data the formula may read."
+        }
+      ],
+      "line": "Points from a formula over the event and named data (lines times level)."
+    }
+  ],
+  "data": [
+    {
+      "id": "GameRules",
+      "lifetime": "content",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "roundSeconds",
+        "scoreToWin",
+        "lives",
+        "teamCount",
+        "respawnSeconds",
+        "seed"
+      ]
+    },
+    {
+      "id": "FlowDef",
+      "lifetime": "content",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "mode (rounds | continuous | turns | runs)",
+        "scopes in use, outermost first",
+        "settleOrder per scope (systems that run before the reset, in order)",
+        "phases",
+        "roundsToPlay"
+      ]
+    },
+    {
+      "id": "EntityDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "defId",
+        "prefab",
+        "startTags",
+        "startAttributes",
+        "startAbilities",
+        "poolSize",
+        "dataLifetime (how long its per-entity data lasts: entity, round, run...)",
+        "movementProfile"
+      ]
+    },
+    {
+      "id": "TagDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "tag",
+        "parent",
+        "blocks"
+      ]
+    },
+    {
+      "id": "GridDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "width",
+        "height",
+        "pieces",
+        "stepMs by level",
+        "lockDelayMs"
+      ]
+    },
+    {
+      "id": "AttributeDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "attribute",
+        "min",
+        "max",
+        "default"
+      ]
+    },
+    {
+      "id": "EffectDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "effectId",
+        "duration (instant | seconds | turns | forever)",
+        "modifiers",
+        "grantsTags",
+        "stacking",
+        "cue"
+      ]
+    },
+    {
+      "id": "CueDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "cue",
+        "sound",
+        "visual"
+      ]
+    },
+    {
+      "id": "AbilityDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "abilityId",
+        "cost",
+        "cooldown",
+        "blockedBy",
+        "effects",
+        "tags",
+        "modifiedBy (tags that change its effects)"
+      ]
+    },
+    {
+      "id": "WeaponDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "weaponId",
+        "ability",
+        "damageEffect",
+        "range"
+      ]
+    },
+    {
+      "id": "HazardDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "hazardId",
+        "effect",
+        "interval"
+      ]
+    },
+    {
+      "id": "ItemDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "itemId",
+        "stack",
+        "useEffect",
+        "price",
+        "states",
+        "worldEntity (the entity it becomes when placed or dropped)"
+      ]
+    },
+    {
+      "id": "LootTables",
+      "lifetime": "content",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "tableId",
+        "entries (itemId, weight)"
+      ]
+    },
+    {
+      "id": "AiDefs",
+      "lifetime": "content",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "aiId",
+        "behaviour",
+        "senses",
+        "abilities"
+      ]
+    },
+    {
+      "id": "ObjectiveDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "objectiveId",
+        "counts (event, target)",
+        "required",
+        "perPlayer",
+        "reward"
+      ]
+    },
+    {
+      "id": "LevelDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "levelId",
+        "map",
+        "next (one, choices, or a pool to roll doors from)",
+        "rewardPool",
+        "rulesOverride"
+      ]
+    },
+    {
+      "id": "UnlockDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "unlockId",
+        "requires",
+        "grants"
+      ]
+    },
+    {
+      "id": "CurrencyDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "currency",
+        "start",
+        "max",
+        "keptAcross (run | saved | none): a currency lost on death and one kept forever can share one wallet"
+      ]
+    },
+    {
+      "id": "ShopDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "offerId",
+        "itemId",
+        "price",
+        "stock"
+      ]
+    },
+    {
+      "id": "DialogueDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "nodeId",
+        "speaker",
+        "line",
+        "choices",
+        "setsFlag"
+      ]
+    },
+    {
+      "id": "TrackDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "trackId",
+        "checkpoints",
+        "laps"
+      ]
+    },
+    {
+      "id": "VehicleDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "vehicleId",
+        "seats",
+        "handling"
+      ]
+    },
+    {
+      "id": "StructureDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "structureId",
+        "footprint",
+        "cost",
+        "entityDef",
+        "upgradesTo (one or a choice)",
+        "refund"
+      ]
+    },
+    {
+      "id": "RecipeDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "recipeId",
+        "inputs",
+        "outputs",
+        "seconds"
+      ]
+    },
+    {
+      "id": "WaveDefs",
+      "lifetime": "content",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "wave",
+        "groups (defId, count, path)",
+        "delay"
+      ]
+    },
+    {
+      "id": "CardDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "cardId",
+        "cost",
+        "effects",
+        "rarity",
+        "exhausts",
+        "upgradesTo",
+        "retain"
+      ]
+    },
+    {
+      "id": "RoleDefs",
+      "lifetime": "content",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "roleId",
+        "count",
+        "abilities",
+        "winsWith"
+      ]
+    },
+    {
+      "id": "GenDefs",
+      "lifetime": "content",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "pieces",
+        "rules",
+        "size"
+      ]
+    },
+    {
+      "id": "MatchState",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "phase",
+        "round",
+        "mode",
+        "startedAt"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "Timers",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "timed": true,
+      "fields": [
+        "name",
+        "endsAt",
+        "paused"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "RandomStreams",
+      "lifetime": "match",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "stream",
+        "seed",
+        "state"
+      ]
+    },
+    {
+      "id": "Players",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "name",
+        "ready",
+        "connected"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "EntityRegistry",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "defId",
+        "owner",
+        "pooled"
+      ]
+    },
+    {
+      "id": "Tags",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "tags"
+      ]
+    },
+    {
+      "id": "Flags",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "key",
+        "value"
+      ]
+    },
+    {
+      "id": "SaveSlots",
+      "lifetime": "saved",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "slot",
+        "version",
+        "updatedAt"
+      ]
+    },
+    {
+      "id": "Teams",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "teamId"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "SpawnPoints",
+      "lifetime": "round",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "pointId",
+        "team",
+        "inUse"
+      ]
+    },
+    {
+      "id": "Roles",
+      "lifetime": "match",
+      "authority": "group",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "roleId"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "Votes",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "voteId",
+        "options",
+        "ballots (sealed until resolved)",
+        "endsAt"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "Channels",
+      "lifetime": "match",
+      "authority": "server",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "channel",
+        "muted"
+      ]
+    },
+    {
+      "id": "Conversations",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "nodeId",
+        "history"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "Volumes",
+      "lifetime": "round",
+      "authority": "server",
+      "keyedBy": "entity",
+      "fields": [
+        "volumeId",
+        "shape",
+        "active"
+      ]
+    },
+    {
+      "id": "GridState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "cells",
+        "activePiece",
+        "next",
+        "hold",
+        "stepAt",
+        "lockAt"
+      ],
+      "timed": true
+    },
+    {
+      "id": "InteractState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "state",
+        "heldBy"
+      ]
+    },
+    {
+      "id": "LevelState",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "levelId",
+        "completed",
+        "offered"
+      ]
+    },
+    {
+      "id": "Layout",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "seed",
+        "rooms",
+        "links"
+      ]
+    },
+    {
+      "id": "Structures",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "structureId",
+        "owner",
+        "at"
+      ]
+    },
+    {
+      "id": "VehicleState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "driver",
+        "passengers"
+      ]
+    },
+    {
+      "id": "Calendar",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "day",
+        "season",
+        "timeOfDay",
+        "asleep"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "AttributeState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "attribute",
+        "base",
+        "current"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "ActiveEffects",
+      "lifetime": "round",
+      "authority": "server",
+      "keyedBy": "entity",
+      "timed": true,
+      "fields": [
+        "effectId",
+        "target",
+        "source",
+        "endsAt",
+        "stacks"
+      ]
+    },
+    {
+      "id": "GrantedAbilities",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "abilityId",
+        "cooldownEndsAt"
+      ]
+    },
+    {
+      "id": "LifeState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "alive",
+        "downed",
+        "lives"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "Loadouts",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "slots",
+        "equipped"
+      ]
+    },
+    {
+      "id": "HazardState",
+      "lifetime": "round",
+      "authority": "server",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "hazardId",
+        "active"
+      ]
+    },
+    {
+      "id": "AiState",
+      "lifetime": "round",
+      "authority": "server",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "goal",
+        "target",
+        "intent"
+      ]
+    },
+    {
+      "id": "Awareness",
+      "lifetime": "round",
+      "authority": "server",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "target",
+        "level"
+      ]
+    },
+    {
+      "id": "Inventories",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "entity",
+      "fields": [
+        "containerId (a player, chest or machine entity)",
+        "slots (itemId, count, state: durability, charge, quality)",
+        "selected",
+        "filter"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "PickupState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "itemId",
+        "count"
+      ]
+    },
+    {
+      "id": "Wallets",
+      "lifetime": "match",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "currency",
+        "amount"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ]
+    },
+    {
+      "id": "ShopStock",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "offerId",
+        "left"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "Machines",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "recipe",
+        "progress",
+        "buffer"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "Decks",
+      "lifetime": "encounter",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "draw",
+        "hand",
+        "discard",
+        "exhaust"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ]
+    },
+    {
+      "id": "ObjectiveState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "objectiveId",
+        "playerId (when per player)",
+        "count",
+        "done"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "Scores",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "player",
+      "fields": [
+        "playerId or teamId",
+        "points"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "Outcome",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "winner",
+        "reason",
+        "grade",
+        "payout"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "WaveState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "wave",
+        "alive",
+        "nextAt"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "TurnState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "participants (players and entities)",
+        "order",
+        "current",
+        "turnNumber"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "RaceState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "lap",
+        "checkpoint",
+        "finishTime"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "Profile",
+      "lifetime": "saved",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "xp",
+        "unlocks",
+        "stats"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "WorldSave",
+      "lifetime": "saved",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "slot",
+        "version",
+        "seed",
+        "updatedAt"
+      ]
+    },
+    {
+      "id": "Motion",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "position",
+        "rotation",
+        "velocity",
+        "angularVelocity",
+        "grounded",
+        "moveState",
+        "resources (dashes, stamina, boost)",
+        "timers (coyote, buffer)",
+        "frame"
+      ]
+    },
+    {
+      "id": "MovementDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "profileId",
+        "rule (move-character | move-platformer | move-physics | move-steps)",
+        "speed",
+        "accel",
+        "jump",
+        "dash",
+        "coyoteMs",
+        "bufferMs",
+        "stamina"
+      ]
+    },
+    {
+      "id": "Visibility",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "radius",
+        "visibleEntities"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "Phrases",
+      "lifetime": "round",
+      "authority": "server",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "phraseId",
+        "at",
+        "loudness"
+      ]
+    },
+    {
+      "id": "PhraseDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "phraseId",
+        "variants",
+        "meaning"
+      ]
+    },
+    {
+      "id": "DeckList",
+      "lifetime": "run",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "cards (cardId, upgraded)"
+      ]
+    },
+    {
+      "id": "Plots",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "plotId",
+        "structure",
+        "tier"
+      ]
+    },
+    {
+      "id": "Offers",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "offerId",
+        "choices",
+        "picked"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "id": "RewardPools",
+      "fields": [
+        "poolId",
+        "entries (reward, weight, requires)",
+        "count",
+        "unique"
+      ]
+    },
+    {
+      "id": "Paths",
+      "lifetime": "entity",
+      "authority": "server",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "goal",
+        "points",
+        "index"
+      ]
+    },
+    {
+      "id": "LaneProgress",
+      "lifetime": "entity",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "pathId",
+        "distance",
+        "blockedBy"
+      ]
+    },
+    {
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "id": "PathDefs",
+      "fields": [
+        "pathId",
+        "points",
+        "branches",
+        "speedScale"
+      ]
+    },
+    {
+      "id": "ClockState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "timeScale",
+        "scaleEndsAt",
+        "paused"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "Networks",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "networkId",
+        "kind (belt | pipe | power | rail)",
+        "members",
+        "flow",
+        "satisfaction"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "id": "NetworkDefs",
+      "fields": [
+        "kind",
+        "capacity",
+        "speed"
+      ]
+    },
+    {
+      "id": "ZoneState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "zoneId",
+        "occupants",
+        "properties"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "id": "ZoneDefs",
+      "fields": [
+        "zoneId",
+        "volume",
+        "properties",
+        "enterEffect",
+        "leaveEffect"
+      ]
+    },
+    {
+      "id": "Tiles",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "map",
+        "layer",
+        "cell",
+        "tileId",
+        "state"
+      ]
+    },
+    {
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "id": "TileDefs",
+      "fields": [
+        "tileId",
+        "layer",
+        "walkable",
+        "states",
+        "growth"
+      ]
+    },
+    {
+      "id": "Secret",
+      "lifetime": "round",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "answer",
+        "clues",
+        "revealed"
+      ]
+    },
+    {
+      "id": "Guesses",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "guess",
+        "notes"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "id": "MysteryDefs",
+      "fields": [
+        "answerId",
+        "clues",
+        "behaviour"
+      ]
+    },
+    {
+      "id": "Lives",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "pool (game or team)",
+        "left"
+      ],
+      "tags": [
+        "hud"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "id": "AdvancePhase",
+      "payload": [
+        "reason"
+      ]
+    },
+    {
+      "id": "StartTimer",
+      "payload": [
+        "name",
+        "seconds"
+      ]
+    },
+    {
+      "id": "CancelTimer",
+      "payload": [
+        "name"
+      ]
+    },
+    {
+      "id": "SetReady",
+      "payload": [
+        "playerId",
+        "ready"
+      ]
+    },
+    {
+      "id": "SpawnEntity",
+      "payload": [
+        "defId",
+        "at",
+        "owner"
+      ]
+    },
+    {
+      "id": "DespawnEntity",
+      "payload": [
+        "entityId"
+      ]
+    },
+    {
+      "id": "AddTag",
+      "payload": [
+        "entityId",
+        "tag"
+      ]
+    },
+    {
+      "id": "RemoveTag",
+      "payload": [
+        "entityId",
+        "tag"
+      ]
+    },
+    {
+      "id": "SetFlag",
+      "payload": [
+        "key",
+        "value"
+      ]
+    },
+    {
+      "id": "SaveNow",
+      "payload": [
+        "playerId"
+      ]
+    },
+    {
+      "id": "LoadProfile",
+      "payload": [
+        "playerId"
+      ]
+    },
+    {
+      "id": "ChooseTeam",
+      "payload": [
+        "playerId",
+        "teamId"
+      ],
+      "tags": [
+        "choice"
+      ]
+    },
+    {
+      "id": "AssignRoles",
+      "payload": []
+    },
+    {
+      "id": "CallVote",
+      "payload": [
+        "playerId",
+        "topic"
+      ],
+      "tags": [
+        "choice"
+      ]
+    },
+    {
+      "id": "CastVote",
+      "payload": [
+        "playerId",
+        "option"
+      ],
+      "tags": [
+        "choice"
+      ]
+    },
+    {
+      "id": "SetChannel",
+      "payload": [
+        "playerId",
+        "channel"
+      ],
+      "tags": [
+        "choice"
+      ]
+    },
+    {
+      "id": "SendPing",
+      "payload": [
+        "playerId",
+        "at",
+        "kind"
+      ],
+      "tags": [
+        "input"
+      ]
+    },
+    {
+      "id": "StartDialogue",
+      "payload": [
+        "playerId",
+        "nodeId"
+      ]
+    },
+    {
+      "id": "ChooseLine",
+      "payload": [
+        "playerId",
+        "choice"
+      ],
+      "tags": [
+        "choice"
+      ]
+    },
+    {
+      "id": "MoveEntity",
+      "payload": [
+        "entityId",
+        "direction or target",
+        "frame"
+      ],
+      "tags": [
+        "input"
+      ]
+    },
+    {
+      "id": "SetVolumeActive",
+      "payload": [
+        "volumeId",
+        "active"
+      ]
+    },
+    {
+      "id": "PlaceOnGrid",
+      "payload": [
+        "piece",
+        "cell"
+      ]
+    },
+    {
+      "id": "MoveOnGrid",
+      "payload": [
+        "piece",
+        "move (left | right | rotate cw | rotate ccw | soft drop | hard drop | hold)"
+      ],
+      "tags": [
+        "input"
+      ]
+    },
+    {
+      "id": "ClearCells",
+      "payload": [
+        "cells"
+      ]
+    },
+    {
+      "id": "Interact",
+      "payload": [
+        "playerId",
+        "entityId"
+      ],
+      "tags": [
+        "input"
+      ]
+    },
+    {
+      "id": "LoadLevel",
+      "payload": [
+        "levelId"
+      ]
+    },
+    {
+      "id": "CompleteLevel",
+      "payload": [
+        "levelId"
+      ]
+    },
+    {
+      "id": "Generate",
+      "payload": [
+        "seed"
+      ]
+    },
+    {
+      "id": "PlaceStructure",
+      "payload": [
+        "playerId",
+        "structureId",
+        "at"
+      ],
+      "tags": [
+        "input"
+      ],
+      "reply": true
+    },
+    {
+      "id": "RemoveStructure",
+      "payload": [
+        "entityId"
+      ]
+    },
+    {
+      "id": "EnterVehicle",
+      "payload": [
+        "playerId",
+        "entityId"
+      ],
+      "tags": [
+        "input"
+      ]
+    },
+    {
+      "id": "ExitVehicle",
+      "payload": [
+        "playerId"
+      ]
+    },
+    {
+      "id": "DriveIntent",
+      "payload": [
+        "playerId",
+        "throttle",
+        "steer"
+      ],
+      "tags": [
+        "input"
+      ]
+    },
+    {
+      "id": "SkipTo",
+      "payload": [
+        "day",
+        "timeOfDay"
+      ]
+    },
+    {
+      "id": "ApplyEffect",
+      "payload": [
+        "effectId",
+        "target",
+        "source"
+      ]
+    },
+    {
+      "id": "RemoveEffect",
+      "payload": [
+        "effectId",
+        "target"
+      ]
+    },
+    {
+      "id": "GrantAbility",
+      "payload": [
+        "entityId",
+        "abilityId"
+      ]
+    },
+    {
+      "id": "ActivateAbility",
+      "payload": [
+        "entityId",
+        "abilityId",
+        "target"
+      ],
+      "tags": [
+        "input"
+      ],
+      "reply": true
+    },
+    {
+      "id": "CancelAbility",
+      "payload": [
+        "entityId",
+        "abilityId"
+      ]
+    },
+    {
+      "id": "Revive",
+      "payload": [
+        "entityId"
+      ]
+    },
+    {
+      "id": "EquipWeapon",
+      "payload": [
+        "playerId",
+        "weaponId"
+      ]
+    },
+    {
+      "id": "SetHazardActive",
+      "payload": [
+        "entityId",
+        "active"
+      ]
+    },
+    {
+      "id": "AddItem",
+      "payload": [
+        "containerId",
+        "itemId",
+        "count"
+      ],
+      "reply": true
+    },
+    {
+      "id": "RemoveItem",
+      "payload": [
+        "containerId",
+        "itemId",
+        "count"
+      ]
+    },
+    {
+      "id": "UseItem",
+      "payload": [
+        "containerId",
+        "itemId"
+      ],
+      "tags": [
+        "input"
+      ]
+    },
+    {
+      "id": "SpawnPickup",
+      "payload": [
+        "tableId",
+        "at"
+      ]
+    },
+    {
+      "id": "GrantCurrency",
+      "payload": [
+        "playerId",
+        "currency",
+        "amount"
+      ]
+    },
+    {
+      "id": "SpendCurrency",
+      "payload": [
+        "playerId",
+        "currency",
+        "amount"
+      ],
+      "reply": true
+    },
+    {
+      "id": "Purchase",
+      "payload": [
+        "playerId",
+        "offerId"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "reply": true
+    },
+    {
+      "id": "SetRecipe",
+      "payload": [
+        "entityId",
+        "recipeId"
+      ]
+    },
+    {
+      "id": "DrawCards",
+      "payload": [
+        "playerId",
+        "count"
+      ]
+    },
+    {
+      "id": "PlayCard",
+      "payload": [
+        "playerId",
+        "cardId",
+        "target"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "reply": true
+    },
+    {
+      "id": "ShuffleDeck",
+      "payload": [
+        "playerId"
+      ]
+    },
+    {
+      "id": "AddCard",
+      "payload": [
+        "playerId",
+        "cardId"
+      ]
+    },
+    {
+      "id": "CompleteObjective",
+      "payload": [
+        "objectiveId"
+      ]
+    },
+    {
+      "id": "AwardPoints",
+      "payload": [
+        "who",
+        "points",
+        "reason"
+      ]
+    },
+    {
+      "id": "StartWave",
+      "payload": [
+        "wave"
+      ]
+    },
+    {
+      "id": "EndTurn",
+      "payload": [
+        "playerId"
+      ],
+      "tags": [
+        "choice"
+      ]
+    },
+    {
+      "id": "GrantUnlock",
+      "payload": [
+        "playerId",
+        "unlockId"
+      ]
+    },
+    {
+      "id": "StartScope",
+      "payload": [
+        "scope",
+        "id",
+        "for (a player or entity; empty means everyone)"
+      ]
+    },
+    {
+      "id": "EndScope",
+      "payload": [
+        "scope",
+        "reason",
+        "for (a player or entity; empty means everyone)"
+      ]
+    },
+    {
+      "id": "SaveWorld",
+      "payload": [
+        "slot"
+      ]
+    },
+    {
+      "id": "LoadWorld",
+      "payload": [
+        "slot"
+      ]
+    },
+    {
+      "id": "MoveAction",
+      "payload": [
+        "entityId",
+        "action (jump | dash | climb | grab | crouch)",
+        "phase (pressed | held | released)",
+        "frame"
+      ],
+      "tags": [
+        "input"
+      ]
+    },
+    {
+      "id": "ApplyForce",
+      "payload": [
+        "entityId",
+        "force"
+      ]
+    },
+    {
+      "id": "TransferItems",
+      "payload": [
+        "from",
+        "to",
+        "itemId",
+        "count"
+      ],
+      "reply": true
+    },
+    {
+      "id": "SetSightRadius",
+      "payload": [
+        "playerId",
+        "radius"
+      ]
+    },
+    {
+      "id": "ReportPhrase",
+      "payload": [
+        "playerId",
+        "phraseId",
+        "confidence"
+      ],
+      "tags": [
+        "input"
+      ]
+    },
+    {
+      "id": "SpawnPiece",
+      "payload": [
+        "pieceId"
+      ]
+    },
+    {
+      "id": "LockPiece",
+      "payload": []
+    },
+    {
+      "id": "ExhaustCard",
+      "payload": [
+        "playerId",
+        "cardId"
+      ]
+    },
+    {
+      "id": "DiscardHand",
+      "payload": [
+        "playerId"
+      ]
+    },
+    {
+      "id": "UpgradeCard",
+      "payload": [
+        "playerId",
+        "cardId"
+      ]
+    },
+    {
+      "id": "RemoveCard",
+      "payload": [
+        "playerId",
+        "cardId"
+      ]
+    },
+    {
+      "id": "UpgradeStructure",
+      "payload": [
+        "playerId",
+        "entityId",
+        "to"
+      ],
+      "reply": true,
+      "tags": [
+        "choice"
+      ]
+    },
+    {
+      "id": "SellStructure",
+      "payload": [
+        "playerId",
+        "entityId"
+      ],
+      "tags": [
+        "choice"
+      ]
+    },
+    {
+      "id": "ChooseNext",
+      "payload": [
+        "playerId",
+        "choice"
+      ],
+      "tags": [
+        "choice"
+      ]
+    },
+    {
+      "id": "RevokeAbility",
+      "payload": [
+        "entityId",
+        "abilityId"
+      ]
+    },
+    {
+      "id": "RequestSleep",
+      "payload": [
+        "playerId"
+      ],
+      "tags": [
+        "input"
+      ]
+    },
+    {
+      "id": "MakeOffer",
+      "payload": [
+        "playerId",
+        "poolId",
+        "count"
+      ]
+    },
+    {
+      "id": "PickOffer",
+      "payload": [
+        "playerId",
+        "offerId",
+        "choice"
+      ],
+      "tags": [
+        "choice"
+      ]
+    },
+    {
+      "id": "FindPath",
+      "payload": [
+        "entityId",
+        "goal"
+      ]
+    },
+    {
+      "id": "FollowLane",
+      "payload": [
+        "entityId",
+        "pathId"
+      ]
+    },
+    {
+      "id": "StopLane",
+      "payload": [
+        "entityId",
+        "reason (blocked, arrived)"
+      ]
+    },
+    {
+      "id": "StartTurns",
+      "payload": [
+        "participants"
+      ]
+    },
+    {
+      "id": "SetMoveResource",
+      "payload": [
+        "entityId",
+        "resource",
+        "value"
+      ]
+    },
+    {
+      "id": "SetTimeScale",
+      "payload": [
+        "scale",
+        "seconds"
+      ]
+    },
+    {
+      "id": "PauseTimer",
+      "payload": [
+        "name",
+        "paused"
+      ]
+    },
+    {
+      "id": "ConnectNetwork",
+      "payload": [
+        "entityId",
+        "networkId"
+      ]
+    },
+    {
+      "id": "DisconnectNetwork",
+      "payload": [
+        "entityId"
+      ]
+    },
+    {
+      "id": "SetZoneProperty",
+      "payload": [
+        "zoneId",
+        "property",
+        "value"
+      ]
+    },
+    {
+      "id": "SetTile",
+      "payload": [
+        "map",
+        "cell",
+        "tileId"
+      ],
+      "tags": [
+        "input"
+      ]
+    },
+    {
+      "id": "SetTileState",
+      "payload": [
+        "map",
+        "cell",
+        "state"
+      ]
+    },
+    {
+      "id": "SetItemState",
+      "payload": [
+        "containerId",
+        "slot",
+        "state"
+      ]
+    },
+    {
+      "id": "SelectSlot",
+      "payload": [
+        "containerId",
+        "slot"
+      ],
+      "tags": [
+        "input"
+      ]
+    },
+    {
+      "id": "RevealClue",
+      "payload": [
+        "clueId",
+        "by"
+      ]
+    },
+    {
+      "id": "SubmitGuess",
+      "payload": [
+        "playerId",
+        "answerId"
+      ],
+      "tags": [
+        "choice"
+      ]
+    },
+    {
+      "id": "LoseLife",
+      "payload": [
+        "pool",
+        "count"
+      ]
+    },
+    {
+      "id": "SetLives",
+      "payload": [
+        "pool",
+        "left"
+      ]
+    },
+    {
+      "id": "GrantXP",
+      "payload": [
+        "playerId",
+        "amount",
+        "reason"
+      ]
+    }
+  ],
+  "events": [
+    {
+      "id": "PhaseChanged",
+      "payload": [
+        "from",
+        "to"
+      ],
+      "tags": [
+        "hud",
+        "cue",
+        "menu"
+      ]
+    },
+    {
+      "id": "RoundStarted",
+      "payload": [
+        "round",
+        "epoch"
+      ]
+    },
+    {
+      "id": "RoundEnded",
+      "payload": [
+        "round"
+      ]
+    },
+    {
+      "id": "MatchEnded",
+      "payload": [
+        "winner"
+      ],
+      "tags": [
+        "savepoint",
+        "menu"
+      ]
+    },
+    {
+      "id": "TimerExpired",
+      "payload": [
+        "name"
+      ],
+      "tags": [
+        "outcome"
+      ]
+    },
+    {
+      "id": "PlayerJoined",
+      "payload": [
+        "playerId"
+      ]
+    },
+    {
+      "id": "PlayerLeft",
+      "payload": [
+        "playerId"
+      ]
+    },
+    {
+      "id": "PlayerReady",
+      "payload": [
+        "playerId",
+        "ready"
+      ]
+    },
+    {
+      "id": "EntitySpawned",
+      "payload": [
+        "entityId",
+        "defId",
+        "owner"
+      ],
+      "tags": [
+        "camera"
+      ]
+    },
+    {
+      "id": "EntityDespawned",
+      "payload": [
+        "entityId"
+      ]
+    },
+    {
+      "id": "TagChanged",
+      "payload": [
+        "entityId",
+        "tag",
+        "added"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "FlagChanged",
+      "payload": [
+        "key",
+        "value"
+      ],
+      "tags": [
+        "progress"
+      ]
+    },
+    {
+      "id": "ProfileLoaded",
+      "payload": [
+        "playerId",
+        "version"
+      ]
+    },
+    {
+      "id": "Saved",
+      "payload": [
+        "playerId"
+      ]
+    },
+    {
+      "id": "TeamChanged",
+      "payload": [
+        "playerId",
+        "teamId"
+      ]
+    },
+    {
+      "id": "RoleAssigned",
+      "payload": [
+        "playerId",
+        "roleId"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "VoteStarted",
+      "payload": [
+        "voteId",
+        "topic"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "VoteResolved",
+      "payload": [
+        "voteId",
+        "result"
+      ],
+      "tags": [
+        "outcome",
+        "menu"
+      ]
+    },
+    {
+      "id": "Pinged",
+      "payload": [
+        "playerId",
+        "at",
+        "kind"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "DialogueLine",
+      "payload": [
+        "playerId",
+        "nodeId"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "DialogueEnded",
+      "payload": [
+        "playerId"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "TriggerEntered",
+      "payload": [
+        "volumeId",
+        "entityId"
+      ],
+      "tags": [
+        "progress"
+      ]
+    },
+    {
+      "id": "TriggerExited",
+      "payload": [
+        "volumeId",
+        "entityId"
+      ]
+    },
+    {
+      "id": "Collided",
+      "payload": [
+        "a",
+        "b",
+        "impulse"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "CellsChanged",
+      "payload": [
+        "cells"
+      ]
+    },
+    {
+      "id": "CellsCleared",
+      "payload": [
+        "count",
+        "by"
+      ],
+      "tags": [
+        "progress",
+        "cue"
+      ]
+    },
+    {
+      "id": "Interacted",
+      "payload": [
+        "playerId",
+        "entityId",
+        "state"
+      ],
+      "tags": [
+        "progress",
+        "cue"
+      ]
+    },
+    {
+      "id": "LevelLoaded",
+      "payload": [
+        "levelId"
+      ],
+      "tags": [
+        "camera"
+      ]
+    },
+    {
+      "id": "LevelCompleted",
+      "payload": [
+        "levelId"
+      ],
+      "tags": [
+        "progress",
+        "outcome"
+      ]
+    },
+    {
+      "id": "LayoutGenerated",
+      "payload": [
+        "seed"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "StructurePlaced",
+      "payload": [
+        "entityId",
+        "structureId"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "StructureRemoved",
+      "payload": [
+        "entityId"
+      ]
+    },
+    {
+      "id": "VehicleEntered",
+      "payload": [
+        "playerId",
+        "entityId"
+      ],
+      "tags": [
+        "camera"
+      ]
+    },
+    {
+      "id": "VehicleExited",
+      "payload": [
+        "playerId",
+        "entityId"
+      ],
+      "tags": [
+        "camera"
+      ]
+    },
+    {
+      "id": "DayStarted",
+      "payload": [
+        "day"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "SeasonChanged",
+      "payload": [
+        "season"
+      ]
+    },
+    {
+      "id": "AttributeChanged",
+      "payload": [
+        "entityId",
+        "attribute",
+        "from",
+        "to"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "EffectApplied",
+      "payload": [
+        "effectId",
+        "target"
+      ]
+    },
+    {
+      "id": "EffectRemoved",
+      "payload": [
+        "effectId",
+        "target"
+      ]
+    },
+    {
+      "id": "CueTriggered",
+      "payload": [
+        "cue",
+        "at"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "AbilityActivated",
+      "payload": [
+        "entityId",
+        "abilityId",
+        "target"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "AbilityEnded",
+      "payload": [
+        "entityId",
+        "abilityId"
+      ]
+    },
+    {
+      "id": "AbilityFailed",
+      "payload": [
+        "entityId",
+        "abilityId",
+        "reason"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "Died",
+      "payload": [
+        "entityId",
+        "by"
+      ],
+      "tags": [
+        "progress",
+        "outcome",
+        "cue",
+        "camera"
+      ]
+    },
+    {
+      "id": "Revived",
+      "payload": [
+        "entityId"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "Hit",
+      "payload": [
+        "source",
+        "target",
+        "weaponId",
+        "abilityId"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "HazardTriggered",
+      "payload": [
+        "entityId",
+        "hazardId",
+        "victim"
+      ],
+      "tags": [
+        "cue",
+        "progress",
+        "outcome"
+      ]
+    },
+    {
+      "id": "Perceived",
+      "payload": [
+        "entityId",
+        "target",
+        "how"
+      ]
+    },
+    {
+      "id": "LostSight",
+      "payload": [
+        "entityId",
+        "target"
+      ]
+    },
+    {
+      "id": "ItemAdded",
+      "payload": [
+        "playerId",
+        "itemId",
+        "count"
+      ],
+      "tags": [
+        "progress",
+        "hud"
+      ]
+    },
+    {
+      "id": "ItemRemoved",
+      "payload": [
+        "playerId",
+        "itemId",
+        "count"
+      ]
+    },
+    {
+      "id": "ItemUsed",
+      "payload": [
+        "playerId",
+        "itemId"
+      ]
+    },
+    {
+      "id": "PickedUp",
+      "payload": [
+        "playerId",
+        "entityId",
+        "itemId"
+      ],
+      "tags": [
+        "progress",
+        "cue"
+      ]
+    },
+    {
+      "id": "CurrencyChanged",
+      "payload": [
+        "playerId",
+        "currency",
+        "amount"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "Purchased",
+      "payload": [
+        "playerId",
+        "offerId"
+      ],
+      "tags": [
+        "cue",
+        "menu"
+      ]
+    },
+    {
+      "id": "PurchaseFailed",
+      "payload": [
+        "playerId",
+        "offerId",
+        "reason"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "ItemProduced",
+      "payload": [
+        "entityId",
+        "itemId"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "CardDrawn",
+      "payload": [
+        "playerId",
+        "cardId"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "CardPlayed",
+      "payload": [
+        "playerId",
+        "cardId",
+        "target"
+      ],
+      "tags": [
+        "progress"
+      ]
+    },
+    {
+      "id": "ObjectiveUpdated",
+      "payload": [
+        "objectiveId",
+        "count"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "ObjectiveCompleted",
+      "payload": [
+        "objectiveId"
+      ],
+      "tags": [
+        "progress",
+        "outcome"
+      ]
+    },
+    {
+      "id": "ScoreChanged",
+      "payload": [
+        "who",
+        "points"
+      ],
+      "tags": [
+        "outcome",
+        "hud",
+        "progress"
+      ]
+    },
+    {
+      "id": "OutcomeReached",
+      "payload": [
+        "winner",
+        "reason"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "WaveStarted",
+      "payload": [
+        "wave"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "WaveCleared",
+      "payload": [
+        "wave"
+      ],
+      "tags": [
+        "progress",
+        "outcome"
+      ]
+    },
+    {
+      "id": "TurnStarted",
+      "payload": [
+        "playerId",
+        "turnNumber"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ]
+    },
+    {
+      "id": "TurnEnded",
+      "payload": [
+        "playerId"
+      ]
+    },
+    {
+      "id": "CheckpointPassed",
+      "payload": [
+        "playerId",
+        "checkpoint",
+        "lap"
+      ],
+      "tags": [
+        "progress",
+        "hud"
+      ]
+    },
+    {
+      "id": "RaceFinished",
+      "payload": [
+        "playerId",
+        "place"
+      ],
+      "tags": [
+        "outcome"
+      ]
+    },
+    {
+      "id": "Unlocked",
+      "payload": [
+        "playerId",
+        "unlockId"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "ScopeStarted",
+      "payload": [
+        "scope",
+        "id",
+        "for",
+        "epoch"
+      ]
+    },
+    {
+      "id": "ScopeEnded",
+      "payload": [
+        "scope",
+        "id",
+        "for",
+        "reason"
+      ],
+      "tags": [
+        "savepoint"
+      ]
+    },
+    {
+      "id": "WorldLoaded",
+      "payload": [
+        "slot",
+        "version"
+      ]
+    },
+    {
+      "id": "Landed",
+      "payload": [
+        "entityId",
+        "speed"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "MoveStateChanged",
+      "payload": [
+        "entityId",
+        "from",
+        "to"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "CommandRefused",
+      "payload": [
+        "command",
+        "requestId",
+        "by",
+        "reason"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ]
+    },
+    {
+      "id": "ItemsTransferred",
+      "payload": [
+        "from",
+        "to",
+        "itemId",
+        "count"
+      ],
+      "tags": [
+        "progress"
+      ]
+    },
+    {
+      "id": "PhraseHeard",
+      "payload": [
+        "playerId",
+        "phraseId"
+      ],
+      "tags": [
+        "progress"
+      ]
+    },
+    {
+      "id": "PieceLocked",
+      "payload": [
+        "cells"
+      ],
+      "tags": [
+        "progress",
+        "cue"
+      ]
+    },
+    {
+      "id": "BoardFull",
+      "payload": [],
+      "tags": [
+        "outcome"
+      ]
+    },
+    {
+      "id": "ChoicesOffered",
+      "payload": [
+        "choices"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "DayEnded",
+      "payload": [
+        "day"
+      ],
+      "tags": [
+        "savepoint",
+        "hud"
+      ]
+    },
+    {
+      "id": "OfferMade",
+      "payload": [
+        "playerId",
+        "offerId",
+        "choices"
+      ],
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "id": "OfferPicked",
+      "payload": [
+        "playerId",
+        "offerId",
+        "reward"
+      ],
+      "tags": [
+        "progress"
+      ]
+    },
+    {
+      "id": "IntentChosen",
+      "payload": [
+        "entityId",
+        "intent"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "PathEnded",
+      "payload": [
+        "entityId",
+        "reached"
+      ],
+      "tags": []
+    },
+    {
+      "id": "LaneEnded",
+      "payload": [
+        "entityId",
+        "pathId"
+      ],
+      "tags": [
+        "progress",
+        "outcome"
+      ]
+    },
+    {
+      "id": "NetworkChanged",
+      "payload": [
+        "networkId",
+        "satisfaction"
+      ],
+      "tags": [
+        "hud"
+      ]
+    },
+    {
+      "id": "ZoneEntered",
+      "payload": [
+        "zoneId",
+        "entityId"
+      ],
+      "tags": [
+        "progress"
+      ]
+    },
+    {
+      "id": "ZoneLeft",
+      "payload": [
+        "zoneId",
+        "entityId"
+      ],
+      "tags": [
+        "progress"
+      ]
+    },
+    {
+      "id": "ZoneChanged",
+      "payload": [
+        "zoneId",
+        "property",
+        "value"
+      ],
+      "tags": [
+        "cue"
+      ]
+    },
+    {
+      "id": "TileChanged",
+      "payload": [
+        "map",
+        "cell",
+        "tileId",
+        "state"
+      ],
+      "tags": [
+        "progress"
+      ]
+    },
+    {
+      "id": "ClueRevealed",
+      "payload": [
+        "clueId"
+      ],
+      "tags": [
+        "progress",
+        "hud"
+      ]
+    },
+    {
+      "id": "GuessJudged",
+      "payload": [
+        "playerId",
+        "right"
+      ],
+      "tags": [
+        "outcome",
+        "progress"
+      ]
+    },
+    {
+      "id": "LivesOut",
+      "payload": [
+        "pool"
+      ],
+      "tags": [
+        "outcome"
+      ]
+    }
+  ],
+  "ports": [
+    {
+      "id": "input",
+      "name": "Input",
+      "purpose": "Buttons, sticks and touches, as named actions.",
+      "targets": {
+        "ue": "Enhanced Input (Input Actions, Mapping Contexts)",
+        "unity": "Input System (Input Actions)",
+        "godot": "InputMap actions + _unhandled_input",
+        "uefn": "Verse player input events and input trigger devices"
+      }
+    },
+    {
+      "id": "session",
+      "name": "Session",
+      "purpose": "Players joining and leaving; talking to each other.",
+      "targets": {
+        "ue": "GameSession + Online Subsystem (EOS)",
+        "unity": "Netcode for GameObjects + Lobby/Relay services",
+        "godot": "MultiplayerAPI with an ENet or WebRTC peer",
+        "uefn": "Island session: playspace player added/removed events"
+      }
+    },
+    {
+      "id": "network",
+      "name": "Network",
+      "purpose": "Copies data to the machines its authority mark allows; carries commands to the authority.",
+      "targets": {
+        "ue": "Property replication + Server RPCs",
+        "unity": "NetworkVariable + Rpc(SendTo.Server)",
+        "godot": "MultiplayerSynchronizer + @rpc",
+        "uefn": "Built in: Verse runs on the server and clients see the results"
+      }
+    },
+    {
+      "id": "character",
+      "name": "Character",
+      "purpose": "A body the player or AI moves, and the camera that follows it.",
+      "targets": {
+        "ue": "ACharacter + CharacterMovementComponent",
+        "unity": "CharacterController or Rigidbody + Cinemachine",
+        "godot": "CharacterBody3D/2D + Camera",
+        "uefn": "fort_character and camera devices"
+      }
+    },
+    {
+      "id": "world",
+      "name": "World",
+      "purpose": "Spawning, overlaps, traces and streaming in the physical world.",
+      "targets": {
+        "ue": "SpawnActor, overlap events, traces, World Partition",
+        "unity": "Instantiate, trigger colliders, Physics queries, Addressables",
+        "godot": "PackedScene.instantiate, Area3D/2D, PhysicsDirectSpaceState",
+        "uefn": "Scene Graph entities, prop spawning, trigger and volume devices"
+      }
+    },
+    {
+      "id": "navigation",
+      "name": "Navigation",
+      "purpose": "Paths for computer-controlled entities.",
+      "targets": {
+        "ue": "NavMesh + AAIController",
+        "unity": "AI Navigation (NavMeshAgent)",
+        "godot": "NavigationAgent3D/2D",
+        "uefn": "NPC spawner devices + Verse npc_behavior navigation"
+      }
+    },
+    {
+      "id": "time",
+      "name": "Time",
+      "purpose": "Elapsed time and waiting.",
+      "targets": {
+        "ue": "World time + FTimerManager",
+        "unity": "Time + coroutines",
+        "godot": "_process delta + Timer node",
+        "uefn": "Verse Sleep() and simulation time"
+      }
+    },
+    {
+      "id": "persistence",
+      "name": "Storage",
+      "purpose": "Writing saved data and reading it back.",
+      "targets": {
+        "ue": "USaveGame (local) or an online backend",
+        "unity": "JSON file, PlayerPrefs or Cloud Save",
+        "godot": "FileAccess / ConfigFile under user://",
+        "uefn": "persistable weak_map(player, class)"
+      }
+    },
+    {
+      "id": "ui",
+      "name": "UI",
+      "purpose": "Screens, HUD and menus.",
+      "targets": {
+        "ue": "UMG / CommonUI",
+        "unity": "UI Toolkit or uGUI",
+        "godot": "Control nodes",
+        "uefn": "Verse UI (canvas and widgets) and HUD devices"
+      }
+    },
+    {
+      "id": "sound",
+      "name": "Sound",
+      "purpose": "Playing sounds and music.",
+      "targets": {
+        "ue": "MetaSounds + Audio components",
+        "unity": "AudioSource + Audio Mixer",
+        "godot": "AudioStreamPlayer",
+        "uefn": "Audio player devices"
+      }
+    },
+    {
+      "id": "effects",
+      "name": "Effects",
+      "purpose": "Particles, flashes and shakes.",
+      "targets": {
+        "ue": "Niagara (and GameplayCue notifies)",
+        "unity": "VFX Graph / Particle System",
+        "godot": "GPUParticles",
+        "uefn": "VFX spawner and creator devices"
+      }
+    }
+  ],
+  "engines": [
+    {
+      "id": "ue",
+      "name": "Unreal Engine"
+    },
+    {
+      "id": "unity",
+      "name": "Unity"
+    },
+    {
+      "id": "godot",
+      "name": "Godot"
+    },
+    {
+      "id": "uefn",
+      "name": "UEFN"
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "replication",
+      "name": "Replicated multiplayer",
+      "ue": "yes",
+      "unity": "yes",
+      "godot": "yes",
+      "uefn": "yes"
+    },
+    {
+      "id": "hidden-info",
+      "name": "Data only one player may see",
+      "ue": "yes",
+      "unity": "yes",
+      "godot": "partial",
+      "uefn": "partial"
+    },
+    {
+      "id": "runtime-spawn",
+      "name": "Spawning things while playing",
+      "ue": "yes",
+      "unity": "yes",
+      "godot": "yes",
+      "uefn": "partial"
+    },
+    {
+      "id": "navmesh",
+      "name": "Pathfinding for AI",
+      "ue": "yes",
+      "unity": "yes",
+      "godot": "yes",
+      "uefn": "partial"
+    },
+    {
+      "id": "vehicle-physics",
+      "name": "Drivable vehicle physics",
+      "ue": "yes",
+      "unity": "partial",
+      "godot": "partial",
+      "uefn": "partial"
+    },
+    {
+      "id": "custom-ui",
+      "name": "Fully custom screens",
+      "ue": "yes",
+      "unity": "yes",
+      "godot": "yes",
+      "uefn": "partial"
+    },
+    {
+      "id": "voice-chat",
+      "name": "Voice and proximity chat you control",
+      "ue": "partial",
+      "unity": "partial",
+      "godot": "build",
+      "uefn": "partial"
+    },
+    {
+      "id": "procedural-geometry",
+      "name": "Building levels from code",
+      "ue": "yes",
+      "unity": "yes",
+      "godot": "yes",
+      "uefn": "partial"
+    },
+    {
+      "id": "many-entities",
+      "name": "Tens of thousands of simulated things",
+      "ue": "partial",
+      "unity": "yes",
+      "godot": "partial",
+      "uefn": "no"
+    },
+    {
+      "id": "two-d",
+      "name": "A true 2D game",
+      "ue": "partial",
+      "unity": "yes",
+      "godot": "yes",
+      "uefn": "partial"
+    },
+    {
+      "id": "ability-system",
+      "name": "Attributes, effects and abilities",
+      "ue": "yes",
+      "unity": "build",
+      "godot": "build",
+      "uefn": "build"
+    },
+    {
+      "id": "saved-per-player",
+      "name": "Saved data per player (local save file)",
+      "ue": "yes",
+      "unity": "yes",
+      "godot": "yes",
+      "uefn": "yes"
+    },
+    {
+      "id": "physics-ball",
+      "name": "Responsive physics objects (balls, crates)",
+      "ue": "yes",
+      "unity": "yes",
+      "godot": "yes",
+      "uefn": "partial"
+    },
+    {
+      "id": "cloud-saves",
+      "name": "Saves kept online across devices",
+      "ue": "partial",
+      "unity": "partial",
+      "godot": "build",
+      "uefn": "yes"
+    },
+    {
+      "id": "prediction",
+      "name": "Client prediction and rollback",
+      "ue": "partial",
+      "unity": "partial",
+      "godot": "build",
+      "uefn": "no"
+    },
+    {
+      "id": "lockstep",
+      "name": "Deterministic lockstep simulation",
+      "ue": "build",
+      "unity": "build",
+      "godot": "build",
+      "uefn": "no"
+    },
+    {
+      "id": "per-player-vision",
+      "name": "Different view of the world per player (fog of war)",
+      "ue": "partial",
+      "unity": "partial",
+      "godot": "partial",
+      "uefn": "no"
+    },
+    {
+      "id": "speech-recognition",
+      "name": "Recognising spoken phrases",
+      "ue": "partial",
+      "unity": "partial",
+      "godot": "build",
+      "uefn": "no"
+    },
+    {
+      "id": "world-pointer",
+      "name": "Pointing at places in the world (mouse or touch)",
+      "ue": "yes",
+      "unity": "yes",
+      "godot": "yes",
+      "uefn": "partial"
+    }
+  ],
+  "capabilityKey": {
+    "yes": "Built in.",
+    "partial": "Possible, with limits or a package. Worth a look before building.",
+    "build": "Not built in; the Forge adapter for this engine has to provide it.",
+    "no": "Not possible today. A design that needs it is refused for this engine.",
+    "_note": "Forge's reading of each engine as of December 2026. Check against current docs before relying on it.",
+    "fallback": "A game can name a fallback for a capability its engine lacks; the checker then warns instead of refusing."
+  },
+  "roles": [
+    {
+      "id": "service",
+      "name": "Game-wide service",
+      "ue": "UGameInstanceSubsystem / UWorldSubsystem",
+      "unity": "Plain C# service or a persistent MonoBehaviour (DontDestroyOnLoad)",
+      "godot": "Autoload singleton",
+      "uefn": "A Verse creative_device placed once"
+    },
+    {
+      "id": "event",
+      "name": "Message bus",
+      "ue": "Gameplay Message Subsystem / delegates",
+      "unity": "C# events or ScriptableObject event channels",
+      "godot": "Signals on an EventBus autoload",
+      "uefn": "Verse event() / listenable"
+    },
+    {
+      "id": "rules-authority",
+      "name": "Rules authority (server only)",
+      "ue": "AGameModeBase",
+      "unity": "Server-side GameManager (NetworkBehaviour)",
+      "godot": "Autoload that runs on the multiplayer authority",
+      "uefn": "Verse creative_device (Verse runs on the server)"
+    },
+    {
+      "id": "match-state",
+      "name": "Shared match state",
+      "ue": "AGameStateBase (replicated)",
+      "unity": "NetworkBehaviour with NetworkVariables",
+      "godot": "Node with a MultiplayerSynchronizer",
+      "uefn": "Fields on the game's Verse device, shown through UI"
+    },
+    {
+      "id": "player",
+      "name": "Per-player record",
+      "ue": "APlayerState (replicated)",
+      "unity": "Player NetworkObject + data component",
+      "godot": "Player scene owned by the peer id",
+      "uefn": "agent/player + weak_map keyed by player"
+    },
+    {
+      "id": "controller",
+      "name": "Controller (player or AI)",
+      "ue": "APlayerController / AAIController",
+      "unity": "PlayerInput component / AI MonoBehaviour",
+      "godot": "Input handling in the player node / AI node",
+      "uefn": "Verse input events / npc_behavior"
+    },
+    {
+      "id": "entity",
+      "name": "Entity",
+      "ue": "AActor / APawn / ACharacter",
+      "unity": "GameObject prefab (or a DOTS Entity)",
+      "godot": "PackedScene instance (Node2D/Node3D)",
+      "uefn": "Scene Graph entity or creative_prop"
+    },
+    {
+      "id": "component",
+      "name": "Per-entity state",
+      "ue": "UActorComponent",
+      "unity": "MonoBehaviour (or IComponentData)",
+      "godot": "Child Node",
+      "uefn": "Scene Graph component (Verse)"
+    },
+    {
+      "id": "attributes",
+      "name": "Attributes and effects",
+      "ue": "GAS: UAttributeSet + UGameplayEffect on a UAbilitySystemComponent",
+      "unity": "Custom stats component (no built-in GAS)",
+      "godot": "Custom stats Node or Resource",
+      "uefn": "Custom Verse classes (fort_character health and shield are built in)"
+    },
+    {
+      "id": "tags",
+      "name": "Tags",
+      "ue": "FGameplayTagContainer",
+      "unity": "Custom tag set (Unity's own tag is one per object)",
+      "godot": "Node groups or a StringName set",
+      "uefn": "Verse gameplay tags (tag classes)"
+    },
+    {
+      "id": "abilities",
+      "name": "Abilities",
+      "ue": "GAS: UGameplayAbility",
+      "unity": "Custom ability ScriptableObjects",
+      "godot": "Custom ability Resources",
+      "uefn": "Custom Verse classes"
+    },
+    {
+      "id": "definition",
+      "name": "Content definition",
+      "ue": "UPrimaryDataAsset / UDataTable",
+      "unity": "ScriptableObject",
+      "godot": "Resource (.tres)",
+      "uefn": "Verse classes and editable device properties"
+    },
+    {
+      "id": "saved",
+      "name": "Saved data",
+      "ue": "USaveGame (or an online backend)",
+      "unity": "Serialized JSON / Cloud Save",
+      "godot": "FileAccess or ConfigFile in user://",
+      "uefn": "persistable weak_map(player, class)"
+    },
+    {
+      "id": "timer",
+      "name": "Timers",
+      "ue": "FTimerManager / end times in GameState",
+      "unity": "End times + Update or coroutines",
+      "godot": "Timer nodes / end times",
+      "uefn": "Verse Sleep() with end times"
+    },
+    {
+      "id": "widget",
+      "name": "Screen",
+      "ue": "UMG UUserWidget / CommonUI",
+      "unity": "UI Toolkit document or uGUI canvas",
+      "godot": "Control scene",
+      "uefn": "Verse UI widget or HUD device"
+    },
+    {
+      "id": "camera",
+      "name": "Camera",
+      "ue": "APlayerCameraManager / camera component",
+      "unity": "Cinemachine camera",
+      "godot": "Camera2D / Camera3D",
+      "uefn": "Camera devices"
+    },
+    {
+      "id": "cue",
+      "name": "Cue (sound or visual)",
+      "ue": "GameplayCue notify + Niagara/MetaSound",
+      "unity": "Listener that plays VFX Graph / AudioSource",
+      "godot": "AnimationPlayer, GPUParticles, AudioStreamPlayer",
+      "uefn": "VFX and audio player devices"
+    }
+  ],
+  "homes": [
+    {
+      "match": {
+        "lifetime": "content"
+      },
+      "ue": "UDataAsset / UDataTable",
+      "unity": "ScriptableObject",
+      "godot": "Resource (.tres)",
+      "uefn": "Verse constants or device properties"
+    },
+    {
+      "match": {
+        "lifetime": "saved"
+      },
+      "ue": "USaveGame",
+      "unity": "Save file / Cloud Save",
+      "godot": "user:// save file",
+      "uefn": "persistable weak_map"
+    },
+    {
+      "match": {
+        "authority": "group"
+      },
+      "ue": "Replicated with a custom relevancy or condition per group",
+      "unity": "NetworkVariable with per-client visibility",
+      "godot": "Synchronizer with a visibility filter per peer",
+      "uefn": "Server-side map, shown only through each player's UI"
+    },
+    {
+      "match": {
+        "authority": "server",
+        "keyedBy": "game"
+      },
+      "ue": "AGameModeBase or a world subsystem",
+      "unity": "Server-only manager",
+      "godot": "Autoload on the authority",
+      "uefn": "Game device fields (server)"
+    },
+    {
+      "match": {
+        "keyedBy": "game"
+      },
+      "ue": "AGameStateBase",
+      "unity": "NetworkVariable on the match object",
+      "godot": "Synchronized match node",
+      "uefn": "Game device fields, shown through UI"
+    },
+    {
+      "match": {
+        "authority": "server",
+        "keyedBy": "player"
+      },
+      "ue": "AGameModeBase map keyed by player",
+      "unity": "Server-only dictionary by client id",
+      "godot": "Authority-only dictionary by peer id",
+      "uefn": "weak_map(player, t) on the device"
+    },
+    {
+      "match": {
+        "keyedBy": "player"
+      },
+      "ue": "APlayerState (owner-only if 'owner')",
+      "unity": "Player object NetworkVariable",
+      "godot": "Player node property, synchronized",
+      "uefn": "weak_map(player, t) shown per player"
+    },
+    {
+      "match": {
+        "authority": "server",
+        "keyedBy": "entity"
+      },
+      "ue": "Server-only component (not replicated) or a server map keyed by actor",
+      "unity": "Server-only component or dictionary (never a NetworkVariable)",
+      "godot": "Authority-only node or dictionary (not synchronized)",
+      "uefn": "Server-side map keyed by entity in Verse"
+    },
+    {
+      "match": {
+        "keyedBy": "entity"
+      },
+      "ue": "UActorComponent on the actor (GAS: the ASC)",
+      "unity": "Component on the GameObject",
+      "godot": "Child node or property on the entity",
+      "uefn": "Scene Graph component on the entity"
+    }
+  ]
+}

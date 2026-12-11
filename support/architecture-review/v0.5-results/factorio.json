@@ -1,0 +1,1066 @@
+{
+  "id": "factorio",
+  "name": "Factorio",
+  "type": "Factory building and automation",
+  "preset": "sim_tycoon",
+  "engine": "ue",
+  "players": "1-64 (co-op, deterministic lockstep)",
+  "summary": "One persistent, procedurally grown world where players mine ore, hand-craft, then automate mining, belts, inserters, assemblers, fluids and electric networks, research a tech tree with science packs, defend against biters that attack pollution sources, and launch a rocket; played solo or in lockstep co-op and saved as a whole world.",
+  "modules": [
+    "online",
+    "spawning",
+    "building",
+    "inventory",
+    "production",
+    "bulk",
+    "tilemap",
+    "motion",
+    "combat",
+    "ai",
+    "pathfinding",
+    "calendar",
+    "objectives",
+    "win"
+  ],
+  "strategies": [
+    "net-lockstep",
+    "spawn-fixed",
+    "move-character",
+    "win-objectives",
+    "calc-resistance"
+  ],
+  "lifetimes": {
+    "Structures": "saved",
+    "Inventories": "saved",
+    "Machines": "saved",
+    "Networks": "saved",
+    "Tiles": "saved",
+    "EntityRegistry": "saved",
+    "RandomStreams": "saved",
+    "ObjectiveState": "saved",
+    "Calendar": "saved",
+    "AttributeState": "saved",
+    "Motion": "saved",
+    "AiState": "saved"
+  },
+  "needs": [
+    "many-entities"
+  ],
+  "content": [
+    {
+      "table": "ItemDefs",
+      "rows": "Every item: ores, plates, intermediates, science packs, ammo, buildables (each names its StructureDefs row); fluids as items with an amount, so they can sit in a machine's container; stack sizes"
+    },
+    {
+      "table": "RecipeDefs",
+      "rows": "Every recipe: inputs and outputs (items and fluids), craft seconds, machine category (hand, assembler, furnace, chemical plant, refinery, silo); one zero-input recipe per ore, so a mining drill is a production machine"
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "Every placeable: footprint, cost (an item, not currency), entity row, crafting speed, power draw, pollution per minute, fluid and belt connection points, inserter reach, container size"
+    },
+    {
+      "table": "NetworkDefs",
+      "rows": "Belt tiers (speed, lane capacity), pipe capacity, pole wire reach and supply area, accumulator capacity"
+    },
+    {
+      "table": "TileDefs",
+      "rows": "Terrain layer (grass, sand, water, concrete, walkable) and resource layer (iron, copper, coal, stone, uranium, crude oil; state = amount left)"
+    },
+    {
+      "table": "EntityDefs / MovementDefs",
+      "rows": "The engineer, biters, spitters, worms, spawners, trees, rocks and an entity row per building; movementProfile: engineer and biters both on move-character profiles with their own speeds"
+    },
+    {
+      "table": "AttributeDefs / EffectDefs",
+      "rows": "Health, resistances (physical, acid, fire, explosion) as flat and percent pairs; damage effects for bullets, bites, acid"
+    },
+    {
+      "table": "AbilityDefs / WeaponDefs / AiDefs",
+      "rows": "Turret and engineer weapons, bites, acid; biter unit, turret and worm targeting behaviours"
+    },
+    {
+      "table": "TechDefs (extension, owned by content automatically in v0.4)",
+      "rows": "About 200 technologies: prerequisites, packs per unit, unit count, seconds per unit, recipes and bonuses unlocked"
+    },
+    {
+      "table": "GenDefs",
+      "rows": "Map generation: ore patch frequency, size and richness; enemy base density; trees; water. Read by the chunk generator extension"
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "One required objective: launch a rocket (completed by CompleteObjective from the silo watcher)"
+    },
+    {
+      "table": "FlowDef / GameRules",
+      "rows": "Continuous flow; seed, evolution factors (time, pollution, kills), expansion cooldowns, peaceful mode, pollution diffusion and absorption, day length"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Placing, rotating and removing buildings",
+      "to": "building (Structures with facing, StructureDefs footprint and item cost) + entities; link building.remove-destroyed",
+      "how": "Controls send PlaceStructure (input, with facing and frame); building checks the footprint against Tiles, takes the item from the engineer's container (RemoveItem) and spawns the entity. A destroyed building is removed by the building.remove-destroyed link. Rotating a building already placed has no command (gap)."
+    },
+    {
+      "concept": "Chests, machine buffers, turret ammo, the engineer's inventory",
+      "to": "inventory (Inventories keyed by entity)",
+      "how": "Every item holder is a container; AddItem, RemoveItem and TransferItems name a containerId, so player-to-chest is one atomic TransferItems from the model Menus (TransferItems tagged choice in this game). Items on the ground are WorldItems (DropItem, PickUpItem)."
+    },
+    {
+      "concept": "Belts, splitters, undergrounds",
+      "to": "bulk (Networks, kind belt; NetworkDefs)",
+      "how": "Each belt line is a network stepped in one pass per frame off the bus; Networks.lanes holds the items on each lane and bulk owns them. Only NetworkChanged summaries reach the bus."
+    },
+    {
+      "concept": "Inserters",
+      "to": "bulk (Networks, kind inserter; NetworkDefs reach)",
+      "how": "An inserter is a network of kind inserter between a pickup and a drop point; bulk moves the item into or out of a container with a batched TransferItems to inventory, so inventory stays the one owner. Swing progress and the held item have no named field (they ride in flow)."
+    },
+    {
+      "concept": "Assemblers, furnaces, chemical plants, refineries",
+      "to": "production (Machines, SetRecipe, ItemProduced) with readsIf Networks",
+      "how": "Production as it stands: pull from the input container, work scaled by the power network's satisfaction (readsIf Networks), push to the output container. Fluids are items in the machine's container, moved by pipe networks through TransferItems. Production still cannot refuse an unresearched recipe and has no module or beacon slots (gap). SetRecipe is tagged choice, so the model Menus set it."
+    },
+    {
+      "concept": "Fluids (pipes, pumps, tanks)",
+      "to": "bulk (Networks, kind pipe)",
+      "how": "Pipe networks step with belts and power; fluid enters and leaves machines with TransferItems to the machine's container."
+    },
+    {
+      "concept": "Electric networks",
+      "to": "bulk (Networks, kind power) + factory_links",
+      "how": "factory_links turns placed poles, belts, pipes and inserters into ConnectNetwork / DisconnectNetwork; bulk balances supply and demand and writes satisfaction, which production reads. Bulk reads neither Calendar nor Machines, so solar by time of day and demand from working machines are assumed (gap)."
+    },
+    {
+      "concept": "Ore patches, mining drills, hand mining",
+      "to": "tilemap (Tiles, resource layer) + production + mining extension",
+      "how": "A drill is a production machine with the ore's zero-input recipe; mining hears ItemProduced from a drill and sends SetTileState to deplete the tile, then SetRecipe to stop it when empty. MineByHand (tagged input) does SetTileState plus AddItem into the engineer's container."
+    },
+    {
+      "concept": "Hand crafting queue",
+      "to": "handcraft extension (CraftQueues, tagged hud)",
+      "how": "CraftByHand (tagged choice) reaches the model Menus with no wiring; on completion RemoveItem then AddItem on the engineer's container. Inventory still cannot convert items."
+    },
+    {
+      "concept": "Research tree and labs",
+      "to": "research extension (ResearchState tagged hud; TechDefs content)",
+      "how": "StartResearch (tagged choice) picks a tech; labs are entities with containers, research removes packs each unit and reads lab power from Networks; ResearchCompleted (tagged hud, cue) reaches the HUD. TechDefs no longer needs an owner system."
+    },
+    {
+      "concept": "Pollution, biter attacks, expansion, evolution",
+      "to": "pollution + enemies extensions; ai, pathfinding, motion, combat",
+      "how": "Spawners absorbing pollution buy units; enemies sends SpawnEntity and FindPath for each unit of an attack group (pathfinding steers through motion), instead of moving units itself. AI picks targets and fires abilities."
+    },
+    {
+      "concept": "Turrets and damage with resistances",
+      "to": "ai (targeting), abilities, combat, attributes with calc-resistance",
+      "how": "Turret AI picks a target with the ability's targets filter and sends ActivateAbility; combat applies a damage effect; the resistance rule subtracts flat then percent. Abilities still charge attributes, not ammo in the turret's container (gap)."
+    },
+    {
+      "concept": "Engineer and biter movement",
+      "to": "motion (Motion) with movement profiles on EntityDefs",
+      "how": "Controls send MoveEntity; motion is now serializable, so positions go into the world save."
+    },
+    {
+      "concept": "Infinite, on-demand map",
+      "to": "chunks extension (ChunkMap) + tilemap",
+      "how": "Generates 32x32 chunks from the seed as players approach, writing terrain and ore with SetTile / SetTileState and spawning nests, trees and rocks. procgen still only builds once at round or run start."
+    },
+    {
+      "concept": "Rocket launch win, lockstep and the world save",
+      "to": "objectives + win (win-objectives); sync with net-lockstep; save (WorldSave)",
+      "how": "The rocket-launched link hears ItemProduced and, when it is a launched rocket, sends CompleteObjective; win says so once while the continuous flow carries on. Every peer runs the same simulation; save writes every serializable owner's saved data at savepoints (DayEnded)."
+    },
+    {
+      "concept": "Factory screens (inventory, machine, chest, crafting, research, map, save)",
+      "to": "model Menus (readsAny menu, sendsAny choice) + top-level tags",
+      "how": "The game tags Structures, Machines, Inventories and Networks with menu and SetRecipe, TransferItems, RemoveStructure, SaveWorld and LoadWorld with choice, so the model Menus show and send them; no screen replacement."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "layer": "systems",
+      "instance": "game",
+      "phase": "simulation",
+      "id": "research",
+      "name": "Research",
+      "pattern": "Prerequisite graph",
+      "role": "service",
+      "ticks": true,
+      "owns": [
+        "ResearchState"
+      ],
+      "reads": [
+        "TechDefs",
+        "Structures",
+        "Inventories",
+        "Networks"
+      ],
+      "handles": [
+        "StartResearch"
+      ],
+      "listens": [],
+      "sends": [
+        "RemoveItem"
+      ],
+      "emits": [
+        "ResearchCompleted"
+      ],
+      "uses": [],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "The current research and its progress; labs consume packs from their containers at the speed their power allows; finished techs unlock recipes and bonuses.",
+      "why": "Progression and GrantUnlock are per player and kept in the profile; offers draw rewards. Neither runs a prerequisite graph that consumes science packs from lab containers over time for a whole force, in the world save."
+    },
+    {
+      "kind": "system",
+      "layer": "systems",
+      "instance": "game",
+      "phase": "simulation",
+      "id": "handcraft",
+      "name": "Hand crafting",
+      "pattern": "Queue",
+      "role": "player",
+      "ticks": true,
+      "owns": [
+        "CraftQueues"
+      ],
+      "reads": [
+        "RecipeDefs",
+        "ResearchState",
+        "Inventories"
+      ],
+      "handles": [
+        "CraftByHand"
+      ],
+      "listens": [],
+      "sends": [
+        "RemoveItem",
+        "AddItem"
+      ],
+      "emits": [],
+      "uses": [],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Each player's crafting queue, with intermediate sub-recipes.",
+      "why": "Inventory moves items but does not convert them; production only runs on placed machines (Machines are created on StructurePlaced), so the engineer cannot be a machine."
+    },
+    {
+      "kind": "system",
+      "layer": "systems",
+      "instance": "game",
+      "phase": "commands",
+      "id": "mining",
+      "name": "Mining",
+      "pattern": "Glue",
+      "role": "service",
+      "reads": [
+        "Tiles",
+        "Structures",
+        "StructureDefs"
+      ],
+      "handles": [
+        "MineByHand"
+      ],
+      "listens": [
+        "StructurePlaced",
+        "ItemProduced"
+      ],
+      "sends": [
+        "SetRecipe",
+        "SetTileState",
+        "AddItem"
+      ],
+      "emits": [],
+      "uses": [],
+      "implements": [],
+      "purpose": "Sets each new drill to the recipe of the ore under its footprint, depletes a tile under it for every ore produced, stops the drill when the patch runs out; hand mining.",
+      "why": "A link could fire on ItemProduced, but it copies event fields: it cannot pick which tile under a 2x2 or 5x5 drill to deplete, decrement an amount, or choose a recipe from the ore under a new drill. Interact and the tilemap.use-tool link are for items used on a tile, not mining one by hand."
+    },
+    {
+      "kind": "system",
+      "layer": "systems",
+      "instance": "game",
+      "phase": "commands",
+      "id": "factory_links",
+      "name": "Connections",
+      "pattern": "Topology builder",
+      "role": "service",
+      "owns": [],
+      "reads": [
+        "Structures",
+        "StructureDefs",
+        "NetworkDefs",
+        "Networks"
+      ],
+      "handles": [],
+      "listens": [
+        "StructurePlaced",
+        "StructureRemoved"
+      ],
+      "sends": [
+        "ConnectNetwork",
+        "DisconnectNetwork"
+      ],
+      "emits": [],
+      "uses": [],
+      "implements": [],
+      "purpose": "Works out which belt line, pipe system, pole network or inserter pair a placed building joins, from Structures.at, Structures.facing, footprint, NetworkDefs reach and connection points; disconnects it when removed.",
+      "why": "Bulk handles ConnectNetwork and now reads Structures, but nothing in the model sends ConnectNetwork, and a link cannot compute which network a building joins (the networkId is not in StructurePlaced)."
+    },
+    {
+      "kind": "system",
+      "layer": "systems",
+      "instance": "game",
+      "phase": "simulation",
+      "id": "pollution",
+      "name": "Pollution",
+      "pattern": "Diffusion field",
+      "role": "service",
+      "ticks": true,
+      "owns": [
+        "PollutionMap"
+      ],
+      "reads": [
+        "Machines",
+        "StructureDefs",
+        "Tiles",
+        "EnemyBases",
+        "GameRules"
+      ],
+      "handles": [],
+      "listens": [],
+      "sends": [],
+      "emits": [
+        "PollutionAbsorbed"
+      ],
+      "uses": [],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Emission per chunk from working machines, spread to neighbours, absorption by terrain, trees and spawners.",
+      "why": "No spatial field that steps over time: tilemap holds tile state but does not tick, diffusing through SetTileState would put a command per chunk per update on the bus, and keys are still game, player, entity, pair and location, with no chunk."
+    },
+    {
+      "kind": "system",
+      "layer": "systems",
+      "instance": "game",
+      "phase": "simulation",
+      "id": "enemies",
+      "name": "Enemy bases and evolution",
+      "pattern": "Director",
+      "role": "rules-authority",
+      "ticks": true,
+      "owns": [
+        "EnemyBases"
+      ],
+      "reads": [
+        "GameRules",
+        "EntityDefs",
+        "Structures"
+      ],
+      "handles": [],
+      "listens": [
+        "PollutionAbsorbed",
+        "Died"
+      ],
+      "sends": [
+        "SpawnEntity",
+        "FindPath"
+      ],
+      "emits": [],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Spawners turn absorbed pollution into attack groups and send them at polluters; evolution rises with time, pollution and kills; expansion parties build new bases.",
+      "why": "Waves are a fixed table, not pollution-driven. AI owns its goal but no command sets it from outside (no SetAiGoal), and pathfinding keeps one Paths per entity, so this director sends FindPath for each unit of an attack group."
+    },
+    {
+      "kind": "system",
+      "layer": "systems",
+      "instance": "game",
+      "phase": "simulation",
+      "id": "chunks",
+      "name": "Chunk generator",
+      "pattern": "On-demand builder",
+      "role": "rules-authority",
+      "ticks": true,
+      "owns": [
+        "ChunkMap"
+      ],
+      "reads": [
+        "GenDefs",
+        "GameRules",
+        "Motion",
+        "Structures"
+      ],
+      "handles": [],
+      "listens": [],
+      "sends": [
+        "SpawnEntity",
+        "SetTile",
+        "SetTileState"
+      ],
+      "emits": [
+        "ChunkGenerated"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Generates 32x32 chunks from the seed as players and radars come near, writing terrain and ore into the tile map.",
+      "why": "procgen still builds one Layout when a round or run starts; Factorio's world grows while playing. LevelState per location does not help: it is one surface that grows, not separate places."
+    },
+    {
+      "kind": "system",
+      "id": "world_render",
+      "name": "Instanced world renderer",
+      "layer": "presentation",
+      "pattern": "Batched instances",
+      "instance": "player",
+      "role": "world-view",
+      "phase": "presentation",
+      "reads": [
+        "Networks",
+        "Structures",
+        "Motion",
+        "Tiles",
+        "PollutionMap",
+        "ChunkMap"
+      ],
+      "listens": [
+        "StructurePlaced",
+        "StructureRemoved",
+        "ChunkGenerated",
+        "NetworkChanged"
+      ],
+      "uses": [
+        "world"
+      ],
+      "purpose": "Draws terrain, belts and the items on their lanes, inserters and machines as instanced meshes for what is on screen, plus the zoomed-out map.",
+      "why": "v0.5 adds the world-view role (UE: HISM), so it no longer collides with Audio, but the model has no instanced-rendering system or port of its own: every many-entities game writes this."
+    },
+    {
+      "kind": "strategy",
+      "id": "calc-resistance",
+      "name": "Flat then percent resistance",
+      "implements": "effectcalc",
+      "line": "Damage minus the target's flat resistance, then reduced by its percent resistance, with a minimum.",
+      "why": "calc-add-multiply has no subtract-then-reduce form."
+    },
+    {
+      "kind": "data",
+      "id": "ResearchState",
+      "lifetime": "saved",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "current",
+        "progress",
+        "researched",
+        "unlockedRecipes",
+        "bonuses"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ],
+      "why": "Per force really; one force in co-op. Tagged so the HUD and screens read it."
+    },
+    {
+      "kind": "data",
+      "id": "TechDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "techId",
+        "prerequisites",
+        "packs",
+        "units",
+        "secondsPerUnit",
+        "unlocks"
+      ],
+      "why": "New content table; owned by content automatically."
+    },
+    {
+      "kind": "data",
+      "id": "CraftQueues",
+      "lifetime": "saved",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "queue (recipeId, count)",
+        "progress"
+      ],
+      "tags": [
+        "hud"
+      ],
+      "why": "Hand crafting."
+    },
+    {
+      "kind": "data",
+      "id": "PollutionMap",
+      "lifetime": "saved",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "chunk",
+        "amount"
+      ],
+      "why": "Keyed by chunk really."
+    },
+    {
+      "kind": "data",
+      "id": "EnemyBases",
+      "lifetime": "saved",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "spawnerId",
+        "absorbed",
+        "pendingUnits",
+        "evolution",
+        "nextExpansionAt"
+      ],
+      "why": "Pollution-driven attacks and evolution."
+    },
+    {
+      "kind": "data",
+      "id": "ChunkMap",
+      "lifetime": "saved",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "chunk",
+        "generated",
+        "charted"
+      ],
+      "why": "Infinite map.",
+      "tags": [
+        "menu"
+      ]
+    },
+    {
+      "kind": "command",
+      "id": "StartResearch",
+      "payload": [
+        "playerId",
+        "techId"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "why": "Pick research."
+    },
+    {
+      "kind": "command",
+      "id": "MineByHand",
+      "payload": [
+        "playerId",
+        "cell",
+        "frame"
+      ],
+      "tags": [
+        "input"
+      ],
+      "why": "Hand mining (Interact is for usable objects, not tiles)."
+    },
+    {
+      "kind": "command",
+      "id": "CraftByHand",
+      "payload": [
+        "playerId",
+        "recipeId",
+        "count"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "why": "Hand crafting."
+    },
+    {
+      "kind": "event",
+      "id": "ResearchCompleted",
+      "payload": [
+        "techId"
+      ],
+      "tags": [
+        "hud",
+        "cue"
+      ],
+      "why": "Unlocks."
+    },
+    {
+      "kind": "event",
+      "id": "PollutionAbsorbed",
+      "payload": [
+        "spawnerId",
+        "amount"
+      ],
+      "why": "Drives attacks."
+    },
+    {
+      "kind": "event",
+      "id": "ChunkGenerated",
+      "payload": [
+        "chunk"
+      ],
+      "why": "New terrain to draw."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "bulk (Networks: belts, lanes, pipes, power, inserters), production, pollution",
+      "home": "UTickableWorldSubsystem or Mass processors over structure-of-arrays data in C++, at a fixed 60 UPS. TransferItems from bulk to inventory must be a batched in-process call per tick, not a bus message per swing"
+    },
+    {
+      "thing": "Items on belts, inserters, machines (world_render, role world-view)",
+      "home": "Instanced / Hierarchical Instanced Static Mesh components per chunk, updated from Networks.lanes and Machines each frame; Niagara only for smoke. The world-view role names HISM, which is right"
+    },
+    {
+      "thing": "Structures, EntityRegistry, Inventories, Machines (keyedBy entity)",
+      "home": "Packed arrays keyed by id in the subsystem, with an actor only for a building the player opens or that needs collision; the 'entity = AActor' role (building has role entity) and 'keyedBy entity = UActorComponent' home are still wrong at 100k buildings"
+    },
+    {
+      "thing": "Tiles (terrain and ore)",
+      "home": "Chunked arrays in a world subsystem, drawn by a runtime mesh or virtual texture per chunk; the 'keyedBy game = AGameStateBase' home would replicate a whole map, which lockstep never does"
+    },
+    {
+      "thing": "Engineer, biters, spitters (Motion, AiState, Paths)",
+      "home": "Engineer: ACharacter with CharacterMovementComponent. Biters: Mass agents with one flow field per attack group, not one ACharacter + AAIController + navmesh query each, which move-character and pathfinding (Paths per entity) imply"
+    },
+    {
+      "thing": "Health and damage (AttributeState)",
+      "home": "GAS on the engineer and turrets; a compact health array in the subsystem for buildings and biters, since one UAbilitySystemComponent per thing is too heavy"
+    },
+    {
+      "thing": "ResearchState, PollutionMap, ChunkMap",
+      "home": "Fields in a world subsystem; the 'keyedBy game' home (AGameStateBase) is replicated, which lockstep never uses"
+    },
+    {
+      "thing": "TechDefs, RecipeDefs, ItemDefs, StructureDefs, NetworkDefs, TileDefs",
+      "home": "UDataTable / UPrimaryDataAsset through the Asset Manager; identical on every peer (checksum on join)"
+    },
+    {
+      "thing": "Save (WorldSave)",
+      "home": "Custom versioned binary world serializer driven by the save system, wrapped in a USaveGame; USaveGame alone is the wrong shape for a multi-megabyte world"
+    },
+    {
+      "thing": "net-lockstep (sync + netmodel)",
+      "home": "Forge adapter (capability 'build' on UE): input actions over a custom UDP transport or the NetDriver as a pipe, fixed tick, deterministic maths, per-tick checksums; property replication unused for game state"
+    },
+    {
+      "thing": "Model Menus (factory screens)",
+      "home": "CommonUI activatable widgets reading the subsystem arrays through view models; the widget role is right"
+    }
+  ],
+  "history": [
+    {
+      "modelVersion": "0.2.0-draft",
+      "score": 4,
+      "fitPercent": 35,
+      "verdict": "strains",
+      "extensions": 45
+    },
+    {
+      "modelVersion": "0.3.0-draft",
+      "score": 5,
+      "fitPercent": 45,
+      "verdict": "strains",
+      "extensions": 36
+    }
+  ],
+  "previous": {
+    "modelVersion": "0.4.0-draft",
+    "score": 6,
+    "fitPercent": 55,
+    "verdict": "fits with extensions",
+    "extensions": 25
+  },
+  "review": {
+    "score": 7,
+    "fitPercent": 63,
+    "verdict": "fits with extensions",
+    "summary": "v0.5 fixes the worst v0.4 finding for Factorio: bulk owns the items on belt lanes, has an inserter kind, and crosses into containers only with TransferItems, so inventory stays the one owner. Building now takes items, checks the footprint and faces, destroyed buildings are removed by a link, the rocket objective is a link, and tagging model commands lets the model Menus be the factory screens. Extensions fall from 25 to 21 and extension systems from 10 to 8; what is left is research, hand crafting, pollution, biters, the endless map, network topology, drill depletion and instanced drawing.",
+    "fixed": [
+      "Bulk owns what it moves: Networks has lanes (items per belt lane) and an inserter kind, NetworkDefs has inserter reach, and bulk sends TransferItems to inventory instead of writing Inventories, so the v0.4 one-owner break is gone.",
+      "Building: PlaceStructure carries facing, StructureDefs has a footprint check and a cost in items (building sends RemoveItem, readsIf Inventories and Tiles), so the Facings data is gone and placement spends the item.",
+      "The building.remove-destroyed link removes a destroyed building, so factory_links no longer listens for Died or sends RemoveStructure.",
+      "A custom link (ItemProduced, if a launched rocket, send CompleteObjective) replaces the silo_watch extension system.",
+      "Top-level tags: SetRecipe, TransferItems, RemoveStructure, SaveWorld and LoadWorld tagged choice and Structures, Machines, Inventories and Networks tagged menu, so the factory_ui replacement of Menus is gone.",
+      "The world-view role (UE: HISM) gives the instanced renderer a correct role, so the v0.4 warning that it ran beside Audio is gone.",
+      "AbilityDefs targets (a filter) express turret targeting by range and team without AI special cases."
+    ],
+    "strengths": [
+      "Bulk is now the right shape and legal: networks stepped in one pass, items on lanes owned by the network, and one write path into containers.",
+      "Containers keyed by entity with atomic TransferItems fit chests, machine buffers, turret ammo, the engineer and items on the ground.",
+      "Production's pull-work-push loop with readsIf Networks covers assemblers, furnaces and drills without a replacement.",
+      "Building with facing, footprint on Tiles and item cost matches how Factorio places things.",
+      "Links and tags remove glue: two extension systems become one declared link and a tags block, and the checker validates both.",
+      "Serializable Motion, AI, entities and random keep the whole-world save complete for lockstep join."
+    ],
+    "gaps": [
+      "Bulk to inventory now goes through TransferItems with one item id and count per command. A large base does tens of thousands of inserter moves a second; the model says 'batched per frame' but the command has no batch form and the bus has no in-process fast path, so the legal path may be the slow one.",
+      "Nothing in the model sends ConnectNetwork: bulk reads Structures but does not derive topology from position, facing and NetworkDefs connection points, and a link cannot compute a networkId. The factory_links glue system stays.",
+      "No command rotates a placed structure: Structures.facing is set only at placement, and only building may write it, so Factorio's R on a placed building is not expressed (an extension could only remove and re-place, losing contents).",
+      "Inserter swing progress, held item and filters have no named fields in Networks (inserter kind exists; they ride in flow); bulk reads neither Calendar (solar) nor Machines (demand).",
+      "Production cannot refuse an unresearched recipe (no readsIf on an unlock set) and has no module or beacon slots; ItemProduced goes on the bus per item, which at factory scale is a lot of traffic for a link that cares about one rocket.",
+      "Research is still an extension: Progression and UnlockDefs are per player in the profile, not a force-wide prerequisite graph that consumes packs from lab containers over time.",
+      "Hand crafting is still an extension: inventory moves items but cannot convert them, and production needs a placed machine.",
+      "AI has a goal but no command sets it (no SetAiGoal) and pathfinding keeps one Paths per entity, so an attack group of hundreds is hundreds of FindPath calls. Abilities still cannot spend ammo from the turret's container.",
+      "procgen still builds once at round or run start, and keys (game, player, entity, pair, location) have no chunk or region, so ChunkMap, PollutionMap, Tiles and Networks are keyed by game. The new location key does not fit one growing surface.",
+      "Inventories is still 'owner' authority, wrong for shared co-op chests, and ItemAdded still names playerId though containers are keyed by entity. Under lockstep authority marks mean nothing and the netmodel rule does not rewrite them.",
+      "Not laid out: trains (rail kind, but no signals or schedules), logistic and construction robots, the circuit network, blueprints, modules and beacons.",
+      "UE mapping: building has role entity (AActor) and keyedBy entity homes to UActorComponent, both wrong at 100k buildings; many-entities is partial on UE (warning); there is no lightweight-entity home (Mass fragment)."
+    ],
+    "recommendations": [
+      "TransferItems: add a batched form (a list of moves) or a bulk-to-inventory contract that runs in-process at the end of the bulk step, and say so in the UE home.",
+      "bulk: derive membership from StructurePlaced plus Structures.at/facing and NetworkDefs connection points, so ConnectNetwork needs no sender.",
+      "building: add RotateStructure (input) that rewrites Structures.facing and emits StructureRotated, which bulk re-links on.",
+      "Networks: name inserter fields (pickup, drop, held, progress, filter); let bulk readsIf Machines and Calendar for demand and solar.",
+      "production: readsIf an unlock set to refuse locked recipes, add module and beacon slots to Machines; consider a summary event instead of ItemProduced per item for bulk machines.",
+      "A force-wide unlock store (research) beside per-player progression: prerequisites, item-consuming progress and unlocked recipes, saved with the world.",
+      "inventory or production: a CraftItem command that converts items in one container over time (hand crafting).",
+      "ai and pathfinding: SetAiGoal and group paths or flow fields for many entities.",
+      "procgen: on-demand generation by region, and a chunk or region key in `keys`.",
+      "Inventories: authority per container kind; ItemAdded and ItemRemoved payloads to containerId.",
+      "Engine mapping: a lightweight-entity home (UE: Mass fragment) and a render port behind the world-view role for many-entities games."
+    ]
+  },
+  "checker": {
+    "modelVersion": "0.5.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do tens of thousands of simulated things (needed by Bulk simulation). Check the limits before building.",
+        "ids": [
+          "many-entities"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Spawning needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Abilities is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "abilities"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Stats and effects is switched on because Abilities needs it.",
+        "ids": [
+          "attributes"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Health and death is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "vitals"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectApplied (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectApplied"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemUsed (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemUsed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine has no built-in deterministic lockstep simulation; Forge's adapter has to provide it (needed by the Deterministic lockstep rule).",
+        "ids": [
+          "lockstep"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "spawning",
+      "space",
+      "tilemap",
+      "building",
+      "calendar",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "pathfinding",
+      "inventory",
+      "production",
+      "bulk",
+      "objectives",
+      "win"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "spawning",
+      "space",
+      "building",
+      "calendar",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "inventory",
+      "production",
+      "objectives",
+      "win",
+      "motion",
+      "pathfinding",
+      "bulk",
+      "tilemap",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "research",
+      "handcraft",
+      "mining",
+      "factory_links",
+      "pollution",
+      "enemies",
+      "chunks",
+      "world_render"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "many-entities",
+        "name": "Tens of thousands of simulated things",
+        "by": "Bulk simulation",
+        "support": "partial"
+      },
+      {
+        "id": "lockstep",
+        "name": "Deterministic lockstep simulation",
+        "by": "the Deterministic lockstep rule",
+        "support": "build"
+      }
+    ],
+    "usedSystems": 31,
+    "totalSystems": 60,
+    "usedPercent": 52,
+    "usedModules": 18,
+    "totalModules": 47,
+    "extensionCount": 21,
+    "extensionSystems": 8
+  },
+  "tags": {
+    "data": {
+      "Structures": [
+        "menu"
+      ],
+      "Machines": [
+        "menu"
+      ],
+      "Inventories": [
+        "menu"
+      ],
+      "Networks": [
+        "menu"
+      ]
+    },
+    "commands": {
+      "SetRecipe": [
+        "choice"
+      ],
+      "TransferItems": [
+        "choice"
+      ],
+      "RemoveStructure": [
+        "choice"
+      ],
+      "SaveWorld": [
+        "choice"
+      ],
+      "LoadWorld": [
+        "choice"
+      ]
+    }
+  },
+  "links": [
+    "building.remove-destroyed",
+    {
+      "id": "rocket-launched",
+      "on": "ItemProduced",
+      "if": "the item is a launched rocket from a rocket silo",
+      "send": "CompleteObjective",
+      "reads": [
+        "Structures"
+      ]
+    }
+  ]
+}

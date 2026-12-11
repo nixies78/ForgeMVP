@@ -1116,10 +1116,10 @@ test('the guide stays reachable without dev mode, and dev mode stays discoverabl
 test('the screen list in the router matches the screens that exist', async () => {
   const files = await readdir(path.join(GUIDE_DIR, 'screens'));
   const modules = files.filter((f) => f.endsWith('.js'));
-  assert.equal(modules.length, 24, 'twenty-four screen modules (document.js and downloads.js, the finished design document, 2026-12-08; business.js, the business case, 2026-12-07; style.js and scene-panel.js, the Style merge, 2026-12-07; Name your game 2026-12-05; profile.js, the team and AI screens, play.js, camera and controls, and looks.js, How you win and Part 2, 2026-12-06; route.js, the gameplay question route, 2026-12-07)');
+  assert.equal(modules.length, 25, 'twenty-five screen modules (scope.js, why the game is made, 2026-12-10; document.js and downloads.js, the finished design document, 2026-12-08; business.js, the business case, 2026-12-07; style.js and scene-panel.js, the Style merge, 2026-12-07; Name your game 2026-12-05; profile.js, the team and AI screens, play.js, camera and controls, and looks.js, How you win and Part 2, 2026-12-06; route.js, the gameplay question route, 2026-12-07)');
 
   const app = await readFile(path.join(GUIDE_DIR, 'app.js'), 'utf8');
-  for (const screen of ['home', 'route', 'category', 'gametype', 'question', 'camera', 'controls', 'win', 'shape', 'brand', 'restriction', 'setting', 'tone', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'minimap', 'hud', 'hudcontents', 'finish', 'name', 'team', 'logic', 'assets', 'business', 'signoff', 'summary', 'experience', 'walkthrough', 'placeholder']) {
+  for (const screen of ['home', 'scope', 'route', 'category', 'gametype', 'question', 'camera', 'controls', 'win', 'shape', 'brand', 'restriction', 'setting', 'tone', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'minimap', 'hud', 'hudcontents', 'finish', 'name', 'team', 'logic', 'assets', 'business', 'signoff', 'summary', 'experience', 'walkthrough', 'placeholder']) {
     assert.ok(app.includes(`${screen}: render`), `app.js wires the ${screen} screen`);
   }
 });

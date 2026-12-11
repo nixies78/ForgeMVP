@@ -15,6 +15,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 import {
+  describePrompt,
   RAIL_FIELDS,
   railModel,
   openQuestions,
@@ -32,6 +33,7 @@ import {
   MAX_MESSAGES
 } from '../public/js/design-chat.js';
 import { emptyRecord, recordFromQuery, offeredIds } from '../public/js/design-record.js';
+import { applyScope } from '../public/js/project-scope.js';
 import { panelModel, applyEdit, fieldState, changedFields } from '../public/js/design-fields.js';
 import { loadLibrary } from '../public/js/gdd-library.js';
 import { parseData } from '../public/js/guide/data.js';
@@ -167,14 +169,20 @@ test('the hand-over link goes to the guide and reads back as the same record', (
   assert.equal(record.answers.length, dataset.gameTypes.party_prop_hunt.questions.length);
 });
 
-test('the greeting asks for the game in their own words and shows example descriptions', () => {
+test('the greeting asks why the game is being made; then the game in their own words, with example descriptions', () => {
   const g = greeting();
   assert.equal(g.kind, 'assistant');
   assert.match(g.text, /Fortnite/);
-  assert.match(g.text, /in your own words/);
-  assert.match(g.text, /Zelda/, 'it says they can name other games');
-  assert.ok(g.chips.length >= 3 && g.chips.every((c) => c.length < 80));
-  assert.ok(g.chips.some((c) => /Zelda/.test(c)));
+  assert.match(g.text, /why are you making this game/i, 'the purpose is asked first (2026-12-10)');
+  assert.equal(g.ask, 'purpose');
+  assert.equal(g.chips.length, 8, 'one button per purpose');
+  assert.ok(g.chips.includes('Game jam or challenge') && g.chips.includes('A full production'));
+  const d = describePrompt(applyScope({ ...emptyRecord(), purpose: 'jam' }));
+  assert.match(d.text, /^Game jam or challenge: I will plan it as sketch/, 'it says what the purpose means for the questions');
+  assert.match(d.text, /in your own words/);
+  assert.match(d.text, /Zelda/, 'it says they can name other games');
+  assert.ok(d.chips.length >= 3 && d.chips.every((c) => c.length < 80));
+  assert.ok(d.chips.some((c) => /Zelda/.test(c)));
 });
 
 test('the hand-over link can ask the guide for the business case or the detailed document', () => {

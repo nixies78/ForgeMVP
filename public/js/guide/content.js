@@ -12,18 +12,19 @@
 /* ---------------------------------- home screen ---------------------------------- */
 
 /**
- * The three design modes. `guided` is the real flow; the other two are honest placeholders —
+ * The three design modes, Chat with AI first (2026-12-10: the owner's pick for the best experience). `guided` is the real flow; the other two are honest placeholders —
  * the brief's rule is "a visible dead end is worse than no panel", so each says what it will do
  * and that it is not built yet rather than pretending to work.
  */
 export const DESIGN_MODES = [
   {
-    id: 'guided',
-    label: 'Answer Questions',
-    action: 'Start questions',
+    id: 'ai_chat',
+    label: 'Chat with AI',
+    action: 'Start chatting',
     description:
-      "Work through a short set of questions about the game you want. We'll narrow it down to an exact game type and build you a step-by-step plan.",
-    status: 'live'
+      'Describe your idea in your own words. The AI asks a few questions and turns the conversation into your design document.',
+    status: 'live',
+    href: 'design-chat.html'
   },
   {
     id: 'randomise',
@@ -36,13 +37,12 @@ export const DESIGN_MODES = [
     href: 'randomise.html'
   },
   {
-    id: 'ai_chat',
-    label: 'Chat with AI',
-    action: 'Start chatting',
+    id: 'guided',
+    label: 'Answer Questions',
+    action: 'Start questions',
     description:
-      'Describe your idea in your own words. The AI asks a few questions and turns the conversation into your design document.',
-    status: 'live',
-    href: 'design-chat.html'
+      "Work through a short set of questions about the game you want. We'll narrow it down to an exact game type and build you a step-by-step plan.",
+    status: 'live'
   }
 ];
 

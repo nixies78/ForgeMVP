@@ -1,0 +1,1940 @@
+{
+  "id": "factorio",
+  "name": "Factorio",
+  "type": "Factory building and automation",
+  "preset": "sim_tycoon",
+  "engine": "ue",
+  "players": "1-64 (co-op, deterministic lockstep)",
+  "summary": "One persistent, procedurally grown world where players mine ore, hand-craft, then automate mining, belts, inserters, assemblers, fluids and electric networks, research a tech tree with science packs, defend against biters drawn by pollution, and launch a rocket; played solo or in lockstep co-op and saved as a whole world.",
+  "modules": [
+    "online",
+    "spawning",
+    "building",
+    "inventory",
+    "production",
+    "bulk",
+    "research",
+    "progression",
+    "tilemap",
+    "procgen",
+    "motion",
+    "combat",
+    "ai",
+    "squads",
+    "pathfinding",
+    "calendar",
+    "tallies",
+    "objectives",
+    "win"
+  ],
+  "strategies": [
+    "net-lockstep",
+    "spawn-fixed",
+    "move-character",
+    "win-conditions",
+    "calc-damage-types"
+  ],
+  "ruleSettings": {
+    "calc-damage-types": {
+      "types": "physical, acid, fire, explosion, impact, poison, laser, electric; each resisted by a pair of attributes, <type>Flat then <type>Percent (Factorio subtracts the flat value first, then reduces by the percent, with a minimum of 1)"
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "player",
+          "result": "win",
+          "reads": [
+            "ObjectiveState"
+          ],
+          "when": "count(where(where(ObjectiveState, 'objectiveId', 'launch-rocket'), 'done', true)) > 0"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Structures": "saved",
+    "Inventories": "saved",
+    "Machines": "saved",
+    "Networks": "saved",
+    "Tiles": "saved",
+    "EntityRegistry": "saved",
+    "RandomStreams": "saved",
+    "ObjectiveState": "saved",
+    "Calendar": "saved",
+    "AttributeState": "saved",
+    "Motion": "saved",
+    "AiState": "saved",
+    "Chunks": "saved",
+    "Tallies": "saved",
+    "ResearchState": "saved"
+  },
+  "needs": [
+    "many-entities",
+    "procedural-geometry"
+  ],
+  "content": [
+    {
+      "table": "ItemDefs",
+      "rows": "Every item: ores, plates, intermediates, science packs, ammo, buildables (each names its StructureDefs row); fluids as items with an amount, so they can sit in a machine's container; stack sizes"
+    },
+    {
+      "table": "RecipeDefs",
+      "rows": "Every recipe: inputs and outputs (items and fluids), seconds, where (hand, assembler, furnace, chemical plant, refinery, silo) and requires (the tech ids that unlock it, which SetRecipe's refuse checks against the force's Profile.unlocks); one zero-input recipe per ore (mine-iron-ore...), so a mining drill is a production machine. Hand recipes are crafted with Craft"
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "Every placeable: footprint, cost (an item, not currency), entity row, upgradesTo (the next belt, inserter or assembler tier, for fast-replace), crafting speed, power draw, pollution per minute, fluid and belt connection points, inserter reach, container size. The last six have no field in StructureDefs and ride in free text"
+    },
+    {
+      "table": "NetworkDefs",
+      "rows": "Belt tiers (speed, lane capacity), pipe capacity, pole wire reach and supply area, accumulator capacity"
+    },
+    {
+      "table": "TileDefs",
+      "rows": "Terrain layer (grass, sand, water, concrete, walkable) and resource layer (iron, copper, coal, stone, uranium, crude oil; state = amount left); each ore tile's harvest is { itemId: its ore, count: 1 }, so hand mining is ActOnCell plus the model's tilemap.harvest link as offered"
+    },
+    {
+      "table": "EntityDefs / MovementDefs",
+      "rows": "The engineer, biters, spitters, worms, spawners, trees, rocks and an entity row per building; corpses and remnants with a lifespan so they despawn on their own; movementProfile: engineer and biters both on move-character profiles with their own speeds"
+    },
+    {
+      "table": "AttributeDefs / EffectDefs",
+      "rows": "Health and a flat and percent resistance attribute per damage type; damage effects for bullets, bites, acid, fire and explosions, each with EffectDefs.damageType, read by calc-damage-types"
+    },
+    {
+      "table": "AbilityDefs / WeaponDefs / AiDefs",
+      "rows": "Turret and engineer weapons, bites, acid; biter unit, turret and worm targeting behaviours"
+    },
+    {
+      "table": "TechDefs",
+      "rows": "About 200 technologies: requires (prerequisites), cost (science packs per unit times units), seconds, unlocks (recipes and bonuses). The research-unlocks link grants the tech id itself as the unlock, so RecipeDefs.requires names techs"
+    },
+    {
+      "table": "GenDefs",
+      "rows": "Map generation (pieces, rules, size, chunkSize 32, generateAhead): resources gives ore patch frequency, size and richness by distance from spawn; enemy base density; trees, rocks, water. procgen generates chunks ahead of each player"
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "One required, shared objective: launch-rocket (completed by CompleteObjective from the rocket-launched link); the win-conditions rule reads ObjectiveState for it"
+    },
+    {
+      "table": "FlowDef / GameRules",
+      "rows": "Continuous flow; seed, evolution factors (time 0.000004, pollution 0.0000009, spawner kill 0.002 each, applied as e + f * (1 - e) to the game's evolution tally), the attack-group pollution cost (80 in the sample), expansion cooldowns, peaceful mode, pollution diffusion and absorption, day length. The kill factor is a literal in the evolution-from-kills link because GameRules has no named field for it"
+    },
+    {
+      "table": "SquadDefs",
+      "rows": "Attack groups and expansion parties per evolution band: member entity def (small/medium/big biters and spitters), size, respawnSeconds none (an attack group is not refilled), rallyRange"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Placing, rotating and removing buildings",
+      "to": "building (Structures with facing, StructureDefs footprint and item cost) + entities; link building.remove-destroyed (as offered)",
+      "how": "Controls send PlaceStructure (input, with facing and frame); building checks the footprint against Tiles, takes the item from the engineer's container (RemoveItem) and spawns the entity. Fast-replace is UpgradeStructure with StructureDefs.upgradesTo. v0.8's building.remove-destroyed only fires for structures, so the guard this game added is gone; a destroyed turret sends RemoveStructure and a dead biter does not (scenario 5). PlaceStructure and RemoveStructure have no effect, so the dry run never changes Structures. Rotating a placed building still has no command (gap)."
+    },
+    {
+      "concept": "Chests, machine buffers, turret ammo, the engineer's inventory",
+      "to": "inventory (Inventories keyed by entity)",
+      "how": "Every item holder is a container; AddItem and RemoveItem now carry effects on Inventories.slots and RemoveItem refuses without the item. A turret firing spends a magazine from its own container through the spend-turret-ammo link; with one magazine the second spend is refused but the shot still happened (scenario 5): abilities still cannot be gated by a container. TransferItems, the batched move every belt and inserter relies on, has no effect."
+    },
+    {
+      "concept": "Belts, splitters, undergrounds",
+      "to": "bulk (Networks, kind belt; NetworkDefs)",
+      "how": "Each belt line is a network stepped in one pass per frame off the bus; Networks.lanes holds the items on each lane and bulk owns them. Only NetworkChanged summaries reach the bus."
+    },
+    {
+      "concept": "Inserters",
+      "to": "bulk (Networks, kind inserter; NetworkDefs reach)",
+      "how": "An inserter is a network of kind inserter between a pickup and a drop point; each bulk step's inserter and belt-to-machine moves go to inventory as one batched TransferItems. Swing progress, held item and filters still have no named field in Networks."
+    },
+    {
+      "concept": "Assemblers, furnaces, chemical plants, refineries",
+      "to": "production (Machines, SetRecipe, ItemProduced) with readsIf Networks",
+      "how": "Pull from the input container, work scaled by the power network's satisfaction, push to the output container. Fluids are items in the machine's container. Production reads RecipeDefs.requires but nothing it reads says what the force has researched, so an unresearched recipe is not refused (gap); no module or beacon slots."
+    },
+    {
+      "concept": "Fluids (pipes, pumps, tanks)",
+      "to": "bulk (Networks, kind pipe)",
+      "how": "Pipe networks step with belts and power; fluid enters and leaves machines with TransferItems to the machine's container."
+    },
+    {
+      "concept": "Electric networks",
+      "to": "bulk (Networks, kind power) + links bulk.connect-placed and disconnect-removed",
+      "how": "bulk.connect-placed (as offered) sends ConnectNetwork with networkId empty, meaning 'join the one next to it' (scenario 2), and disconnect-removed turns removal into DisconnectNetwork. Neither has an effect, so joining, merging and splitting stay inside bulk. Bulk still reads neither Calendar (solar) nor Machines (demand)."
+    },
+    {
+      "concept": "Ore patches and mining drills",
+      "to": "tilemap (Tiles, resource layer) + production + drill-recipe link + mining extension",
+      "how": "A drill is a production machine on the ore's zero-input recipe. The drill-recipe link reads the ore under the drill's anchor cell with a let step, ore = Tiles['nauvis']['resource'][Structures[event.entityId].at], and sends SetRecipe 'mine-' + ore.tileId. SetRecipe's refuse checks the owner's Profile.unlocks against RecipeDefs.requires, and the dry run now tests it: a drill on uranium is refused before uranium-mining is researched and accepted after (scenario 2). SetRecipe still has no effect, so Machines never changes. The mining extension still depletes one tile of the 4 to 25 under a drill per ore produced and stops an exhausted drill."
+    },
+    {
+      "concept": "Hand mining",
+      "to": "tilemap (ActOnCell, CellActed) + link tilemap.harvest (as offered) + deplete-hand-mined link (SetTileState)",
+      "how": "Controls send ActOnCell; tilemap emits CellActed; tilemap.harvest as offered fills AddItem from TileDefs.harvest, and the AddItem effect puts the ore in the engineer's slots. The deplete-hand-mined link sends SetTileState with the state one less and layer = TileDefs[event.tileId].layer, so only the ore row of the cell falls and the grass row is untouched (scenario 3). CellActed and TileChanged still carry no layer, so the link derives it from the tile def; ActOnCell has no effect, so which layer CellActed reports is tilemap's guess."
+    },
+    {
+      "concept": "Hand crafting",
+      "to": "production (Craft, recipes where = hand)",
+      "how": "Craft (tagged choice) from the model Menus converts items in the engineer's container. There is no per-player queue or progress data and no automatic crafting of missing intermediates, so the crafting queue on the HUD has nothing to read (gap)."
+    },
+    {
+      "concept": "Research tree and labs",
+      "to": "research (ResearchState, TechDefs, QueueResearch, FeedResearch, ResearchCompleted) + progression (Profile.unlocks via GrantUnlock) + research-unlocks link",
+      "how": "QueueResearch (choice) from the menus; bulk sends FeedResearch with the packs inserters bring to labs; research takes each tech's cost over its seconds and emits ResearchCompleted. The research-unlocks link sends GrantUnlock with playerId = the team (the force 'player', which is also Structures.owner), and its effect adds the tech to Profile['player'].unlocks and announces Unlocked (scenario 2). That is what SetRecipe's refuse reads, and scenario 2 shows the drill refused before and accepted after. It works only by treating the force as a player: Profile is per player and saved between sessions, outside the world save. QueueResearch and FeedResearch have no effect."
+    },
+    {
+      "concept": "Pollution, biter attacks, expansion, evolution",
+      "to": "pollution + enemies extensions (AbsorbPollution with an effect, AttackGroupReady); links bank-pollution, send-attack, count-spawner-kills, evolution-from-kills; tallies; squads, ai, pathfinding, motion, combat",
+      "how": "pollution keeps a field keyed by chunk and announces PollutionAbsorbed per spawner; bank-pollution sends AbsorbPollution, whose effect banks it in EnemyBases and, when the bank covers an attack group (80), pays the cost and announces AttackGroupReady; send-attack sends FormSquad with a squad picked by the evolution tally (scenario 4). squads spawns the members and gives them SetAiGoal; FormSquad has no effect, so that half is not played. Evolution is the game's evolution tally: each spawner kill adds to spawnersKilled, and evolution-from-kills applies e + 0.002 * (1 - e) with SetTally (scenario 5); enemies adds the time and pollution shares with SetTally."
+    },
+    {
+      "concept": "Turrets and damage with resistances",
+      "to": "ai (targeting), abilities, combat, attributes with calc-damage-types",
+      "how": "Turret AI picks a target with the ability's targets filter and sends ActivateAbility; combat applies a damage effect with a damageType; calc-damage-types reduces it by the target's resistances, flat then percent per the rule's settings. ActivateAbility has no effect and ApplyEffect's effect only records the effect, so damage, resistances and the Kill that follows are not played: the defence scenario starts from Died. A turret with an empty container still fires."
+    },
+    {
+      "concept": "Infinite, on-demand map",
+      "to": "procgen (GenerateChunk, Chunks keyed by chunk, GenDefs.generateAhead and resources) + tilemap",
+      "how": "procgen watches player positions (readsIf Motion) and generates chunks ahead, writing terrain and ore with SetTile and spawning nests, trees and rocks. Radars charting and generating far chunks are not covered; procgen still cannot send SetTileState, so per-tile ore amounts come only from Chunks.resources and TileDefs defaults."
+    },
+    {
+      "concept": "Rocket launch win, lockstep and the world save",
+      "to": "objectives + win (win-conditions over ObjectiveState); sync with net-lockstep; save (WorldSave)",
+      "how": "The rocket-launched link sends CompleteObjective launch-rocket (shared, playerId empty) when the silo produces rocket-launched; its effect marks it done and announces ObjectiveCompleted once; the win-conditions rule tests count(where(where(ObjectiveState, 'objectiveId', 'launch-rocket'), 'done', true)) > 0 after each event and announces OutcomeReached once with winner 'player' (scenario 1). win-objectives would be the natural rule, but the dry run only tests win-conditions and win-roles, so this game switched. The continuous flow carries on after the launch. Every peer runs the same simulation; save writes every serializable owner's saved data at savepoints."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "layer": "systems",
+      "instance": "game",
+      "phase": "commands",
+      "id": "mining",
+      "name": "Mining",
+      "pattern": "Glue",
+      "role": "service",
+      "reads": [
+        "Tiles",
+        "Structures",
+        "StructureDefs",
+        "Machines"
+      ],
+      "handles": [],
+      "listens": [
+        "ItemProduced"
+      ],
+      "sends": [
+        "SetTileState",
+        "SetRecipe"
+      ],
+      "emits": [],
+      "uses": [],
+      "implements": [],
+      "purpose": "For every ore a drill produces, depletes one resource tile under its footprint (SetTileState), and when every tile under it is empty sets its recipe to none so it stops.",
+      "why": "The drill-recipe link sets a new drill's recipe from the ore under its anchor cell, and hand mining is tilemap.harvest plus SetTileState. What is left needs a choice across the 4 to 25 cells of a footprint and a memory of which are empty; neither an expression nor an effect step can loop over cells, and SetTileState matches map and cell only, not the resource layer."
+    },
+    {
+      "kind": "system",
+      "layer": "systems",
+      "instance": "game",
+      "phase": "simulation",
+      "id": "pollution",
+      "name": "Pollution",
+      "pattern": "Diffusion field",
+      "role": "service",
+      "ticks": true,
+      "owns": [
+        "PollutionMap"
+      ],
+      "reads": [
+        "Machines",
+        "Networks",
+        "StructureDefs",
+        "Tiles",
+        "EnemyBases",
+        "GameRules"
+      ],
+      "handles": [],
+      "listens": [],
+      "sends": [],
+      "emits": [
+        "PollutionAbsorbed"
+      ],
+      "uses": [],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Emission per chunk from working machines and Networks.emissions, spread to neighbouring chunks, absorbed by terrain, trees and spawners.",
+      "why": "v0.8 still has Networks.emissions ('spread to chunks') but no system spreads it and no data holds pollution per chunk; machines, which do most of the polluting, are not networks. A diffusion step over every chunk is a loop over data, which neither links nor effects can express, so it stays a ticking system."
+    },
+    {
+      "kind": "system",
+      "layer": "systems",
+      "instance": "game",
+      "phase": "simulation",
+      "id": "enemies",
+      "name": "Enemy bases and evolution",
+      "pattern": "Director",
+      "role": "rules-authority",
+      "ticks": true,
+      "owns": [
+        "EnemyBases"
+      ],
+      "reads": [
+        "GameRules",
+        "EntityDefs",
+        "Structures",
+        "Tallies",
+        "PollutionMap",
+        "Squads"
+      ],
+      "handles": [
+        "AbsorbPollution"
+      ],
+      "listens": [],
+      "sends": [
+        "FormSquad",
+        "SetRallyPoint",
+        "SetTally"
+      ],
+      "emits": [
+        "AttackGroupReady"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Spawners bank the pollution they absorb (AbsorbPollution, which has an effect on EnemyBases): when a spawner's bank covers an attack group's cost it subtracts the cost and announces AttackGroupReady, and the send-attack link turns that into FormSquad. Each tick it also raises the evolution tally for time and pollution (SetTally); the kill share comes from the evolution-from-kills link. Expansion parties found new bases.",
+      "why": "Nothing in the model turns a pollution budget per spawner into squads or raises evolution during play: pacing paces intensity over player health, and difficulty is fixed before a run. v0.8 lets the banking step carry an effect, so the dry run plays pollution to FormSquad; evolution now lives in a model tally instead of a field here."
+    },
+    {
+      "kind": "system",
+      "id": "world_render",
+      "name": "Instanced world renderer",
+      "layer": "presentation",
+      "pattern": "Batched instances",
+      "instance": "player",
+      "role": "world-view",
+      "phase": "presentation",
+      "reads": [
+        "Networks",
+        "Structures",
+        "Motion",
+        "Tiles",
+        "PollutionMap",
+        "Chunks"
+      ],
+      "listens": [
+        "StructurePlaced",
+        "StructureRemoved",
+        "ChunkGenerated",
+        "NetworkChanged"
+      ],
+      "uses": [
+        "world"
+      ],
+      "purpose": "Draws terrain, belts and the items on their lanes, inserters and machines as instanced meshes for what is on screen, plus the zoomed-out map.",
+      "why": "The world-view role (UE: HISM) fits, but v0.8 still has no render port or instanced-drawing system behind it: every many-entities game writes this."
+    },
+    {
+      "kind": "data",
+      "id": "PollutionMap",
+      "lifetime": "saved",
+      "authority": "replicated",
+      "keyedBy": "chunk",
+      "fields": [
+        "chunk",
+        "amount"
+      ],
+      "why": "Pollution per chunk; Networks.emissions has no chunk-keyed home in the model."
+    },
+    {
+      "kind": "data",
+      "id": "EnemyBases",
+      "lifetime": "saved",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "spawnerId",
+        "absorbed",
+        "nextExpansionAt"
+      ],
+      "why": "Pollution banked per spawner and when it next expands. Evolution moved to the evolution tally."
+    },
+    {
+      "kind": "event",
+      "id": "PollutionAbsorbed",
+      "payload": [
+        "spawnerId",
+        "amount"
+      ],
+      "why": "pollution announces what each spawner absorbed this tick; the bank-pollution link turns it into AbsorbPollution."
+    },
+    {
+      "kind": "command",
+      "id": "AbsorbPollution",
+      "payload": [
+        "spawnerId",
+        "amount",
+        "cost (pollution one attack group costs)"
+      ],
+      "effect": [
+        {
+          "data": "EnemyBases",
+          "op": "upsert",
+          "match": {
+            "spawnerId": "cmd.spawnerId"
+          },
+          "set": {
+            "absorbed": "if(default(old.absorbed, 0) + cmd.amount >= cmd.cost, default(old.absorbed, 0) + cmd.amount - cmd.cost, default(old.absorbed, 0) + cmd.amount)"
+          },
+          "emits": [
+            {
+              "event": "AttackGroupReady",
+              "map": {
+                "spawnerId": "cmd.spawnerId"
+              },
+              "if": "default(old.absorbed, 0) + cmd.amount >= cmd.cost"
+            }
+          ]
+        }
+      ],
+      "why": "A spawner banks absorbed pollution and pays an attack group's cost out of it. With an effect, the dry run plays it."
+    },
+    {
+      "kind": "event",
+      "id": "AttackGroupReady",
+      "payload": [
+        "spawnerId"
+      ],
+      "why": "A spawner's bank covered an attack group; the send-attack link forms the squad."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "bulk (Networks: belts, lanes, pipes, power, inserters), production, pollution",
+      "home": "UTickableWorldSubsystem or Mass processors over structure-of-arrays data in C++, at a fixed 60 UPS. The batched TransferItems should be one in-process call into inventory at the end of the bulk step, not a bus message"
+    },
+    {
+      "thing": "Items on belts, inserters, machines (world_render, role world-view)",
+      "home": "Instanced / Hierarchical Instanced Static Mesh components per chunk, updated from Networks.lanes and Machines each frame; Niagara only for smoke. The world-view role names HISM, which is right"
+    },
+    {
+      "thing": "Structures, EntityRegistry, Inventories, Machines (keyedBy entity)",
+      "home": "Packed arrays keyed by id in the subsystem, with an actor only for a building the player opens or that needs collision; the 'entity = AActor' role (building has role entity) and 'keyedBy entity = UActorComponent' home are still wrong at 100k buildings"
+    },
+    {
+      "thing": "Tiles (terrain and ore)",
+      "home": "Chunked arrays in a world subsystem, drawn by a runtime mesh or virtual texture per chunk (procedural-geometry); the 'keyedBy game = AGameStateBase' home would replicate a whole map, which lockstep never does, and Tiles is still keyed by game though v0.6 has a chunk key"
+    },
+    {
+      "thing": "Engineer, biters, spitters (Motion, AiState, Paths, Squads)",
+      "home": "Engineer: ACharacter with CharacterMovementComponent. Biters: Mass agents with a squad fragment, steered by one flow field per squad goal (Paths.shared). Squads keyedBy entity homes to a UActorComponent on the spawner, which is fine; one ACharacter + AAIController per biter, which move-character and the navigation port imply, is not"
+    },
+    {
+      "thing": "Health and damage (AttributeState)",
+      "home": "GAS on the engineer and turrets; a compact health array in the subsystem for buildings and biters, since one UAbilitySystemComponent per thing is too heavy"
+    },
+    {
+      "thing": "ResearchState, Tallies, PollutionMap and Chunks (keyedBy chunk)",
+      "home": "Fields and per-chunk arrays in a world subsystem. The model's chunk home (World Partition cell or a runtime grid of actors) is still wrong for lockstep data: World Partition streams cells out, but every peer must simulate every chunk all the time. The 'keyedBy game' home (AGameStateBase) is replicated, which lockstep never uses"
+    },
+    {
+      "thing": "TechDefs, RecipeDefs, ItemDefs, StructureDefs, NetworkDefs, TileDefs",
+      "home": "UDataTable / UPrimaryDataAsset through the Asset Manager; identical on every peer (checksum on join)"
+    },
+    {
+      "thing": "Save (WorldSave)",
+      "home": "Custom versioned binary world serializer driven by the save system, wrapped in a USaveGame; USaveGame alone is the wrong shape for a multi-megabyte world"
+    },
+    {
+      "thing": "net-lockstep (sync + netmodel)",
+      "home": "Forge adapter (capability 'build' on UE): input actions over a custom UDP transport or the NetDriver as a pipe, fixed tick, deterministic maths, per-tick checksums; property replication unused for game state"
+    },
+    {
+      "thing": "Model Menus (factory screens)",
+      "home": "CommonUI activatable widgets reading the subsystem arrays through view models; the widget role is right"
+    }
+  ],
+  "history": [
+    {
+      "modelVersion": "0.2.0-draft",
+      "score": 4,
+      "fitPercent": 35,
+      "verdict": "strains",
+      "extensions": 45
+    },
+    {
+      "modelVersion": "0.3.0-draft",
+      "score": 5,
+      "fitPercent": 45,
+      "verdict": "strains",
+      "extensions": 36
+    },
+    {
+      "modelVersion": "0.4.0-draft",
+      "score": 6,
+      "fitPercent": 55,
+      "verdict": "fits with extensions",
+      "extensions": 25
+    },
+    {
+      "modelVersion": "0.5.0-draft",
+      "score": 7,
+      "fitPercent": 63,
+      "verdict": "fits with extensions",
+      "extensions": 21
+    },
+    {
+      "modelVersion": "0.6.0-draft",
+      "score": 7,
+      "fitPercent": 67,
+      "verdict": "fits with extensions",
+      "extensions": 18
+    }
+  ],
+  "previous": {
+    "modelVersion": "0.7.0-draft",
+    "score": 8,
+    "fitPercent": 75,
+    "verdict": "fits with extensions",
+    "extensions": 7
+  },
+  "review": {
+    "score": 8,
+    "fitPercent": 77,
+    "verdict": "fits with extensions",
+    "summary": "v0.8 makes Factorio's link chains run end to end where the model has effects: the rocket win plays from ItemProduced to OutcomeReached, hand mining puts real ore in real slots and takes it from the ore layer, research grants an unlock that SetRecipe's refuse reads (a drill on uranium is refused before and accepted after), the turret's second magazine spend is refused, and two spawner kills move the evolution tally by the right amount. Three v0.7 module-link fixes (remove-destroyed, harvest, connect-placed) let this game drop its adjustments, and the two bugs the first v0.8 run found (SetTileState ignoring the layer, refuse untested without an effect) are fixed. But the factory itself is still opaque: SetRecipe, TransferItems, PlaceStructure, RemoveStructure, ConnectNetwork, FormSquad and ActivateAbility have no effect, so the chains stop at the edge of building, bulk, production, squads and combat. Extensions rise from 7 to 9 only because the pollution-to-attack step now carries an effect the dry run plays.",
+    "fixed": [
+      "Command effects: AddItem, RemoveItem (with refuse), CompleteObjective, AddTally, SetTally, GrantUnlock and SetTileState change state in the dry run, so all five scenarios now test the final state with expectState, not just the commands asked for.",
+      "The chained frame: events announced by effects (ItemAdded, ItemRemoved, ObjectiveCompleted, TallyChanged, Unlocked, TileChanged) run further links, so evolution-from-kills runs off the TallyChanged that count-spawner-kills causes.",
+      "Win conditions are expressions tested after every event: the rocket launch now reaches OutcomeReached in the dry run (scenario 1), once, even when a second rocket is launched.",
+      "SetRecipe refuses a recipe whose RecipeDefs.requires the owner lacks, research can send GrantUnlock, and the dry run tests the refuse even though SetRecipe has no effect: scenario 2 shows the uranium drill refused before research and accepted after (but unlocks still live in a per-player Profile, see the gaps).",
+      "building.remove-destroyed only fires for structures, so this game's exists(Structures[...]) guard is gone.",
+      "tilemap.harvest fills containerId, itemId and count from TileDefs.harvest, so this game's map is gone.",
+      "bulk.connect-placed sends an empty networkId meaning 'join the one next to it', so what was 'bulk's unstated job' is now stated.",
+      "Links can have let steps, so drill-recipe names the ore under the drill once instead of repeating a three-level lookup; Data[k1][k2][k3] works.",
+      "Extensions can carry effects: AbsorbPollution banks pollution per spawner and announces AttackGroupReady, so the pollution-to-attack decision moved out of the enemies black box into a played chain (scenario 4).",
+      "Evolution moved out of EnemyBases into a game tally (SetTally carries key and previous), readable by any link; send-attack picks the squad band from it.",
+      "SetTileState takes layer (fixed after the first v0.8 run, from this game's finding), so deplete-hand-mined lowers the ore row and leaves the grass row of the same cell alone (scenario 3).",
+      "Each given event is now its own frame, so the scenarios read in play order: research lands before the second drill is placed, and the attack forms before the next pollution arrives."
+    ],
+    "strengths": [
+      "The scoring and win chain is proven whole: ItemProduced, CompleteObjective, ObjectiveState done, ObjectiveCompleted once, the win condition, OutcomeReached with winner 'player'.",
+      "Inventory effects with slots and a refuse are the right shape for Factorio's containers: hand mining and turret ammo both end in checked slot counts.",
+      "The research gate now runs in the dry run: ResearchCompleted, GrantUnlock, Unlocked, Profile.unlocks, then SetRecipe refused before and accepted after (scenario 2). v0.7 had no gate at all.",
+      "Effects on extensions are worth it: the pollution bank and attack threshold are now written as an expression the checker validates and plays, instead of prose in a purpose line.",
+      "Tallies with previous and let steps make evolution a small, checkable formula (e + 0.002 * (1 - e)); scenario 5 checks it to seven decimals.",
+      "The core factory loop is model-native in its ownership: place (building), move (bulk belts, inserters, pipes, power), make (production), mine and craft by hand, research fed by bulk, with one owner per item.",
+      "Writing whole-chain scenarios found two model bugs (SetTileState ignoring the layer, refuse untested without an effect) that v0.7's links-only dry run could not see; both were fixed and the scenarios now prove the corrected behaviour."
+    ],
+    "gaps": [
+      "The factory is not modelled in the dry run: SetRecipe, Craft, TransferItems, PlaceStructure, RemoveStructure, UpgradeStructure, ConnectNetwork, DisconnectNetwork, QueueResearch, FeedResearch, ActOnCell, FormSquad, SetAiGoal and ActivateAbility have no effect. The scenarios list SetRecipe, ConnectNetwork, FormSquad and RemoveStructure as not modelled; these matter most, because they are where building, bulk, production and squads do Factorio's actual work. No scenario can play a belt feeding an assembler or a drill filling a chest.",
+      "Unlocks are per player: SetRecipe's refuse reads Profile[Structures.owner].unlocks, and Profile is keyed by player, saved between sessions outside the world save. Factorio's research is per force and per world, so this works only by naming the force 'player' as if it were a player, and a second world would inherit the first world's research. Bonuses (mining productivity, worker speed) still have no target.",
+      "win-objectives, the natural rule, is not run by the dry run (only win-conditions and win-roles are), so this game switched rules to make its win chain testable.",
+      "Pollution and the enemy economy remain extensions: Networks.emissions says 'spread to chunks' but no system spreads it and no chunk-keyed data holds it; diffusion is a loop over chunks that neither links nor effects can write. The GameRules factors (kill 0.002, attack cost 80) are literals in links because GameRules has no named fields for them.",
+      "Drill depletion stays an extension: no expression or effect step can loop over the 4 to 25 cells of a footprint. CellActed and TileChanged carry no layer, so links derive it from TileDefs.",
+      "Turret ammo: abilities cost attributes and cannot check a container, so the shot happens even when the RemoveItem is refused (scenario 5).",
+      "Hand crafting has no queue or progress data; no command rotates a placed structure; inserter swing, held item and filters have no named fields in Networks; StructureDefs has no fields for power draw, pollution, crafting speed, connection points or reach.",
+      "squads is a slight stretch for biters: its rally point is used as the attack target, respawn is switched off, and Squads has entity lifetime, so attack groups in flight are lost on load.",
+      "ItemProduced goes on the bus per item, heavy at factory scale for two links that care about rockets; production has no module or beacon slots.",
+      "Tiles is still keyed by game though the chunk key exists; Inventories is still 'owner' authority (wrong for shared chests) and ItemAdded/ItemRemoved still name playerId though containers are keyed by entity (scenario 5's ItemRemoved says playerId 'turret-3').",
+      "Not laid out: trains, logistic and construction robots, the circuit network, blueprints, modules and beacons. Lockstep determinism is not something a dry run can show.",
+      "UE mapping: the chunk home (World Partition cell or a runtime grid of actors) streams cells out, which lockstep cannot do; building's role is entity (AActor) and keyedBy entity homes to UActorComponent, both wrong at 100k buildings; many-entities is partial on UE; there is no lightweight-entity home (Mass fragment) and no render port behind world-view."
+    ],
+    "recommendations": [
+      "tilemap: carry layer on ActOnCell, CellActed and TileChanged too, now that SetTile and SetTileState take it.",
+      "Effects for the factory commands: SetRecipe (upsert Machines.recipe, announce a MachineChanged), PlaceStructure and RemoveStructure (Structures plus SpawnEntity/DespawnEntity), TransferItems (each move a RemoveItem then AddItem, refused as a whole), Craft (inputs out, outputs in), FormSquad (insert Squads, announce SquadFormed). Then a scenario can play drill to belt to assembler to rocket.",
+      "research/progression: a world-saved, team-keyed unlock store (Unlocks keyed by team, lifetime match, saved with the world) that GrantUnlock can target with a team, and have SetRecipe and Craft refuse against it; give TechDefs bonuses a target.",
+      "Dry run: run win-objectives (and the other simple win rules) after every event, as win-conditions is.",
+      "GameRules: allow named numeric settings (evolution factors, attack cost) that links can read, instead of literals.",
+      "A chunk-keyed field module (emit, diffuse, absorb) that Networks.emissions and Machines feed, readable by AI and by an enemies-style director.",
+      "linkFormat: a bounded 'over the cells of a footprint' form, or a tilemap DepleteArea command with an effect, so drills need no extension.",
+      "abilities: let AbilityDefs.cost name an item from the entity's own container, so a turret's shot is refused with its RemoveItem.",
+      "production: a per-player craft queue (CraftQueue with progress, tagged hud); building: RotateStructure; StructureDefs power, pollution, speed and connection fields; named inserter fields in Networks.",
+      "squads: saved lifetime and a 'no respawn, goal = target' mode for attack groups.",
+      "Engine mapping: a lockstep-aware chunk home (all chunks resident in a world subsystem; World Partition only for drawing), a lightweight-entity home (UE: Mass fragment) and a render port behind world-view."
+    ]
+  },
+  "tags": {
+    "data": {
+      "Structures": [
+        "menu"
+      ],
+      "Machines": [
+        "menu"
+      ],
+      "Inventories": [
+        "menu"
+      ],
+      "Networks": [
+        "menu"
+      ]
+    },
+    "commands": {
+      "SetRecipe": [
+        "choice"
+      ],
+      "TransferItems": [
+        "choice"
+      ],
+      "RemoveStructure": [
+        "choice"
+      ],
+      "SaveWorld": [
+        "choice"
+      ],
+      "LoadWorld": [
+        "choice"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "building.remove-destroyed"
+    },
+    {
+      "id": "count-spawner-kills",
+      "on": "Died",
+      "if": {
+        "reads": [],
+        "test": "event.defId in ['biter-spawner', 'spitter-spawner']"
+      },
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "spawnersKilled",
+        "amount": 1
+      },
+      "copy": false
+    },
+    {
+      "id": "evolution-from-kills",
+      "on": "TallyChanged",
+      "if": {
+        "reads": [],
+        "test": "event.for == 'game' and event.name == 'spawnersKilled'"
+      },
+      "send": "SetTally",
+      "let": {
+        "e": "default(Tallies['game']['evolution'].value, 0)"
+      },
+      "set": {
+        "for": "game",
+        "name": "evolution"
+      },
+      "expr": {
+        "value": "e + 0.002 * (1 - e)"
+      },
+      "copy": false
+    },
+    {
+      "use": "bulk.connect-placed",
+      "order": 2
+    },
+    {
+      "id": "drill-recipe",
+      "on": "StructurePlaced",
+      "order": 1,
+      "let": {
+        "ore": "Tiles['nauvis']['resource'][Structures[event.entityId].at]"
+      },
+      "if": {
+        "reads": [
+          "Tiles",
+          "Structures"
+        ],
+        "test": "event.structureId in ['burner-mining-drill', 'electric-mining-drill'] and exists(ore)"
+      },
+      "send": "SetRecipe",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "expr": {
+        "recipeId": "'mine-' + ore.tileId"
+      }
+    },
+    {
+      "id": "disconnect-removed",
+      "on": "StructureRemoved",
+      "send": "DisconnectNetwork",
+      "map": {
+        "entityId": "event.entityId"
+      }
+    },
+    {
+      "use": "tilemap.harvest"
+    },
+    {
+      "id": "deplete-hand-mined",
+      "on": "CellActed",
+      "if": {
+        "reads": [
+          "TileDefs"
+        ],
+        "test": "TileDefs[event.tileId].layer == 'resource' and event.state > 0"
+      },
+      "send": "SetTileState",
+      "map": {
+        "map": "event.map",
+        "cell": "event.cell"
+      },
+      "expr": {
+        "state": "event.state - 1",
+        "layer": "TileDefs[event.tileId].layer"
+      }
+    },
+    {
+      "id": "research-unlocks",
+      "on": "ResearchCompleted",
+      "send": "GrantUnlock",
+      "map": {
+        "playerId": "event.team",
+        "unlockId": "event.techId"
+      }
+    },
+    {
+      "id": "rocket-launched",
+      "on": "ItemProduced",
+      "if": {
+        "reads": [],
+        "test": "event.itemId == 'rocket-launched'"
+      },
+      "send": "CompleteObjective",
+      "set": {
+        "objectiveId": "launch-rocket",
+        "playerId": ""
+      },
+      "copy": false
+    },
+    {
+      "id": "spend-turret-ammo",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [],
+        "test": "event.abilityId == 'gun-turret-fire'"
+      },
+      "send": "RemoveItem",
+      "map": {
+        "containerId": "event.entityId"
+      },
+      "set": {
+        "itemId": "firearm-magazine",
+        "count": 1
+      }
+    },
+    {
+      "id": "bank-pollution",
+      "on": "PollutionAbsorbed",
+      "send": "AbsorbPollution",
+      "map": {
+        "spawnerId": "event.spawnerId",
+        "amount": "event.amount"
+      },
+      "set": {
+        "cost": 80
+      }
+    },
+    {
+      "id": "send-attack",
+      "on": "AttackGroupReady",
+      "send": "FormSquad",
+      "map": {
+        "owner": "event.spawnerId"
+      },
+      "expr": {
+        "squadDef": "if(default(Tallies['game']['evolution'].value, 0) < 0.2, 'small-biter-group', 'medium-biter-group')"
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Scoring and win: the silo launching a rocket completes the shared objective and decides the game once; gears and a second launch decide nothing more",
+      "state": {
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "launch-rocket"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "ItemProduced",
+          "payload": {
+            "entityId": "assembler-7",
+            "itemId": "iron-gear-wheel"
+          }
+        },
+        {
+          "id": "ItemProduced",
+          "payload": {
+            "entityId": "silo-1",
+            "itemId": "rocket-launched"
+          }
+        },
+        {
+          "id": "ItemProduced",
+          "payload": {
+            "entityId": "silo-1",
+            "itemId": "rocket-launched"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemProduced",
+          "payload": {
+            "itemId": "rocket-launched"
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "launch-rocket"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.winner == 'player'",
+        "count(where(ObjectiveState, 'objectiveId', 'launch-rocket')) == 1",
+        "count(where(ObjectiveState, 'done', true)) == 1"
+      ]
+    },
+    {
+      "name": "Research gates mining: a drill on uranium is refused mine-uranium-ore until ResearchCompleted grants uranium-mining to the force (player) Profile; the next drill's SetRecipe is accepted",
+      "state": {
+        "Structures": [
+          {
+            "entityId": "drill-1",
+            "structureId": "electric-mining-drill",
+            "owner": "player",
+            "at": "50,20",
+            "facing": "east"
+          },
+          {
+            "entityId": "drill-2",
+            "structureId": "electric-mining-drill",
+            "owner": "player",
+            "at": "53,20",
+            "facing": "east"
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "nauvis",
+            "layer": "resource",
+            "cell": "50,20",
+            "tileId": "uranium-ore",
+            "state": 900
+          },
+          {
+            "map": "nauvis",
+            "layer": "resource",
+            "cell": "53,20",
+            "tileId": "uranium-ore",
+            "state": 700
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "mine-uranium-ore",
+            "inputs": [],
+            "outputs": [
+              "uranium-ore"
+            ],
+            "seconds": 4,
+            "where": "machine",
+            "requires": [
+              "uranium-mining"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "entityId": "drill-1",
+            "structureId": "electric-mining-drill"
+          }
+        },
+        {
+          "id": "ResearchCompleted",
+          "payload": {
+            "team": "player",
+            "techId": "uranium-mining"
+          }
+        },
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "entityId": "drill-2",
+            "structureId": "electric-mining-drill"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetRecipe",
+          "fields": {
+            "entityId": "drill-1",
+            "recipeId": "mine-uranium-ore"
+          }
+        },
+        {
+          "send": "ConnectNetwork",
+          "fields": {
+            "entityId": "drill-1",
+            "networkId": ""
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "player",
+            "unlockId": "uranium-mining"
+          }
+        },
+        {
+          "send": "SetRecipe",
+          "fields": {
+            "entityId": "drill-2",
+            "recipeId": "mine-uranium-ore"
+          }
+        },
+        {
+          "send": "ConnectNetwork",
+          "fields": {
+            "entityId": "drill-2",
+            "networkId": ""
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "entityId": "drill-1"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "player",
+            "unlockId": "uranium-mining"
+          }
+        },
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "entityId": "drill-2"
+          }
+        }
+      ],
+      "expectState": [
+        "hasAll(Profile['player'].unlocks, ['uranium-mining'])",
+        "hasAll(Profile[Structures['drill-1'].owner].unlocks, RecipeDefs['mine-uranium-ore'].requires)"
+      ]
+    },
+    {
+      "name": "Hand mining: two swings at an iron ore tile put two ore in the engineer and take two from the ore layer, leaving the grass row of the same cell alone; grass gives nothing",
+      "state": {
+        "TileDefs": [
+          {
+            "tileId": "iron-ore",
+            "layer": "resource",
+            "harvest": {
+              "itemId": "iron-ore",
+              "count": 1
+            }
+          },
+          {
+            "tileId": "grass",
+            "layer": "terrain"
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "nauvis",
+            "layer": "terrain",
+            "cell": "30,8",
+            "tileId": "grass",
+            "state": null
+          },
+          {
+            "map": "nauvis",
+            "layer": "resource",
+            "cell": "30,8",
+            "tileId": "iron-ore",
+            "state": 1200
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "player-1",
+            "slots": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "CellActed",
+          "payload": {
+            "playerId": "player-1",
+            "map": "nauvis",
+            "cell": "30,8",
+            "tileId": "iron-ore",
+            "state": 1200
+          }
+        },
+        {
+          "id": "CellActed",
+          "payload": {
+            "playerId": "player-1",
+            "map": "nauvis",
+            "cell": "30,8",
+            "tileId": "iron-ore",
+            "state": 1199
+          }
+        },
+        {
+          "id": "CellActed",
+          "payload": {
+            "playerId": "player-1",
+            "map": "nauvis",
+            "cell": "31,8",
+            "tileId": "grass",
+            "state": null
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "player-1",
+            "itemId": "iron-ore",
+            "count": 1
+          }
+        },
+        {
+          "id": "TileChanged",
+          "payload": {
+            "cell": "30,8",
+            "tileId": "iron-ore",
+            "state": 1199
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "player-1",
+            "itemId": "iron-ore",
+            "count": 1
+          }
+        },
+        {
+          "id": "TileChanged",
+          "payload": {
+            "cell": "30,8",
+            "tileId": "iron-ore",
+            "state": 1198
+          }
+        }
+      ],
+      "expectState": [
+        "sum(where(Inventories['player-1'].slots, 'itemId', 'iron-ore').count) == 2",
+        "Tiles['nauvis']['resource']['30,8'].state == 1198",
+        "Tiles['nauvis']['terrain']['30,8'].state == null"
+      ]
+    },
+    {
+      "name": "Pollution draws an attack: a spawner banks absorbed pollution, pays for one attack group at 80, and forms a small-biter squad at low evolution",
+      "state": {
+        "EnemyBases": [
+          {
+            "spawnerId": "spawner-12",
+            "absorbed": 30,
+            "nextExpansionAt": 0
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "evolution",
+            "value": 0.12
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "PollutionAbsorbed",
+          "payload": {
+            "spawnerId": "spawner-12",
+            "amount": 25
+          }
+        },
+        {
+          "id": "PollutionAbsorbed",
+          "payload": {
+            "spawnerId": "spawner-12",
+            "amount": 40
+          }
+        },
+        {
+          "id": "PollutionAbsorbed",
+          "payload": {
+            "spawnerId": "spawner-12",
+            "amount": 10
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "AbsorbPollution",
+          "fields": {
+            "spawnerId": "spawner-12",
+            "amount": 25,
+            "cost": 80
+          }
+        },
+        {
+          "send": "AbsorbPollution",
+          "fields": {
+            "spawnerId": "spawner-12",
+            "amount": 40,
+            "cost": 80
+          }
+        },
+        {
+          "send": "FormSquad",
+          "fields": {
+            "owner": "spawner-12",
+            "squadDef": "small-biter-group"
+          }
+        },
+        {
+          "send": "AbsorbPollution",
+          "fields": {
+            "spawnerId": "spawner-12",
+            "amount": 10,
+            "cost": 80
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "AttackGroupReady",
+          "payload": {
+            "spawnerId": "spawner-12"
+          }
+        }
+      ],
+      "expectState": [
+        "EnemyBases['spawner-12'].absorbed == 25"
+      ]
+    },
+    {
+      "name": "Defence: a turret with one magazine fires twice (the second spend is refused but the shot is not), killing two spawners raises the kill tally and evolution, and a destroyed turret is removed",
+      "state": {
+        "Inventories": [
+          {
+            "containerId": "turret-3",
+            "slots": [
+              {
+                "itemId": "firearm-magazine",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "turret-3",
+            "structureId": "gun-turret",
+            "owner": "player",
+            "at": "12,40",
+            "facing": "north"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "turret-3",
+            "abilityId": "gun-turret-fire",
+            "target": "spawner-88"
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "turret-3",
+            "abilityId": "gun-turret-fire",
+            "target": "spawner-89"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "spawner-88",
+            "by": "turret-3",
+            "defId": "biter-spawner",
+            "cause": "physical"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "spawner-89",
+            "by": "turret-3",
+            "defId": "spitter-spawner",
+            "cause": "physical"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "biter-5",
+            "by": "turret-3",
+            "defId": "small-biter",
+            "cause": "physical"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "turret-3",
+            "by": "biter-6",
+            "defId": "gun-turret",
+            "cause": "acid"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "RemoveItem",
+          "fields": {
+            "containerId": "turret-3",
+            "itemId": "firearm-magazine",
+            "count": 1
+          }
+        },
+        {
+          "send": "RemoveItem",
+          "fields": {
+            "containerId": "turret-3",
+            "itemId": "firearm-magazine",
+            "count": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "spawnersKilled"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "spawnersKilled"
+          }
+        },
+        {
+          "send": "RemoveStructure",
+          "fields": {
+            "entityId": "turret-3"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemRemoved",
+          "payload": {
+            "playerId": "turret-3",
+            "itemId": "firearm-magazine"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "spawnersKilled",
+            "value": 1
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "evolution",
+            "value": 0.002
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "spawnersKilled",
+            "value": 2
+          }
+        }
+      ],
+      "expectState": [
+        "count(Inventories['turret-3'].slots) == 0",
+        "Tallies['game']['spawnersKilled'].value == 2",
+        "abs(Tallies['game']['evolution'].value - 0.003996) < 0.0000001"
+      ]
+    }
+  ],
+  "checker": {
+    "modelVersion": "0.8.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do tens of thousands of simulated things (needed by Bulk simulation). Check the limits before building.",
+        "ids": [
+          "many-entities"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Spawning needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Abilities is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "abilities"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Stats and effects is switched on because Abilities needs it.",
+        "ids": [
+          "attributes"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Health and death is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "vitals"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectApplied (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectApplied"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemUsed (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemUsed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine has no built-in deterministic lockstep simulation; Forge's adapter has to provide it (needed by the Deterministic lockstep rule).",
+        "ids": [
+          "lockstep"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for Died and not all have an order, so they run in file order.",
+        "ids": [
+          "Died"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for CellActed and not all have an order, so they run in file order.",
+        "ids": [
+          "CellActed"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "spawning",
+      "space",
+      "tilemap",
+      "procgen",
+      "building",
+      "calendar",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "squads",
+      "combat",
+      "ai",
+      "pathfinding",
+      "inventory",
+      "production",
+      "bulk",
+      "objectives",
+      "tallies",
+      "win",
+      "research",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "spawning",
+      "space",
+      "procgen",
+      "building",
+      "calendar",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "inventory",
+      "production",
+      "objectives",
+      "win",
+      "progression",
+      "motion",
+      "pathfinding",
+      "bulk",
+      "tilemap",
+      "tallies",
+      "squads",
+      "research",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "mining",
+      "pollution",
+      "enemies",
+      "world_render"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "many-entities",
+        "name": "Tens of thousands of simulated things",
+        "by": "Bulk simulation",
+        "support": "partial"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "procedural-geometry",
+        "name": "Building levels from code",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "lockstep",
+        "name": "Deterministic lockstep simulation",
+        "by": "the Deterministic lockstep rule",
+        "support": "build"
+      }
+    ],
+    "usedSystems": 36,
+    "totalSystems": 69,
+    "usedPercent": 52,
+    "usedModules": 23,
+    "totalModules": 56,
+    "extensionCount": 9,
+    "extensionSystems": 4,
+    "scenarios": [
+      {
+        "name": "Scoring and win: the silo launching a rocket completes the shared objective and decides the game once; gears and a second launch decide nothing more",
+        "sent": [
+          {
+            "link": "rocket-launched",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "launch-rocket",
+              "playerId": ""
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "rocket-launched",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "launch-rocket",
+              "playerId": ""
+            },
+            "on": "ItemProduced"
+          }
+        ],
+        "events": [
+          "ItemProduced",
+          "ItemProduced",
+          "ObjectiveCompleted",
+          "OutcomeReached",
+          "ItemProduced"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Research gates mining: a drill on uranium is refused mine-uranium-ore until ResearchCompleted grants uranium-mining to the force (player) Profile; the next drill's SetRecipe is accepted",
+        "sent": [
+          {
+            "link": "drill-recipe",
+            "send": "SetRecipe",
+            "fields": {
+              "entityId": "drill-1",
+              "recipeId": "mine-uranium-ore"
+            },
+            "on": "StructurePlaced",
+            "refused": true
+          },
+          {
+            "link": "bulk.connect-placed",
+            "send": "ConnectNetwork",
+            "fields": {
+              "networkId": "",
+              "entityId": "drill-1"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "research-unlocks",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "player",
+              "unlockId": "uranium-mining"
+            },
+            "on": "ResearchCompleted"
+          },
+          {
+            "link": "drill-recipe",
+            "send": "SetRecipe",
+            "fields": {
+              "entityId": "drill-2",
+              "recipeId": "mine-uranium-ore"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "bulk.connect-placed",
+            "send": "ConnectNetwork",
+            "fields": {
+              "networkId": "",
+              "entityId": "drill-2"
+            },
+            "on": "StructurePlaced"
+          }
+        ],
+        "events": [
+          "StructurePlaced",
+          "ResearchCompleted",
+          "Unlocked",
+          "StructurePlaced"
+        ],
+        "opaque": [
+          "ConnectNetwork",
+          "SetRecipe"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Hand mining: two swings at an iron ore tile put two ore in the engineer and take two from the ore layer, leaving the grass row of the same cell alone; grass gives nothing",
+        "sent": [
+          {
+            "link": "tilemap.harvest",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "player-1",
+              "itemId": "iron-ore",
+              "count": 1
+            },
+            "on": "CellActed"
+          },
+          {
+            "link": "deplete-hand-mined",
+            "send": "SetTileState",
+            "fields": {
+              "map": "nauvis",
+              "cell": "30,8",
+              "state": 1199,
+              "layer": "resource"
+            },
+            "on": "CellActed"
+          },
+          {
+            "link": "tilemap.harvest",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "player-1",
+              "itemId": "iron-ore",
+              "count": 1
+            },
+            "on": "CellActed"
+          },
+          {
+            "link": "deplete-hand-mined",
+            "send": "SetTileState",
+            "fields": {
+              "map": "nauvis",
+              "cell": "30,8",
+              "state": 1198,
+              "layer": "resource"
+            },
+            "on": "CellActed"
+          }
+        ],
+        "events": [
+          "CellActed",
+          "ItemAdded",
+          "TileChanged",
+          "CellActed",
+          "ItemAdded",
+          "TileChanged",
+          "CellActed"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Pollution draws an attack: a spawner banks absorbed pollution, pays for one attack group at 80, and forms a small-biter squad at low evolution",
+        "sent": [
+          {
+            "link": "bank-pollution",
+            "send": "AbsorbPollution",
+            "fields": {
+              "cost": 80,
+              "spawnerId": "spawner-12",
+              "amount": 25
+            },
+            "on": "PollutionAbsorbed"
+          },
+          {
+            "link": "bank-pollution",
+            "send": "AbsorbPollution",
+            "fields": {
+              "cost": 80,
+              "spawnerId": "spawner-12",
+              "amount": 40
+            },
+            "on": "PollutionAbsorbed"
+          },
+          {
+            "link": "send-attack",
+            "send": "FormSquad",
+            "fields": {
+              "owner": "spawner-12",
+              "squadDef": "small-biter-group"
+            },
+            "on": "AttackGroupReady"
+          },
+          {
+            "link": "bank-pollution",
+            "send": "AbsorbPollution",
+            "fields": {
+              "cost": 80,
+              "spawnerId": "spawner-12",
+              "amount": 10
+            },
+            "on": "PollutionAbsorbed"
+          }
+        ],
+        "events": [
+          "PollutionAbsorbed",
+          "PollutionAbsorbed",
+          "AttackGroupReady",
+          "PollutionAbsorbed"
+        ],
+        "opaque": [
+          "FormSquad"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Defence: a turret with one magazine fires twice (the second spend is refused but the shot is not), killing two spawners raises the kill tally and evolution, and a destroyed turret is removed",
+        "sent": [
+          {
+            "link": "spend-turret-ammo",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "firearm-magazine",
+              "count": 1,
+              "containerId": "turret-3"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "spend-turret-ammo",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "firearm-magazine",
+              "count": 1,
+              "containerId": "turret-3"
+            },
+            "on": "AbilityActivated",
+            "refused": true
+          },
+          {
+            "link": "count-spawner-kills",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "spawnersKilled",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "evolution-from-kills",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "evolution",
+              "value": 0.002
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "count-spawner-kills",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "spawnersKilled",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "evolution-from-kills",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "evolution",
+              "value": 0.0039959999999999996
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "building.remove-destroyed",
+            "send": "RemoveStructure",
+            "fields": {
+              "entityId": "turret-3"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "ItemRemoved",
+          "AbilityActivated",
+          "Died",
+          "TallyChanged",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "TallyChanged",
+          "Died",
+          "Died"
+        ],
+        "opaque": [
+          "RemoveStructure"
+        ],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

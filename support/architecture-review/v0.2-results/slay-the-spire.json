@@ -1,0 +1,1283 @@
+{
+  "id": "slay-the-spire",
+  "name": "Slay the Spire",
+  "type": "Deck-building roguelike: turn-based card combat",
+  "preset": "card_board",
+  "engine": "unity",
+  "players": "1",
+  "summary": "A single-player run up a generated three-act map: turn-based card fights against enemies that show their intent, with energy, block and stacking statuses, then card rewards, relics, potions, shops, rest sites and ? events, and unlocks kept between runs.",
+  "modules": [
+    "cards",
+    "turns",
+    "attributes",
+    "abilities",
+    "vitals",
+    "inventory",
+    "economy",
+    "shop",
+    "procgen",
+    "levels",
+    "dialogue",
+    "scoring",
+    "progression",
+    "win"
+  ],
+  "strategies": [
+    "calc-spire-attack",
+    "turns-player-then-world",
+    "points-direct",
+    "win-final-level"
+  ],
+  "lifetimes": {
+    "Wallets": "round",
+    "Scores": "round",
+    "LevelState": "round"
+  },
+  "needs": [
+    "two-d"
+  ],
+  "content": [
+    {
+      "table": "CardDefs",
+      "rows": "Every card per colour (Ironclad red, Silent green, Defect blue, Watcher purple, colourless, curses, statuses): cost (incl. X), type (attack/skill/power), target, effects, upgraded variant, rarity, keywords (exhaust, ethereal, retain, innate)"
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Damage, block, heal, energy gain/spend, Strength, Dexterity, Vulnerable, Weak, Frail, Poison, Artifact, Metallicize, Ritual and the power effects; duration expressed as stacks that the turn-effects extension counts down"
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "HP, MaxHP, Block, Energy, MaxEnergy, Strength, Dexterity, plus orb slots / stance for later characters"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "The four characters and every enemy (Cultist, Jaw Worm, Gremlin Nob, Lagavulin, Slime Boss, The Champ, Time Eater...) with start attributes and abilities"
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Every enemy move (Incantation, Chomp, Bellow, Split...) with its effects and intent icon (attack N, defend, buff, debuff, unknown)"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Each enemy's move pattern: weighted random with 'not three times in a row' limits, or fixed cycles; used by the intents extension, not the AI module"
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Potions (Fire Potion, Block Potion, Fairy in a Bottle...) and relics as held items; relic trigger behaviour is in RelicDefs"
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Relic and potion offer pools and price bands (static offers only: see gaps)"
+    },
+    {
+      "table": "LootTables",
+      "rows": "Card reward rarity odds per room type, potion drop chance, relic tiers (common/uncommon/rare/boss/shop)"
+    },
+    {
+      "table": "GenDefs",
+      "rows": "Map shape per act: 7 columns x 15 floors, path count, room-type weights (monster, elite, rest, shop, ?, treasure) and placement rules (no elites before floor 6, rest before boss)"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Acts 1-3 (Exordium, The City, The Beyond) plus act 4 (The Ending), each naming its encounter pools and boss"
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "? room events (Big Fish, The Cleric, Golden Idol...) as nodes with choices that set outcome flags"
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Characters, card and relic unlock bundles bought with run score, ascension levels 1-20"
+    },
+    {
+      "table": "EncounterDefs (extension)",
+      "rows": "Encounter groups per act and room type (weak, strong, elite, boss) with their enemy defIds"
+    },
+    {
+      "table": "RelicDefs (extension)",
+      "rows": "Each relic's trigger (combat start, turn start, every Nth card, on HP loss...) and what it sends"
+    },
+    {
+      "table": "EventOutcomeDefs (extension)",
+      "rows": "What each event flag does: lose HP, gain gold, add curse, remove/upgrade card, give relic"
+    },
+    {
+      "table": "CharacterDefs (extension)",
+      "rows": "Per character: starting deck, starting relic, max HP, starting gold, card colour"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Hand, draw and discard piles in combat",
+      "to": "Decks (cards)",
+      "how": "Cards draws 5 on TurnStarted and shuffles discard into draw. No exhaust pile, no end-of-turn discard, no retain (gaps)."
+    },
+    {
+      "concept": "Master deck kept through the run",
+      "to": "MasterDeck (deckbuild extension)",
+      "how": "AddToDeck / RemoveFromDeck / UpgradeCard from rewards, shop, events and rest sites; the encounter extension copies it into Decks with AddCard + ShuffleDeck at combat start."
+    },
+    {
+      "concept": "Playing a card with an energy cost",
+      "to": "cardplay extension -> PlayCard (cards) -> ApplyEffect (attributes)",
+      "how": "TryPlayCard checks Energy in AttributeState and blocking Tags (Entangled), sends an energy-cost ApplyEffect and PlayCard; Cards applies the card's effects."
+    },
+    {
+      "concept": "HP, block, energy, Strength",
+      "to": "AttributeState + ActiveEffects (attributes)",
+      "how": "Attributes on the player and enemy entities, changed only by effects; damage resolved by the calc-spire-attack rule."
+    },
+    {
+      "concept": "Damage maths (Strength, Weak, Vulnerable, block absorbs first)",
+      "to": "calc-spire-attack strategy (effectcalc)",
+      "how": "Extension rule; needs the source's attributes, which the effectcalc contract apply(effect, attributes) does not pass."
+    },
+    {
+      "concept": "Statuses that last N turns, poison ticks, block lost at turn start, energy refill",
+      "to": "turn-effects extension",
+      "how": "Listens TurnStarted/TurnEnded and sends ApplyEffect/RemoveEffect, because EffectDefs durations are seconds, not turns."
+    },
+    {
+      "concept": "Enemy intents",
+      "to": "IntentState (intents extension) -> ActivateAbility (abilities)",
+      "how": "Picks each enemy's next move from AiDefs with the seeded stream at end of the player turn, shows it (IntentChosen), and activates it on the world's turn."
+    },
+    {
+      "concept": "Player turn then enemies",
+      "to": "TurnState (turns) with turns-player-then-world",
+      "how": "EndTurn from Menus; TurnStarted drives draws, intents and turn-effects. Turns only restart on RoundStarted, not per combat (gap)."
+    },
+    {
+      "concept": "Death and run loss",
+      "to": "LifeState (vitals) + Outcome (win)",
+      "how": "Vitals emits Died at 0 HP; encounter counts enemy deaths. win-final-level wins on the last act; losing on player death needs a second win rule (gap)."
+    },
+    {
+      "concept": "Branching map",
+      "to": "Layout (procgen) + MapPosition (mapnav extension)",
+      "how": "Mapnav sends Generate on each LevelLoaded; ChooseMapNode moves along a link and emits RoomEntered(kind), starting an encounter, shop, rest or event."
+    },
+    {
+      "concept": "Acts and bosses",
+      "to": "LevelState (levels)",
+      "how": "Mapnav sends CompleteLevel after the boss and LoadLevel for the next act; LevelState overridden to round (a run), which levels cannot reset (checker error)."
+    },
+    {
+      "concept": "Card, gold, potion and relic rewards",
+      "to": "RewardState (rewards extension)",
+      "how": "On EncounterWon rolls 3 cards, gold, potion chance and an elite relic; TakeReward sends AddToDeck / GrantCurrency / AddItem."
+    },
+    {
+      "concept": "Shop",
+      "to": "ShopStock (shop) for relics/potions + CardShopStock (card-shop extension)",
+      "how": "Purchase covers items only; cards and the card-removal service go through BuyCard / BuyCardRemoval. Stock cannot be re-rolled per visit by the model shop (gap)."
+    },
+    {
+      "concept": "Relics and potions",
+      "to": "Inventories (inventory) + RelicCounters (relics extension)",
+      "how": "Relics and potions are held items; potions use UseItem (no target: gap); relic triggers listen to combat events and send effects."
+    },
+    {
+      "concept": "Unlocks and ascension",
+      "to": "Profile (progression) via Scores (scoring, points-direct)",
+      "how": "Encounter and mapnav send AwardPoints; Progression turns ScoreChanged/MatchEnded into unlocks that reward and shop rolls read."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "spire-content",
+      "name": "Spire content tables",
+      "layer": "data",
+      "pattern": "Data tables",
+      "instance": "game",
+      "role": "definition",
+      "owns": [
+        "EncounterDefs",
+        "RelicDefs",
+        "EventOutcomeDefs",
+        "CharacterDefs"
+      ],
+      "purpose": "Owns the extra content tables this game needs.",
+      "why": "The core Content tables system cannot be extended with new tables from an instance."
+    },
+    {
+      "kind": "system",
+      "id": "encounter",
+      "name": "Encounters",
+      "layer": "systems",
+      "pattern": "State machine",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [
+        "EncounterState"
+      ],
+      "reads": [
+        "EncounterDefs",
+        "EntityRegistry",
+        "LifeState",
+        "MasterDeck",
+        "ActiveEffects"
+      ],
+      "handles": [
+        "StartEncounter"
+      ],
+      "listens": [
+        "Died"
+      ],
+      "sends": [
+        "SpawnEntity",
+        "DespawnEntity",
+        "AddCard",
+        "ShuffleDeck",
+        "RemoveEffect",
+        {
+          "id": "AwardPoints",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "EncounterStarted",
+        "EncounterWon"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Starts a fight: spawns the encounter's enemies, loads the master deck into the piles; counts deaths and ends the fight, stripping combat-only effects.",
+      "why": "The model has no scope smaller than a round: a fight inside a run has no start, end or reset."
+    },
+    {
+      "kind": "system",
+      "id": "deckbuild",
+      "name": "Run deck",
+      "layer": "systems",
+      "pattern": "Container",
+      "instance": "player",
+      "role": "player",
+      "phase": "commands",
+      "owns": [
+        "MasterDeck"
+      ],
+      "reads": [
+        "CardDefs",
+        "CharacterDefs"
+      ],
+      "handles": [
+        "AddToDeck",
+        "RemoveFromDeck",
+        "UpgradeCard"
+      ],
+      "listens": [
+        "RoundStarted"
+      ],
+      "emits": [
+        "DeckChanged"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "The deck the player builds over the run, seeded with the character's starting deck.",
+      "why": "Decks holds only draw/hand/discard and has no remove or upgrade; the deck between fights has no home."
+    },
+    {
+      "kind": "system",
+      "id": "cardplay",
+      "name": "Card play rules",
+      "layer": "systems",
+      "pattern": "Guard",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "commands",
+      "reads": [
+        "Decks",
+        "CardDefs",
+        "AttributeState",
+        "Tags"
+      ],
+      "handles": [
+        "TryPlayCard"
+      ],
+      "sends": [
+        "PlayCard",
+        "ApplyEffect"
+      ],
+      "emits": [
+        "CardRejected"
+      ],
+      "purpose": "Checks energy, target and blocking tags, pays the energy cost, then plays the card.",
+      "why": "Cards.PlayCard has no cost check; card cost is only a field in CardDefs."
+    },
+    {
+      "kind": "system",
+      "id": "turn-effects",
+      "name": "Turn-based effects",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "effects",
+      "reads": [
+        "ActiveEffects",
+        "AttributeState",
+        "EffectDefs"
+      ],
+      "listens": [
+        "TurnStarted",
+        "TurnEnded"
+      ],
+      "sends": [
+        "ApplyEffect",
+        "RemoveEffect"
+      ],
+      "purpose": "Counts statuses down per turn, ticks poison and powers, clears block at turn start and refills energy.",
+      "why": "EffectDefs durations are instant, seconds or forever; nothing measures time in turns."
+    },
+    {
+      "kind": "system",
+      "id": "intents",
+      "name": "Enemy intents",
+      "layer": "systems",
+      "pattern": "Weighted move pattern",
+      "instance": "game",
+      "role": "controller",
+      "phase": "simulation",
+      "owns": [
+        "IntentState"
+      ],
+      "reads": [
+        "AiDefs",
+        "AbilityDefs",
+        "AttributeState",
+        "Tags"
+      ],
+      "listens": [
+        "EncounterStarted",
+        "TurnStarted",
+        "TurnEnded",
+        "Died"
+      ],
+      "sends": [
+        "ActivateAbility"
+      ],
+      "emits": [
+        "IntentChosen"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Chooses and shows each enemy's next move, then performs it on the world's turn.",
+      "why": "The AI module requires the physical world and navmesh; there is no turn-based decision maker."
+    },
+    {
+      "kind": "system",
+      "id": "relics",
+      "name": "Relic triggers",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "player",
+      "role": "component",
+      "phase": "rules",
+      "owns": [
+        "RelicCounters"
+      ],
+      "reads": [
+        "Inventories",
+        "RelicDefs",
+        "CharacterDefs"
+      ],
+      "listens": [
+        "RoundStarted",
+        "EncounterStarted",
+        "EncounterWon",
+        "TurnStarted",
+        "CardPlayed",
+        "AttributeChanged",
+        "ItemAdded"
+      ],
+      "sends": [
+        "ApplyEffect",
+        "DrawCards",
+        "AddItem",
+        {
+          "id": "GrantCurrency",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "RelicTriggered"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Runs each held relic's passive trigger and keeps its counters; gives the starting relic.",
+      "why": "Items only have a use effect; nothing reacts to events on an item's behalf."
+    },
+    {
+      "kind": "system",
+      "id": "mapnav",
+      "name": "Spire map",
+      "layer": "systems",
+      "pattern": "Graph walker",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "outcome",
+      "owns": [
+        "MapPosition"
+      ],
+      "reads": [
+        "Layout",
+        "LevelDefs",
+        "EncounterDefs"
+      ],
+      "handles": [
+        "ChooseMapNode"
+      ],
+      "listens": [
+        "RoundStarted",
+        "LevelLoaded",
+        "LevelCompleted",
+        "EncounterWon"
+      ],
+      "sends": [
+        "Generate",
+        "LoadLevel",
+        "CompleteLevel",
+        "StartEncounter",
+        {
+          "id": "StartDialogue",
+          "optional": true
+        },
+        {
+          "id": "AwardPoints",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "RoomEntered"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Where the player is on the act map, which nodes they may go to next, and what each room starts.",
+      "why": "Procgen builds a layout but nothing walks it; Levels is a linear sequence, not a graph."
+    },
+    {
+      "kind": "system",
+      "id": "rewards",
+      "name": "Combat rewards",
+      "layer": "systems",
+      "pattern": "Offer",
+      "instance": "player",
+      "role": "player",
+      "phase": "rules",
+      "owns": [
+        "RewardState"
+      ],
+      "reads": [
+        "CardDefs",
+        "LootTables",
+        "EncounterState",
+        "Profile"
+      ],
+      "handles": [
+        "TakeReward",
+        "SkipReward"
+      ],
+      "listens": [
+        "EncounterWon"
+      ],
+      "sends": [
+        "AddToDeck",
+        "GrantCurrency",
+        "AddItem"
+      ],
+      "emits": [
+        "RewardsOffered",
+        "RewardTaken"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Rolls the post-fight screen (pick 1 of 3 cards, gold, potion, relic) and grants what is taken.",
+      "why": "Pickups assume items lying in the physical world; there is no choose-one-of-N reward."
+    },
+    {
+      "kind": "system",
+      "id": "card-shop",
+      "name": "Card shop and removal",
+      "layer": "systems",
+      "pattern": "Transaction",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "commands",
+      "owns": [
+        "CardShopStock"
+      ],
+      "reads": [
+        "Wallets",
+        "CardDefs",
+        "Profile",
+        "MasterDeck"
+      ],
+      "handles": [
+        "BuyCard",
+        "BuyCardRemoval"
+      ],
+      "listens": [
+        "RoomEntered"
+      ],
+      "sends": [
+        "SpendCurrency",
+        "AddToDeck",
+        "RemoveFromDeck"
+      ],
+      "emits": [
+        "CardBought"
+      ],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Re-rolls card offers on entering a shop; sells cards and the card-removal service.",
+      "why": "Shop.Purchase can only give inventory items, and ShopStock has no restock."
+    },
+    {
+      "kind": "system",
+      "id": "room-outcomes",
+      "name": "Rest sites and event outcomes",
+      "layer": "systems",
+      "pattern": "Rule table",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "reads": [
+        "EventOutcomeDefs",
+        "AttributeState",
+        "MasterDeck",
+        "Flags"
+      ],
+      "handles": [
+        "ChooseRestOption"
+      ],
+      "listens": [
+        "FlagChanged"
+      ],
+      "sends": [
+        "ApplyEffect",
+        "UpgradeCard",
+        "RemoveFromDeck",
+        "AddToDeck",
+        "GrantCurrency",
+        "SpendCurrency",
+        "AddItem"
+      ],
+      "emits": [
+        "RestChosen"
+      ],
+      "purpose": "Rest (heal 30%) or smith (upgrade) at campfires; turns the flags a ? event's dialogue sets into HP, gold, card and relic changes.",
+      "why": "Dialogue can only set flags; nothing turns a choice into game changes."
+    },
+    {
+      "kind": "system",
+      "id": "spire-ui",
+      "name": "Spire screens",
+      "layer": "presentation",
+      "pattern": "View + intents",
+      "instance": "player",
+      "role": "widget",
+      "phase": "presentation",
+      "reads": [
+        "Layout",
+        "MapPosition",
+        "IntentState",
+        "RewardState",
+        "MasterDeck",
+        "CardShopStock",
+        "RelicCounters",
+        "Decks",
+        "AttributeState"
+      ],
+      "listens": [
+        "IntentChosen",
+        "RewardsOffered",
+        "RewardTaken",
+        "RoomEntered",
+        "CardRejected",
+        "RelicTriggered",
+        "DeckChanged",
+        "CardBought",
+        "RestChosen",
+        "EncounterStarted"
+      ],
+      "sends": [
+        "TryPlayCard",
+        "ChooseMapNode",
+        "TakeReward",
+        "SkipReward",
+        "ChooseRestOption",
+        "BuyCard",
+        "BuyCardRemoval"
+      ],
+      "uses": [
+        "ui"
+      ],
+      "purpose": "Map screen, combat with intents, reward screen, card shop, campfire and deck view.",
+      "why": "Menus has a fixed list of commands it may send; an instance cannot add to it."
+    },
+    {
+      "kind": "data",
+      "id": "EncounterDefs",
+      "lifetime": "content",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "encounterId",
+        "act",
+        "pool (weak | strong | elite | boss)",
+        "enemies (defId)"
+      ],
+      "why": "No table for groups of enemies outside waves."
+    },
+    {
+      "kind": "data",
+      "id": "RelicDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "relicId",
+        "tier",
+        "trigger (event, every N)",
+        "sends"
+      ],
+      "why": "ItemDefs has no triggers."
+    },
+    {
+      "kind": "data",
+      "id": "EventOutcomeDefs",
+      "lifetime": "content",
+      "authority": "server",
+      "keyedBy": "game",
+      "fields": [
+        "flag",
+        "outcomes (hp, gold, card, relic, curse)"
+      ],
+      "why": "Dialogue flags carry no consequences."
+    },
+    {
+      "kind": "data",
+      "id": "CharacterDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "characterId",
+        "entityDef",
+        "startDeck",
+        "startRelic",
+        "startGold",
+        "colour"
+      ],
+      "why": "No per-character starting kit."
+    },
+    {
+      "kind": "data",
+      "id": "EncounterState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "encounterId",
+        "kind",
+        "enemies",
+        "inCombat"
+      ],
+      "why": "No fight scope inside a run."
+    },
+    {
+      "kind": "data",
+      "id": "MasterDeck",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "cards (cardId, upgraded)"
+      ],
+      "why": "Decks is combat piles only."
+    },
+    {
+      "kind": "data",
+      "id": "IntentState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "nextMove",
+        "intent",
+        "history"
+      ],
+      "why": "Intents are visible, chosen-ahead enemy moves."
+    },
+    {
+      "kind": "data",
+      "id": "RelicCounters",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "relicId",
+        "counter",
+        "usedThisCombat"
+      ],
+      "why": "Relics like Pen Nib and Nunchaku count."
+    },
+    {
+      "kind": "data",
+      "id": "MapPosition",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "act",
+        "floor",
+        "nodeId",
+        "visited"
+      ],
+      "why": "Nothing tracks a position on a generated graph."
+    },
+    {
+      "kind": "data",
+      "id": "RewardState",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "gold",
+        "cardChoices",
+        "potion",
+        "relic",
+        "taken"
+      ],
+      "why": "Pending choose-one rewards."
+    },
+    {
+      "kind": "data",
+      "id": "CardShopStock",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "offers (cardId, price, sold)",
+        "removalPrice",
+        "removalsBought"
+      ],
+      "why": "Shop stock that changes each visit."
+    },
+    {
+      "kind": "command",
+      "id": "StartEncounter",
+      "payload": [
+        "encounterId"
+      ]
+    },
+    {
+      "kind": "command",
+      "id": "AddToDeck",
+      "payload": [
+        "playerId",
+        "cardId"
+      ]
+    },
+    {
+      "kind": "command",
+      "id": "RemoveFromDeck",
+      "payload": [
+        "playerId",
+        "cardIndex"
+      ]
+    },
+    {
+      "kind": "command",
+      "id": "UpgradeCard",
+      "payload": [
+        "playerId",
+        "cardIndex"
+      ]
+    },
+    {
+      "kind": "command",
+      "id": "TryPlayCard",
+      "payload": [
+        "playerId",
+        "cardId",
+        "target"
+      ]
+    },
+    {
+      "kind": "command",
+      "id": "ChooseMapNode",
+      "payload": [
+        "nodeId"
+      ]
+    },
+    {
+      "kind": "command",
+      "id": "TakeReward",
+      "payload": [
+        "playerId",
+        "rewardId",
+        "choice"
+      ]
+    },
+    {
+      "kind": "command",
+      "id": "SkipReward",
+      "payload": [
+        "playerId",
+        "rewardId"
+      ]
+    },
+    {
+      "kind": "command",
+      "id": "ChooseRestOption",
+      "payload": [
+        "playerId",
+        "option (rest | smith)",
+        "cardIndex"
+      ]
+    },
+    {
+      "kind": "command",
+      "id": "BuyCard",
+      "payload": [
+        "playerId",
+        "offerId"
+      ]
+    },
+    {
+      "kind": "command",
+      "id": "BuyCardRemoval",
+      "payload": [
+        "playerId",
+        "cardIndex"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "EncounterStarted",
+      "payload": [
+        "encounterId",
+        "kind"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "EncounterWon",
+      "payload": [
+        "encounterId",
+        "kind"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "DeckChanged",
+      "payload": [
+        "playerId"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "CardRejected",
+      "payload": [
+        "playerId",
+        "cardId",
+        "reason"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "IntentChosen",
+      "payload": [
+        "entityId",
+        "moveId",
+        "intent"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "RelicTriggered",
+      "payload": [
+        "playerId",
+        "relicId"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "RoomEntered",
+      "payload": [
+        "nodeId",
+        "kind"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "RewardsOffered",
+      "payload": [
+        "playerId"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "RewardTaken",
+      "payload": [
+        "playerId",
+        "rewardId"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "CardBought",
+      "payload": [
+        "playerId",
+        "offerId"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "RestChosen",
+      "payload": [
+        "playerId",
+        "option"
+      ]
+    },
+    {
+      "kind": "strategy",
+      "id": "calc-spire-attack",
+      "name": "Attack vs block",
+      "implements": "effectcalc",
+      "line": "Damage = (base + source Strength) x 0.75 if source Weak, x 1.5 if target Vulnerable, rounded down; block absorbs first, the rest comes off HP.",
+      "why": "calc-add-multiply sees only the target's attributes and has no absorb-then-overflow step."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Content tables (CardDefs, EffectDefs, AbilityDefs, EncounterDefs, RelicDefs...)",
+      "home": "ScriptableObject assets, one per card/relic/enemy, gathered by a database ScriptableObject; Addressables if mods matter"
+    },
+    {
+      "thing": "Rules authority systems (flow, encounter, cardplay, turn-effects, rewards, mapnav, win)",
+      "home": "Plain C# classes created by a single GameDirector MonoBehaviour in a persistent scene. Not NetworkBehaviours: there is no network"
+    },
+    {
+      "thing": "Attributes, ActiveEffects, Tags on player and enemies",
+      "home": "A custom StatBlock component on each combatant GameObject (Unity has no GAS); effects as a list of plain C# structs with stack counts"
+    },
+    {
+      "thing": "Decks, MasterDeck, RewardState, RelicCounters, Wallets, Inventories",
+      "home": "A RunState plain C# object (serializable) held by the director, not a per-player NetworkObject"
+    },
+    {
+      "thing": "Enemy entities and intents",
+      "home": "Enemy prefabs (sprite/Spine rig + StatBlock) instantiated into slots in the combat scene; intent icon as a child view bound to IntentState"
+    },
+    {
+      "thing": "Map (Layout, MapPosition)",
+      "home": "Graph data in RunState; map screen is a UI Toolkit document or uGUI scroll view drawing nodes and links"
+    },
+    {
+      "thing": "Hand, map, reward, shop, campfire screens (menus, hud, spire-ui)",
+      "home": "uGUI canvases (card drag/hover tweening is easier in uGUI than UI Toolkit) listening to C# events from the bus"
+    },
+    {
+      "thing": "Message bus",
+      "home": "C# event queue drained by the director in phase order each frame; card animations need the queue to wait for presentation (see gaps)"
+    },
+    {
+      "thing": "Run save (resume mid-run) and Profile",
+      "home": "JSON files under Application.persistentDataPath: run.json written at each room entry, profile.json for unlocks and ascension"
+    }
+  ],
+  "review": {
+    "score": 5,
+    "fitPercent": 50,
+    "verdict": "strains",
+    "summary": "The bones are right: a card game built from Cards + Turns + Attributes, with damage and statuses as effects, enemy moves as abilities and content as tables, is how Slay the Spire is actually structured. But the model has no scope between round and match, measures effect time only in seconds, and its Cards, Shop and Pickups modules are too thin for a deck-builder, so ten gameplay extension systems (plus a content and a screen system) carry the run structure, the deck, intents, rewards and relics.",
+    "strengths": [
+      "Attributes + effects + tags fit card combat well: block, Strength, Vulnerable, Weak and Poison are all attributes or stacking effects, and Entangled-style blockers are tags.",
+      "Abilities map cleanly onto enemy moves (cost-free actions with effects and tags), so enemies use the same pipeline as cards.",
+      "Seeded random streams match the game's real design (separate seeds for map, card rewards, shuffles and enemy AI make runs replayable from a seed).",
+      "Commands-only presentation suits a game that is all buttons; the turns-player-then-world rule is exactly the combat loop.",
+      "Content-as-data is a strong fit: cards, relics, potions, enemies and events are hundreds of rows, not code."
+    ],
+    "gaps": [
+      "No scope between round and match. With flow mode 'runs' a round is a run, so a fight inside a run has no start, end or reset: block, energy, Strength, statuses, combat piles and intents must be cleared by hand (encounter extension sending RemoveEffect). HP lives in the same AttributeState but must persist through the run.",
+      "Checker error (real): LevelState has to become round-lifetime (acts restart each run), but the levels system implements only serializable, not resettable.",
+      "Effect durations are instant/seconds/forever (EffectDefs). Turn-counted statuses, poison ticks, block decay and energy refill all need the turn-effects extension; powers that trigger on events (Demon Form, Thorns, Feel No Pain) have no home at all except more listeners.",
+      "effectcalc.apply(effect, attributes) gets only the target's attributes. Slay the Spire damage needs the source (Strength, Weak) and the target (Vulnerable, block absorbs first), so calc-add-multiply cannot express it.",
+      "Cards module is too thin: PlayCard does not check energy or targets; there is no exhaust pile, no end-of-turn discard, no retain/ethereal/innate, no RemoveCard or UpgradeCard, and no way to empty the piles after a fight. AddCard does not say which pile. Card effects can only change attributes: 'draw 2', 'add a Shiv to hand', 'exhaust a card' and scry are not effects in this model.",
+      "Decks is one round-lifetime structure, so the deck you build (master deck) and the piles you fight with collide; the MasterDeck extension is needed.",
+      "Turns restarts only on RoundStarted and its order is built from Players, so it cannot start a new combat mid-run or list enemy entities; turns-player-then-world works only by convention.",
+      "The AI module requires space and navmesh, so turn-based enemy intents (chosen ahead and shown to the player) need an extension.",
+      "Shop.Purchase can only give inventory items and ShopStock has no restock, so card offers, card removal and per-visit re-rolls need the card-shop extension; model relic/potion stock stays static across shops.",
+      "One win rule only: win-final-level cannot also lose on player death (win-last-standing would lose the final-act win). The win system listens to Died but the chosen rule cannot use it.",
+      "UseItem has no target, so targeted potions (Fire Potion, Weak Potion) cannot be expressed.",
+      "Dialogue can only set flags; ? events need an outcome extension to apply HP, gold, card and relic changes.",
+      "Mid-run save and resume: run data is round-lifetime, and 'saved' means kept between sessions without reset. There is no 'resettable but resumable' lifetime; I marked the extensions serializable but the model has no rule for saving round data.",
+      "Procgen assumes geometry: it needs procedural-geometry, uses the world port and must send SpawnEntity, which is overkill for a node graph. Nothing walks the generated graph (mapnav extension).",
+      "New content tables cannot be added to the core Content system from an instance, so a separate data-layer extension system owns EncounterDefs, RelicDefs, EventOutcomeDefs and CharacterDefs.",
+      "Presentation cannot express animation sequencing: card and attack animations need the event queue to wait on presentation, and the bus drains in one frame.",
+      "Engine mapping for Unity single-player: the rules-authority, match-state and player roles (Server-side GameManager NetworkBehaviour, NetworkVariables, Player NetworkObject) and the keyedBy-game/player homes are network-shaped and wrong for an offline game; they should fall back to plain C# classes when the online module is off. saved-per-player is 'partial' for Unity, but for a local single-player save it is a JSON file and fully supported."
+    ],
+    "recommendations": [
+      "Add a nested 'encounter' (or 'stage') lifetime and scope to FlowDef: runs contain encounters, and resettable owners reset per encounter or per round as each data item says. Allow per-field lifetime on AttributeState (HP per run, Block per encounter).",
+      "Make levels implement resettable so LevelState can be round-lifetime in run-based games.",
+      "Add 'turns' (and 'until end of turn / combat') to EffectDefs durations, decremented by the turns system on TurnStarted/TurnEnded; add event-triggered effects (an effect row naming an event and the effect to apply) so powers and relics are content, not systems.",
+      "Change the effectcalc contract to apply(effect, source attributes, target attributes) and add an absorb step (Block before HP) to the attributes module.",
+      "Grow the cards module: named piles (draw, hand, discard, exhaust, plus a persistent master deck with its own lifetime), commands DiscardHand, ExhaustCard, MoveCard(from, to), RemoveCard, UpgradeCard, ResetPiles; a cost check against an attribute in PlayCard; card effects that can send card commands (draw, create, exhaust), not just ApplyEffect.",
+      "Let turns order entities as well as players and add a StartTurns/ResetTurns command so combats can start mid-run.",
+      "Add a turn-based AI strategy to the model (an 'intent' rule: choose next ability from a weighted pattern, announce it, act on the world's turn) that does not require space or navmesh.",
+      "Let shop offers grant any reward kind (item, card, service) through a reward command, and add Restock(seed) to ShopStock.",
+      "Allow a primary win rule plus lose conditions (win-final-level + lose on player Died) instead of one winrule.",
+      "Add a target to UseItem; let dialogue choices send outcome commands (ApplyEffect, GrantCurrency) through table rows, not only SetFlag.",
+      "Add a 'resumable' marker for round data so Save can snapshot a run mid-way and restore it.",
+      "Split procgen into graph generation (no geometry capability) and geometry building; add a map/graph-walk module for node maps (Slay the Spire, FTL, Inscryption).",
+      "Let instances register new content tables on the core Content system instead of needing a data-layer owner.",
+      "Add a presentation 'await' step to the bus (presentation can hold the queue until an animation finishes), common to every turn-based game.",
+      "Make roles and homes depend on the online module: offline Unity rules-authority/match-state/player become plain C# objects owned by the director; mark saved-per-player 'yes' for local single-player saves."
+    ]
+  },
+  "checker": {
+    "modelVersion": "0.2.0-draft",
+    "errors": [
+      {
+        "rule": "reset",
+        "text": "Levels holds round state (LevelState) but cannot be reset.",
+        "ids": [
+          "levels"
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do saved data per player (needed by Progression). Check the limits before building.",
+        "ids": [
+          "saved-per-player"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerLeft (from Players).",
+        "ids": [
+          "players",
+          "PlayerLeft"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectApplied (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectApplied"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
+        "ids": [
+          "attributes",
+          "EffectRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemUsed (from Inventory).",
+        "ids": [
+          "inventory",
+          "ItemUsed"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "dialogue",
+      "levels",
+      "procgen",
+      "attributes",
+      "abilities",
+      "vitals",
+      "inventory",
+      "economy",
+      "shop",
+      "cards",
+      "scoring",
+      "win",
+      "turns",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "save",
+      "content",
+      "dialogue",
+      "levels",
+      "procgen",
+      "attributes",
+      "abilities",
+      "vitals",
+      "inventory",
+      "economy",
+      "shop",
+      "cards",
+      "scoring",
+      "win",
+      "turns",
+      "progression",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "spire-content",
+      "encounter",
+      "deckbuild",
+      "cardplay",
+      "turn-effects",
+      "intents",
+      "relics",
+      "mapnav",
+      "rewards",
+      "card-shop",
+      "room-outcomes",
+      "spire-ui"
+    ],
+    "capabilities": [
+      {
+        "id": "procedural-geometry",
+        "name": "Building levels from code",
+        "by": "Generated layouts",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player",
+        "by": "Progression",
+        "support": "partial"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 26,
+    "totalSystems": 47,
+    "usedPercent": 55,
+    "usedModules": 14,
+    "totalModules": 35,
+    "extensionCount": 46,
+    "extensionSystems": 12
+  }
+}
