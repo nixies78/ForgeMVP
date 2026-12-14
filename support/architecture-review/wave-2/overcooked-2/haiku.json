@@ -1,0 +1,6794 @@
+{
+  "id": "overcooked-2",
+  "name": "Overcooked! 2",
+  "type": "Co-op cooking: timed kitchen orders",
+  "preset": "party_minigames",
+  "engine": "unity",
+  "players": "1-4",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 2)"
+  },
+  "summary": "Up to four chefs share one kitchen for a timed level: a chef walks (move-character), uses stations (Interact: a crate gives a tomato, a chopping board is held for 2 s and turns the tomato into a chopped tomato, a pot cooks two chopped tomatoes into soup in 7 s, a serve window takes the soup for the head order). Orders arrive on a timer into an order rail (Queues), each served dish scores a base plus a time tip (points-formula), the level ends when the round timer runs out, and the stars come from the score (payout-table grades). Players carry one item each (Inventories keyed by player) and can put an item on a counter for a teammate (DropItem, PickUpItem).",
+  "settings": {
+    "view": [
+      "isometric",
+      "fixed-screen"
+    ],
+    "camera": "room",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "gamepad",
+      "mouse-keyboard"
+    ],
+    "session": "minutes",
+    "save": "scores",
+    "world": "save",
+    "time": "realtime",
+    "players": [
+      "couch",
+      "online-small"
+    ]
+  },
+  "modules": [
+    "online",
+    "teams",
+    "spawning",
+    "space",
+    "motion",
+    "interaction",
+    "inventory",
+    "production",
+    "queues",
+    "tallies",
+    "scoring",
+    "win"
+  ],
+  "strategies": [
+    "teams-balanced",
+    "spawn-fixed",
+    "move-character",
+    "net-authoritative",
+    "points-formula",
+    "win-timer",
+    "payout-table"
+  ],
+  "ruleSettings": {
+    "points-formula": {
+      "on": "QueueItemDone",
+      "who": "'game'",
+      "let": {
+        "tip": "floor(max(0, default(Timers['round']['game'].endsAt, 0) - ClockState.now)) * GameRules.tuning.tipPerSecond"
+      },
+      "points": "GameRules.tuning.soupPoints + tip",
+      "if": "event.defId == 'tomato soup'",
+      "reads": [
+        "Timers",
+        "ClockState",
+        "GameRules"
+      ]
+    },
+    "win-timer": {
+      "timer": "round",
+      "winner": "'players'",
+      "tied": "false",
+      "overtime": "no",
+      "overtimeSeconds": 0
+    },
+    "payout-table": {
+      "reads": [
+        "Scores"
+      ],
+      "currency": "stars",
+      "grades": [
+        {
+          "grade": "3 stars",
+          "when": "default(Scores['game'].points, 0) >= 2400",
+          "payout": 3
+        },
+        {
+          "grade": "2 stars",
+          "when": "default(Scores['game'].points, 0) >= 1600",
+          "payout": 2
+        },
+        {
+          "grade": "1 star",
+          "when": "default(Scores['game'].points, 0) >= 800",
+          "payout": 1
+        },
+        {
+          "grade": "no stars",
+          "when": "true",
+          "payout": 0
+        }
+      ]
+    }
+  },
+  "lifetimes": {},
+  "needs": [],
+  "tags": {},
+  "links": [
+    {
+      "id": "start-timers",
+      "on": "RoundStarted",
+      "sends": [
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "order",
+            "for": "game",
+            "seconds": 20,
+            "every": 20
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "machines",
+            "for": "game",
+            "seconds": 1,
+            "every": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "round",
+            "for": "game"
+          },
+          "expr": {
+            "seconds": "GameRules.roundSeconds",
+            "every": "0"
+          },
+          "copy": false
+        }
+      ],
+      "line": "At the start of the level the order timer (a new ticket every 20 s) and the machines timer (a tick every second that runs the pot) start for the game."
+    },
+    {
+      "id": "pot-recipe",
+      "on": "RoundStarted",
+      "send": "SetRecipe",
+      "set": {
+        "entityId": "pot",
+        "recipeId": "tomato soup"
+      },
+      "copy": false,
+      "line": "The pot is set to cook tomato soup when the level starts (SetRecipe is refused until the owner has any RecipeDefs.requires; there are none here)."
+    },
+    {
+      "id": "order-due",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'order'"
+      },
+      "send": "Enqueue",
+      "set": {
+        "holder": "order-rail",
+        "queue": "orders",
+        "defId": "tomato soup",
+        "cost": 1,
+        "front": false
+      },
+      "copy": false,
+      "line": "Each order tick puts a tomato soup ticket at the back of the order rail. The rail's limit is a field on the Queues row, which nothing in the content sets; a refused Enqueue is the only check on the length."
+    },
+    {
+      "id": "machine-tick",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'machines'"
+      },
+      "send": "RunMachines",
+      "set": {
+        "seconds": 1
+      },
+      "copy": false,
+      "line": "Every second the machines run for one second; RunMachines moves each machine with a recipe on by seconds / RecipeDefs.seconds."
+    },
+    {
+      "id": "dispense-tomato",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'tomato-crate'"
+      },
+      "send": "AddItem",
+      "map": {
+        "containerId": "event.playerId"
+      },
+      "set": {
+        "itemId": "tomato",
+        "count": 1
+      },
+      "copy": false,
+      "line": "A press on the crate puts a tomato in the chef's hand (the chef's inventory is keyed by player id)."
+    },
+    {
+      "id": "chop-tomato",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Inventories"
+        ],
+        "test": "event.defId == 'chopping-board' and default(first(default(Inventories[event.playerId].slots, []))['itemId'], '') == 'tomato'"
+      },
+      "sends": [
+        {
+          "send": "RemoveItem",
+          "map": {
+            "containerId": "event.playerId"
+          },
+          "set": {
+            "itemId": "tomato",
+            "count": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "AddItem",
+          "map": {
+            "containerId": "event.playerId"
+          },
+          "set": {
+            "itemId": "chopped tomato",
+            "count": 1
+          },
+          "copy": false
+        }
+      ],
+      "reads": [
+        "Inventories"
+      ],
+      "line": "Holding the board for 2 s completes the interaction; a tomato in hand becomes a chopped tomato. The test reads the hand's first slot, because the link cannot see whether RemoveItem was refused."
+    },
+    {
+      "id": "pot-output",
+      "on": "ItemProduced",
+      "if": {
+        "reads": [],
+        "test": "event.entityId == 'pot'"
+      },
+      "send": "AddItem",
+      "map": {
+        "containerId": "event.entityId"
+      },
+      "set": {
+        "itemId": "tomato soup",
+        "count": 1
+      },
+      "copy": false,
+      "line": "Production announces ItemProduced but does not put the output anywhere; this link puts the finished soup into the pot's inventory so the chef can take it. A fault in production, see gaps."
+    },
+    {
+      "id": "pot-inputs",
+      "on": "ItemProduced",
+      "if": {
+        "reads": [],
+        "test": "event.entityId == 'pot'"
+      },
+      "send": "RemoveItem",
+      "map": {
+        "containerId": "event.entityId"
+      },
+      "set": {
+        "itemId": "chopped tomato",
+        "count": 2
+      },
+      "copy": false,
+      "line": "The two chopped tomatoes are used up when the soup is finished. Real Overcooked takes them when cooking starts, and RunMachines never checks that the pot holds them (see gaps)."
+    },
+    {
+      "id": "serve-dish",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Inventories",
+          "Queues"
+        ],
+        "test": "event.defId == 'serve-window' and default(first(default(Inventories[event.playerId].slots, []))['itemId'], '') == 'tomato soup' and count(default(Queues['order-rail']['orders'].items, [])) > 0 and first(Queues['order-rail']['orders'].items) == 'tomato soup'"
+      },
+      "sends": [
+        {
+          "send": "RemoveItem",
+          "map": {
+            "containerId": "event.playerId"
+          },
+          "set": {
+            "itemId": "tomato soup",
+            "count": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "AdvanceQueue",
+          "set": {
+            "holder": "order-rail",
+            "queue": "orders",
+            "amount": 1,
+            "cost": 1
+          },
+          "copy": false
+        }
+      ],
+      "reads": [
+        "Inventories",
+        "Queues"
+      ],
+      "line": "Serving the soup in hand at the window, when it is the head ticket, removes it from the hand and advances the head of the rail by one. The queue then announces QueueItemDone, which scores and pops the ticket."
+    },
+    {
+      "id": "count-dish",
+      "on": "QueueItemDone",
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "dishes",
+        "amount": 1
+      },
+      "copy": false,
+      "line": "Each finished ticket counts one dish."
+    },
+    {
+      "id": "stop-machines",
+      "on": "OutcomeReached",
+      "send": "CancelTimer",
+      "set": {
+        "name": "machines",
+        "for": "game"
+      },
+      "copy": false,
+      "line": "When the level ends the machines timer is cancelled."
+    },
+    {
+      "id": "stop-orders",
+      "on": "OutcomeReached",
+      "send": "CancelTimer",
+      "set": {
+        "name": "order",
+        "for": "game"
+      },
+      "copy": false,
+      "line": "When the level ends the order timer is cancelled, so no ticket arrives after the end."
+    },
+    {
+      "id": "record-dishes",
+      "on": "OutcomeReached",
+      "send": "RecordBest",
+      "set": {
+        "for": "game",
+        "name": "dishes",
+        "key": "kitchen-1",
+        "lowerIsBetter": false
+      },
+      "copy": false,
+      "line": "The most dishes in one level is kept as a best (TallyBests, saved). Stars are not stored: the grade is only in the outcome."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Cook and serve one soup from player input: the crate gives a tomato, the board chops it in a 2 s hold, it goes in the pot with one already there, the pot cooks 7 s, the soup is taken and served to the head ticket, and the tip scores",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 180,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 1,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "soupPoints": 200,
+            "tipPerSecond": 5
+          }
+        },
+        "ClockState": {
+          "now": 0
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Chef 1",
+            "ready": true,
+            "connected": true,
+            "location": "kitchen",
+            "entityId": "chef-p1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "chef-p1",
+            "defId": "chef",
+            "owner": "p1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "kitchen"
+          },
+          {
+            "entityId": "tomato-crate",
+            "defId": "tomato-crate",
+            "owner": "",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "kitchen"
+          },
+          {
+            "entityId": "chopping-board",
+            "defId": "chopping-board",
+            "owner": "",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "kitchen"
+          },
+          {
+            "entityId": "pot",
+            "defId": "pot",
+            "owner": "",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "kitchen"
+          },
+          {
+            "entityId": "serve-window",
+            "defId": "serve-window",
+            "owner": "",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "kitchen"
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "tomato-crate",
+            "holdSeconds": 0,
+            "players": 1,
+            "range": 1.5,
+            "result": ""
+          },
+          {
+            "defId": "chopping-board",
+            "holdSeconds": 2,
+            "players": 1,
+            "range": 1.5,
+            "result": ""
+          },
+          {
+            "defId": "pot",
+            "holdSeconds": 0,
+            "players": 1,
+            "range": 1.5,
+            "result": ""
+          },
+          {
+            "defId": "serve-window",
+            "holdSeconds": 0,
+            "players": 1,
+            "range": 1.5,
+            "result": ""
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "tomato soup",
+            "inputs": [
+              {
+                "itemId": "chopped tomato",
+                "count": 2
+              }
+            ],
+            "outputs": [
+              {
+                "itemId": "tomato soup",
+                "count": 1
+              }
+            ],
+            "seconds": 7,
+            "where": "machine",
+            "requires": ""
+          }
+        ],
+        "Machines": [
+          {
+            "entityId": "pot",
+            "recipe": "",
+            "progress": 0,
+            "buffer": [],
+            "made": 0
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [],
+            "selected": 0,
+            "filter": ""
+          },
+          {
+            "containerId": "pot",
+            "slots": [
+              {
+                "itemId": "chopped tomato",
+                "count": 1,
+                "state": ""
+              }
+            ],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "order-rail",
+            "queue": "orders",
+            "items": [
+              "tomato soup"
+            ],
+            "limit": 4
+          }
+        ],
+        "QueueProgress": [
+          {
+            "holder": "order-rail",
+            "queue": "orders",
+            "progress": 0,
+            "cost": 1
+          }
+        ],
+        "Scores": [],
+        "Tallies": []
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "tomato-crate",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "chopping-board",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 2
+        },
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "p1",
+                "to": "pot",
+                "itemId": "chopped tomato",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "wait": 7
+        },
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "pot",
+                "to": "p1",
+                "itemId": "tomato soup",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "serve-window",
+            "phase": "pressed"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "InteractionCompleted"
+        },
+        {
+          "id": "InteractionCompleted"
+        },
+        {
+          "id": "ItemProduced"
+        },
+        {
+          "id": "QueueItemDone"
+        },
+        {
+          "id": "ScoreChanged"
+        }
+      ],
+      "expectState": [
+        "count(Queues['order-rail']['orders'].items) == 0",
+        "default(Scores['game'].points, 0) > 200",
+        "default(Tallies['game']['dishes'].value, 0) == 1"
+      ],
+      "exact": false
+    },
+    {
+      "name": "Refusals: a chef with nothing in hand cannot put a chopped tomato in the pot, and a full order rail refuses a new ticket",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 180,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 1,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "soupPoints": 200,
+            "tipPerSecond": 5
+          }
+        },
+        "ClockState": {
+          "now": 0
+        },
+        "Players": [
+          {
+            "playerId": "p2",
+            "name": "Chef 2",
+            "ready": true,
+            "connected": true,
+            "location": "kitchen",
+            "entityId": "chef-p2"
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p2",
+            "slots": [],
+            "selected": 0,
+            "filter": ""
+          },
+          {
+            "containerId": "pot",
+            "slots": [],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "Machines": [
+          {
+            "entityId": "pot",
+            "recipe": "tomato soup",
+            "progress": 0,
+            "buffer": [],
+            "made": 0
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "tomato soup",
+            "inputs": [
+              {
+                "itemId": "chopped tomato",
+                "count": 2
+              }
+            ],
+            "outputs": [
+              {
+                "itemId": "tomato soup",
+                "count": 1
+              }
+            ],
+            "seconds": 7,
+            "where": "machine",
+            "requires": ""
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "order-rail",
+            "queue": "orders",
+            "items": [
+              "tomato soup",
+              "tomato soup",
+              "tomato soup",
+              "tomato soup"
+            ],
+            "limit": 4
+          }
+        ],
+        "QueueProgress": [
+          {
+            "holder": "order-rail",
+            "queue": "orders",
+            "progress": 0,
+            "cost": 1
+          }
+        ],
+        "Scores": [],
+        "Tallies": []
+      },
+      "events": [
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "p2",
+                "to": "pot",
+                "itemId": "chopped tomato",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "order-rail",
+            "queue": "orders",
+            "defId": "tomato soup",
+            "cost": 1,
+            "front": false
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "p2",
+                "to": "pot",
+                "itemId": "chopped tomato",
+                "count": 1
+              }
+            ]
+          },
+          "refused": true
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "order-rail",
+            "queue": "orders",
+            "defId": "tomato soup",
+            "cost": 1,
+            "front": false
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [],
+      "expectState": [
+        "count(Queues['order-rail']['orders'].items) == 4",
+        "count(Inventories['pot'].slots) == 0"
+      ],
+      "exact": false
+    },
+    {
+      "name": "Co-op hand-off: one chef puts a finished soup on the counter and a teammate picks it up from there",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 180,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 1,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "soupPoints": 200,
+            "tipPerSecond": 5
+          }
+        },
+        "ClockState": {
+          "now": 0
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Chef 1",
+            "ready": true,
+            "connected": true,
+            "location": "kitchen",
+            "entityId": "chef-p1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Chef 2",
+            "ready": true,
+            "connected": true,
+            "location": "kitchen",
+            "entityId": "chef-p2"
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "tomato soup",
+                "count": 1,
+                "state": ""
+              }
+            ],
+            "selected": 0,
+            "filter": ""
+          },
+          {
+            "containerId": "p2",
+            "slots": [],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "WorldItems": [],
+        "Scores": [],
+        "Tallies": []
+      },
+      "events": [
+        {
+          "send": "DropItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "tomato soup",
+            "count": 1,
+            "at": "counter-1"
+          }
+        },
+        {
+          "send": "PickUpItem",
+          "fields": {
+            "entityId": "item#1",
+            "containerId": "p2"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemDropped"
+        },
+        {
+          "id": "ItemPickedUp"
+        }
+      ],
+      "expectState": [
+        "count(Inventories['p1'].slots) == 0",
+        "count(Inventories['p2'].slots) == 1",
+        "count(WorldItems) == 0"
+      ],
+      "exact": false
+    },
+    {
+      "name": "Orders and the clock: a ticket arrives on the 20 s order timer, and when the round timer runs out the level ends with two stars for 1700 points",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 180,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 1,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "soupPoints": 200,
+            "tipPerSecond": 5
+          }
+        },
+        "ClockState": {
+          "now": 0
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Chef 1",
+            "ready": true,
+            "connected": true,
+            "location": "kitchen",
+            "entityId": "chef-p1"
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "order-rail",
+            "queue": "orders",
+            "items": [],
+            "limit": 4
+          }
+        ],
+        "QueueProgress": [
+          {
+            "holder": "order-rail",
+            "queue": "orders",
+            "progress": 0,
+            "cost": 1
+          }
+        ],
+        "Scores": [
+          {
+            "who": "game",
+            "points": 1700
+          }
+        ],
+        "Tallies": [],
+        "RecipeDefs": [
+          {
+            "recipeId": "tomato soup",
+            "inputs": [
+              {
+                "itemId": "chopped tomato",
+                "count": 2
+              }
+            ],
+            "outputs": [
+              {
+                "itemId": "tomato soup",
+                "count": 1
+              }
+            ],
+            "seconds": 7,
+            "where": "machine",
+            "requires": ""
+          }
+        ],
+        "Machines": [
+          {
+            "entityId": "pot",
+            "recipe": "",
+            "progress": 0,
+            "buffer": [],
+            "made": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "wait": 20
+        },
+        {
+          "wait": 20
+        },
+        {
+          "wait": 20
+        },
+        {
+          "wait": 20
+        },
+        {
+          "wait": 20
+        },
+        {
+          "wait": 20
+        },
+        {
+          "wait": 20
+        },
+        {
+          "wait": 20
+        },
+        {
+          "wait": 20
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "QueueChanged"
+        },
+        {
+          "id": "OutcomeReached"
+        }
+      ],
+      "expectState": [
+        "count(Outcome) == 1",
+        "first(Outcome).winner == 'players'"
+      ],
+      "maxEvents": 1000,
+      "exact": false
+    },
+    {
+      "name": "Walking: the chef moves to the chopping board in one straight move, and the move is announced",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 180,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 1,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "soupPoints": 200,
+            "tipPerSecond": 5
+          }
+        },
+        "ClockState": {
+          "now": 0
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Chef 1",
+            "ready": true,
+            "connected": true,
+            "location": "kitchen",
+            "entityId": "chef-p1"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "chef",
+            "rule": "move-character",
+            "speed": 4,
+            "accel": 20,
+            "jump": 0,
+            "dash": 0,
+            "coyoteMs": 0,
+            "bufferMs": 0,
+            "stamina": 0,
+            "actions": {},
+            "tuning": {}
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "chef-p1",
+            "position": "0,0",
+            "rotation": 0,
+            "velocity": "0,0",
+            "grounded": true,
+            "moveState": "idle",
+            "resources": {},
+            "timers": {},
+            "frame": 0,
+            "lastTouchedBy": "",
+            "lastForce": ""
+          }
+        ],
+        "Scores": [],
+        "Tallies": []
+      },
+      "events": [
+        {
+          "send": "MoveEntity",
+          "fields": {
+            "entityId": "chef-p1",
+            "to": "4,2"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EntityMoved"
+        }
+      ],
+      "expectState": [
+        "Motion['chef-p1'].position == '4,2'"
+      ],
+      "exact": false
+    }
+  ],
+  "content": [
+    {
+      "table": "EntityDefs / MovementDefs",
+      "rows": "Four kinds of body: the chef (movement profile chef: walks at 4 tiles a second, carries one item in hand); the stations (tomato crate, chopping board, pot, serve window) and the order rail, which has no speed. The chef's profile is the only movement profile."
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "One row per station: the tomato crate (press, no hold), the chopping board (hold 2 s), the pot (press, nothing happens: its cooking is production's), the serve window (press)."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Three items: a tomato (raw), a chopped tomato, and a tomato soup. Each holds one per hand slot (stack 1)."
+    },
+    {
+      "table": "RecipeDefs",
+      "rows": "One recipe: tomato soup from two chopped tomatoes, cooked for 7 s in the pot (where machine)."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "Stars, from 0 to 3, paid by the level's grade. Kept for no scope, as each level's stars are its own (see gaps)."
+    },
+    {
+      "table": "GameRules",
+      "rows": "One row: a 180 s level (roundSeconds), one team (teamCount 1: every chef is on the same side), and tuning values for the dish points and the time tip."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Kitchen stations and their use",
+      "to": "InteractionDefs; Interact (interaction module); EntityRegistry defId",
+      "how": "Pressing a station sends Interact; holdSeconds turns it into a timer named interact that the interaction system completes into InteractionCompleted with the station's defId."
+    },
+    {
+      "concept": "Chef movement",
+      "to": "Motion, MovementDefs.chef (motion module, move-character)",
+      "how": "MoveEntity sets the position and announces EntityMoved; the engine's character controller moves the body underneath."
+    },
+    {
+      "concept": "One item in each hand",
+      "to": "Inventories keyed by player id (inventory module)",
+      "how": "AddItem from the crate, RemoveItem on chop and serve; a chef's hand is one slot in the player's container."
+    },
+    {
+      "concept": "Chopping in a hold",
+      "to": "InteractionDefs.chopping-board holdSeconds 2; link chop-tomato",
+      "how": "The completed hold sends RemoveItem tomato and AddItem chopped tomato to the same container, guarded by the hand's first slot."
+    },
+    {
+      "concept": "Counter hand-off between chefs",
+      "to": "DropItem and PickUpItem; WorldItems",
+      "how": "DropItem puts the item into WorldItems at a cell; PickUpItem moves it into the other chef's container."
+    },
+    {
+      "concept": "Cooking pot",
+      "to": "Machines, RecipeDefs (production module); RunMachines on the machines timer",
+      "how": "SetRecipe on the pot at the start; each timer tick runs the machine for one second; ItemProduced is announced when progress reaches 1."
+    },
+    {
+      "concept": "Order tickets on the rail",
+      "to": "Queues (holder order-rail, queue orders); Enqueue and AdvanceQueue",
+      "how": "The order timer enqueues a tomato soup; serving at the window advances the head; QueueItemDone pops the ticket and announces it."
+    },
+    {
+      "concept": "Points for a dish and the time tip",
+      "to": "points-formula on QueueItemDone (scoring module)",
+      "how": "Base points from GameRules.tuning.soupPoints plus tipPerSecond times the seconds left on the round timer."
+    },
+    {
+      "concept": "Level timer and end",
+      "to": "win-timer (win module) on the round timer; GameRules.roundSeconds",
+      "how": "The round timer ends the level; the winner is the side 'players' and ties are draws."
+    },
+    {
+      "concept": "Stars at the end",
+      "to": "payout-table (win module), CurrencyDefs.stars",
+      "how": "Grades from the game's score in order (3, 2, 1, none), each paying stars in the payout currency."
+    },
+    {
+      "concept": "Couch and online co-op",
+      "to": "online module, net-authoritative; settings players couch and online-small",
+      "how": "The server runs the kitchen; each player's input is a command and the board is replicated to every screen."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Station prefabs (crate, board, pot, serve window)",
+      "home": "Prefab with a MonoBehaviour that sends Interact; each one's EntityDefs row is a ScriptableObject"
+    },
+    {
+      "thing": "Content tables (EntityDefs, InteractionDefs, RecipeDefs, ItemDefs, CurrencyDefs, GameRules)",
+      "home": "ScriptableObjects, read-only while playing (content lifetime)"
+    },
+    {
+      "thing": "Chef movement (Motion, MovementDefs.chef)",
+      "home": "CharacterController on each chef prefab; the position is replicated by the server"
+    },
+    {
+      "thing": "Hand slots (Inventories keyed by player id)",
+      "home": "Plain data on the match object, one entry per player; replicated per player"
+    },
+    {
+      "thing": "Order rail (Queues, QueueProgress)",
+      "home": "NetworkList on an order-rail object, one list per queue"
+    },
+    {
+      "thing": "Timers (order, machines, round) and Clock",
+      "home": "Server clock in the match object (game time, scaled by pauses)"
+    },
+    {
+      "thing": "Stars and best dishes (CurrencyDefs.stars, TallyBests)",
+      "home": "Save file per player; the stars are a grade per level, not a wallet"
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 60,
+    "verdict": "strains",
+    "summary": "The loop runs on v1.2 with no extension: stations by Interact, the 2 s chop by the interaction timer, one item per hand by Inventories, cooking by production, the order rail by Queues, scoring by points-formula, the level end by win-timer and the stars by payout-table. Two things needed workarounds written in the game file: production places no output and takes no inputs, so the pot needs two links; and a link cannot make its later sends depend on an earlier send being refused, so the chop and the serve each guard by reading the first hand slot. The genre mechanics the model does not express are order expiry, throwing a dish or item to a teammate across the kitchen, burning after cooking, a moving kitchen, and a camera that frames the whole group.",
+    "strengths": [
+      "Interaction holds are a model feature: the 2 s chop is one timer, release cancels it, and CompleteInteraction announces InteractionCompleted, with no extension.",
+      "Queues fit the order rail: Enqueue refuses a full rail, AdvanceQueue announces QueueItemDone with the head's dish, and the scorer and tally read it.",
+      "Counter hand-off (DropItem then PickUpItem) works as a two-player chain, and the world item is gone after the pick-up.",
+      "win-timer and payout-table cover the level end and a star grade from the score in one place.",
+      "Settings describe the game: an overhead fixed screen, realtime, one side for co-op, couch or online."
+    ],
+    "scenariosProve": [
+      "Scenario 1 runs one soup from the crate to the serve window through player inputs, with the 2 s hold and the 7 s cook; the tip scores and the ticket pops.",
+      "Scenario 2 shows two refusals: a transfer from a chef with nothing in hand, and an Enqueue onto a full rail.",
+      "Scenario 3 shows the counter hand-off between two chefs, with the world item gone after the pick-up.",
+      "Scenario 4 shows the 20 s order timer adding a ticket and the round timer ending the level, with the win going to the players and the grade read from the score.",
+      "Scenario 5 shows the chef moving in one straight step, announced as EntityMoved."
+    ],
+    "gaps": [
+      "Production announces ItemProduced and does nothing else: no output goes into any container, so a served dish cannot be taken out of the pot without a link. The pot-output link (scenario 1) is the workaround. (production, scenario 1)",
+      "RunMachines never checks that a machine holds its inputs, and inputs are not taken when cooking starts: a pot with a recipe cooks with nothing in it. The pot-inputs link takes them at the end instead. (production, scenario 1)",
+      "A link's sends all go out in order. It can react afterwards to CommandRefused, but it cannot make a later send in the same link depend on an earlier one being refused, so the chop and serve links test the first hand slot instead. (links, scenarios 1 and 2)",
+      "SetItemState matches the Inventories entry by itemId against the slot number (its inventory step uses entry itemId = cmd.slot), so a state on a held item cannot be set by slot. It is kept out of the scenarios. (inventory)",
+      "Interact has no range or facing check (InteractionDefs.range is a number nothing reads), so a chef across the kitchen can use a station. (interaction)",
+      "Queues have no expiry, and the order timer is one named timer, not one per ticket. A ticket the chefs miss never leaves the rail, and no points are lost as in the real game. (queues, scenario 4)",
+      "The rail's limit is a field on the Queues row that no content table gives, so a full rail depends on how the row was set up. (queues, scenario 2)",
+      "Throwing an item or dish to a teammate across the kitchen has no model: ApplyForce records a force and the engine moves the body, but no event says a thrown item landed on a chef or a cell. (motion, inventory)",
+      "A moving kitchen, carried along a track with the chefs standing on it, is not modelled: lanes move entities, but nothing lets chefs ride them. (lanes, motion)",
+      "Burning after cooking is not a state: a link would have to start a timer on ItemProduced and set a state, and SetItemState is faulted (above). (production, inventory)",
+      "No camera option frames all the players on one screen: room locks to a room, and the other options are a follow camera or split screen. (settings)",
+      "Dish points live in GameRules.tuning under a name the scorer types in, because RecipeDefs has no points field; adding a dish means editing the scorer. (scoring, content)",
+      "A star grade is not a wallet: payout-table pays a currency, but the best grade a level earned is a record to keep (TallyBests through RecordBest of a grade), and CurrencyDefs.stars does not express that. (win, economy)",
+      "The campaign (levels, a level map, unlocks and a star map) is not in this file: the checkpoint save option brings in the levels module, so this layout uses scores and runs each kitchen as one round. (levels, progression)",
+      "Engine mapping: a game offering couch play and online play switches on the online module for the whole game, so a couch-only session carries the replication cost; no setting says the online module is on only for the online option. (settings, online)"
+    ],
+    "recommendations": [
+      "Production: ItemProduced (or RunMachines) should place the output into the machine's container, and inputs should be checked and taken when a machine starts a recipe.",
+      "Inventory: fix SetItemState to match the entry by slot index, so a state on a held item can be set.",
+      "Links: let one link make a later send depend on an earlier command being refused, or add a conditional send, so one link can chop, serve or hand off without slot tests.",
+      "Queues: a ticket with a time limit (a timer per ticket, or an expiry on the head), so a missed order can end the run.",
+      "Motion: a throw (a flight from a hand to a target cell, announced as landed on a chef or a floor cell).",
+      "Settings: a camera option that frames all the players (a group camera), beside room and follow.",
+      "Win: a grade payout that keeps its best per level (a saved best per key) as well as paying a currency."
+    ],
+    "genrePattern": {
+      "genre": "Co-op cooking: a shared kitchen, timed levels, orders on a rail",
+      "signatureMechanics": [
+        "A shared kitchen where each chef carries one item and passes items across counters.",
+        "Stations that take a press or a held button (crate, chop, serve).",
+        "Order tickets that arrive on a timer and must be served before they expire.",
+        "Points per dish with a time bonus, and a star grade at the timer's end.",
+        "Couch or online co-op for up to four players on one side."
+      ],
+      "modulesThatMatter": [
+        "interaction",
+        "inventory",
+        "production",
+        "queues",
+        "scoring",
+        "win",
+        "online",
+        "teams",
+        "motion",
+        "tallies"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do several people play at once on one screen, sharing one kitchen?",
+        "Do you hold a button to do an action, such as chopping, that takes a few seconds?",
+        "Do the players hand items to each other, one item at a time?",
+        "Are there orders that come in over time and must be served before they run out?",
+        "Do you score a dish and get a bonus for finishing it fast?",
+        "Does the level end when the timer runs out, with a star rating from the score?",
+        "Is the whole kitchen on one screen, seen from above or at an angle?"
+      ],
+      "missingSettings": [
+        "A camera that frames all the players on one screen and zooms to fit them.",
+        "A save catalogue entry for the best star grade per level, kept across levels (the catalogue has scores, checkpoints and unlocks, not a best rating per level).",
+        "A session length for a campaign of levels, since each level is minutes but the whole run is hours."
+      ]
+    },
+    "extensions": 0
+  },
+  "tuning": {
+    "EntityDefs": [
+      {
+        "defId": "chef",
+        "prefab": "Chef",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 4,
+        "dataLifetime": "round",
+        "movementProfile": "chef",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {
+          "carryLimit": 1
+        }
+      },
+      {
+        "defId": "tomato-crate",
+        "prefab": "TomatoCrate",
+        "startTags": [
+          "station"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 1,
+        "dataLifetime": "round",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "chopping-board",
+        "prefab": "ChoppingBoard",
+        "startTags": [
+          "station"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 1,
+        "dataLifetime": "round",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "pot",
+        "prefab": "Pot",
+        "startTags": [
+          "station"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 1,
+        "dataLifetime": "round",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "serve-window",
+        "prefab": "ServeWindow",
+        "startTags": [
+          "station"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 1,
+        "dataLifetime": "round",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "order-rail",
+        "prefab": "OrderRail",
+        "startTags": [
+          "station"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 1,
+        "dataLifetime": "round",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {
+          "ticketLimit": 4
+        }
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "chef",
+        "rule": "move-character",
+        "speed": 4,
+        "accel": 20,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": {},
+        "tuning": {}
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "tomato-crate",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 1.5,
+        "result": ""
+      },
+      {
+        "defId": "chopping-board",
+        "holdSeconds": 2,
+        "players": 1,
+        "range": 1.5,
+        "result": ""
+      },
+      {
+        "defId": "pot",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 1.5,
+        "result": ""
+      },
+      {
+        "defId": "serve-window",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 1.5,
+        "result": ""
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "tomato",
+        "stack": 1,
+        "useEffect": "",
+        "price": 2,
+        "states": "",
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": "",
+        "consumedOnUse": false,
+        "sellPrice": 1,
+        "qualities": {}
+      },
+      {
+        "itemId": "chopped tomato",
+        "stack": 1,
+        "useEffect": "",
+        "price": 3,
+        "states": "",
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": "",
+        "consumedOnUse": false,
+        "sellPrice": 1,
+        "qualities": {}
+      },
+      {
+        "itemId": "tomato soup",
+        "stack": 1,
+        "useEffect": "",
+        "price": 12,
+        "states": "",
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": "",
+        "consumedOnUse": false,
+        "sellPrice": 6,
+        "qualities": {}
+      }
+    ],
+    "RecipeDefs": [
+      {
+        "recipeId": "tomato soup",
+        "inputs": [
+          {
+            "itemId": "chopped tomato",
+            "count": 2
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "tomato soup",
+            "count": 1
+          }
+        ],
+        "seconds": 7,
+        "where": "machine",
+        "requires": ""
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "stars",
+        "start": 0,
+        "max": 3,
+        "keptAcross": "none"
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 180,
+        "scoreToWin": 0,
+        "lives": 0,
+        "teamCount": 1,
+        "seed": 0,
+        "respawnSeconds": 0,
+        "vote": "none",
+        "defaultRole": "",
+        "cardCost": "",
+        "tuning": {
+          "soupPoints": 200,
+          "tipPerSecond": 5,
+          "machineTickSeconds": 1,
+          "orderEverySeconds": 20
+        }
+      }
+    ]
+  },
+  "tuningNote": "Designed for this layout, not taken from the game: Overcooked 2 levels run about three minutes, so a 180 s round; the chop hold of 2 s and the 7 s soup are set to fit the scenarios; the soup points and the tip per second are made up for the layout (the real game's point values are not used here). Speeds are tiles per second; times are seconds.",
+  "tuningGaps": [
+    "Dish points belong on the recipe (RecipeDefs has no points field), so GameRules.tuning.soupPoints is named by hand in the scorer.",
+    "The order rail's ticket limit and each ticket's time limit: Queues has a limit field but no table gives it, and a ticket has no expiry.",
+    "Item states that a station gives (chopped, cooked, burnt): ItemDefs.states is a text list with no transitions, so a burn time has nothing to read.",
+    "Machine inputs: RecipeDefs gives inputs, but RunMachines does not check them, so the cook time has no check that the pot holds them."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Building is switched on because Production needs it.",
+        "ids": [
+          "building"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to QueueChanged (from Queues).",
+        "ids": [
+          "queues",
+          "QueueChanged"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for RoundStarted and not all have an order, so they run in file order.",
+        "ids": [
+          "RoundStarted"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for TimerExpired and not all have an order, so they run in file order.",
+        "ids": [
+          "TimerExpired"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "3 links wait for InteractionCompleted and not all have an order, so they run in file order.",
+        "ids": [
+          "InteractionCompleted"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for ItemProduced and not all have an order, so they run in file order.",
+        "ids": [
+          "ItemProduced"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "3 links wait for OutcomeReached and not all have an order, so they run in file order.",
+        "ids": [
+          "OutcomeReached"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "building",
+      "motion",
+      "inventory",
+      "production",
+      "tallies",
+      "scoring",
+      "win",
+      "queues"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "building",
+      "inventory",
+      "production",
+      "scoring",
+      "win",
+      "motion",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "queues"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 26,
+    "totalSystems": 81,
+    "usedPercent": 32,
+    "usedModules": 13,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Cook and serve one soup from player input: the crate gives a tomato, the board chops it in a 2 s hold, it goes in the pot with one already there, the pot cooks 7 s, the soup is taken and served to the head ticket, and the tip scores",
+        "sent": [
+          {
+            "link": "start-timers",
+            "send": "StartTimer",
+            "fields": {
+              "name": "order",
+              "for": "game",
+              "seconds": 20,
+              "every": 20
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-timers",
+            "send": "StartTimer",
+            "fields": {
+              "name": "machines",
+              "for": "game",
+              "seconds": 1,
+              "every": 1
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-timers",
+            "send": "StartTimer",
+            "fields": {
+              "name": "round",
+              "for": "game",
+              "seconds": 180,
+              "every": 0
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "pot-recipe",
+            "send": "SetRecipe",
+            "fields": {
+              "entityId": "pot",
+              "recipeId": "tomato soup"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "tomato-crate",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dispense-tomato",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato",
+              "count": 1,
+              "containerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "chopping-board",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "chopping-board"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "chop-tomato",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "tomato",
+              "count": 1,
+              "containerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "chop-tomato",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 1,
+              "containerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "TransferItems",
+            "fields": {
+              "moves": [
+                {
+                  "from": "p1",
+                  "to": "pot",
+                  "itemId": "chopped tomato",
+                  "count": 1
+                }
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "TransferItems",
+            "fields": {
+              "moves": [
+                {
+                  "from": "pot",
+                  "to": "p1",
+                  "itemId": "tomato soup",
+                  "count": 1
+                }
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "serve-window",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "serve-dish",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "serve-dish",
+            "send": "AdvanceQueue",
+            "fields": {
+              "holder": "order-rail",
+              "queue": "orders",
+              "amount": 1,
+              "cost": 1
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "count-dish",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "dishes",
+              "amount": 1
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 1055
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "order-rail",
+              "queue": "orders"
+            },
+            "on": "QueueItemDone"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "Interacted",
+          "InteractionCompleted",
+          "ItemAdded",
+          "Interacted",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "InteractionCompleted",
+          "ItemRemoved",
+          "ItemAdded",
+          "ItemsTransferred",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "ItemRemoved",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "ItemsTransferred",
+          "Interacted",
+          "InteractionCompleted",
+          "ItemRemoved",
+          "QueueItemDone",
+          "TallyChanged",
+          "ScoreChanged",
+          "QueueChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Refusals: a chef with nothing in hand cannot put a chopped tomato in the pot, and a full order rail refuses a new ticket",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "TransferItems",
+            "fields": {
+              "moves": [
+                {
+                  "from": "p2",
+                  "to": "pot",
+                  "itemId": "chopped tomato",
+                  "count": 1
+                }
+              ]
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "order-rail",
+              "queue": "orders",
+              "defId": "tomato soup",
+              "cost": 1,
+              "front": false
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Co-op hand-off: one chef puts a finished soup on the counter and a teammate picks it up from there",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "DropItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "tomato soup",
+              "count": 1,
+              "at": "counter-1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PickUpItem",
+            "fields": {
+              "entityId": "item#1",
+              "containerId": "p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.picked-up",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "item#1"
+            },
+            "on": "ItemPickedUp"
+          }
+        ],
+        "events": [
+          "ItemDropped",
+          "ItemPickedUp"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Orders and the clock: a ticket arrives on the 20 s order timer, and when the round timer runs out the level ends with two stars for 1700 points",
+        "sent": [
+          {
+            "link": "start-timers",
+            "send": "StartTimer",
+            "fields": {
+              "name": "order",
+              "for": "game",
+              "seconds": 20,
+              "every": 20
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-timers",
+            "send": "StartTimer",
+            "fields": {
+              "name": "machines",
+              "for": "game",
+              "seconds": 1,
+              "every": 1
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-timers",
+            "send": "StartTimer",
+            "fields": {
+              "name": "round",
+              "for": "game",
+              "seconds": 180,
+              "every": 0
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "pot-recipe",
+            "send": "SetRecipe",
+            "fields": {
+              "entityId": "pot",
+              "recipeId": "tomato soup"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "order-due",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "order-rail",
+              "queue": "orders",
+              "defId": "tomato soup",
+              "cost": 1,
+              "front": false
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "order-due",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "order-rail",
+              "queue": "orders",
+              "defId": "tomato soup",
+              "cost": 1,
+              "front": false
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "order-due",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "order-rail",
+              "queue": "orders",
+              "defId": "tomato soup",
+              "cost": 1,
+              "front": false
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "order-due",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "order-rail",
+              "queue": "orders",
+              "defId": "tomato soup",
+              "cost": 1,
+              "front": false
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "order-due",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "order-rail",
+              "queue": "orders",
+              "defId": "tomato soup",
+              "cost": 1,
+              "front": false
+            },
+            "on": "TimerExpired",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "order-due",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "order-rail",
+              "queue": "orders",
+              "defId": "tomato soup",
+              "cost": 1,
+              "front": false
+            },
+            "on": "TimerExpired",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "order-due",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "order-rail",
+              "queue": "orders",
+              "defId": "tomato soup",
+              "cost": 1,
+              "front": false
+            },
+            "on": "TimerExpired",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "order-due",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "order-rail",
+              "queue": "orders",
+              "defId": "tomato soup",
+              "cost": 1,
+              "front": false
+            },
+            "on": "TimerExpired",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "pot-output",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "tomato soup",
+              "count": 1,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "pot-inputs",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "chopped tomato",
+              "count": 2,
+              "containerId": "pot"
+            },
+            "on": "ItemProduced",
+            "refused": true
+          },
+          {
+            "link": "order-due",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "order-rail",
+              "queue": "orders",
+              "defId": "tomato soup",
+              "cost": 1,
+              "front": false
+            },
+            "on": "TimerExpired",
+            "refused": true
+          },
+          {
+            "link": "machine-tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:win-timer#1",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "time",
+              "winner": "players"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "stop-machines",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "machines",
+              "for": "game"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "stop-orders",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "order",
+              "for": "game"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "record-dishes",
+            "send": "RecordBest",
+            "fields": {
+              "for": "game",
+              "name": "dishes",
+              "key": "kitchen-1",
+              "lowerIsBetter": false
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stars",
+              "playerId": "p1",
+              "amount": 2
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "QueueChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "QueueChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "QueueChanged",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "QueueChanged",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "ItemAdded",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "OutcomeReached",
+          "NewBest",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Walking: the chef moves to the chopping board in one straight move, and the move is announced",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "MoveEntity",
+            "fields": {
+              "entityId": "chef-p1",
+              "to": "4,2"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "EntityMoved"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

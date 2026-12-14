@@ -1,0 +1,7150 @@
+{
+  "id": "clash-of-clans",
+  "name": "Clash of Clans",
+  "type": "Mobile base-building: timers, collectors and asynchronous raids",
+  "preset": "strategy_defense",
+  "engine": "unity",
+  "players": "massive",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 2)"
+  },
+  "summary": "Each player runs a village of buildings. Builders and training work on real-time timers; collectors fill storage while the player is offline; raids let one player attack a defender base for three minutes and take stars.",
+  "settings": {
+    "view": "isometric",
+    "camera": "free",
+    "platform": [
+      "mobile"
+    ],
+    "input": [
+      "touch"
+    ],
+    "session": [
+      "minutes",
+      "open"
+    ],
+    "save": "server",
+    "world": "save",
+    "time": [
+      "realtime",
+      "real-world"
+    ],
+    "players": "massive"
+  },
+  "modules": [
+    "online",
+    "teams",
+    "spawning",
+    "space",
+    "motion",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "ai",
+    "pathfinding",
+    "perception",
+    "building",
+    "inventory",
+    "production",
+    "queues",
+    "resets",
+    "tallies",
+    "scoring",
+    "win"
+  ],
+  "strategies": [
+    "move-character",
+    "calc-add-multiply",
+    "teams-solo",
+    "spawn-fixed",
+    "points-direct",
+    "payout-table",
+    "win-conditions",
+    "net-authoritative"
+  ],
+  "ruleSettings": {
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "attacker",
+          "result": "win",
+          "reads": [
+            "Tallies"
+          ],
+          "when": "default(Tallies['attacker']['destruction'].value, 0) >= 100"
+        }
+      ]
+    },
+    "payout-table": {
+      "reads": [
+        "Tallies"
+      ],
+      "currency": "stars",
+      "grades": [
+        {
+          "grade": "3 stars",
+          "when": "default(Tallies['attacker']['destruction'].value, 0) >= 100",
+          "payout": 3
+        },
+        {
+          "grade": "2 stars",
+          "when": "default(Tallies['attacker']['destruction'].value, 0) >= 50 and default(Tallies['attacker']['townhall'].value, 0) >= 1",
+          "payout": 2
+        },
+        {
+          "grade": "1 star",
+          "when": "default(Tallies['attacker']['destruction'].value, 0) >= 50 or default(Tallies['attacker']['townhall'].value, 0) >= 1",
+          "payout": 1
+        },
+        {
+          "grade": "no stars",
+          "when": "true",
+          "payout": 0
+        }
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "village-online",
+      "on": "PlayerJoined",
+      "reads": [
+        "GameRules"
+      ],
+      "sends": [
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "machines",
+            "for": "game",
+            "clock": "real"
+          },
+          "map": {
+            "seconds": "GameRules.tuning.machineTickSeconds",
+            "every": "GameRules.tuning.machineTickSeconds"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "build-tick",
+            "for": "game",
+            "clock": "real",
+            "seconds": 1,
+            "every": 1
+          }
+        }
+      ],
+      "line": "When a player logs in, the collectors start their 60-second tick and the build and training clock starts a one-second tick (both on the real clock)."
+    },
+    {
+      "id": "machines-tick",
+      "on": "TimerExpired",
+      "reads": [
+        "GameRules"
+      ],
+      "if": {
+        "reads": [],
+        "test": "event.name == 'machines'"
+      },
+      "send": "RunMachines",
+      "map": {
+        "seconds": "GameRules.tuning.machineTickSeconds"
+      },
+      "line": "Each collector tick runs every machine on the tick length; the machines timer starts again when it ends."
+    },
+    {
+      "id": "offline-catch-up",
+      "on": "OfflineTimePassed",
+      "reads": [
+        "GameRules"
+      ],
+      "send": "RunMachines",
+      "expr": {
+        "seconds": "min(event.seconds, GameRules.tuning.maxStoredSeconds)"
+      },
+      "line": "Coming back after time away: collectors work for the offline seconds, capped at 12 hours of storage. RunMachines has no owner, so it runs every machine in the world (see gaps)."
+    },
+    {
+      "id": "build-clock",
+      "on": "TimerExpired",
+      "reads": [],
+      "if": {
+        "reads": [],
+        "test": "event.name == 'build-tick'"
+      },
+      "forEach": "player",
+      "sends": [
+        {
+          "send": "AdvanceQueue",
+          "map": {
+            "holder": "row.playerId"
+          },
+          "set": {
+            "queue": "builders",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "map": {
+            "holder": "row.playerId"
+          },
+          "set": {
+            "queue": "army",
+            "amount": 1
+          }
+        }
+      ],
+      "line": "Once a second, each player builder queue and army queue advances by one second of progress."
+    },
+    {
+      "id": "builders-start",
+      "on": "StructurePlaced",
+      "reads": [
+        "StructureDefs",
+        "Structures"
+      ],
+      "sends": [
+        {
+          "send": "AddTag",
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "set": {
+            "tag": "under-construction"
+          }
+        },
+        {
+          "send": "Enqueue",
+          "map": {
+            "holder": "Structures[event.entityId].owner",
+            "defId": "event.entityId"
+          },
+          "set": {
+            "queue": "builders"
+          },
+          "expr": {
+            "cost": "StructureDefs[event.structureId].tuning.buildSeconds"
+          }
+        }
+      ],
+      "line": "A placed building is tagged under construction and joins the builder queue for its build seconds. A full queue refuses the Enqueue, and the building then has no builder (a gap: nothing waits for a free builder)."
+    },
+    {
+      "id": "build-done",
+      "on": "QueueItemDone",
+      "reads": [],
+      "if": {
+        "reads": [],
+        "test": "event.queue == 'builders'"
+      },
+      "send": "RemoveTag",
+      "map": {
+        "entityId": "event.defId"
+      },
+      "set": {
+        "tag": "under-construction"
+      },
+      "line": "When a builder finishes, the building loses the under-construction tag and can start producing."
+    },
+    {
+      "id": "train-done",
+      "on": "QueueItemDone",
+      "reads": [],
+      "if": {
+        "reads": [],
+        "test": "event.queue == 'army'"
+      },
+      "send": "SpawnEntity",
+      "map": {
+        "defId": "event.defId",
+        "owner": "event.holder"
+      },
+      "set": {
+        "at": "army-camp",
+        "controlled": false
+      },
+      "line": "A finished troop from the army queue appears at the army camp, owned by the player."
+    },
+    {
+      "id": "raid-clock",
+      "on": "RoundStarted",
+      "reads": [
+        "GameRules"
+      ],
+      "send": "StartTimer",
+      "set": {
+        "name": "raid",
+        "for": "game",
+        "clock": "real"
+      },
+      "map": {
+        "seconds": "GameRules.tuning.raidSeconds"
+      },
+      "line": "A raid starts the three-minute clock on the real clock."
+    },
+    {
+      "id": "raid-timeout",
+      "on": "TimerExpired",
+      "reads": [],
+      "if": {
+        "reads": [],
+        "test": "event.name == 'raid'"
+      },
+      "send": "DeclareOutcome",
+      "set": {
+        "winner": "defender",
+        "loser": "attacker",
+        "reason": "time"
+      },
+      "line": "When the raid clock runs out the defender keeps its base."
+    },
+    {
+      "id": "destruction",
+      "on": "Died",
+      "reads": [
+        "Structures",
+        "GameRules"
+      ],
+      "if": {
+        "reads": [
+          "Structures"
+        ],
+        "test": "exists(Structures[event.entityId])"
+      },
+      "send": "AddTally",
+      "set": {
+        "for": "attacker",
+        "name": "destruction"
+      },
+      "map": {
+        "amount": "GameRules.tuning.percentPerBuilding"
+      },
+      "line": "Each defender building that dies adds its share of the base to the attacker destruction tally."
+    },
+    {
+      "id": "town-hall-star",
+      "on": "Died",
+      "reads": [
+        "Structures"
+      ],
+      "if": {
+        "reads": [
+          "Structures"
+        ],
+        "test": "exists(Structures[event.entityId]) and event.defId == 'townhall-body'"
+      },
+      "send": "SetTally",
+      "set": {
+        "for": "attacker",
+        "name": "townhall",
+        "value": 1
+      },
+      "line": "Losing the town hall gives the attacker its own tally, for the second star."
+    },
+    {
+      "id": "troop-target",
+      "on": "Perceived",
+      "reads": [],
+      "send": "SetAiGoal",
+      "set": {
+        "goal": "attack"
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "target": "event.target"
+      },
+      "line": "A troop that sees a building sets its goal to attack it."
+    },
+    {
+      "id": "raid-trophies",
+      "on": "OutcomeReached",
+      "reads": [
+        "GameRules"
+      ],
+      "send": "AwardPoints",
+      "map": {
+        "who": "event.winner",
+        "points": "GameRules.tuning.trophyWin"
+      },
+      "set": {
+        "reason": "raid"
+      },
+      "line": "The winner of a raid gains trophies. The loser loses none here (trophyLossCap is unused: a gap)."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Build: a player places a gold mine for 150 gold; the builder queue takes 30 real seconds (the one-second tick advances it) and the mine leaves under-construction",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 2,
+            "seed": 0,
+            "tuning": {
+              "raidSeconds": 180,
+              "machineTickSeconds": 60,
+              "maxStoredSeconds": 43200,
+              "percentPerBuilding": 2,
+              "trophyWin": 30,
+              "trophyLossCap": 0,
+              "buildersStart": 2,
+              "armyCampSize": 135
+            }
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "townhall",
+            "footprint": "4x4",
+            "cost": 0,
+            "entityDef": "townhall-body",
+            "upgradesTo": [
+              "townhall"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [],
+            "tuning": {
+              "buildSeconds": 0,
+              "buildersNeeded": 1
+            }
+          },
+          {
+            "structureId": "gold-mine",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "mine-body",
+            "upgradesTo": [
+              "gold-mine"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 150
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 30,
+              "recipe": "mine-gold"
+            }
+          },
+          {
+            "structureId": "elixir-collector",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "mine-body",
+            "upgradesTo": [
+              "elixir-collector"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 150
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 30,
+              "recipe": "pump-elixir"
+            }
+          },
+          {
+            "structureId": "barracks",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "barracks-body",
+            "upgradesTo": [
+              "barracks"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 200
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 45
+            }
+          },
+          {
+            "structureId": "cannon",
+            "footprint": "2x2",
+            "cost": 0,
+            "entityDef": "cannon-body",
+            "upgradesTo": [
+              "cannon"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 250
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 60
+            }
+          },
+          {
+            "structureId": "wall",
+            "footprint": "1x1",
+            "cost": 0,
+            "entityDef": "wall-body",
+            "upgradesTo": [
+              "wall"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 50
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 5
+            }
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "mine-gold",
+            "inputs": [],
+            "outputs": [
+              {
+                "itemId": "gold",
+                "count": 1
+              }
+            ],
+            "seconds": 18,
+            "where": "machine"
+          },
+          {
+            "recipeId": "pump-elixir",
+            "inputs": [],
+            "outputs": [
+              {
+                "itemId": "elixir",
+                "count": 1
+              }
+            ],
+            "seconds": 18,
+            "where": "machine"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "gold",
+            "stack": 1500,
+            "price": 1
+          },
+          {
+            "itemId": "elixir",
+            "stack": 1500,
+            "price": 1
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Village A",
+            "ready": true,
+            "connected": true,
+            "location": "village",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Village B",
+            "ready": true,
+            "connected": true,
+            "location": "village",
+            "entityId": ""
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "p1",
+            "queue": "builders",
+            "items": [],
+            "limit": 2
+          },
+          {
+            "holder": "p1",
+            "queue": "army",
+            "items": [],
+            "limit": 135
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "gold",
+                "count": 500
+              },
+              {
+                "itemId": "elixir",
+                "count": 300
+              }
+            ],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "Structures": [],
+        "Machines": [],
+        "ClockState": [
+          {
+            "now": 0,
+            "realNow": 0,
+            "paused": false,
+            "scales": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "PlayerJoined",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "gold-mine",
+            "at": "4,4",
+            "facing": "n"
+          }
+        },
+        {
+          "wait": 30
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "machines"
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "gold-mine"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "tag": "under-construction"
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "queue": "builders",
+            "cost": 30
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "queue": "builders",
+            "amount": 1
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "tag": "under-construction"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "structureId": "gold-mine"
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "queue": "builders"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Structures) == 1",
+        "Inventories['p1'] != null"
+      ]
+    },
+    {
+      "name": "Offline: a player with two gold mines returns after six hours away; the collectors work for the 21600 offline seconds (under the 12-hour cap), so the gold and elixir pile up in the storage",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 2,
+            "seed": 0,
+            "tuning": {
+              "raidSeconds": 180,
+              "machineTickSeconds": 60,
+              "maxStoredSeconds": 43200,
+              "percentPerBuilding": 2,
+              "trophyWin": 30,
+              "trophyLossCap": 0,
+              "buildersStart": 2,
+              "armyCampSize": 135
+            }
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "townhall",
+            "footprint": "4x4",
+            "cost": 0,
+            "entityDef": "townhall-body",
+            "upgradesTo": [
+              "townhall"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [],
+            "tuning": {
+              "buildSeconds": 0,
+              "buildersNeeded": 1
+            }
+          },
+          {
+            "structureId": "gold-mine",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "mine-body",
+            "upgradesTo": [
+              "gold-mine"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 150
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 30,
+              "recipe": "mine-gold"
+            }
+          },
+          {
+            "structureId": "elixir-collector",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "mine-body",
+            "upgradesTo": [
+              "elixir-collector"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 150
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 30,
+              "recipe": "pump-elixir"
+            }
+          },
+          {
+            "structureId": "barracks",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "barracks-body",
+            "upgradesTo": [
+              "barracks"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 200
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 45
+            }
+          },
+          {
+            "structureId": "cannon",
+            "footprint": "2x2",
+            "cost": 0,
+            "entityDef": "cannon-body",
+            "upgradesTo": [
+              "cannon"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 250
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 60
+            }
+          },
+          {
+            "structureId": "wall",
+            "footprint": "1x1",
+            "cost": 0,
+            "entityDef": "wall-body",
+            "upgradesTo": [
+              "wall"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 50
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 5
+            }
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "mine-gold",
+            "inputs": [],
+            "outputs": [
+              {
+                "itemId": "gold",
+                "count": 1
+              }
+            ],
+            "seconds": 18,
+            "where": "machine"
+          },
+          {
+            "recipeId": "pump-elixir",
+            "inputs": [],
+            "outputs": [
+              {
+                "itemId": "elixir",
+                "count": 1
+              }
+            ],
+            "seconds": 18,
+            "where": "machine"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "gold",
+            "stack": 1500,
+            "price": 1
+          },
+          {
+            "itemId": "elixir",
+            "stack": 1500,
+            "price": 1
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Village A",
+            "ready": true,
+            "connected": true,
+            "location": "village",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Village B",
+            "ready": true,
+            "connected": true,
+            "location": "village",
+            "entityId": ""
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "p1",
+            "queue": "builders",
+            "items": [],
+            "limit": 2
+          },
+          {
+            "holder": "p1",
+            "queue": "army",
+            "items": [],
+            "limit": 135
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "gold",
+                "count": 500
+              },
+              {
+                "itemId": "elixir",
+                "count": 300
+              }
+            ],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "m1",
+            "structureId": "gold-mine",
+            "owner": "p1",
+            "at": "4,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "4,4"
+            ]
+          },
+          {
+            "entityId": "m2",
+            "structureId": "elixir-collector",
+            "owner": "p1",
+            "at": "8,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "8,4"
+            ]
+          }
+        ],
+        "Machines": [
+          {
+            "entityId": "m1",
+            "recipe": "mine-gold",
+            "progress": 0,
+            "buffer": 0,
+            "made": 0
+          },
+          {
+            "entityId": "m2",
+            "recipe": "pump-elixir",
+            "progress": 0,
+            "buffer": 0,
+            "made": 0
+          }
+        ],
+        "ClockState": [
+          {
+            "now": 0,
+            "realNow": 0,
+            "paused": false,
+            "scales": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "OfflineTimePassed",
+          "payload": {
+            "playerId": "p1",
+            "seconds": 21600
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "RunMachines",
+          "fields": {
+            "seconds": 21600
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemProduced"
+        }
+      ],
+      "expectState": [
+        "count(Machines) == 2"
+      ]
+    },
+    {
+      "name": "Training: a player queues twenty seconds of barbarian training; after twenty seconds one barbarian appears at the army camp, owned by the player",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 2,
+            "seed": 0,
+            "tuning": {
+              "raidSeconds": 180,
+              "machineTickSeconds": 60,
+              "maxStoredSeconds": 43200,
+              "percentPerBuilding": 2,
+              "trophyWin": 30,
+              "trophyLossCap": 0,
+              "buildersStart": 2,
+              "armyCampSize": 135
+            }
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "townhall",
+            "footprint": "4x4",
+            "cost": 0,
+            "entityDef": "townhall-body",
+            "upgradesTo": [
+              "townhall"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [],
+            "tuning": {
+              "buildSeconds": 0,
+              "buildersNeeded": 1
+            }
+          },
+          {
+            "structureId": "gold-mine",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "mine-body",
+            "upgradesTo": [
+              "gold-mine"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 150
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 30,
+              "recipe": "mine-gold"
+            }
+          },
+          {
+            "structureId": "elixir-collector",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "mine-body",
+            "upgradesTo": [
+              "elixir-collector"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 150
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 30,
+              "recipe": "pump-elixir"
+            }
+          },
+          {
+            "structureId": "barracks",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "barracks-body",
+            "upgradesTo": [
+              "barracks"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 200
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 45
+            }
+          },
+          {
+            "structureId": "cannon",
+            "footprint": "2x2",
+            "cost": 0,
+            "entityDef": "cannon-body",
+            "upgradesTo": [
+              "cannon"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 250
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 60
+            }
+          },
+          {
+            "structureId": "wall",
+            "footprint": "1x1",
+            "cost": 0,
+            "entityDef": "wall-body",
+            "upgradesTo": [
+              "wall"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 50
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 5
+            }
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "mine-gold",
+            "inputs": [],
+            "outputs": [
+              {
+                "itemId": "gold",
+                "count": 1
+              }
+            ],
+            "seconds": 18,
+            "where": "machine"
+          },
+          {
+            "recipeId": "pump-elixir",
+            "inputs": [],
+            "outputs": [
+              {
+                "itemId": "elixir",
+                "count": 1
+              }
+            ],
+            "seconds": 18,
+            "where": "machine"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "gold",
+            "stack": 1500,
+            "price": 1
+          },
+          {
+            "itemId": "elixir",
+            "stack": 1500,
+            "price": 1
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Village A",
+            "ready": true,
+            "connected": true,
+            "location": "village",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Village B",
+            "ready": true,
+            "connected": true,
+            "location": "village",
+            "entityId": ""
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "p1",
+            "queue": "builders",
+            "items": [],
+            "limit": 2
+          },
+          {
+            "holder": "p1",
+            "queue": "army",
+            "items": [],
+            "limit": 135
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "gold",
+                "count": 500
+              },
+              {
+                "itemId": "elixir",
+                "count": 300
+              }
+            ],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "b1",
+            "structureId": "barracks",
+            "owner": "p1",
+            "at": "12,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "12,4"
+            ]
+          }
+        ],
+        "Machines": [],
+        "ClockState": [
+          {
+            "now": 0,
+            "realNow": 0,
+            "paused": false,
+            "scales": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "PlayerJoined",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "p1",
+            "queue": "army",
+            "defId": "barbarian",
+            "cost": 20
+          }
+        },
+        {
+          "wait": 20
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "build-tick"
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "p1",
+            "queue": "army",
+            "defId": "barbarian"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "barbarian",
+            "owner": "p1",
+            "at": "army-camp",
+            "controlled": false
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "queue": "army",
+            "defId": "barbarian"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "barbarian",
+            "owner": "p1"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Queues) >= 2"
+      ]
+    },
+    {
+      "name": "Raid: an attack starts the three-minute clock; each of the defender buildings that dies adds 2 percent; at fifty buildings the destruction tally reaches 100 and the attacker wins with three stars",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 2,
+            "seed": 0,
+            "tuning": {
+              "raidSeconds": 180,
+              "machineTickSeconds": 60,
+              "maxStoredSeconds": 43200,
+              "percentPerBuilding": 2,
+              "trophyWin": 30,
+              "trophyLossCap": 0,
+              "buildersStart": 2,
+              "armyCampSize": 135
+            }
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "townhall",
+            "footprint": "4x4",
+            "cost": 0,
+            "entityDef": "townhall-body",
+            "upgradesTo": [
+              "townhall"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [],
+            "tuning": {
+              "buildSeconds": 0,
+              "buildersNeeded": 1
+            }
+          },
+          {
+            "structureId": "gold-mine",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "mine-body",
+            "upgradesTo": [
+              "gold-mine"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 150
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 30,
+              "recipe": "mine-gold"
+            }
+          },
+          {
+            "structureId": "elixir-collector",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "mine-body",
+            "upgradesTo": [
+              "elixir-collector"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 150
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 30,
+              "recipe": "pump-elixir"
+            }
+          },
+          {
+            "structureId": "barracks",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "barracks-body",
+            "upgradesTo": [
+              "barracks"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 200
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 45
+            }
+          },
+          {
+            "structureId": "cannon",
+            "footprint": "2x2",
+            "cost": 0,
+            "entityDef": "cannon-body",
+            "upgradesTo": [
+              "cannon"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 250
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 60
+            }
+          },
+          {
+            "structureId": "wall",
+            "footprint": "1x1",
+            "cost": 0,
+            "entityDef": "wall-body",
+            "upgradesTo": [
+              "wall"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 50
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 5
+            }
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "mine-gold",
+            "inputs": [],
+            "outputs": [
+              {
+                "itemId": "gold",
+                "count": 1
+              }
+            ],
+            "seconds": 18,
+            "where": "machine"
+          },
+          {
+            "recipeId": "pump-elixir",
+            "inputs": [],
+            "outputs": [
+              {
+                "itemId": "elixir",
+                "count": 1
+              }
+            ],
+            "seconds": 18,
+            "where": "machine"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "gold",
+            "stack": 1500,
+            "price": 1
+          },
+          {
+            "itemId": "elixir",
+            "stack": 1500,
+            "price": 1
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "attacker",
+            "name": "Raider",
+            "ready": true,
+            "connected": true,
+            "location": "raid",
+            "entityId": ""
+          },
+          {
+            "playerId": "defender",
+            "name": "Defender",
+            "ready": true,
+            "connected": true,
+            "location": "village",
+            "entityId": ""
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "p1",
+            "queue": "builders",
+            "items": [],
+            "limit": 2
+          },
+          {
+            "holder": "p1",
+            "queue": "army",
+            "items": [],
+            "limit": 135
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "gold",
+                "count": 500
+              },
+              {
+                "itemId": "elixir",
+                "count": 300
+              }
+            ],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "d1",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "1,0",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "1,0"
+            ]
+          },
+          {
+            "entityId": "d2",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "2,0",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "2,0"
+            ]
+          },
+          {
+            "entityId": "d3",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "3,0",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "3,0"
+            ]
+          },
+          {
+            "entityId": "d4",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "4,0",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "4,0"
+            ]
+          },
+          {
+            "entityId": "d5",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "5,0",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "5,0"
+            ]
+          },
+          {
+            "entityId": "d6",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "6,0",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "6,0"
+            ]
+          },
+          {
+            "entityId": "d7",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "7,0",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "7,0"
+            ]
+          },
+          {
+            "entityId": "d8",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "8,0",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "8,0"
+            ]
+          },
+          {
+            "entityId": "d9",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "9,0",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "9,0"
+            ]
+          },
+          {
+            "entityId": "d10",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "0,1",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "0,1"
+            ]
+          },
+          {
+            "entityId": "d11",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "1,1",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "1,1"
+            ]
+          },
+          {
+            "entityId": "d12",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "2,1",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "2,1"
+            ]
+          },
+          {
+            "entityId": "d13",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "3,1",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "3,1"
+            ]
+          },
+          {
+            "entityId": "d14",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "4,1",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "4,1"
+            ]
+          },
+          {
+            "entityId": "d15",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "5,1",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "5,1"
+            ]
+          },
+          {
+            "entityId": "d16",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "6,1",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "6,1"
+            ]
+          },
+          {
+            "entityId": "d17",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "7,1",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "7,1"
+            ]
+          },
+          {
+            "entityId": "d18",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "8,1",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "8,1"
+            ]
+          },
+          {
+            "entityId": "d19",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "9,1",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "9,1"
+            ]
+          },
+          {
+            "entityId": "d20",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "0,2",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "0,2"
+            ]
+          },
+          {
+            "entityId": "d21",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "1,2",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "1,2"
+            ]
+          },
+          {
+            "entityId": "d22",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "2,2",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "2,2"
+            ]
+          },
+          {
+            "entityId": "d23",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "3,2",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "3,2"
+            ]
+          },
+          {
+            "entityId": "d24",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "4,2",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "4,2"
+            ]
+          },
+          {
+            "entityId": "d25",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "5,2",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "5,2"
+            ]
+          },
+          {
+            "entityId": "d26",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "6,2",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "6,2"
+            ]
+          },
+          {
+            "entityId": "d27",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "7,2",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "7,2"
+            ]
+          },
+          {
+            "entityId": "d28",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "8,2",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "8,2"
+            ]
+          },
+          {
+            "entityId": "d29",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "9,2",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "9,2"
+            ]
+          },
+          {
+            "entityId": "d30",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "0,3",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "0,3"
+            ]
+          },
+          {
+            "entityId": "d31",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "1,3",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "1,3"
+            ]
+          },
+          {
+            "entityId": "d32",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "2,3",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "2,3"
+            ]
+          },
+          {
+            "entityId": "d33",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "3,3",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "3,3"
+            ]
+          },
+          {
+            "entityId": "d34",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "4,3",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "4,3"
+            ]
+          },
+          {
+            "entityId": "d35",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "5,3",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "5,3"
+            ]
+          },
+          {
+            "entityId": "d36",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "6,3",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "6,3"
+            ]
+          },
+          {
+            "entityId": "d37",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "7,3",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "7,3"
+            ]
+          },
+          {
+            "entityId": "d38",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "8,3",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "8,3"
+            ]
+          },
+          {
+            "entityId": "d39",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "9,3",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "9,3"
+            ]
+          },
+          {
+            "entityId": "d40",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "0,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "0,4"
+            ]
+          },
+          {
+            "entityId": "d41",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "1,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "1,4"
+            ]
+          },
+          {
+            "entityId": "d42",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "2,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "2,4"
+            ]
+          },
+          {
+            "entityId": "d43",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "3,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "3,4"
+            ]
+          },
+          {
+            "entityId": "d44",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "4,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "4,4"
+            ]
+          },
+          {
+            "entityId": "d45",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "5,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "5,4"
+            ]
+          },
+          {
+            "entityId": "d46",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "6,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "6,4"
+            ]
+          },
+          {
+            "entityId": "d47",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "7,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "7,4"
+            ]
+          },
+          {
+            "entityId": "d48",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "8,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "8,4"
+            ]
+          },
+          {
+            "entityId": "d49",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "9,4",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "9,4"
+            ]
+          },
+          {
+            "entityId": "d50",
+            "structureId": "wall",
+            "owner": "p2",
+            "at": "0,5",
+            "facing": "n",
+            "skillRanks": [],
+            "cells": [
+              "0,5"
+            ]
+          }
+        ],
+        "Machines": [],
+        "ClockState": [
+          {
+            "now": 0,
+            "realNow": 0,
+            "paused": false,
+            "scales": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d1",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d2",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d3",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d4",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d5",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d6",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d7",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d8",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d9",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d10",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d11",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d12",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d13",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d14",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d15",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d16",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d17",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d18",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d19",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d20",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d21",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d22",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d23",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d24",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d25",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d26",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d27",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d28",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d29",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d30",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d31",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d32",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d33",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d34",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d35",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d36",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d37",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d38",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d39",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d40",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d41",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d42",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d43",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d44",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d45",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d46",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d47",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d48",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d49",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "d50",
+            "by": "b1",
+            "defId": "wall-body",
+            "cause": "damage"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "raid",
+            "seconds": 180
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "attacker",
+            "name": "destruction",
+            "amount": 2
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "attacker"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "attacker"
+          }
+        }
+      ],
+      "expectState": [
+        "default(Tallies['attacker']['destruction'].value, 0) >= 100"
+      ]
+    },
+    {
+      "name": "Refusal: a player with 10 gold cannot place a gold mine (150 gold of materials); the placement is refused and nothing is built",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 2,
+            "seed": 0,
+            "tuning": {
+              "raidSeconds": 180,
+              "machineTickSeconds": 60,
+              "maxStoredSeconds": 43200,
+              "percentPerBuilding": 2,
+              "trophyWin": 30,
+              "trophyLossCap": 0,
+              "buildersStart": 2,
+              "armyCampSize": 135
+            }
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "townhall",
+            "footprint": "4x4",
+            "cost": 0,
+            "entityDef": "townhall-body",
+            "upgradesTo": [
+              "townhall"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [],
+            "tuning": {
+              "buildSeconds": 0,
+              "buildersNeeded": 1
+            }
+          },
+          {
+            "structureId": "gold-mine",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "mine-body",
+            "upgradesTo": [
+              "gold-mine"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 150
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 30,
+              "recipe": "mine-gold"
+            }
+          },
+          {
+            "structureId": "elixir-collector",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "mine-body",
+            "upgradesTo": [
+              "elixir-collector"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 150
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 30,
+              "recipe": "pump-elixir"
+            }
+          },
+          {
+            "structureId": "barracks",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "barracks-body",
+            "upgradesTo": [
+              "barracks"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 200
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 45
+            }
+          },
+          {
+            "structureId": "cannon",
+            "footprint": "2x2",
+            "cost": 0,
+            "entityDef": "cannon-body",
+            "upgradesTo": [
+              "cannon"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 250
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 60
+            }
+          },
+          {
+            "structureId": "wall",
+            "footprint": "1x1",
+            "cost": 0,
+            "entityDef": "wall-body",
+            "upgradesTo": [
+              "wall"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 50
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 5
+            }
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "mine-gold",
+            "inputs": [],
+            "outputs": [
+              {
+                "itemId": "gold",
+                "count": 1
+              }
+            ],
+            "seconds": 18,
+            "where": "machine"
+          },
+          {
+            "recipeId": "pump-elixir",
+            "inputs": [],
+            "outputs": [
+              {
+                "itemId": "elixir",
+                "count": 1
+              }
+            ],
+            "seconds": 18,
+            "where": "machine"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "gold",
+            "stack": 1500,
+            "price": 1
+          },
+          {
+            "itemId": "elixir",
+            "stack": 1500,
+            "price": 1
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Village A",
+            "ready": true,
+            "connected": true,
+            "location": "village",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Village B",
+            "ready": true,
+            "connected": true,
+            "location": "village",
+            "entityId": ""
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "p1",
+            "queue": "builders",
+            "items": [],
+            "limit": 2
+          },
+          {
+            "holder": "p1",
+            "queue": "army",
+            "items": [],
+            "limit": 135
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "gold",
+                "count": 10
+              }
+            ],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "Structures": [],
+        "Machines": [],
+        "ClockState": [
+          {
+            "now": 0,
+            "realNow": 0,
+            "paused": false,
+            "scales": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "PlayerJoined",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "gold-mine",
+            "at": "4,4",
+            "facing": "n"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "gold-mine"
+          },
+          "refused": true
+        }
+      ],
+      "expectState": [
+        "count(Structures) == 0"
+      ]
+    },
+    {
+      "name": "Refusal: with two builders already busy, a placed gold mine is not given a builder; the Enqueue is refused by the queue limit and the mine stays under construction",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 2,
+            "seed": 0,
+            "tuning": {
+              "raidSeconds": 180,
+              "machineTickSeconds": 60,
+              "maxStoredSeconds": 43200,
+              "percentPerBuilding": 2,
+              "trophyWin": 30,
+              "trophyLossCap": 0,
+              "buildersStart": 2,
+              "armyCampSize": 135
+            }
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "townhall",
+            "footprint": "4x4",
+            "cost": 0,
+            "entityDef": "townhall-body",
+            "upgradesTo": [
+              "townhall"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [],
+            "tuning": {
+              "buildSeconds": 0,
+              "buildersNeeded": 1
+            }
+          },
+          {
+            "structureId": "gold-mine",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "mine-body",
+            "upgradesTo": [
+              "gold-mine"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 150
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 30,
+              "recipe": "mine-gold"
+            }
+          },
+          {
+            "structureId": "elixir-collector",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "mine-body",
+            "upgradesTo": [
+              "elixir-collector"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 150
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 30,
+              "recipe": "pump-elixir"
+            }
+          },
+          {
+            "structureId": "barracks",
+            "footprint": "3x3",
+            "cost": 0,
+            "entityDef": "barracks-body",
+            "upgradesTo": [
+              "barracks"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 200
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 45
+            }
+          },
+          {
+            "structureId": "cannon",
+            "footprint": "2x2",
+            "cost": 0,
+            "entityDef": "cannon-body",
+            "upgradesTo": [
+              "cannon"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 250
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 60
+            }
+          },
+          {
+            "structureId": "wall",
+            "footprint": "1x1",
+            "cost": 0,
+            "entityDef": "wall-body",
+            "upgradesTo": [
+              "wall"
+            ],
+            "refund": 0,
+            "currency": "gold",
+            "materials": [
+              {
+                "itemId": "gold",
+                "count": 50
+              }
+            ],
+            "tuning": {
+              "buildSeconds": 5
+            }
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "mine-gold",
+            "inputs": [],
+            "outputs": [
+              {
+                "itemId": "gold",
+                "count": 1
+              }
+            ],
+            "seconds": 18,
+            "where": "machine"
+          },
+          {
+            "recipeId": "pump-elixir",
+            "inputs": [],
+            "outputs": [
+              {
+                "itemId": "elixir",
+                "count": 1
+              }
+            ],
+            "seconds": 18,
+            "where": "machine"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "gold",
+            "stack": 1500,
+            "price": 1
+          },
+          {
+            "itemId": "elixir",
+            "stack": 1500,
+            "price": 1
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Village A",
+            "ready": true,
+            "connected": true,
+            "location": "village",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Village B",
+            "ready": true,
+            "connected": true,
+            "location": "village",
+            "entityId": ""
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "p1",
+            "queue": "builders",
+            "items": [
+              "x1",
+              "x2"
+            ],
+            "limit": 2
+          },
+          {
+            "holder": "p1",
+            "queue": "army",
+            "items": [],
+            "limit": 135
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "gold",
+                "count": 500
+              },
+              {
+                "itemId": "elixir",
+                "count": 300
+              }
+            ],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "Structures": [],
+        "Machines": [],
+        "ClockState": [
+          {
+            "now": 0,
+            "realNow": 0,
+            "paused": false,
+            "scales": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "PlayerJoined",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "gold-mine",
+            "at": "4,4",
+            "facing": "n"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "gold-mine"
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "queue": "builders"
+          },
+          "refused": true
+        }
+      ],
+      "expectState": [
+        "count(Structures) == 1"
+      ]
+    }
+  ],
+  "tags": {},
+  "lifetimes": {
+    "Structures": "saved",
+    "Machines": "saved",
+    "Queues": "saved",
+    "QueueProgress": "saved",
+    "Inventories": "saved",
+    "Presence": "saved"
+  },
+  "needs": [
+    "cloud-saves",
+    "persistent-backend"
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "One row: raid length 180 s, machine tick 60 s, storage cap 12 hours offline, 2 percent of the base per building, 30 trophies a win, two builders at the start."
+    },
+    {
+      "table": "FlowDef",
+      "rows": "One raid is one round (mode rounds), played once."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health, 0 to 2000; reaching 0 kills."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Three instant health hits: melee 11, arrow 7, cannon 18."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Strike (range 1, 1 s), shoot (range 5, 1.2 s), cannon shot (range 9, 0.8 s)."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "troop walks at 2.5 tiles per second; still stands."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "barbarian, archer, and the bodies of the cannon, town hall, gold mine, barracks and wall."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "gold and elixir as stackable items; the stack is the storage cap."
+    },
+    {
+      "table": "RecipeDefs",
+      "rows": "mine-gold and pump-elixir: one unit every 18 seconds, in a machine."
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "town hall, gold mine, elixir collector, barracks, cannon, wall; costs in gold as materials, build seconds in tuning."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Village buildings",
+      "to": "Structures (building module), footprint from StructureDefs",
+      "how": "PlaceStructure checks the footprint and charges materials from the owner inventory"
+    },
+    {
+      "concept": "Build timer",
+      "to": "Queues.builders (queue module) advanced by a one-second real-clock tick",
+      "how": "Enqueue at StructurePlaced; AdvanceQueue on build-tick; QueueItemDone removes under-construction"
+    },
+    {
+      "concept": "Troop training",
+      "to": "Queues.army, finished troop spawned by SpawnEntity",
+      "how": "Enqueue from the barracks input; train-done spawns the troop at the army camp"
+    },
+    {
+      "concept": "Collectors (resource production)",
+      "to": "Machines and RecipeDefs (production module)",
+      "how": "machines-tick runs every machine each minute; offline-catch-up runs them for the time away, capped"
+    },
+    {
+      "concept": "Offline accrual",
+      "to": "OfflineTimePassed (resets module) and the offline-catch-up link",
+      "how": "PlayerSeen reports the time away; collectors run for it"
+    },
+    {
+      "concept": "Raid clock",
+      "to": "Timers named raid on the real clock",
+      "how": "raid-clock starts it at RoundStarted; raid-timeout declares the defender winner"
+    },
+    {
+      "concept": "Destruction and stars",
+      "to": "Tallies (destruction, townhall) and payout-table grades",
+      "how": "destruction link adds per building; town-hall-star sets its tally; grades read them"
+    },
+    {
+      "concept": "Attacking troops",
+      "to": "EntityDefs with AbilityDefs, Perceived to SetAiGoal",
+      "how": "troop-target sends each troop after the building it sees; combat applies the hit effects"
+    },
+    {
+      "concept": "Win by destruction",
+      "to": "win-conditions over the destruction tally",
+      "how": "attacker wins at 100 percent"
+    },
+    {
+      "concept": "Trophies",
+      "to": "points-direct scoring",
+      "how": "raid-trophies awards points to the winner on OutcomeReached"
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Village state (Structures, Queues, Inventories, Machines)",
+      "home": "Server database keyed by player, saved to the cloud; each village is one save"
+    },
+    {
+      "thing": "Clock and timers (builds, training, collectors, raid)",
+      "home": "Server-side timers on wall time (Unity: DateTime-based, not frame-based), resumed from saved end times"
+    },
+    {
+      "thing": "Raid simulation (troops, buildings, AI)",
+      "home": "A server scene instanced per raid, using NavMesh agents for troops and MonoBehaviour components for buildings"
+    },
+    {
+      "thing": "Rules (win-conditions, payout-table, scorer)",
+      "home": "Server-only manager (not a NetworkVariable), reads the Tallies of the raid"
+    },
+    {
+      "thing": "Match and village UI, touch camera",
+      "home": "Client scenes with Canvas UI, free isometric camera, touch input"
+    }
+  ],
+  "review": {
+    "score": 5,
+    "fitPercent": 55,
+    "verdict": "strains",
+    "summary": "The core loop fits: placed buildings, builder and training queues that advance on a real-clock tick, collectors that run while the player is away (OfflineTimePassed), a timed raid with a destruction tally, and grades from thresholds. The strain is in what makes Clash of Clans a base-building game: each village is a private save, and a raid is an attack on another player saved base, a snapshot rather than a shared world. v1.2 has no option for that, no command takes a snapshot of a saved base into a raid, and resource storage is a fixed stack, so the storage cap, the collect tap and the loot formula all have to be written as gaps. Six scenarios pass with no extensions; the strain shows as gaps, not as extensions.",
+    "strengths": [
+      "Queues (builders, army) with limits, progress and QueueItemDone express build and training timers without a timer per item (build-clock, builders-start, train-done).",
+      "RunMachines with RecipeDefs covers collectors and their offline catch-up (offline-catch-up, scenario 2).",
+      "Tallies, win-conditions and payout-table cover the raid: destruction, town hall star, 100 percent win, grades (scenario 4).",
+      "Real-clock timers and resets (OfflineTimePassed) model the village time that runs while the player is away.",
+      "Refusals work for the two genre rules that matter most: materials and queue limits (scenarios 5 and 6)."
+    ],
+    "scenariosProve": [
+      "Scenario 1: placing a gold mine charges it, the builder queue advances by the one-second tick, and the under-construction tag comes off.",
+      "Scenario 2: six hours away runs the collectors for the offline seconds, under the twelve-hour cap.",
+      "Scenario 3: training a barbarian spawns it at the army camp for its owner.",
+      "Scenario 4: fifty destroyed buildings at two percent each reach 100 and the attacker wins with three stars.",
+      "Scenarios 5 and 6: materials and a full builder queue are both refused."
+    ],
+    "gaps": [
+      "Raids are attacks on a snapshot of another player saved village, not a shared world, and the model has no snapshot or copy of a saved base into a raid (scenario 4 uses a state list of defender buildings). CreateInstance copies a level row, not a player base, so the closest fit is a level built at run time.",
+      "RunMachines has no owner: offline-catch-up (scenario 2) runs every machine in the world, so one player return would run other villages too. Needs a per-owner RunMachines or a machine list parameter.",
+      "Storage cap: ItemDefs.stack is one number, so the storage that rises with the town hall level cannot be expressed (tuningGaps). Collect (tapping a collector to move its buffer into storage) has no command; the collectors push straight to the owner.",
+      "Loot: TransferItems takes a fixed list of moves, and no expression builds a list from a percentage of the defender storage, so the loot a raid takes cannot be written (scenario 4 has none).",
+      "Builder waiting: when the builder queue is full the Enqueue is refused and nothing waits for a free builder (scenario 6 shows the refusal, not a later start).",
+      "Queue limit (builders, army housing) is set only in state; no command sets a queue limit from the town hall level.",
+      "Unity: saves kept online across devices are partial, and persistent-backend is a build (the warnings), so the village save and the offline clock need an adapter before they run.",
+      "Trophy loss on a lost raid: no rule takes points from the loser (trophyLossCap is written but unread)."
+    ],
+    "recommendations": [
+      "Add a per-owner variant of RunMachines (an owner or a Structures filter), so offline catch-up runs one village.",
+      "Add a snapshot command: copy a saved owner Structures rows into a round instance, so raids run against another player base.",
+      "Let ItemDefs.stack, or CurrencyDefs.max, read from a level field so storage can rise with a building level.",
+      "Add a formula form for TransferItems moves (a percentage of a container count), so loot can be written.",
+      "Let Enqueue hold a waiting item when the queue is full (the item stays placed and starts when a slot frees).",
+      "Add a points loss on OutcomeReached for the losing side (a rule with a loser field)."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Mobile base-building with asynchronous raids",
+      "signatureMechanics": [
+        "Placing and upgrading buildings that take real time to build",
+        "Collectors and storage that fill while the player is offline",
+        "Training troops in a queue that finishes on the real clock",
+        "Raids against another player base: three minutes, stars for destruction",
+        "Trophies and loot that move between two villages"
+      ],
+      "modulesThatMatter": [
+        "building",
+        "queues",
+        "production",
+        "resets",
+        "tallies",
+        "win",
+        "abilities",
+        "ai",
+        "perception"
+      ],
+      "questionsThatWouldPickThis": [
+        "Does your game have buildings you place on a map and upgrade over time?",
+        "Do things finish while the player is logged out?",
+        "Do players attack each other without being online at the same time?",
+        "Is there a timer you can only speed up with a currency?",
+        "Do you grade an attack by how much of the other base is destroyed?",
+        "Do you collect resources from buildings you own?"
+      ],
+      "missingSettings": [
+        "A players option for asynchronous attacks on a saved copy of another player base (the players option has no per-village or async choice)",
+        "A save option for a per-village save kept on a server, not one shared world",
+        "A world option for many private villages that interact only through raids"
+      ]
+    }
+  },
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do saves kept online across devices (needed by this game). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to QueueChanged (from Queues).",
+        "ids": [
+          "queues",
+          "QueueChanged"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in persistent server world and database; Forge's adapter has to provide it (needed by Real-world resets).",
+        "ids": [
+          "persistent-backend"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "3 links wait for TimerExpired and not all have an order, so they run in file order.",
+        "ids": [
+          "TimerExpired"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for QueueItemDone and not all have an order, so they run in file order.",
+        "ids": [
+          "QueueItemDone"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for Died and not all have an order, so they run in file order.",
+        "ids": [
+          "Died"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "space",
+      "building",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "pathfinding",
+      "perception",
+      "inventory",
+      "production",
+      "tallies",
+      "scoring",
+      "win",
+      "queues",
+      "resets"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "space",
+      "building",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "perception",
+      "inventory",
+      "production",
+      "scoring",
+      "win",
+      "motion",
+      "pathfinding",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "queues",
+      "resets"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "persistent-backend",
+        "name": "Persistent server world and database",
+        "by": "Real-world resets",
+        "support": "build"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "this game",
+        "support": "partial"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 33,
+    "totalSystems": 81,
+    "usedPercent": 41,
+    "usedModules": 20,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Build: a player places a gold mine for 150 gold; the builder queue takes 30 real seconds (the one-second tick advances it) and the mine leaves under-construction",
+        "sent": [
+          {
+            "link": "village-online",
+            "send": "StartTimer",
+            "fields": {
+              "name": "machines",
+              "for": "game",
+              "clock": "real",
+              "seconds": 60,
+              "every": 60
+            },
+            "on": "PlayerJoined"
+          },
+          {
+            "link": "village-online",
+            "send": "StartTimer",
+            "fields": {
+              "name": "build-tick",
+              "for": "game",
+              "clock": "real",
+              "seconds": 1,
+              "every": 1
+            },
+            "on": "PlayerJoined"
+          },
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "gold-mine",
+              "at": "4,4",
+              "facing": "n"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "builders-start",
+            "send": "AddTag",
+            "fields": {
+              "tag": "under-construction",
+              "entityId": "gold-mine#1"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "builders-start",
+            "send": "Enqueue",
+            "fields": {
+              "queue": "builders",
+              "holder": "p1",
+              "defId": "gold-mine#1",
+              "cost": 30
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "building.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "mine-body",
+              "entityId": "gold-mine#1",
+              "owner": "p1",
+              "at": "4,4"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-done",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "under-construction",
+              "entityId": "gold-mine#1"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "p1",
+              "queue": "builders"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "PlayerJoined",
+          "StructurePlaced",
+          "TagChanged",
+          "QueueChanged",
+          "EntitySpawned",
+          "TimerExpired",
+          "QueueItemDone",
+          "TagChanged",
+          "QueueChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Offline: a player with two gold mines returns after six hours away; the collectors work for the 21600 offline seconds (under the 12-hour cap), so the gold and elixir pile up in the storage",
+        "sent": [
+          {
+            "link": "offline-catch-up",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 21600
+            },
+            "on": "OfflineTimePassed"
+          }
+        ],
+        "events": [
+          "OfflineTimePassed",
+          "ItemProduced",
+          "ItemProduced"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Training: a player queues twenty seconds of barbarian training; after twenty seconds one barbarian appears at the army camp, owned by the player",
+        "sent": [
+          {
+            "link": "village-online",
+            "send": "StartTimer",
+            "fields": {
+              "name": "machines",
+              "for": "game",
+              "clock": "real",
+              "seconds": 60,
+              "every": 60
+            },
+            "on": "PlayerJoined"
+          },
+          {
+            "link": "village-online",
+            "send": "StartTimer",
+            "fields": {
+              "name": "build-tick",
+              "for": "game",
+              "clock": "real",
+              "seconds": 1,
+              "every": 1
+            },
+            "on": "PlayerJoined"
+          },
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "p1",
+              "queue": "army",
+              "defId": "barbarian",
+              "cost": 20
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "train-done",
+            "send": "SpawnEntity",
+            "fields": {
+              "at": "army-camp",
+              "controlled": false,
+              "defId": "barbarian",
+              "owner": "p1"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "p1",
+              "queue": "army"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "builders",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "build-clock",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "army",
+              "amount": 1,
+              "holder": "p2"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "PlayerJoined",
+          "QueueChanged",
+          "TimerExpired",
+          "QueueItemDone",
+          "EntitySpawned",
+          "QueueChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Raid: an attack starts the three-minute clock; each of the defender buildings that dies adds 2 percent; at fifty buildings the destruction tally reaches 100 and the attacker wins with three stars",
+        "sent": [
+          {
+            "link": "raid-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "raid",
+              "for": "game",
+              "clock": "real",
+              "seconds": 180
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "destruction",
+            "send": "AddTally",
+            "fields": {
+              "for": "attacker",
+              "name": "destruction",
+              "amount": 2
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "attacker",
+              "loser": "",
+              "reason": "attacker win condition"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "raid-trophies",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "raid",
+              "who": "attacker",
+              "points": 30
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stars",
+              "playerId": "attacker",
+              "amount": 3
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stars",
+              "playerId": "defender",
+              "amount": 3
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "OutcomeReached",
+          "ScoreChanged",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Refusal: a player with 10 gold cannot place a gold mine (150 gold of materials); the placement is refused and nothing is built",
+        "sent": [
+          {
+            "link": "village-online",
+            "send": "StartTimer",
+            "fields": {
+              "name": "machines",
+              "for": "game",
+              "clock": "real",
+              "seconds": 60,
+              "every": 60
+            },
+            "on": "PlayerJoined"
+          },
+          {
+            "link": "village-online",
+            "send": "StartTimer",
+            "fields": {
+              "name": "build-tick",
+              "for": "game",
+              "clock": "real",
+              "seconds": 1,
+              "every": 1
+            },
+            "on": "PlayerJoined"
+          },
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "gold-mine",
+              "at": "4,4",
+              "facing": "n"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "PlayerJoined"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Refusal: with two builders already busy, a placed gold mine is not given a builder; the Enqueue is refused by the queue limit and the mine stays under construction",
+        "sent": [
+          {
+            "link": "village-online",
+            "send": "StartTimer",
+            "fields": {
+              "name": "machines",
+              "for": "game",
+              "clock": "real",
+              "seconds": 60,
+              "every": 60
+            },
+            "on": "PlayerJoined"
+          },
+          {
+            "link": "village-online",
+            "send": "StartTimer",
+            "fields": {
+              "name": "build-tick",
+              "for": "game",
+              "clock": "real",
+              "seconds": 1,
+              "every": 1
+            },
+            "on": "PlayerJoined"
+          },
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "gold-mine",
+              "at": "4,4",
+              "facing": "n"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "builders-start",
+            "send": "AddTag",
+            "fields": {
+              "tag": "under-construction",
+              "entityId": "gold-mine#1"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "builders-start",
+            "send": "Enqueue",
+            "fields": {
+              "queue": "builders",
+              "holder": "p1",
+              "defId": "gold-mine#1",
+              "cost": 30
+            },
+            "on": "StructurePlaced",
+            "refused": true
+          },
+          {
+            "link": "building.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "mine-body",
+              "entityId": "gold-mine#1",
+              "owner": "p1",
+              "at": "4,4"
+            },
+            "on": "StructurePlaced"
+          }
+        ],
+        "events": [
+          "PlayerJoined",
+          "StructurePlaced",
+          "TagChanged",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 180,
+        "scoreToWin": 0,
+        "lives": 1,
+        "teamCount": 2,
+        "seed": 0,
+        "tuning": {
+          "raidSeconds": 180,
+          "machineTickSeconds": 60,
+          "maxStoredSeconds": 43200,
+          "percentPerBuilding": 2,
+          "trophyWin": 30,
+          "trophyLossCap": 0,
+          "buildersStart": 2,
+          "armyCampSize": 135
+        }
+      }
+    ],
+    "FlowDef": [
+      {
+        "mode": "rounds",
+        "scopes": [
+          "round"
+        ],
+        "phases": [
+          "title",
+          "playing",
+          "results"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 2000,
+        "default": 0,
+        "atZero": "kill"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "melee-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 11,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "arrow-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 7,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "cannon-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 18,
+        "damageType": "physical"
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "strike",
+        "cooldown": 1,
+        "effects": [
+          "melee-hit"
+        ],
+        "targets": {
+          "range": 1
+        }
+      },
+      {
+        "abilityId": "shoot",
+        "cooldown": 1.2,
+        "effects": [
+          "arrow-hit"
+        ],
+        "targets": {
+          "range": 5
+        }
+      },
+      {
+        "abilityId": "cannon-shot",
+        "cooldown": 0.8,
+        "effects": [
+          "cannon-hit"
+        ],
+        "targets": {
+          "range": 9
+        }
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "troop",
+        "rule": "move-character",
+        "speed": 2.5
+      },
+      {
+        "profileId": "still",
+        "rule": "move-character",
+        "speed": 0
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "barbarian",
+        "prefab": "Barbarian",
+        "startTags": [
+          "troop"
+        ],
+        "startAttributes": {
+          "health": 45
+        },
+        "startAbilities": [
+          "strike"
+        ],
+        "movementProfile": "troop",
+        "lifespan": 0,
+        "tuning": {
+          "trainSeconds": 20,
+          "housing": 1
+        }
+      },
+      {
+        "defId": "archer",
+        "prefab": "Archer",
+        "startTags": [
+          "troop"
+        ],
+        "startAttributes": {
+          "health": 20
+        },
+        "startAbilities": [
+          "shoot"
+        ],
+        "movementProfile": "troop",
+        "tuning": {
+          "trainSeconds": 25,
+          "housing": 1
+        }
+      },
+      {
+        "defId": "cannon-body",
+        "prefab": "Cannon",
+        "startTags": [
+          "building"
+        ],
+        "startAttributes": {
+          "health": 420
+        },
+        "startAbilities": [
+          "cannon-shot"
+        ],
+        "movementProfile": "still",
+        "tuning": {
+          "hitpoints": 420
+        }
+      },
+      {
+        "defId": "townhall-body",
+        "prefab": "TownHall",
+        "startTags": [
+          "building"
+        ],
+        "startAttributes": {
+          "health": 1500
+        },
+        "startAbilities": [],
+        "movementProfile": "still",
+        "tuning": {
+          "hitpoints": 1500
+        }
+      },
+      {
+        "defId": "mine-body",
+        "prefab": "GoldMine",
+        "startTags": [
+          "building"
+        ],
+        "startAttributes": {
+          "health": 400
+        },
+        "startAbilities": [],
+        "movementProfile": "still",
+        "tuning": {
+          "hitpoints": 400
+        }
+      },
+      {
+        "defId": "barracks-body",
+        "prefab": "Barracks",
+        "startTags": [
+          "building"
+        ],
+        "startAttributes": {
+          "health": 500
+        },
+        "startAbilities": [],
+        "movementProfile": "still",
+        "tuning": {
+          "hitpoints": 500
+        }
+      },
+      {
+        "defId": "wall-body",
+        "prefab": "Wall",
+        "startTags": [
+          "building"
+        ],
+        "startAttributes": {
+          "health": 300
+        },
+        "startAbilities": [],
+        "movementProfile": "still",
+        "tuning": {
+          "hitpoints": 300
+        }
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "gold",
+        "stack": 1500,
+        "price": 1
+      },
+      {
+        "itemId": "elixir",
+        "stack": 1500,
+        "price": 1
+      }
+    ],
+    "RecipeDefs": [
+      {
+        "recipeId": "mine-gold",
+        "inputs": [],
+        "outputs": [
+          {
+            "itemId": "gold",
+            "count": 1
+          }
+        ],
+        "seconds": 18,
+        "where": "machine"
+      },
+      {
+        "recipeId": "pump-elixir",
+        "inputs": [],
+        "outputs": [
+          {
+            "itemId": "elixir",
+            "count": 1
+          }
+        ],
+        "seconds": 18,
+        "where": "machine"
+      }
+    ],
+    "StructureDefs": [
+      {
+        "structureId": "townhall",
+        "footprint": "4x4",
+        "cost": 0,
+        "entityDef": "townhall-body",
+        "upgradesTo": [
+          "townhall"
+        ],
+        "refund": 0,
+        "currency": "gold",
+        "materials": [],
+        "tuning": {
+          "buildSeconds": 0,
+          "buildersNeeded": 1
+        }
+      },
+      {
+        "structureId": "gold-mine",
+        "footprint": "3x3",
+        "cost": 0,
+        "entityDef": "mine-body",
+        "upgradesTo": [
+          "gold-mine"
+        ],
+        "refund": 0,
+        "currency": "gold",
+        "materials": [
+          {
+            "itemId": "gold",
+            "count": 150
+          }
+        ],
+        "tuning": {
+          "buildSeconds": 30,
+          "recipe": "mine-gold"
+        }
+      },
+      {
+        "structureId": "elixir-collector",
+        "footprint": "3x3",
+        "cost": 0,
+        "entityDef": "mine-body",
+        "upgradesTo": [
+          "elixir-collector"
+        ],
+        "refund": 0,
+        "currency": "gold",
+        "materials": [
+          {
+            "itemId": "gold",
+            "count": 150
+          }
+        ],
+        "tuning": {
+          "buildSeconds": 30,
+          "recipe": "pump-elixir"
+        }
+      },
+      {
+        "structureId": "barracks",
+        "footprint": "3x3",
+        "cost": 0,
+        "entityDef": "barracks-body",
+        "upgradesTo": [
+          "barracks"
+        ],
+        "refund": 0,
+        "currency": "gold",
+        "materials": [
+          {
+            "itemId": "gold",
+            "count": 200
+          }
+        ],
+        "tuning": {
+          "buildSeconds": 45
+        }
+      },
+      {
+        "structureId": "cannon",
+        "footprint": "2x2",
+        "cost": 0,
+        "entityDef": "cannon-body",
+        "upgradesTo": [
+          "cannon"
+        ],
+        "refund": 0,
+        "currency": "gold",
+        "materials": [
+          {
+            "itemId": "gold",
+            "count": 250
+          }
+        ],
+        "tuning": {
+          "buildSeconds": 60
+        }
+      },
+      {
+        "structureId": "wall",
+        "footprint": "1x1",
+        "cost": 0,
+        "entityDef": "wall-body",
+        "upgradesTo": [
+          "wall"
+        ],
+        "refund": 0,
+        "currency": "gold",
+        "materials": [
+          {
+            "itemId": "gold",
+            "count": 50
+          }
+        ],
+        "tuning": {
+          "buildSeconds": 5
+        }
+      }
+    ]
+  },
+  "tuningNote": "Values are designed for this plan, not copied from the game: build times, training times and collector rates are in the same order as the real game but are not its published figures. Seconds unless stated; health in hit points; damage per hit.",
+  "tuningGaps": [
+    "Storage capacity per resource that rises with the town hall level (CurrencyDefs.max is not a field; ItemDefs.stack is fixed).",
+    "Builder count that rises with town hall upgrades: Queues.limit is set in state only.",
+    "Collect action: no command moves a collector buffer into the owner storage at a player tap.",
+    "Troop housing and army capacity (tuning.housing is written but no model field reads it)."
+  ]
+}

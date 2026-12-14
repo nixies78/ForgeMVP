@@ -1,0 +1,2768 @@
+{
+  "id": "starcraft-2",
+  "name": "StarCraft II",
+  "type": "Real-time strategy: economy, production and army fights",
+  "preset": "strategy_defense",
+  "engine": "ue",
+  "players": "2",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 1)"
+  },
+  "summary": "Protoss-only 1v1 online match on lockstep, plus a three-mission campaign: probes harvest minerals from finite patches into a Nexus wallet, players place pylons and gateways for a fixed cost, gateways queue zealots and probes one progress tick per second, abilities hit through shields and then health with a percent armour cut, research unlocks a tech, a player who loses the Nexus loses the match, and a campaign mission completes when its objective is done.",
+  "settings": {
+    "view": "top-down",
+    "camera": "free",
+    "platform": [
+      "pc"
+    ],
+    "input": [
+      "mouse-keyboard"
+    ],
+    "session": "match",
+    "save": "checkpoint",
+    "world": "match",
+    "time": "realtime",
+    "players": [
+      "solo",
+      "online-small"
+    ]
+  },
+  "modules": [
+    "online",
+    "teams",
+    "spawning",
+    "space",
+    "motion",
+    "pathfinding",
+    "ai",
+    "perception",
+    "vitals",
+    "attributes",
+    "abilities",
+    "combat",
+    "economy",
+    "building",
+    "queues",
+    "research",
+    "vision",
+    "levels",
+    "objectives",
+    "waves",
+    "tallies",
+    "progression",
+    "win"
+  ],
+  "strategies": [
+    "net-lockstep",
+    "teams-solo",
+    "spawn-fixed",
+    "move-character",
+    "calc-damage-types",
+    "win-any",
+    "win-last-team",
+    "win-final-level"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-last-team",
+        "win-final-level"
+      ]
+    },
+    "win-final-level": {
+      "finalLevel": "finale",
+      "side": "players"
+    },
+    "calc-damage-types": {
+      "types": "normal: resisted by armour (a percent cut here; SC2 armour is flat); psionic: not resisted"
+    }
+  },
+  "lifetimes": {
+    "Tallies": "match",
+    "Queues": "round",
+    "Structures": "match",
+    "WorldUnlocks": "match"
+  },
+  "needs": [
+    "navmesh",
+    "many-entities",
+    "runtime-spawn",
+    "world-pointer",
+    "ability-system",
+    "per-player-vision",
+    "lockstep",
+    "saved-per-player"
+  ],
+  "tags": {
+    "data": {
+      "Wallets": [
+        "hud"
+      ],
+      "Queues": [
+        "hud"
+      ],
+      "AttributeState": [
+        "hud"
+      ],
+      "Structures": [
+        "hud"
+      ]
+    },
+    "commands": {},
+    "events": {}
+  },
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "One row: a 30-minute match; two players (one team each); no respawns; no lives pool; a Nexus that dies loses the match."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Protoss units and buildings: Probe (worker), Zealot (melee), Stalker (ranged), Nexus, Pylon, Gateway; Zergling (campaign enemy); Mineral Field (a resource patch). Start attributes: health and shield; Probe, Zealot and Zergling move on the ground-unit profile."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (0 to max, atZero kill), shield (absorbs before health, does not kill), armour (0 to 5, resists a hit by percent in this model), ore (a Mineral Field's remaining minerals, atZero kill), energy (not used in this sample)."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "blade-hit (Zealot, 8 to health, absorbed by shield, resisted by armour); stalker-shot (13 to health, absorbed by shield); zerg-claw (5 to health, absorbed by shield); gather-minerals (5 off ore, instant)."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "harvest (Probe: range 2 to a Mineral Field, cooldown 2 s, applies gather-minerals to the patch); attack-blades (Zealot: cooldown 0.86 s, two blade-hit effects); attack-shot (Stalker: cooldown 1.34 s, stalker-shot); attack-claw (Zergling: cooldown 0.5 s, zerg-claw)."
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "pylon (2x2, 100 minerals, entityDef pylon); gateway (3x3, 150 minerals, entityDef gateway). Nexus is the starting base, not placed."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "minerals: starts at 50 per player, no cap, lost when the match ends (keptAcross none). Gas is not modelled in this sample."
+    },
+    {
+      "table": "TechDefs",
+      "rows": "warpgate-research: requires gateway; costs 50 minerals (points in this sample); 100 seconds; unlocks warpgate."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "warpgate (grants warp-in); stalker-tech (grants the Stalker from the gateway)."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "ground-unit profile: move-character, speed 3.15 (Zealot), with a worker profile at 3.94 for Probes."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "zerg-attack-wave (attack nearest structure, sees 12 tiles, uses attack-claw); probe-idle (no behaviour: does what it is told)."
+    },
+    {
+      "table": "WaveDefs",
+      "rows": "Outpost wave 1: six Zerglings from the north lane, sent 60 seconds after the mission starts."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "outpost (a mission map with one wave, next finale); finale (the last mission, win-final-level)."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "clear-outpost (counts Died of Zerglings, target 6, reward none); finale-hold (advanced by AdvanceObjective, required 1, shared by the team)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Two players, one base each",
+      "to": "Players.entityId = the Nexus; online module with net-lockstep",
+      "how": "Each player's Nexus is the character Players.entityId names; win-last-team decides on Players alive; lockstep runs one simulation from the same inputs on both machines"
+    },
+    {
+      "concept": "Mineral patch and worker harvest",
+      "to": "EntityDefs mineral-field, attribute ore; AbilityDefs harvest; GrantCurrency link",
+      "how": "ActivateAbility harvest on a Probe targets the patch; gather-minerals takes 5 from ore; the harvest link pays the owner 5 minerals through GrantCurrency"
+    },
+    {
+      "concept": "Minerals wallet",
+      "to": "Wallets (economy), CurrencyDefs minerals",
+      "how": "GrantCurrency and SpendCurrency; SpendCurrency is refused below zero"
+    },
+    {
+      "concept": "Placing pylons and gateways",
+      "to": "PlaceStructure (building), StructureDefs, Structures",
+      "how": "PlaceStructure checks the footprint and charges the cost; StructurePlaced spawns the structure's EntityDefs body"
+    },
+    {
+      "concept": "Queued unit production",
+      "to": "queues (Enqueue, AdvanceQueue, QueueItemDone); production timer link",
+      "how": "Enqueue puts a zealot on a gateway's queue; a repeating production timer advances the head one progress per second; QueueItemDone spawns the unit at the gateway's place"
+    },
+    {
+      "concept": "Attacks, shields and armour",
+      "to": "abilities (ActivateAbility), attributes (ApplyEffect with absorbedBy and resistedBy), vitals (Died)",
+      "how": "A blade-hit takes shield first, then health, cut by armour; health reaching 0 sends Kill and Died"
+    },
+    {
+      "concept": "Army control: move and attack orders",
+      "to": "MoveEntity, ActivateAbility, SetAiGoal (group)",
+      "how": "Single-unit orders are MoveEntity and ActivateAbility; a whole army's attack-move goes through SetAiGoal to a group"
+    },
+    {
+      "concept": "Fog of war and scouting",
+      "to": "vision (Visibility, RevealCells, SetSightRadius); per-player-vision capability",
+      "how": "Each player's Visibility holds the cells seen now and ever seen; RevealCells adds cells; a unit's sight is a player-wide radius"
+    },
+    {
+      "concept": "Research and tech unlocks",
+      "to": "research (QueueResearch, FeedResearch, ResearchCompleted); GrantUnlock link",
+      "how": "A team researches warpgate-research over time; ResearchCompleted links to GrantUnlock for the team"
+    },
+    {
+      "concept": "Campaign missions and waves",
+      "to": "levels, objectives, waves; win-final-level",
+      "how": "StartWave runs the mission's wave; AdvanceObjective completes an objective, and the objective link completes the level; the final level wins"
+    }
+  ],
+  "links": [
+    {
+      "id": "start-bases",
+      "on": "RoundStarted",
+      "forEach": "player",
+      "send": "SpawnEntity",
+      "set": {
+        "defId": "nexus",
+        "controlled": true,
+        "at": "start"
+      },
+      "map": {
+        "owner": "row.playerId",
+        "entityId": "row.entityId"
+      },
+      "reads": [
+        "Players"
+      ],
+      "line": "Each player's Nexus is spawned at the start of the match and is the character Players.entityId names."
+    },
+    {
+      "id": "harvest-income",
+      "on": "AbilityActivated",
+      "order": 1,
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "event.abilityId == 'harvest'"
+      },
+      "send": "GrantCurrency",
+      "set": {
+        "currency": "minerals",
+        "amount": 5
+      },
+      "expr": {
+        "playerId": "EntityRegistry[event.entityId].owner"
+      },
+      "reads": [
+        "EntityRegistry"
+      ],
+      "line": "Each harvest activation pays the Probe's owner 5 minerals. Trips to the Nexus and back are not modelled."
+    },
+    {
+      "id": "queue-start-timer",
+      "on": "QueueChanged",
+      "if": {
+        "reads": [],
+        "test": "count(event.items) > 0"
+      },
+      "send": "StartTimer",
+      "set": {
+        "name": "production",
+        "seconds": 1,
+        "every": 1,
+        "clock": "game",
+        "scope": "round"
+      },
+      "map": {
+        "for": "event.holder"
+      },
+      "reads": [],
+      "line": "A non-empty queue starts the production timer for its holder: one tick a second, for as long as the game runs."
+    },
+    {
+      "id": "production-tick",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [
+          "Queues"
+        ],
+        "test": "event.name == 'production' and exists(Queues[event.for]['units'])"
+      },
+      "send": "AdvanceQueue",
+      "set": {
+        "queue": "units",
+        "amount": 1
+      },
+      "map": {
+        "holder": "event.for"
+      },
+      "reads": [
+        "Queues"
+      ],
+      "line": "Each production tick adds one progress to the head of the holder's units queue."
+    },
+    {
+      "id": "unit-done",
+      "on": "QueueItemDone",
+      "send": "SpawnEntity",
+      "copy": false,
+      "map": {
+        "defId": "event.defId"
+      },
+      "expr": {
+        "owner": "EntityRegistry[event.holder].owner",
+        "at": "Structures[event.holder].at"
+      },
+      "set": {
+        "controlled": false
+      },
+      "reads": [
+        "EntityRegistry",
+        "Structures"
+      ],
+      "line": "A finished unit appears at its gateway, for the gateway's owner."
+    },
+    {
+      "id": "ability-effects",
+      "on": "AbilityActivated",
+      "order": 2,
+      "forEach": "default(AbilityDefs[event.abilityId].effects, [])",
+      "send": "ApplyEffect",
+      "expr": {
+        "effectId": "item"
+      },
+      "map": {
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "reads": [
+        "AbilityDefs"
+      ],
+      "line": "The abilities system does not apply AbilityDefs.effects itself; this link applies each named effect to the ability's target, with the caster as source."
+    },
+    {
+      "id": "objective-done",
+      "on": "ObjectiveUpdated",
+      "if": {
+        "reads": [
+          "ObjectiveDefs"
+        ],
+        "test": "event.count >= ObjectiveDefs[event.objectiveId].required"
+      },
+      "send": "CompleteObjective",
+      "map": {
+        "objectiveId": "event.objectiveId",
+        "playerId": "event.playerId"
+      },
+      "reads": [
+        "ObjectiveDefs"
+      ],
+      "line": "An objective is complete when its count reaches the required number. The objectives system only counts; it does not complete on its own."
+    },
+    {
+      "id": "research-unlock",
+      "on": "ResearchCompleted",
+      "send": "GrantUnlock",
+      "copy": false,
+      "map": {
+        "unlockId": "event.techId",
+        "for": "event.team"
+      },
+      "set": {
+        "playerId": ""
+      },
+      "reads": [],
+      "line": "A finished technology unlocks the team's unlock of the same name (warpgate, stalker-tech)."
+    },
+    {
+      "id": "finale-complete",
+      "on": "ObjectiveCompleted",
+      "if": {
+        "reads": [],
+        "test": "event.objectiveId == 'finale-hold'"
+      },
+      "send": "CompleteLevel",
+      "set": {
+        "levelId": "finale"
+      },
+      "reads": [],
+      "line": "Holding the final objective completes the finale, which win-final-level reads."
+    },
+    {
+      "id": "outpost-wave",
+      "on": "LevelLoaded",
+      "if": {
+        "reads": [],
+        "test": "event.levelId == 'outpost'"
+      },
+      "send": "StartWave",
+      "set": {
+        "wave": 1,
+        "calledEarlyBy": "",
+        "secondsEarly": 0,
+        "levelId": "outpost"
+      },
+      "reads": [],
+      "line": "Loading the outpost mission starts its first wave."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Economy: a Probe harvests a Mineral Field; the patch loses 5 ore and the owner's wallet rises from 50 to 55",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 1800,
+            "scoreToWin": 1,
+            "lives": 0,
+            "teamCount": 2,
+            "seed": 1,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "tuning": {},
+            "cardCost": ""
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 150,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shield",
+            "min": 0,
+            "max": 150,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "armour",
+            "min": 0,
+            "max": 5,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ore",
+            "min": 0,
+            "max": 1800,
+            "default": 1800,
+            "atZero": "kill"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "gather-minerals",
+            "duration": "instant",
+            "attribute": "ore",
+            "attributeChange": "subtract",
+            "amount": 5
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "harvest",
+            "cooldown": 2,
+            "effects": [
+              "gather-minerals"
+            ],
+            "targets": "mineral-field, range 2"
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "minerals",
+            "start": 50,
+            "max": 0,
+            "keptAcross": "none"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player 1",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "nexus-p1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "p1"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "minerals",
+            "amount": 50
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "nexus-p1",
+            "defId": "nexus",
+            "owner": "p1"
+          },
+          {
+            "entityId": "probe-1",
+            "defId": "probe",
+            "owner": "p1"
+          },
+          {
+            "entityId": "mineral-1",
+            "defId": "mineral-field",
+            "owner": ""
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "probe-1",
+            "abilityId": "harvest",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "mineral-1",
+            "attribute": "ore",
+            "base": 1800,
+            "current": 1800,
+            "max": 1800
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "probe-1",
+            "tags": [
+              "worker"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "probe-1",
+            "abilityId": "harvest",
+            "target": "mineral-1",
+            "frame": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "probe-1",
+            "abilityId": "harvest"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "minerals",
+            "amount": 55,
+            "previous": 50
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "mineral-1",
+            "attribute": "ore",
+            "from": 1800,
+            "to": 1795
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['minerals'].amount == 55",
+        "AttributeState['mineral-1']['ore'].current == 1795"
+      ]
+    },
+    {
+      "name": "Building: a gateway placement is refused with 100 minerals (cost 150); the wallet and the map do not change",
+      "state": {
+        "StructureDefs": [
+          {
+            "structureId": "gateway",
+            "footprint": "3x3",
+            "cost": 150,
+            "entityDef": "gateway",
+            "upgradesTo": "",
+            "refund": 0,
+            "skills": [],
+            "currency": "minerals",
+            "materials": [],
+            "tuning": {}
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "minerals",
+            "start": 50,
+            "max": 0,
+            "keptAcross": "none"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player 1",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "nexus-p1"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "minerals",
+            "amount": 100
+          }
+        ],
+        "Structures": [],
+        "EntityRegistry": [
+          {
+            "entityId": "nexus-p1",
+            "defId": "nexus",
+            "owner": "p1"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "gateway",
+            "at": "12,8",
+            "facing": "north",
+            "frame": 3
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlaceStructure",
+          "refused": true
+        }
+      ],
+      "expectEvents": [],
+      "expectState": [
+        "Wallets['p1']['minerals'].amount == 100",
+        "count(Structures) == 0"
+      ]
+    },
+    {
+      "name": "Production: a Gateway queues a Zealot (27 progress); a 27-second wait completes it, the production timer ticks and a Zealot for p1 appears at the Gateway",
+      "state": {
+        "AbilityDefs": [],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player 1",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "nexus-p1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "nexus-p1",
+            "defId": "nexus",
+            "owner": "p1"
+          },
+          {
+            "entityId": "gateway-1",
+            "defId": "gateway",
+            "owner": "p1"
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "gateway-1",
+            "structureId": "gateway",
+            "owner": "p1",
+            "at": "12,8",
+            "facing": "north",
+            "skillRanks": {},
+            "cells": [
+              "11,7",
+              "12,7",
+              "13,7",
+              "11,8",
+              "12,8",
+              "13,8",
+              "11,9",
+              "12,9",
+              "13,9"
+            ]
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "gateway-1",
+            "queue": "units",
+            "items": [],
+            "limit": 5
+          }
+        ],
+        "QueueProgress": [],
+        "EntityDefs": [
+          {
+            "defId": "zealot",
+            "prefab": "zealot",
+            "startTags": [
+              "ground"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "shield": 50
+            },
+            "startAbilities": [
+              "attack-blades"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "ground-unit",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "supply": 2
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "gateway-1",
+            "queue": "units",
+            "defId": "zealot",
+            "cost": 27,
+            "front": false
+          }
+        },
+        {
+          "wait": 27
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "QueueChanged",
+          "payload": {
+            "holder": "gateway-1",
+            "queue": "units"
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "gateway-1",
+            "queue": "units",
+            "defId": "zealot"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "zealot",
+            "owner": "p1"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Queues['gateway-1']['units'].items) == 0"
+      ]
+    },
+    {
+      "name": "Combat: a Zealot's two blades hit an enemy Probe; the 20 shields soak 16 of the damage and the Probe's health stays at 40",
+      "state": {
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 150,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shield",
+            "min": 0,
+            "max": 150,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "armour",
+            "min": 0,
+            "max": 5,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "blade-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 8,
+            "damageType": "normal",
+            "absorbedBy": "shield",
+            "resistedBy": "armour"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "attack-blades",
+            "cooldown": 0.86,
+            "effects": [
+              "blade-hit",
+              "blade-hit"
+            ],
+            "tags": [
+              "melee"
+            ],
+            "targets": "enemy, range 0.1"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player 1",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "nexus-p1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Player 2",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "nexus-p2"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "p1"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "p2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "zealot-1",
+            "defId": "zealot",
+            "owner": "p1"
+          },
+          {
+            "entityId": "probe-2",
+            "defId": "probe",
+            "owner": "p2"
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "zealot-1",
+            "abilityId": "attack-blades",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "probe-2",
+            "attribute": "health",
+            "base": 40,
+            "current": 40,
+            "max": 40
+          },
+          {
+            "entityId": "probe-2",
+            "attribute": "shield",
+            "base": 20,
+            "current": 20,
+            "max": 20
+          },
+          {
+            "entityId": "probe-2",
+            "attribute": "armour",
+            "base": 0,
+            "current": 0,
+            "max": 5
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "probe-2",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "zealot-1",
+            "abilityId": "attack-blades",
+            "target": "probe-2",
+            "frame": 10
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "zealot-1",
+            "abilityId": "attack-blades"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "probe-2",
+            "attribute": "shield",
+            "from": 20,
+            "to": 12
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "probe-2",
+            "attribute": "shield",
+            "from": 12,
+            "to": 4
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['probe-2']['shield'].current == 4",
+        "AttributeState['probe-2']['health'].current == 40",
+        "LifeState['probe-2'].alive == true"
+      ]
+    },
+    {
+      "name": "Win: a Zealot's blades kill the enemy Nexus at 16 health; Died, the last Nexus alive decides the match and OutcomeReached names p1",
+      "state": {
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 750,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shield",
+            "min": 0,
+            "max": 1000,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "armour",
+            "min": 0,
+            "max": 5,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "blade-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 8,
+            "damageType": "normal",
+            "absorbedBy": "shield",
+            "resistedBy": "armour"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "attack-blades",
+            "cooldown": 0.86,
+            "effects": [
+              "blade-hit",
+              "blade-hit"
+            ],
+            "tags": [
+              "melee"
+            ],
+            "targets": "enemy, range 0.1"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player 1",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "nexus-p1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Player 2",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "nexus-p2"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "p1"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "p2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "zealot-1",
+            "defId": "zealot",
+            "owner": "p1"
+          },
+          {
+            "entityId": "nexus-p2",
+            "defId": "nexus",
+            "owner": "p2"
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "zealot-1",
+            "abilityId": "attack-blades",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "nexus-p2",
+            "attribute": "health",
+            "base": 16,
+            "current": 16,
+            "max": 750
+          },
+          {
+            "entityId": "nexus-p2",
+            "attribute": "shield",
+            "base": 0,
+            "current": 0,
+            "max": 1000
+          },
+          {
+            "entityId": "nexus-p2",
+            "attribute": "armour",
+            "base": 0,
+            "current": 0,
+            "max": 5
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "nexus-p1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "nexus-p2",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "Outcome": []
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "zealot-1",
+            "abilityId": "attack-blades",
+            "target": "nexus-p2",
+            "frame": 20
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "nexus-p2"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "p1"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['nexus-p2'].alive == false",
+        "Outcome.winner == 'p1'"
+      ]
+    },
+    {
+      "name": "Campaign: the team holds the finale objective; ObjectiveCompleted completes the finale, LevelCompleted fires and win-final-level declares p1 the winner",
+      "state": {
+        "LevelDefs": [
+          {
+            "levelId": "finale",
+            "map": "finale-map",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "mission"
+            ]
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "finale-hold",
+            "counts": {
+              "event": "AdvanceObjective",
+              "target": 1
+            },
+            "required": 1,
+            "perPlayer": false,
+            "reward": "",
+            "lists": [],
+            "total": true
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "",
+            "objectiveId": "finale-hold",
+            "count": 0,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "finale",
+            "loaded": true,
+            "occupants": [],
+            "completed": false,
+            "offered": []
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player 1",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "Outcome": []
+      },
+      "events": [
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "finale-hold",
+            "amount": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "finale-hold"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "finale"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "players"
+          }
+        }
+      ],
+      "expectState": [
+        "LevelState['main']['finale'].completed == true"
+      ]
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Units and buildings (EntityRegistry, EntityDefs)",
+      "home": "Unreal Actors (APawn for mobile units, AActor for structures and mineral patches) spawned from each EntityDefs prefab; a world subsystem keeps the registry"
+    },
+    {
+      "thing": "Deterministic simulation (net-lockstep)",
+      "home": "A fixed-tick world subsystem that every machine runs from the same input stream; inputs are exchanged and delayed to the agreed tick, with the checksum in the lockstep layer"
+    },
+    {
+      "thing": "Player commands (controller)",
+      "home": "APlayerController turns mouse and key orders into the same commands the AI sends; each command carries its frame"
+    },
+    {
+      "thing": "Per-player fog (Visibility, Reveals)",
+      "home": "Server-side visibility grid; each client receives only its own visible cells and explored terrain"
+    },
+    {
+      "thing": "Economy, queues and research (Wallets, Queues, ResearchState)",
+      "home": "Owned by the match state (AGameStateBase replicated fields); each queue's progress is driven by the fixed tick"
+    },
+    {
+      "thing": "Pathfinding (Paths)",
+      "home": "Recast navmesh through UNavigationSystem, queried by the server-side AI controller"
+    },
+    {
+      "thing": "Campaign checkpoints (LevelState, WorldSave)",
+      "home": "USaveGame written at checkpoints; lockstep online matches save nothing"
+    },
+    {
+      "thing": "HUD and build menu (Players, Wallets, Queues)",
+      "home": "UMG widgets reading replicated state; a minimap widget reads Visibility"
+    }
+  ],
+  "review": {
+    "score": 5,
+    "fitPercent": 55,
+    "verdict": "strains",
+    "summary": "The model carries the RTS core: a two-player lockstep match, production queues, buildings, attacks through shields and armour, research, and the campaign's level and objective chain. Its three weakest points are the ones that define the genre: the harvest loop is a single cooldown with a pay-out (no trip to the Nexus), there is no supply or power rule, and army control is one entity per command with no selection groups. The scenarios prove each chain once, not the economy's balance.",
+    "strengths": [
+      "Lockstep 1v1 online is a named netmodel (net-lockstep), not an extension.",
+      "Queues and timers give a unit production line that a scenario can check unit by unit.",
+      "Effects with absorbedBy (shields) and resistedBy (armour) carry the damage order of the genre.",
+      "Win-last-team and win-final-level decide both the versus and the campaign ending without extensions."
+    ],
+    "scenariosProve": [
+      "Harvest: the owner's wallet rises, and the patch loses ore (economy, abilities, effects).",
+      "Refused placement: a gateway costs 150 and a wallet of 100 is refused (building, CommandRefused).",
+      "Production: a queued zealot comes out after 27 timed ticks at the gateway (queues, timers, entities).",
+      "Shields: the blades take 16 off shields before health (absorbedBy, AttributeChanged).",
+      "Win by Nexus: the last live Nexus decides the match (vitals, win-last-team, OutcomeReached).",
+      "Campaign: an objective completes the finale and the level wins (objectives, levels, win-final-level)."
+    ],
+    "gaps": [
+      "Harvest loop (scenario 1, harvest-income link): a Probe is paid 5 minerals per cooldown with no carry trip to the Nexus. The model has no carry-and-return action, so the economy's pace is a tuning number, not a loop.",
+      "Supply cap (no scenario): nothing counts supply used against supply provided. Queues and Enqueue have no supply check, and EntityDefs.tuning supply is only a number nothing reads.",
+      "Power (scenario 2): a gateway needs a pylon's power field nearby. StructureDefs has cost, footprint and materials, but no requirement on another structure, so the refused-placement test only shows the cost.",
+      "Tech requirements on units (no scenario): UnlockDefs and TechDefs exist, but StructureDefs and EntityDefs cannot say a Stalker needs a Cybernetics Core, so the tech tree is checked only through research.",
+      "Armour (scenarios 4 and 5): resistedBy is a percent cut; StarCraft II armour is a flat subtraction per hit (with a minimum). The model cannot express the flat armour rule without an effect step.",
+      "Shields regenerate (not in any scenario): AttributeDefs has no regeneration after a delay, so shields stay at the value a hit left.",
+      "Cost paid with the queue (scenario 3): Enqueue spends nothing and has no currency field; the controller must send SpendCurrency and then Enqueue, with no atomic check.",
+      "Selection groups and multi-unit orders (no scenario): every command names one entity (MoveEntity, ActivateAbility). An army's move is one command per unit, and control groups (Ctrl+number) have no field.",
+      "Attack-move and army AI (no scenario): SetAiGoal takes a group, but the model has no rule for a player's army on attack-move.",
+      "Fog of war (no scenario): Visibility is per player with one radius (SetSightRadius); a unit's own sight range and the explored terrain are not per unit.",
+      "Model fault: AbilityDefs.effects are not applied by the abilities system. ActivateAbility on a harvest or an attack only emits AbilityActivated; the game needs an ability-effects link (forEach over AbilityDefs.effects) before any damage or harvest happens. Scenarios 1, 4 and 5 needed it.",
+      "Model fault: objectives only count. AdvanceObjective updates ObjectiveState and emits ObjectiveUpdated, and nothing completes the objective until a link sends CompleteObjective (scenario 6 needed objective-done).",
+      "Model fault: a flow end does not follow from OutcomeReached in this game. The dry run of scenario 5 shows OutcomeReached but no MatchEnded, so the match-end chain is unproven.",
+      "Engine mapping: Unreal has no built-in deterministic lockstep (the checker's note), so the online 1v1 needs an adapter for the netmodel; the checker also warns that Unreal only partly does per-player fog and tens of thousands of simulated things.",
+      "Unit-level commands: a Probe's harvest is one ability with a cooldown; the controller's order to gather, return and re-gather is a loop the model cannot state as one rule."
+    ],
+    "recommendations": [
+      "Add a carry-and-return step to the harvest pattern (a timer and two events: Carried, Returned) so the economy's pace is a loop rather than a payout.",
+      "Add a supply rule: a resource with a cap (a supply cap from structures, a supply use from entities), read by Enqueue and PlaceStructure.",
+      "Add requirements on structures and entities (StructureDefs.requires and EntityDefs.requires, unlock or structure ids), checked by PlaceStructure and Enqueue.",
+      "Let SpendCurrency and Enqueue be one command, or let Enqueue take a cost currency, so queueing is atomic.",
+      "Add a flat-armour step to calc-damage-types (subtract a number per hit, with a minimum), beside the percent cut.",
+      "Add a regeneration rule to AttributeDefs (regenDelay, regenPerSecond).",
+      "Add a command with a list of entities (Group orders: MoveGroup, AttackMoveGroup) with per-unit fields, and control groups as a selection on the controller."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Real-time strategy (economy, production and army fights), 1v1 online and campaign",
+      "signatureMechanics": [
+        "Worker harvest from finite resource patches into a wallet",
+        "Placing buildings with a cost and a power or tech requirement",
+        "Queued unit production from buildings, progressing over time",
+        "Army control with move and attack orders to groups",
+        "Damage through shields, then health, with armour",
+        "Fog of war and scouting, with research that unlocks tech"
+      ],
+      "modulesThatMatter": [
+        "economy",
+        "building",
+        "queues",
+        "abilities",
+        "attributes",
+        "vision",
+        "research",
+        "online (net-lockstep)",
+        "win (win-last-team)",
+        "levels, objectives, waves (campaign)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players gather a resource from fixed patches that run out?",
+        "Do you place buildings on the map that need power or another building nearby?",
+        "Do buildings train units one at a time from a queue?",
+        "Do you give a whole group of units one move or attack order?",
+        "Is there hidden map that only the cells your units can see reveal?",
+        "Do two players play the same match on their own machines in step with each other?",
+        "Do you lose when your main base is destroyed?"
+      ],
+      "missingSettings": [
+        "Supply or population cap (no setting or rule for how many units a player can have)",
+        "Power or building-network requirement (no setting for what a structure must be near)",
+        "Unit selection and control groups (no setting for multi-unit orders on the controller)",
+        "Lockstep netcode choice (time 'realtime' does not say whether the netmodel is lockstep; the online players option does not name it)",
+        "Race or faction choice (no setting for a per-player faction that picks different content tables)"
+      ]
+    }
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 1800,
+        "scoreToWin": 1,
+        "lives": 0,
+        "teamCount": 2,
+        "respawnSeconds": 0,
+        "tuning": {
+          "harvestPerTrip": 5
+        }
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 750,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "shield",
+        "min": 0,
+        "max": 750,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "armour",
+        "min": 0,
+        "max": 5,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "ore",
+        "min": 0,
+        "max": 1800,
+        "default": 1800,
+        "atZero": "kill"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "blade-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 8,
+        "damageType": "normal",
+        "absorbedBy": "shield",
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "stalker-shot",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 13,
+        "damageType": "normal",
+        "absorbedBy": "shield",
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "zerg-claw",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 5,
+        "damageType": "normal",
+        "absorbedBy": "shield",
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "gather-minerals",
+        "duration": "instant",
+        "attribute": "ore",
+        "attributeChange": "subtract",
+        "amount": 5
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "harvest",
+        "cooldown": 2,
+        "effects": [
+          "gather-minerals"
+        ],
+        "targets": "mineral-field, range 2"
+      },
+      {
+        "abilityId": "attack-blades",
+        "cooldown": 0.86,
+        "effects": [
+          "blade-hit",
+          "blade-hit"
+        ],
+        "tags": [
+          "melee"
+        ],
+        "targets": "enemy, range 0.1"
+      },
+      {
+        "abilityId": "attack-shot",
+        "cooldown": 1.34,
+        "effects": [
+          "stalker-shot"
+        ],
+        "tags": [
+          "ranged"
+        ],
+        "targets": "enemy, range 6"
+      },
+      {
+        "abilityId": "attack-claw",
+        "cooldown": 0.5,
+        "effects": [
+          "zerg-claw"
+        ],
+        "tags": [
+          "melee"
+        ],
+        "targets": "enemy, range 0.1"
+      }
+    ],
+    "StructureDefs": [
+      {
+        "structureId": "pylon",
+        "footprint": "2x2",
+        "cost": 100,
+        "entityDef": "pylon",
+        "currency": "minerals",
+        "tuning": {
+          "supplyProvided": 8,
+          "buildSeconds": 18
+        }
+      },
+      {
+        "structureId": "gateway",
+        "footprint": "3x3",
+        "cost": 150,
+        "entityDef": "gateway",
+        "currency": "minerals",
+        "tuning": {
+          "buildSeconds": 46
+        }
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "minerals",
+        "start": 50,
+        "max": 0,
+        "keptAcross": "none"
+      }
+    ],
+    "TechDefs": [
+      {
+        "techId": "warpgate-research",
+        "requires": [
+          "gateway"
+        ],
+        "cost": {
+          "minerals": 50
+        },
+        "seconds": 100,
+        "unlocks": "warpgate"
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "warpgate",
+        "requires": [],
+        "grants": [
+          "warp-in"
+        ]
+      },
+      {
+        "unlockId": "stalker-tech",
+        "requires": [],
+        "grants": [
+          "stalker"
+        ]
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "ground-unit",
+        "rule": "move-character",
+        "speed": 3.15,
+        "accel": 20,
+        "tuning": {
+          "unit": "game units per second at Faster"
+        }
+      },
+      {
+        "profileId": "worker",
+        "rule": "move-character",
+        "speed": 3.94,
+        "accel": 20,
+        "tuning": {
+          "unit": "game units per second at Faster"
+        }
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "zerg-attack-wave",
+        "behaviour": "attack the nearest structure",
+        "senses": "sees 12 tiles",
+        "abilities": [
+          "attack-claw"
+        ],
+        "schedule": ""
+      },
+      {
+        "aiId": "probe-idle",
+        "behaviour": "does what it is told",
+        "senses": "",
+        "abilities": [],
+        "schedule": ""
+      }
+    ],
+    "WaveDefs": [
+      {
+        "wave": 1,
+        "groups": [
+          {
+            "defId": "zergling",
+            "count": 6,
+            "path": "lane-north"
+          }
+        ],
+        "delay": 60,
+        "levelId": "outpost"
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "outpost",
+        "map": "outpost-map",
+        "next": "finale",
+        "rewardPool": "",
+        "rulesOverride": "",
+        "encounter": "",
+        "tags": [
+          "mission"
+        ]
+      },
+      {
+        "levelId": "finale",
+        "map": "finale-map",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": "",
+        "encounter": "",
+        "tags": [
+          "mission"
+        ]
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "clear-outpost",
+        "counts": {
+          "event": "Died",
+          "target": 6
+        },
+        "required": 6,
+        "perPlayer": false,
+        "reward": "",
+        "lists": [],
+        "total": false
+      },
+      {
+        "objectiveId": "finale-hold",
+        "counts": {
+          "event": "AdvanceObjective",
+          "target": 1
+        },
+        "required": 1,
+        "perPlayer": false,
+        "reward": "",
+        "lists": [],
+        "total": true
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "nexus",
+        "prefab": "nexus",
+        "startTags": [
+          "structure",
+          "base"
+        ],
+        "startAttributes": {
+          "health": 750,
+          "shield": 750
+        },
+        "startAbilities": [],
+        "dataLifetime": "entity",
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 750,
+          "shield": 750
+        },
+        "tuning": {
+          "supplyProvided": 15
+        }
+      },
+      {
+        "defId": "pylon",
+        "prefab": "pylon",
+        "startTags": [
+          "structure"
+        ],
+        "startAttributes": {
+          "health": 200,
+          "shield": 200
+        },
+        "startAbilities": [],
+        "dataLifetime": "entity",
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 200,
+          "shield": 200
+        },
+        "tuning": {}
+      },
+      {
+        "defId": "gateway",
+        "prefab": "gateway",
+        "startTags": [
+          "structure"
+        ],
+        "startAttributes": {
+          "health": 500,
+          "shield": 500
+        },
+        "startAbilities": [],
+        "dataLifetime": "entity",
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 500,
+          "shield": 500
+        },
+        "tuning": {}
+      },
+      {
+        "defId": "probe",
+        "prefab": "probe",
+        "startTags": [
+          "ground",
+          "worker"
+        ],
+        "startAttributes": {
+          "health": 40,
+          "shield": 20
+        },
+        "startAbilities": [
+          "harvest"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "worker",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 40,
+          "shield": 20
+        },
+        "tuning": {
+          "supply": 1,
+          "buildSeconds": 12,
+          "cost": 50
+        }
+      },
+      {
+        "defId": "zealot",
+        "prefab": "zealot",
+        "startTags": [
+          "ground"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "shield": 50
+        },
+        "startAbilities": [
+          "attack-blades"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "ground-unit",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 100,
+          "shield": 50
+        },
+        "tuning": {
+          "supply": 2,
+          "buildSeconds": 27,
+          "cost": 100,
+          "armour": 1
+        }
+      },
+      {
+        "defId": "stalker",
+        "prefab": "stalker",
+        "startTags": [
+          "ground",
+          "armored"
+        ],
+        "startAttributes": {
+          "health": 80,
+          "shield": 80
+        },
+        "startAbilities": [
+          "attack-shot"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "ground-unit",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 80,
+          "shield": 80
+        },
+        "tuning": {
+          "supply": 2,
+          "buildSeconds": 30,
+          "cost": 125,
+          "armour": 1
+        }
+      },
+      {
+        "defId": "zergling",
+        "prefab": "zergling",
+        "startTags": [
+          "ground",
+          "light"
+        ],
+        "startAttributes": {
+          "health": 35
+        },
+        "startAbilities": [
+          "attack-claw"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "ground-unit",
+        "bounty": 25,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 35
+        },
+        "tuning": {
+          "supply": 0.5
+        }
+      },
+      {
+        "defId": "mineral-field",
+        "prefab": "mineral-field",
+        "startTags": [
+          "resource"
+        ],
+        "startAttributes": {
+          "ore": 1800
+        },
+        "startAbilities": [],
+        "dataLifetime": "entity",
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "ore": 1800
+        },
+        "tuning": {}
+      }
+    ]
+  },
+  "tuningNote": "Protoss numbers are the StarCraft II values I know well (Probe 50 minerals and 12 s; Zealot 100 minerals, 27 s, 100 health, 50 shields, 2 supply, blades 8 x 2 on a 0.86 s cooldown; Pylon 100 minerals, 8 supply, 18 s; Gateway 150 minerals, 46 s; Nexus 400 minerals and 15 supply, 750 health and 750 shields; Mineral Field 1800). Stalker, Zergling, Stalker shot and Zergling claw are approximate and designed to fit the Faster game-speed values. Speeds are game units per second at Faster. Harvest income (5 minerals per 2 s, no carry trip) is a designed stand-in for a real harvest cycle of about 5 minerals per trip, not the real game's cadence. Armour is written as the model's percent cut, not the game's flat armour. Do not present these as the published values for every number.",
+  "tuningGaps": [
+    "Flat armour: the game subtracts a fixed number per hit (with a minimum of half a point); the model cuts by a percent only.",
+    "Shield regeneration after 10 seconds without damage: no regeneration rule in AttributeDefs.",
+    "Carry and return trips for harvest: the income is a cooldown payout, not a loop with carry size and travel.",
+    "Supply cap and supply use: no field reads EntityDefs.tuning supply or Nexus and pylon supply.",
+    "Build time for each structure and unit: the timer is a flat one-second tick per queue, so each unit's seconds must be entered as its cost on Enqueue; no per-definition build time is read.",
+    "Gas and tech gas costs: CurrencyDefs has one currency here; gas, Assimilators and gas-only units are not in this sample."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do different view of the world per player (fog of war) (needed by Line of sight). Check the limits before building.",
+        "ids": [
+          "per-player-vision"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do tens of thousands of simulated things (needed by this game). Check the limits before building.",
+        "ids": [
+          "many-entities"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to StructureRemoved (from Building).",
+        "ids": [
+          "building",
+          "StructureRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CellsRevealed (from Line of sight).",
+        "ids": [
+          "vision",
+          "CellsRevealed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine has no built-in deterministic lockstep simulation; Forge's adapter has to provide it (needed by this game).",
+        "ids": [
+          "lockstep"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "space",
+      "levels",
+      "building",
+      "motion",
+      "vision",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "pathfinding",
+      "perception",
+      "economy",
+      "objectives",
+      "tallies",
+      "win",
+      "waves",
+      "research",
+      "progression",
+      "queues"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "space",
+      "levels",
+      "building",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "perception",
+      "economy",
+      "objectives",
+      "win",
+      "waves",
+      "progression",
+      "motion",
+      "vision",
+      "pathfinding",
+      "tallies",
+      "research",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "queues"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "per-player-vision",
+        "name": "Different view of the world per player (fog of war)",
+        "by": "Line of sight",
+        "support": "partial"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "many-entities",
+        "name": "Tens of thousands of simulated things",
+        "by": "this game",
+        "support": "partial"
+      },
+      {
+        "id": "lockstep",
+        "name": "Deterministic lockstep simulation",
+        "by": "this game",
+        "support": "build"
+      }
+    ],
+    "usedSystems": 36,
+    "totalSystems": 81,
+    "usedPercent": 44,
+    "usedModules": 23,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Economy: a Probe harvests a Mineral Field; the patch loses 5 ore and the owner's wallet rises from 50 to 55",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "probe-1",
+              "abilityId": "harvest",
+              "target": "mineral-1",
+              "frame": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "harvest-income",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "minerals",
+              "amount": 5,
+              "playerId": "p1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "ability-effects",
+            "send": "ApplyEffect",
+            "fields": {
+              "target": "mineral-1",
+              "source": "probe-1",
+              "effectId": "gather-minerals"
+            },
+            "on": "AbilityActivated"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "CurrencyChanged",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Building: a gateway placement is refused with 100 minerals (cost 150); the wallet and the map do not change",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "gateway",
+              "at": "12,8",
+              "facing": "north",
+              "frame": 3
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Production: a Gateway queues a Zealot (27 progress); a 27-second wait completes it, the production timer ticks and a Zealot for p1 appears at the Gateway",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "gateway-1",
+              "queue": "units",
+              "defId": "zealot",
+              "cost": 27,
+              "front": false
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "queue-start-timer",
+            "send": "StartTimer",
+            "fields": {
+              "name": "production",
+              "seconds": 1,
+              "every": 1,
+              "clock": "game",
+              "scope": "round",
+              "for": "gateway-1"
+            },
+            "on": "QueueChanged"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "unit-done",
+            "send": "SpawnEntity",
+            "fields": {
+              "controlled": false,
+              "defId": "zealot",
+              "owner": "p1",
+              "at": "12,8"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "gateway-1",
+              "queue": "units"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production-tick",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "units",
+              "amount": 1,
+              "holder": "gateway-1"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "QueueChanged",
+          "TimerExpired",
+          "QueueItemDone",
+          "EntitySpawned",
+          "QueueChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Combat: a Zealot's two blades hit an enemy Probe; the 20 shields soak 16 of the damage and the Probe's health stays at 40",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "zealot-1",
+              "abilityId": "attack-blades",
+              "target": "probe-2",
+              "frame": 10
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-effects",
+            "send": "ApplyEffect",
+            "fields": {
+              "target": "probe-2",
+              "source": "zealot-1",
+              "effectId": "blade-hit"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "ability-effects",
+            "send": "ApplyEffect",
+            "fields": {
+              "target": "probe-2",
+              "source": "zealot-1",
+              "effectId": "blade-hit"
+            },
+            "on": "AbilityActivated"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Win: a Zealot's blades kill the enemy Nexus at 16 health; Died, the last Nexus alive decides the match and OutcomeReached names p1",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "zealot-1",
+              "abilityId": "attack-blades",
+              "target": "nexus-p2",
+              "frame": 20
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-effects",
+            "send": "ApplyEffect",
+            "fields": {
+              "target": "nexus-p2",
+              "source": "zealot-1",
+              "effectId": "blade-hit"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "ability-effects",
+            "send": "ApplyEffect",
+            "fields": {
+              "target": "nexus-p2",
+              "source": "zealot-1",
+              "effectId": "blade-hit"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "nexus-p2",
+              "cause": "health",
+              "by": "zealot-1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "rule:win-last-team",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "last team standing",
+              "winner": "p1"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Campaign: the team holds the finale objective; ObjectiveCompleted completes the finale, LevelCompleted fires and win-final-level declares p1 the winner",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "AdvanceObjective",
+            "fields": {
+              "playerId": "p1",
+              "objectiveId": "finale-hold",
+              "amount": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "objective-done",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "finale-hold",
+              "playerId": "p1"
+            },
+            "on": "ObjectiveUpdated"
+          },
+          {
+            "link": "finale-complete",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "finale"
+            },
+            "on": "ObjectiveCompleted"
+          },
+          {
+            "link": "rule:win-final-level",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "players",
+              "reason": "final level"
+            },
+            "on": "LevelCompleted"
+          }
+        ],
+        "events": [
+          "ObjectiveUpdated",
+          "ObjectiveCompleted",
+          "LevelCompleted",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

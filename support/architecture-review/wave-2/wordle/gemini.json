@@ -1,0 +1,2457 @@
+{
+  "id": "wordle",
+  "name": "Wordle",
+  "type": "Puzzle: daily word guessing",
+  "preset": "puzzle_mystery",
+  "engine": "godot",
+  "players": "1",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Single-player daily 5-letter word-guessing puzzle: a secret word is drawn per real-world day (resets), the player submits up to six guesses via SubmitGuess with per-letter feedback and keyboard state tracked in wordBoard, win-conditions decide victory or loss, persistent tallies and bests record streaks and guess distribution, and ShareResult formats the spoiler-free emoji grid.",
+  "settings": {
+    "view": "fixed-screen",
+    "camera": "fixed",
+    "platform": [
+      "web",
+      "mobile",
+      "pc"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "touch"
+    ],
+    "session": "minutes",
+    "save": "anytime",
+    "world": "save",
+    "time": "real-world",
+    "players": "solo"
+  },
+  "modules": [
+    "mystery",
+    "tallies",
+    "win",
+    "resets"
+  ],
+  "strategies": [
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "player",
+          "result": "win",
+          "reads": [
+            "Guesses",
+            "Secret"
+          ],
+          "when": "exists(Secret.answer) and Guesses['p1'].guess == Secret.answer",
+          "reason": "word guessed"
+        },
+        {
+          "side": "player",
+          "result": "lose",
+          "reads": [
+            "Tallies",
+            "GameRules",
+            "Guesses",
+            "Secret"
+          ],
+          "when": "Tallies['game']['attempts'].value >= GameRules.tuning.maxGuesses and Guesses['p1'].guess != Secret.answer",
+          "reason": "out of guesses"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Secret": "daily",
+    "Guesses": "daily",
+    "Outcome": "daily",
+    "Tallies": {
+      "default": "daily",
+      "player": "saved"
+    }
+  },
+  "needs": [
+    "two-d",
+    "text-input",
+    "saved-per-player"
+  ],
+  "tags": {
+    "commands": {
+      "SubmitGuess": [
+        "choice"
+      ],
+      "ShareResult": [
+        "choice"
+      ]
+    },
+    "events": {
+      "GuessEvaluated": [
+        "cue"
+      ],
+      "TallyChanged": [
+        "cue"
+      ]
+    },
+    "data": {
+      "WordBoard": [
+        "hud"
+      ],
+      "Tallies": [
+        "hud",
+        "menu"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "daily-setup",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'daily'"
+      },
+      "send": "SetTally",
+      "set": {
+        "for": "game",
+        "name": "attempts",
+        "value": 0
+      },
+      "copy": false,
+      "line": "When a new daily scope starts, reset today's attempt counter to 0."
+    },
+    {
+      "id": "guess-count",
+      "on": "GuessJudged",
+      "order": 1,
+      "reads": [
+        "Guesses",
+        "Secret"
+      ],
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "attempts",
+            "amount": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "EvaluateGuess",
+          "map": {
+            "playerId": "event.playerId",
+            "guess": "Guesses[event.playerId].guess",
+            "answer": "Secret.answer"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Each judged guess increments today's attempt count and asks wordBoard to append the guess and evaluate per-letter marks."
+    },
+    {
+      "id": "stats-played",
+      "on": "OutcomeReached",
+      "order": 1,
+      "send": "AddTally",
+      "set": {
+        "for": "p1",
+        "name": "played",
+        "amount": 1
+      },
+      "copy": false,
+      "line": "Increment total games played in the player's saved tallies."
+    },
+    {
+      "id": "stats-win",
+      "on": "OutcomeReached",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.winner == 'player'"
+      },
+      "reads": [
+        "Tallies"
+      ],
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "p1",
+            "name": "wins",
+            "amount": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "p1",
+            "name": "streak",
+            "amount": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "p1",
+            "amount": 1
+          },
+          "expr": {
+            "name": "'dist' + Tallies['game']['attempts'].value"
+          },
+          "copy": false
+        }
+      ],
+      "line": "On a win, increment wins, current streak, and the guess-distribution bucket for the number of attempts used."
+    },
+    {
+      "id": "stats-loss",
+      "on": "OutcomeReached",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.loser == 'player'"
+      },
+      "send": "SetTally",
+      "set": {
+        "for": "p1",
+        "name": "streak",
+        "value": 0
+      },
+      "copy": false,
+      "line": "On a loss, reset the player's current win streak to 0."
+    },
+    {
+      "id": "best-streak",
+      "on": "OutcomeReached",
+      "order": 2,
+      "if": {
+        "reads": [],
+        "test": "event.winner == 'player'"
+      },
+      "send": "RecordBest",
+      "set": {
+        "for": "p1",
+        "name": "streak",
+        "lowerIsBetter": false
+      },
+      "copy": false,
+      "line": "After streak is incremented, update TallyBests if the current streak beats the player's max streak."
+    },
+    {
+      "id": "save-on-outcome",
+      "on": "OutcomeReached",
+      "order": 3,
+      "send": "SaveNow",
+      "set": {
+        "playerId": "p1"
+      },
+      "copy": false,
+      "line": "Persist the player's updated stats, streak, and daily outcome."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Win in 3 guesses, update streaks and distribution, refuse post-outcome guess, and share results",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "wordLength": 5,
+            "maxGuesses": 6,
+            "hardMode": 0,
+            "dailyResetSeconds": 86400
+          }
+        },
+        "Secret": [
+          {
+            "answer": "CRANE",
+            "clues": [],
+            "revealed": []
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "attempts",
+            "value": 0
+          },
+          {
+            "for": "p1",
+            "name": "played",
+            "value": 5
+          },
+          {
+            "for": "p1",
+            "name": "wins",
+            "value": 4
+          },
+          {
+            "for": "p1",
+            "name": "streak",
+            "value": 2
+          },
+          {
+            "for": "p1",
+            "name": "dist3",
+            "value": 1
+          }
+        ],
+        "TallyBests": [
+          {
+            "for": "p1",
+            "name": "streak",
+            "best": 2,
+            "lowerIsBetter": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "SLATE"
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "AUDIO"
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "CRANE"
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "CRANE"
+          }
+        },
+        {
+          "send": "ShareResult",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "SLATE"
+          },
+          "refused": false
+        },
+        {
+          "send": "EvaluateGuess",
+          "fields": {
+            "playerId": "p1",
+            "guess": "SLATE",
+            "answer": "CRANE"
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "AUDIO"
+          },
+          "refused": false
+        },
+        {
+          "send": "EvaluateGuess",
+          "fields": {
+            "playerId": "p1",
+            "guess": "AUDIO",
+            "answer": "CRANE"
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "CRANE"
+          },
+          "refused": false
+        },
+        {
+          "send": "EvaluateGuess",
+          "fields": {
+            "playerId": "p1",
+            "guess": "CRANE",
+            "answer": "CRANE"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "loser": "",
+            "reason": "word guessed"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "played",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "wins",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "streak",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "dist3",
+            "amount": 1
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "for": "p1",
+            "name": "streak",
+            "lowerIsBetter": false
+          }
+        },
+        {
+          "send": "SaveNow",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "CRANE"
+          },
+          "refused": true
+        },
+        {
+          "send": "ShareResult",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": false
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "GuessJudged",
+          "payload": {
+            "playerId": "p1",
+            "right": false
+          }
+        },
+        {
+          "id": "GuessEvaluated",
+          "payload": {
+            "playerId": "p1",
+            "guess": "SLATE",
+            "solved": false
+          }
+        },
+        {
+          "id": "GuessJudged",
+          "payload": {
+            "playerId": "p1",
+            "right": false
+          }
+        },
+        {
+          "id": "GuessEvaluated",
+          "payload": {
+            "playerId": "p1",
+            "guess": "AUDIO",
+            "solved": false
+          }
+        },
+        {
+          "id": "GuessJudged",
+          "payload": {
+            "playerId": "p1",
+            "right": true
+          }
+        },
+        {
+          "id": "GuessEvaluated",
+          "payload": {
+            "playerId": "p1",
+            "guess": "CRANE",
+            "solved": true
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "reason": "word guessed"
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "for": "p1",
+            "name": "streak",
+            "best": 3,
+            "previousBest": 2
+          }
+        },
+        {
+          "id": "ResultShared",
+          "payload": {
+            "playerId": "p1",
+            "attempts": 3
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.winner == 'player'",
+        "Outcome.reason == 'word guessed'",
+        "Tallies['game']['attempts'].value == 3",
+        "Tallies['p1']['played'].value == 6",
+        "Tallies['p1']['wins'].value == 5",
+        "Tallies['p1']['streak'].value == 3",
+        "Tallies['p1']['dist3'].value == 2",
+        "TallyBests['p1']['streak'].best == 3",
+        "count(WordBoard['p1'].rows) == 3",
+        "WordBoard['p1'].solved == true",
+        "WordBoard['p1'].shared == true"
+      ]
+    },
+    {
+      "name": "Loss after 6 wrong guesses resets streak, refuses early ShareResult, and allows ShareResult after outcome",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "wordLength": 5,
+            "maxGuesses": 6,
+            "hardMode": 0,
+            "dailyResetSeconds": 86400
+          }
+        },
+        "Secret": [
+          {
+            "answer": "GHOST",
+            "clues": [],
+            "revealed": []
+          }
+        ],
+        "WordBoard": [
+          {
+            "playerId": "p1",
+            "rows": [
+              "CRANE",
+              "SLATE",
+              "AUDIO",
+              "MOURN"
+            ],
+            "keyboard": {},
+            "solved": false,
+            "shared": false
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "attempts",
+            "value": 4
+          },
+          {
+            "for": "p1",
+            "name": "played",
+            "value": 10
+          },
+          {
+            "for": "p1",
+            "name": "wins",
+            "value": 8
+          },
+          {
+            "for": "p1",
+            "name": "streak",
+            "value": 4
+          }
+        ],
+        "TallyBests": [
+          {
+            "for": "p1",
+            "name": "streak",
+            "best": 4,
+            "lowerIsBetter": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ShareResult",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "PLANT"
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "BRICK"
+          }
+        },
+        {
+          "send": "ShareResult",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ShareResult",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": true
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "PLANT"
+          },
+          "refused": false
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "BRICK"
+          },
+          "refused": false
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "",
+            "loser": "player",
+            "reason": "out of guesses"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "played",
+            "amount": 1
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "p1",
+            "name": "streak",
+            "value": 0
+          }
+        },
+        {
+          "send": "SaveNow",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "ShareResult",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": false
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "GuessJudged",
+          "payload": {
+            "playerId": "p1",
+            "right": false
+          }
+        },
+        {
+          "id": "GuessJudged",
+          "payload": {
+            "playerId": "p1",
+            "right": false
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "player",
+            "reason": "out of guesses"
+          }
+        },
+        {
+          "id": "ResultShared",
+          "payload": {
+            "playerId": "p1",
+            "attempts": 6
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.loser == 'player'",
+        "Outcome.reason == 'out of guesses'",
+        "Tallies['game']['attempts'].value == 6",
+        "Tallies['p1']['played'].value == 11",
+        "Tallies['p1']['wins'].value == 8",
+        "Tallies['p1']['streak'].value == 0",
+        "TallyBests['p1']['streak'].best == 4",
+        "count(WordBoard['p1'].rows) == 6",
+        "WordBoard['p1'].solved == false",
+        "WordBoard['p1'].shared == true"
+      ]
+    },
+    {
+      "name": "Daily reset on real-world clock clears daily board, secret, guesses, and outcome while preserving saved player stats",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "ResetDefs": [
+          {
+            "resetId": "daily-word",
+            "scope": "daily",
+            "everySeconds": 86400
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Secret": [
+          {
+            "answer": "CRANE",
+            "clues": [],
+            "revealed": []
+          }
+        ],
+        "Guesses": [
+          {
+            "playerId": "p1",
+            "guess": "CRANE",
+            "notes": ""
+          }
+        ],
+        "Outcome": [
+          {
+            "winner": "player",
+            "loser": "",
+            "reason": "word guessed"
+          }
+        ],
+        "WordBoard": [
+          {
+            "playerId": "p1",
+            "rows": [
+              "SLATE",
+              "CRANE"
+            ],
+            "keyboard": {},
+            "solved": true,
+            "shared": true
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "attempts",
+            "value": 2
+          },
+          {
+            "for": "p1",
+            "name": "played",
+            "value": 10
+          },
+          {
+            "for": "p1",
+            "name": "streak",
+            "value": 4
+          }
+        ],
+        "TallyBests": [
+          {
+            "for": "p1",
+            "name": "streak",
+            "best": 4,
+            "lowerIsBetter": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "StartResets",
+          "fields": {}
+        },
+        {
+          "wait": 86400
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartResets",
+          "fields": {}
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "daily",
+            "reason": "reset"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "daily",
+            "id": "reset:daily-word@86400"
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "game",
+            "name": "attempts",
+            "value": 0
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "reset:daily-word",
+            "data": "daily"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "daily",
+            "reason": "reset"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "daily",
+            "id": "reset:daily-word@86400"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Secret) == 0",
+        "count(Guesses) == 0",
+        "count(Outcome) == 0",
+        "count(WordBoard) == 0",
+        "Tallies['game']['attempts'].value == 0",
+        "Tallies['p1']['played'].value == 10",
+        "Tallies['p1']['streak'].value == 4",
+        "TallyBests['p1']['streak'].best == 4",
+        "Timers['reset:daily-word'].endsAt == 172800"
+      ]
+    },
+    {
+      "name": "First-ever puzzle solved on the 1st guess initializes player tallies and best streak",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "wordLength": 5,
+            "maxGuesses": 6,
+            "hardMode": 0,
+            "dailyResetSeconds": 86400
+          }
+        },
+        "Secret": [
+          {
+            "answer": "APPLE",
+            "clues": [],
+            "revealed": []
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "attempts",
+            "value": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "APPLE"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "APPLE"
+          },
+          "refused": false
+        },
+        {
+          "send": "EvaluateGuess",
+          "fields": {
+            "playerId": "p1",
+            "guess": "APPLE",
+            "answer": "APPLE"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "word guessed"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "dist1",
+            "amount": 1
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "for": "p1",
+            "name": "streak",
+            "lowerIsBetter": false
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "GuessJudged",
+          "payload": {
+            "playerId": "p1",
+            "right": true
+          }
+        },
+        {
+          "id": "GuessEvaluated",
+          "payload": {
+            "playerId": "p1",
+            "guess": "APPLE",
+            "solved": true
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "reason": "word guessed"
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "for": "p1",
+            "name": "streak",
+            "best": 1
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['game']['attempts'].value == 1",
+        "Tallies['p1']['played'].value == 1",
+        "Tallies['p1']['wins'].value == 1",
+        "Tallies['p1']['streak'].value == 1",
+        "Tallies['p1']['dist1'].value == 1",
+        "TallyBests['p1']['streak'].best == 1",
+        "WordBoard['p1'].solved == true"
+      ]
+    },
+    {
+      "name": "Returning player reports offline time via PlayerSeen before solving today's puzzle",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "Presence": [
+          {
+            "playerId": "p1",
+            "lastSeen": 1000,
+            "online": false
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 4600
+        },
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "wordLength": 5,
+            "maxGuesses": 6,
+            "hardMode": 0,
+            "dailyResetSeconds": 86400
+          }
+        },
+        "Secret": [
+          {
+            "answer": "STONE",
+            "clues": [],
+            "revealed": []
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "attempts",
+            "value": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PlayerSeen",
+          "fields": {
+            "playerId": "p1",
+            "online": true
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "STONE"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlayerSeen",
+          "fields": {
+            "playerId": "p1",
+            "online": true
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "STONE"
+          },
+          "refused": false
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "word guessed"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "OfflineTimePassed",
+          "payload": {
+            "playerId": "p1",
+            "seconds": 3600
+          }
+        },
+        {
+          "id": "GuessJudged",
+          "payload": {
+            "playerId": "p1",
+            "right": true
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "reason": "word guessed"
+          }
+        }
+      ],
+      "expectState": [
+        "Presence['p1'].online == true",
+        "Presence['p1'].lastSeen == 4600",
+        "Outcome.winner == 'player'",
+        "Tallies['game']['attempts'].value == 1",
+        "WordBoard['p1'].solved == true"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "MysteryDefs",
+      "rows": "The curated daily answer words (5-letter uppercase strings, ~2,300 words) drawn into Secret.answer when the daily scope starts."
+    },
+    {
+      "table": "WordDefs",
+      "rows": "The full valid-guess dictionary (~12,900 five-letter words, including all MysteryDefs answers) used to validate guesses before submission."
+    },
+    {
+      "table": "ResetDefs",
+      "rows": "One row: daily-word (scope: daily, everySeconds: 86400) driving the real-world midnight puzzle reset."
+    },
+    {
+      "table": "GameRules",
+      "rows": "tuning: wordLength 5, maxGuesses 6, hardMode 0 (optional toggle), dailyResetSeconds 86400."
+    },
+    {
+      "table": "FlowDef",
+      "rows": "mode: runs; scopes: [daily]; phases: [playing, results]; roundsToPlay: 1."
+    },
+    {
+      "table": "PhaseDefs",
+      "rows": "playing -> results -> playing (on next daily reset)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Daily secret word",
+      "to": "Secret.answer (mystery) + ResetDefs daily-word (resets)",
+      "how": "When the daily scope starts, mystery draws Secret.answer from MysteryDefs; resets schedules the 86400 s real-clock timer that ends and restarts the daily scope."
+    },
+    {
+      "concept": "Submitting a 5-letter guess",
+      "to": "SubmitGuess from Controls (input) -> mystery -> GuessJudged",
+      "how": "SubmitGuess writes Guesses[playerId].guess and emits GuessJudged with exact-match right; refused once Outcome is set so solved or failed puzzles lock until the next day."
+    },
+    {
+      "concept": "6-row guess board and per-letter feedback",
+      "to": "wordBoard (extension) -> EvaluateGuess -> WordBoard.rows, WordBoard.keyboard, GuessEvaluated",
+      "how": "guess-count sends EvaluateGuess on GuessJudged; WordBoard stores the 6-row guess history and keyboard letter states (green/yellow/gray), which expr.js cannot compute due to lacking character-level string ops."
+    },
+    {
+      "concept": "Win and lose after up to 6 guesses",
+      "to": "win-conditions (win) -> DeclareOutcome -> OutcomeReached",
+      "how": "Win condition checks Guesses['p1'].guess == Secret.answer; lose condition checks Tallies['game']['attempts'].value >= GameRules.tuning.maxGuesses when not equal."
+    },
+    {
+      "concept": "Statistics, streaks, and guess distribution",
+      "to": "Tallies (lifetimeBy: default daily, player saved) + TallyBests + links stats-*, best-streak",
+      "how": "OutcomeReached updates played, wins, streak, and dist1..dist6 in Tallies, records max streak in TallyBests via RecordBest, and triggers SaveNow."
+    },
+    {
+      "concept": "Share results (emoji grid)",
+      "to": "ShareResult (extension command) -> wordBoard -> ResultShared",
+      "how": "Refused while Outcome is empty; once decided, marks WordBoard.shared and emits ResultShared so the Godot adapter copies the spoiler-free emoji grid to DisplayServer.clipboard_set."
+    },
+    {
+      "concept": "Board, keyboard, and stats UI",
+      "to": "boardView (extension, role board) + HUD + Menus",
+      "how": "boardView draws the 5x6 tile grid with flip animations and the QWERTY key states from WordBoard; Menus displays stats and the Share button."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "wordBoard",
+      "name": "Word board",
+      "layer": "systems",
+      "pattern": "Board state",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "rules",
+      "owns": [
+        "WordBoard"
+      ],
+      "reads": [
+        "Secret",
+        "GameRules"
+      ],
+      "handles": [
+        "EvaluateGuess",
+        "ShareResult"
+      ],
+      "emits": [
+        "GuessEvaluated",
+        "ResultShared"
+      ],
+      "listens": [],
+      "uses": [],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Maintains the 6-row guess history, per-letter evaluation marks, on-screen keyboard letter states, and share state for the daily puzzle.",
+      "why": "mystery's Guesses holds only the single latest guess string, and expr.js has no character-splitting or multiplicity matching to compute green/yellow/gray marks."
+    },
+    {
+      "kind": "data",
+      "id": "WordBoard",
+      "lifetime": "daily",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "rows",
+        "keyboard",
+        "solved",
+        "shared"
+      ],
+      "tags": [
+        "hud"
+      ],
+      "why": "Holds the player's 6-row guess history, per-letter color marks, keyboard state, and whether results were shared today."
+    },
+    {
+      "kind": "data",
+      "id": "WordDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "word",
+        "isAnswer"
+      ],
+      "why": "MysteryDefs holds candidate answers, but Wordle distinguishes ~2,300 daily answers from ~12,900 valid 5-letter guesses."
+    },
+    {
+      "kind": "command",
+      "id": "EvaluateGuess",
+      "payload": [
+        "playerId",
+        "guess",
+        "answer"
+      ],
+      "effect": [
+        {
+          "data": "WordBoard",
+          "op": "upsert",
+          "match": {
+            "playerId": "cmd.playerId"
+          },
+          "set": {
+            "rows": "append(default(old.rows, []), cmd.guess)",
+            "solved": "cmd.guess == cmd.answer"
+          },
+          "emits": [
+            {
+              "event": "GuessEvaluated",
+              "map": {
+                "playerId": "cmd.playerId",
+                "guess": "cmd.guess",
+                "solved": "cmd.guess == cmd.answer"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Appends each guess to WordBoard.rows and emits GuessEvaluated; the Godot adapter computes the 5-tile green/yellow/gray marks with letter multiplicity."
+    },
+    {
+      "kind": "event",
+      "id": "GuessEvaluated",
+      "payload": [
+        "playerId",
+        "guess",
+        "solved"
+      ],
+      "tags": [
+        "cue"
+      ],
+      "why": "Notifies the board view and audio/feedback systems to animate the newly evaluated row."
+    },
+    {
+      "kind": "command",
+      "id": "ShareResult",
+      "payload": [
+        "playerId"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "count(Outcome) == 0",
+      "effect": [
+        {
+          "data": "WordBoard",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId"
+          },
+          "set": {
+            "shared": "true"
+          },
+          "emits": [
+            {
+              "event": "ResultShared",
+              "map": {
+                "playerId": "cmd.playerId",
+                "attempts": "count(default(old.rows, []))"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Core has no command or port for formatting and copying a spoiler-free emoji share grid to the system clipboard."
+    },
+    {
+      "kind": "event",
+      "id": "ResultShared",
+      "payload": [
+        "playerId",
+        "attempts"
+      ],
+      "tags": [
+        "cue",
+        "menu"
+      ],
+      "why": "Signals the UI to show a 'Copied to clipboard' toast after ShareResult succeeds."
+    },
+    {
+      "kind": "system",
+      "id": "boardView",
+      "name": "Board view",
+      "layer": "presentation",
+      "pattern": "View (observer)",
+      "instance": "player",
+      "role": "board",
+      "phase": "presentation",
+      "reads": [
+        "WordBoard",
+        "Outcome"
+      ],
+      "listens": [
+        "GuessEvaluated",
+        "ResultShared",
+        "OutcomeReached"
+      ],
+      "sends": [],
+      "emits": [],
+      "uses": [
+        "ui"
+      ],
+      "purpose": "Renders the 5x6 letter grid, tile flip animations, and color-coded QWERTY keyboard.",
+      "why": "core.json has no built-in system with the board role."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "mystery (Secret, Guesses), win, resets, wordBoard (WordBoard)",
+      "home": "Plain Nodes under Main.tscn (or autoloads without MultiplayerSynchronizer, since settings.players is solo)."
+    },
+    {
+      "thing": "tallies (Tallies, TallyBests) + Save",
+      "home": "Save autoload using ConfigFile at user://wordle_save.cfg to persist player Tallies, TallyBests, and daily WordBoard state."
+    },
+    {
+      "thing": "boardView + QWERTY keyboard + Stats/Share Menus",
+      "home": "Control scenes (GridContainer for 5x6 tiles, HBoxContainers for QWERTY keys, PopupPanel for stats and Share button calling DisplayServer.clipboard_set)."
+    },
+    {
+      "thing": "MysteryDefs, WordDefs, ResetDefs, GameRules, FlowDef",
+      "home": "Custom Resource (.tres) or packed JSON loaded at startup into read-only Dictionaries for O(1) dictionary lookup."
+    },
+    {
+      "thing": "Controls (physical keyboard + touch keys)",
+      "home": "InputMap / _unhandled_input for A-Z, Backspace, Enter, plus Button.pressed signals from the on-screen keyboard sending SubmitGuess."
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 60,
+    "verdict": "fits with extensions",
+    "summary": "Forge v1.2 cleanly models Wordle's outer daily loop, real-world clock resets (resets), persistent player streaks and guess distributions (tallies with lifetimeBy and TallyBests), and win/loss lockouts (win-conditions plus mystery's post-outcome SubmitGuess refusal). However, the core word-puzzle mechanics—per-letter green/yellow/gray evaluation with duplicate-letter multiplicity, 6-row board and keyboard state, 12,900-word dictionary validation, deterministic daily word selection, and clipboard emoji sharing—cannot be expressed in v1.2 and require 8 extensions and 3 tuningGaps.",
+    "strengths": [
+      "The new v1.2 resets module (ResetDefs, StartResets, PlayerSeen, OfflineTimePassed) and daily lifetime cleanly clear daily state (Secret, Guesses, Outcome, WordBoard, and Tallies['game']) on an 86400-second real-world timer while preserving saved player Tallies and TallyBests.",
+      "tallies with lifetimeBy ({ default: 'daily', player: 'saved' }), RecordBest, and NewBest express played count, wins, current streak, max streak, and dist1..dist6 guess-distribution buckets without custom stats code.",
+      "v1.2's SubmitGuess refusal when count(Outcome) > 0 enforces Wordle's post-solve and post-loss daily lockout natively, and win-conditions cleanly separates win (exact match) from loss (attempts >= GameRules.tuning.maxGuesses).",
+      "ScopeStarted/ScopeEnded ordering in check.js ensures daily state is cleared before the next day's setup links run."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves a 3-guess win chain from SubmitGuess through GuessJudged, EvaluateGuess, win-conditions -> DeclareOutcome, stats-* tally updates, RecordBest (NewBest), SaveNow, post-outcome SubmitGuess refusal, and ShareResult.",
+      "Scenario 2 proves early ShareResult refusal before Outcome is set, 6-guess loss via Tallies['game']['attempts'] >= maxGuesses, streak reset to 0 while preserving TallyBests, and post-loss ShareResult.",
+      "Scenario 3 proves StartResets + 86400s real-clock wait emits TimerExpired -> EndScope('daily') -> StartScope('daily'), clearing daily Secret, Guesses, Outcome, WordBoard, and Tallies['game'] while keeping saved player tallies and rescheduling the next reset.",
+      "Scenario 4 proves first-ever 1-guess win initializes missing player Tallies rows and TallyBests via upsert.",
+      "Scenario 5 proves PlayerSeen(online: true) computes OfflineTimePassed from ClockState.realNow - Presence.lastSeen before solving today's puzzle.",
+      "What scenarios do NOT prove: EvaluateGuess only appends the guess string and checks exact match—the actual 5-letter green/yellow/gray multiplicity algorithm is opaque in the Godot adapter; and Scenario 3 leaves Secret empty after daily reset because mystery has no reaction to ScopeStarted to draw a new daily word."
+    ],
+    "gaps": [
+      "No string or character-level operations in expr.js (shown by EvaluateGuess / WordBoard): expr.js lacks string length, indexing, splitting, or character-frequency matching, so Wordle's core green/yellow/gray letter evaluation with multiplicity cannot be modelled in links or command effects.",
+      "mystery.Guesses stores only a single latest guess string (shown by WordBoard / wordBoard): there is no guess history list or keyboard letter-status map, and mystery has no reaction on ScopeStarted to automatically draw a new Secret.answer from MysteryDefs (Scenario 3 ends with count(Secret) == 0).",
+      "No separate valid-guess dictionary vs. answer-pool validation (shown by WordDefs and SubmitGuess): MysteryDefs holds candidate answers, but SubmitGuess has no refuse check against a larger valid-word dictionary (WordDefs) or hard-mode letter constraints.",
+      "ScopeStarted clears daily Tallies['game']['attempts'] before daily-setup runs SetTally(value: 0) (shown by Scenario 3): SetTally sees previous=0 and value=0, so row.value != row.previous is false and TallyChanged is never emitted on daily reset.",
+      "No clipboard or formatted text-share port/command (shown by ShareResult): core.json has no port or command for formatting a spoiler-free emoji grid and writing it to the OS clipboard.",
+      "No built-in presentation system for the 'board' role (shown by boardView): core.json defines role 'board', but no built-in presentation system carries it, forcing a presentation extension.",
+      "Godot engine-mapping: resets requires persistent-backend ('build' in Godot), triggering a port note for a solo offline daily puzzle that only needs local user:// persistence and the system clock.",
+      "Godot engine-mapping: homes for keyedBy 'game' ('Synchronized match node') and 'player' ('Player node property, synchronized') assume MultiplayerSynchronizer even when settings.players is 'solo'; and roles.board maps Godot to 'TileMapLayer or a Node2D that draws the board', whereas a fixed-screen UI word game uses Control/GridContainer nodes."
+    ],
+    "recommendations": [
+      "Add basic string functions to expr.js (chars(str), len(str), upper(str), and a per-character or indexed comparison helper) so word-puzzle evaluation can be expressed without opaque adapter logic.",
+      "Give the mystery module an optional ScopeStarted reaction (or DrawSecret command) to pick a deterministic or seeded Secret.answer from MysteryDefs, and add an optional history list to Guesses plus a validWords dictionary check on SubmitGuess.",
+      "Add a built-in 'board' presentation system in core.json (or allow HUD/Menus to cover the board role) and add a 'clipboard' / 'share' capability or port action for ShareResult.",
+      "Allow resets to work with local 'saved-per-player' (system clock + local save) without requiring 'persistent-backend' when settings.players is 'solo'.",
+      "Make Godot's homes and roles conditional on online/2D-world vs. solo-UI: omit MultiplayerSynchronizer when online is off, and include Control/GridContainer as a Godot home for roles.board."
+    ],
+    "extensions": 8,
+    "genrePattern": {
+      "genre": "Daily word puzzle",
+      "signatureMechanics": [
+        "One shared or deterministic secret word per real-world day",
+        "Fixed number of word-length-constrained guesses with per-letter positional feedback",
+        "Dictionary validation of guesses against a valid-word list",
+        "Persistent win rate, current/max streaks, and guess-count distribution",
+        "Spoiler-free emoji grid result sharing after win or loss"
+      ],
+      "modulesThatMatter": [
+        "mystery",
+        "tallies",
+        "win",
+        "resets",
+        "win-conditions"
+      ],
+      "questionsThatWouldPickThis": [
+        "Does every player solve one new puzzle per real-world day on a 24-hour reset clock?",
+        "Is the goal to deduce a hidden word or answer within a fixed number of guesses?",
+        "Do guesses need to be checked against a valid dictionary and given per-letter feedback?",
+        "Do you track lifetime stats like win streaks, max streak, and a guess-count histogram across daily resets?",
+        "Is it a single-player fixed-screen game played with keyboard or touch input?"
+      ],
+      "missingSettings": [
+        "Daily puzzle indexing / seed cadence (sequential daily index vs. per-player random)",
+        "Word-dictionary strictness and optional hard-mode constraint toggle",
+        "Result sharing / clipboard export format"
+      ]
+    }
+  },
+  "tuning": {
+    "MysteryDefs": [
+      {
+        "answerId": "CRANE",
+        "clues": [],
+        "behaviour": "daily-answer"
+      },
+      {
+        "answerId": "SLATE",
+        "clues": [],
+        "behaviour": "daily-answer"
+      },
+      {
+        "answerId": "AUDIO",
+        "clues": [],
+        "behaviour": "daily-answer"
+      },
+      {
+        "answerId": "APPLE",
+        "clues": [],
+        "behaviour": "daily-answer"
+      },
+      {
+        "answerId": "GHOST",
+        "clues": [],
+        "behaviour": "daily-answer"
+      },
+      {
+        "answerId": "STONE",
+        "clues": [],
+        "behaviour": "daily-answer"
+      }
+    ],
+    "WordDefs": [
+      {
+        "word": "CRANE",
+        "isAnswer": true
+      },
+      {
+        "word": "SLATE",
+        "isAnswer": true
+      },
+      {
+        "word": "AUDIO",
+        "isAnswer": true
+      },
+      {
+        "word": "APPLE",
+        "isAnswer": true
+      },
+      {
+        "word": "GHOST",
+        "isAnswer": true
+      },
+      {
+        "word": "STONE",
+        "isAnswer": true
+      },
+      {
+        "word": "PLANT",
+        "isAnswer": true
+      },
+      {
+        "word": "BRICK",
+        "isAnswer": true
+      },
+      {
+        "word": "MOURN",
+        "isAnswer": true
+      },
+      {
+        "word": "ADIEU",
+        "isAnswer": false
+      },
+      {
+        "word": "AAHED",
+        "isAnswer": false
+      },
+      {
+        "word": "XYLYL",
+        "isAnswer": false
+      }
+    ],
+    "ResetDefs": [
+      {
+        "resetId": "daily-word",
+        "scope": "daily",
+        "everySeconds": 86400
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 1,
+        "lives": 6,
+        "teamCount": 1,
+        "seed": 0,
+        "tuning": {
+          "wordLength": 5,
+          "maxGuesses": 6,
+          "hardMode": 0,
+          "dailyResetSeconds": 86400
+        }
+      }
+    ],
+    "FlowDef": [
+      {
+        "mode": "runs",
+        "scopes": [
+          "daily"
+        ],
+        "settleOrder": {
+          "daily": [
+            "tallies",
+            "save"
+          ]
+        },
+        "phases": [
+          "playing",
+          "results"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "PhaseDefs": [
+      {
+        "phase": "playing",
+        "next": "results",
+        "seconds": null
+      },
+      {
+        "phase": "results",
+        "next": "playing",
+        "seconds": 86400
+      }
+    ]
+  },
+  "tuningNote": "Numbers match Wordle's published rules (5-letter words, 6 maximum guesses, 86400-second daily reset, and representative samples of the ~2,300 curated answers in MysteryDefs and ~12,900 valid guesses in WordDefs); units are letters, guesses, and seconds.",
+  "tuningGaps": [
+    "Deterministic daily puzzle indexing by day number (days since launch epoch) to select a sequential or seeded answer from MysteryDefs without repeating",
+    "Hard mode enforcement flags (requiring revealed green letters in position and yellow letters in subsequent guesses)",
+    "Tile flip animation cadence and per-letter feedback color definitions (correct, present, absent)"
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to OfflineTimePassed (from Resets).",
+        "ids": [
+          "resets",
+          "OfflineTimePassed"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in persistent server world and database; Forge's adapter has to provide it (needed by Real-world resets).",
+        "ids": [
+          "persistent-backend"
+        ]
+      }
+    ],
+    "modules": [
+      "mystery",
+      "tallies",
+      "win",
+      "resets"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "win",
+      "mystery",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "resets",
+      "wordBoard",
+      "boardView"
+    ],
+    "capabilities": [
+      {
+        "id": "persistent-backend",
+        "name": "Persistent server world and database",
+        "by": "Real-world resets",
+        "support": "build"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "text-input",
+        "name": "Typing free text",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 17,
+    "totalSystems": 81,
+    "usedPercent": 21,
+    "usedModules": 4,
+    "totalModules": 68,
+    "extensionCount": 8,
+    "extensionSystems": 2,
+    "scenarios": [
+      {
+        "name": "Win in 3 guesses, update streaks and distribution, refuse post-outcome guess, and share results",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "SLATE"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "guess-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "attempts",
+              "amount": 1
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "guess-count",
+            "send": "EvaluateGuess",
+            "fields": {
+              "playerId": "p1",
+              "guess": "SLATE",
+              "answer": "CRANE"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "AUDIO"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "guess-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "attempts",
+              "amount": 1
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "guess-count",
+            "send": "EvaluateGuess",
+            "fields": {
+              "playerId": "p1",
+              "guess": "AUDIO",
+              "answer": "CRANE"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "CRANE"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "guess-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "attempts",
+              "amount": 1
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "guess-count",
+            "send": "EvaluateGuess",
+            "fields": {
+              "playerId": "p1",
+              "guess": "CRANE",
+              "answer": "CRANE"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "loser": "",
+              "reason": "word guessed"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "stats-played",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "played",
+              "amount": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "stats-win",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "wins",
+              "amount": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "stats-win",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "streak",
+              "amount": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "stats-win",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "amount": 1,
+              "name": "dist3"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "best-streak",
+            "send": "RecordBest",
+            "fields": {
+              "for": "p1",
+              "name": "streak",
+              "lowerIsBetter": false
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "save-on-outcome",
+            "send": "SaveNow",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "CRANE"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ShareResult",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "GuessJudged",
+          "TallyChanged",
+          "GuessEvaluated",
+          "GuessJudged",
+          "TallyChanged",
+          "GuessEvaluated",
+          "GuessJudged",
+          "TallyChanged",
+          "GuessEvaluated",
+          "OutcomeReached",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "NewBest",
+          "ResultShared"
+        ],
+        "opaque": [
+          "SaveNow"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Loss after 6 wrong guesses resets streak, refuses early ShareResult, and allows ShareResult after outcome",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ShareResult",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "PLANT"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "guess-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "attempts",
+              "amount": 1
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "guess-count",
+            "send": "EvaluateGuess",
+            "fields": {
+              "playerId": "p1",
+              "guess": "PLANT",
+              "answer": "GHOST"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "BRICK"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "guess-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "attempts",
+              "amount": 1
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "guess-count",
+            "send": "EvaluateGuess",
+            "fields": {
+              "playerId": "p1",
+              "guess": "BRICK",
+              "answer": "GHOST"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "player",
+              "reason": "out of guesses"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "stats-played",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "played",
+              "amount": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "stats-loss",
+            "send": "SetTally",
+            "fields": {
+              "for": "p1",
+              "name": "streak",
+              "value": 0
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "save-on-outcome",
+            "send": "SaveNow",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "scenario",
+            "send": "ShareResult",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "GuessJudged",
+          "TallyChanged",
+          "GuessEvaluated",
+          "GuessJudged",
+          "TallyChanged",
+          "GuessEvaluated",
+          "OutcomeReached",
+          "TallyChanged",
+          "TallyChanged",
+          "ResultShared"
+        ],
+        "opaque": [
+          "SaveNow"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Daily reset on real-world clock clears daily board, secret, guesses, and outcome while preserving saved player stats",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "StartResets",
+            "fields": {},
+            "on": "(scenario)"
+          },
+          {
+            "link": "resets.reset",
+            "send": "EndScope",
+            "fields": {
+              "scope": "daily",
+              "reason": "reset"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "resets.reset",
+            "send": "StartScope",
+            "fields": {
+              "scope": "daily",
+              "id": "reset:daily-word@86400"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "loser": "",
+              "reason": "word guessed"
+            },
+            "on": "TimerExpired",
+            "refused": true
+          },
+          {
+            "link": "daily-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "attempts",
+              "value": 0
+            },
+            "on": "ScopeStarted"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "ScopeEnded",
+          "ScopeStarted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "First-ever puzzle solved on the 1st guess initializes player tallies and best streak",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "APPLE"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "guess-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "attempts",
+              "amount": 1
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "guess-count",
+            "send": "EvaluateGuess",
+            "fields": {
+              "playerId": "p1",
+              "guess": "APPLE",
+              "answer": "APPLE"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "loser": "",
+              "reason": "word guessed"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "stats-played",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "played",
+              "amount": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "stats-win",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "wins",
+              "amount": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "stats-win",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "streak",
+              "amount": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "stats-win",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "amount": 1,
+              "name": "dist1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "best-streak",
+            "send": "RecordBest",
+            "fields": {
+              "for": "p1",
+              "name": "streak",
+              "lowerIsBetter": false
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "save-on-outcome",
+            "send": "SaveNow",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "GuessJudged",
+          "TallyChanged",
+          "GuessEvaluated",
+          "OutcomeReached",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "NewBest"
+        ],
+        "opaque": [
+          "SaveNow"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Returning player reports offline time via PlayerSeen before solving today's puzzle",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlayerSeen",
+            "fields": {
+              "playerId": "p1",
+              "online": true
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "STONE"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "guess-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "attempts",
+              "amount": 1
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "guess-count",
+            "send": "EvaluateGuess",
+            "fields": {
+              "playerId": "p1",
+              "guess": "STONE",
+              "answer": "STONE"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "loser": "",
+              "reason": "word guessed"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "stats-played",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "played",
+              "amount": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "stats-win",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "wins",
+              "amount": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "stats-win",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "streak",
+              "amount": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "stats-win",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "amount": 1,
+              "name": "dist1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "best-streak",
+            "send": "RecordBest",
+            "fields": {
+              "for": "p1",
+              "name": "streak",
+              "lowerIsBetter": false
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "save-on-outcome",
+            "send": "SaveNow",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "OfflineTimePassed",
+          "GuessJudged",
+          "TallyChanged",
+          "GuessEvaluated",
+          "OutcomeReached",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "NewBest"
+        ],
+        "opaque": [
+          "SaveNow"
+        ],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

@@ -202,9 +202,9 @@ const STEPS = {
       const result = await actions.describeTidy(words);
       setBusy(false, '');
       sync();
-      showResult(result.text || words, result.tidied);
+      showResult(result.text || words, result.tidied, result.reason);
     }
-    function showResult(text, tidied) {
+    function showResult(text, tidied, reason) {
       const edit = h('textarea', { id: 'describe-result', class: 'g-textarea g-describe-box', rows: '5', maxlength: String(MAX_WORDS), 'aria-label': 'Your description, tidied' });
       edit.value = text;
       const use = button({ label: 'Use this', variant: 'primary', iconName: 'arrow', onClick: async () => {
@@ -215,7 +215,11 @@ const STEPS = {
       const again = button({ label: 'Edit my own words', variant: 'secondary', onClick: () => { out.replaceChildren(); bar.hidden = false; box.focus(); } });
       bar.hidden = true;
       out.replaceChildren(
-        h('p', { class: 'g-meta-line' }, tidied ? 'Here it is, tidied. Change anything you like.' : 'Here are your words as you wrote them. Change anything you like.'),
+        h('p', { class: 'g-meta-line', role: tidied ? null : 'alert' }, tidied
+          ? 'Here it is, tidied. Change anything you like.'
+          : reason === 'off'
+            ? 'Tidying is not switched on here, so nothing was changed. Here are your words as you wrote them: fix anything you like, or use them as they are.'
+            : 'Tidying did not work this time, so nothing was changed. Here are your words as you wrote them: fix anything you like, use them as they are, or try again.'),
         edit,
         h('div', { class: 'g-btnrow-inner' }, use, again)
       );

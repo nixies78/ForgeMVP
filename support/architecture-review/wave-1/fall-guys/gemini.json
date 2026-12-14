@@ -1,0 +1,3205 @@
+{
+  "id": "fall-guys",
+  "name": "Fall Guys",
+  "type": "Party battle royale: 60-player online obstacle, survival and team rounds",
+  "preset": "party_minigames",
+  "engine": "unity",
+  "players": "60",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "60-player online party battle royale where beans race through obstacle courses, survive shrinking or hazard-filled arenas, and compete in team games across 3 to 5 elimination rounds until one winner grabs the Crown or survives the Final; built on online, groups, teams, space, motion, spawning, interaction, zones, levels, hazards, vitals, racing, tallies, scoring, win, economy, shop and progression.",
+  "settings": {
+    "view": "third-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console",
+      "mobile"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "session": "match",
+    "save": "server",
+    "world": "match",
+    "time": "realtime",
+    "players": "online-large"
+  },
+  "modules": [
+    "online",
+    "groups",
+    "teams",
+    "space",
+    "motion",
+    "spawning",
+    "interaction",
+    "zones",
+    "levels",
+    "hazards",
+    "vitals",
+    "racing",
+    "tallies",
+    "scoring",
+    "win",
+    "economy",
+    "shop",
+    "progression"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "teams-balanced",
+    "spawn-checkpoint",
+    "move-character",
+    "points-direct",
+    "win-any",
+    "win-last-standing",
+    "win-timer",
+    "payout-formula"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-last-standing",
+        "win-timer"
+      ]
+    },
+    "win-last-standing": {
+      "left": "where(LifeState, 'alive', true)"
+    },
+    "win-timer": {
+      "timer": "show-final",
+      "winner": "default(top(Scores, 'points').who, '')",
+      "overtime": "yes",
+      "overtimeSeconds": 30
+    },
+    "payout-formula": {
+      "reads": [
+        "LifeState"
+      ],
+      "currency": "kudos",
+      "let": {
+        "alive": "default(LifeState[row.entityId].alive, false)"
+      },
+      "amount": "if(event.winner == row.playerId, 100, if(alive, 50, 25))"
+    }
+  },
+  "lifetimes": {
+    "Wallets": "saved",
+    "ShopStock": "saved",
+    "EntityRegistry": "match",
+    "LifeState": "match",
+    "Scores": "round",
+    "Tallies": "round"
+  },
+  "needs": [
+    "physics-ball",
+    "custom-ui",
+    "saved-per-player",
+    "massive-scale",
+    "cloud-saves",
+    "touch-input"
+  ],
+  "tags": {
+    "commands": {
+      "ChooseTeam": [
+        "choice"
+      ],
+      "PassCheckpoint": [
+        "progress"
+      ],
+      "CreateGroup": [
+        "choice"
+      ],
+      "JoinGroup": [
+        "choice"
+      ],
+      "LeaveGroup": [
+        "choice"
+      ]
+    },
+    "events": {
+      "RaceFinished": [
+        "cue"
+      ],
+      "CheckpointPassed": [
+        "cue"
+      ]
+    },
+    "data": {
+      "Groups": [
+        "menu"
+      ],
+      "Profile": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "use": "levels.close-scope",
+      "set": {
+        "scope": "round",
+        "reason": "completed"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "round-timer-start",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.scope == 'round' and default(GameRules.roundSeconds, 0) > 0"
+      },
+      "send": "StartTimer",
+      "set": {
+        "name": "round",
+        "clock": "game"
+      },
+      "expr": {
+        "seconds": "GameRules.roundSeconds"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Starts the round countdown timer when a round scope opens."
+    },
+    {
+      "id": "race-qualify-count",
+      "on": "RaceFinished",
+      "if": {
+        "reads": [
+          "GameRules",
+          "Tallies"
+        ],
+        "test": "default(Tallies['game']['qualified'].value, 0) < default(GameRules.tuning.qualifyLimit, 40)"
+      },
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "qualified",
+        "amount": 1
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Counts each finisher toward the round qualification quota."
+    },
+    {
+      "id": "race-quota-reached",
+      "on": "TallyChanged",
+      "if": {
+        "reads": [
+          "GameRules",
+          "LevelState"
+        ],
+        "test": "event.for == 'game' and event.name == 'qualified' and event.value >= default(GameRules.tuning.qualifyLimit, 40) and exists(LevelState['main'].levelId)"
+      },
+      "send": "CompleteLevel",
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Completes the Race round as soon as the qualification quota is filled."
+    },
+    {
+      "id": "round-timeout-complete",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [
+          "LevelState"
+        ],
+        "test": "event.name == 'round' and exists(LevelState['main'].levelId) and not default(LevelState['main'].completed, false)"
+      },
+      "send": "CompleteLevel",
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Ends the round when the round timer runs out."
+    },
+    {
+      "id": "race-eliminate-unqualified",
+      "on": "LevelCompleted",
+      "forEach": "player",
+      "if": {
+        "reads": [
+          "LevelDefs",
+          "LifeState",
+          "RaceState"
+        ],
+        "test": "has(default(LevelDefs[event.levelId].tags, []), 'race') and default(LifeState[row.entityId].alive, true) and default(RaceState[row.playerId].finishTime, '') == ''"
+      },
+      "send": "Kill",
+      "map": {
+        "entityId": "row.entityId"
+      },
+      "set": {
+        "cause": "time",
+        "by": "round"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Eliminates any living player who did not cross the finish line before the Race round ended."
+    },
+    {
+      "use": "hazards.kill",
+      "if": {
+        "reads": [
+          "LevelDefs",
+          "LevelState"
+        ],
+        "test": "not has(default(LevelDefs[LevelState['main'].levelId].tags, []), 'race')"
+      },
+      "map": {
+        "entityId": "event.victim",
+        "by": "event.entityId"
+      },
+      "set": {
+        "cause": "slime"
+      },
+      "order": 1
+    },
+    {
+      "id": "race-hazard-respawn",
+      "on": "HazardTriggered",
+      "if": {
+        "reads": [
+          "LevelDefs",
+          "LevelState"
+        ],
+        "test": "has(default(LevelDefs[LevelState['main'].levelId].tags, []), 'race')"
+      },
+      "send": "Teleport",
+      "map": {
+        "entityId": "event.victim"
+      },
+      "set": {
+        "at": "checkpoint",
+        "resetVelocity": true
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Falling into slime or out of bounds in a Race round respawns the bean at its last checkpoint instead of eliminating it."
+    },
+    {
+      "id": "obstacle-knockback",
+      "on": "Collided",
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "Tags"
+        ],
+        "test": "exists(EntityRegistry[event.a]) and hasTag(event.b, 'obstacle')"
+      },
+      "send": "ApplyForce",
+      "map": {
+        "entityId": "event.a",
+        "force": "event.impulse"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Applies physics impulse when a bean hits a rotating bar, hammer or bumper."
+    },
+    {
+      "id": "zone-goal-score",
+      "on": "ZoneEntered",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "default(ZoneDefs[event.zoneId].scores, '') != ''"
+      },
+      "send": "AwardPoints",
+      "map": {
+        "who": "ZoneDefs[event.zoneId].scores"
+      },
+      "set": {
+        "points": 1,
+        "reason": "goal"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Awards a team point when the ball or scored object enters a goal zone."
+    },
+    {
+      "id": "crown-grabbed",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'crown')"
+      },
+      "send": "DeclareOutcome",
+      "map": {
+        "winner": "event.playerId"
+      },
+      "set": {
+        "reason": "crown grabbed"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Grabbing the Crown in a Final round immediately wins the Show."
+    },
+    {
+      "use": "progression.payout-xp",
+      "forEach": "player",
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "expr": {
+        "amount": "if(event.winner == row.playerId, 200, 50)"
+      },
+      "set": {
+        "reason": "show"
+      },
+      "order": 1
+    },
+    {
+      "id": "winner-crown",
+      "on": "OutcomeReached",
+      "if": {
+        "reads": [],
+        "test": "default(event.winner, '') != ''"
+      },
+      "send": "GrantCurrency",
+      "map": {
+        "playerId": "event.winner"
+      },
+      "set": {
+        "currency": "crowns",
+        "amount": 1
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Grants 1 Crown to the Show winner."
+    },
+    {
+      "id": "show-over-cancel-timer",
+      "on": "OutcomeReached",
+      "send": "CancelTimer",
+      "set": {
+        "name": "round"
+      },
+      "copy": false,
+      "order": 3,
+      "line": "Cancels the active round timer once the Show outcome is decided."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Race qualification quota, checkpoint respawn, and timeout elimination: loading Dizzy Heights opens the round scope and starts the 90 s timer; falling into slime teleports b1 to its last checkpoint instead of eliminating it; p1 passes checkpoints in order (skipping checkpoint 2 is ignored) to finish 1st and a repeat checkpoint is refused; p2 finishes 2nd, filling the qualifyLimit (2), which completes the level, closes the round scope, and eliminates unqualified p3 (b3)",
+      "state": {
+        "LevelDefs": [
+          {
+            "levelId": "dizzy-heights",
+            "map": "dizzy_heights",
+            "tags": [
+              "race"
+            ]
+          }
+        ],
+        "TrackDefs": [
+          {
+            "trackId": "dizzy-heights",
+            "checkpoints": 3,
+            "laps": 1
+          }
+        ],
+        "GameRules": {
+          "roundSeconds": 90,
+          "tuning": {
+            "qualifyLimit": 2
+          }
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Bean1",
+            "ready": true,
+            "connected": true,
+            "entityId": "b1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Bean2",
+            "ready": true,
+            "connected": true,
+            "entityId": "b2"
+          },
+          {
+            "playerId": "p3",
+            "name": "Bean3",
+            "ready": true,
+            "connected": true,
+            "entityId": "b3"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "b1",
+            "defId": "bean",
+            "owner": "p1"
+          },
+          {
+            "entityId": "b2",
+            "defId": "bean",
+            "owner": "p2"
+          },
+          {
+            "entityId": "b3",
+            "defId": "bean",
+            "owner": "p3"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "b1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "b2",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "b3",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "ClockState": {
+          "now": 10,
+          "realNow": 10,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "dizzy-heights"
+          }
+        },
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "slime-pit",
+            "hazardId": "slime-pit",
+            "victim": "b1"
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p1",
+            "checkpoint": 1
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p1",
+            "checkpoint": 0
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p1",
+            "checkpoint": 2
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p1",
+            "checkpoint": 0
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p1",
+            "checkpoint": 1
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p2",
+            "checkpoint": 1
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p2",
+            "checkpoint": 2
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p2",
+            "checkpoint": 0
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "dizzy-heights"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "dizzy-heights"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "round",
+            "seconds": 90
+          }
+        },
+        {
+          "send": "Teleport",
+          "fields": {
+            "entityId": "b1",
+            "at": "checkpoint"
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p1",
+            "checkpoint": 1
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p1",
+            "checkpoint": 0
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p1",
+            "checkpoint": 2
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p1",
+            "checkpoint": 0
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "qualified",
+            "amount": 1
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p1",
+            "checkpoint": 1
+          },
+          "refused": true
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p2",
+            "checkpoint": 0
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "name": "qualified",
+            "amount": 1
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "dizzy-heights"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "completed"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "b3",
+            "cause": "time",
+            "by": "round"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "dizzy-heights"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "dizzy-heights"
+          }
+        },
+        {
+          "id": "Teleported",
+          "payload": {
+            "entityId": "b1",
+            "at": "checkpoint"
+          }
+        },
+        {
+          "id": "CheckpointPassed",
+          "payload": {
+            "playerId": "p1",
+            "checkpoint": 1
+          }
+        },
+        {
+          "id": "CheckpointPassed",
+          "payload": {
+            "playerId": "p1",
+            "checkpoint": 2
+          }
+        },
+        {
+          "id": "RaceFinished",
+          "payload": {
+            "playerId": "p1",
+            "place": 1
+          }
+        },
+        {
+          "id": "RaceFinished",
+          "payload": {
+            "playerId": "p2",
+            "place": 2
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "dizzy-heights"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "completed"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "b3",
+            "cause": "time",
+            "by": "round"
+          }
+        }
+      ],
+      "expectState": [
+        "LevelState['main'].levelId == 'dizzy-heights'",
+        "LevelState['main'].completed == true",
+        "LifeState['b1'].alive == true",
+        "LifeState['b2'].alive == true",
+        "LifeState['b3'].alive == false",
+        "not exists(Tallies['game']['qualified'])",
+        "not exists(RaceState['p1'])",
+        "count(Outcome) == 0"
+      ]
+    },
+    {
+      "name": "Survival round slime elimination and timer completion: loading Roll Out opens the round scope and starts the 60 s timer; b3 touches the slime pit and is eliminated via hazards.kill; waiting 60 s expires the round timer, completing the level and ending the round scope while survivors b1 and b2 advance",
+      "state": {
+        "LevelDefs": [
+          {
+            "levelId": "roll-out",
+            "map": "roll_out",
+            "tags": [
+              "survival"
+            ]
+          }
+        ],
+        "GameRules": {
+          "roundSeconds": 60
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "b1"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "b2"
+          },
+          {
+            "playerId": "p3",
+            "entityId": "b3"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "b1",
+            "defId": "bean",
+            "owner": "p1"
+          },
+          {
+            "entityId": "b2",
+            "defId": "bean",
+            "owner": "p2"
+          },
+          {
+            "entityId": "b3",
+            "defId": "bean",
+            "owner": "p3"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "b1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "b2",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "b3",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "roll-out"
+          }
+        },
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "slime-pit",
+            "hazardId": "slime-pit",
+            "victim": "b3"
+          }
+        },
+        {
+          "wait": 60
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "roll-out"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "round",
+            "seconds": 60
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "b3",
+            "cause": "slime",
+            "by": "slime-pit"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "roll-out"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "completed"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "roll-out"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "b3",
+            "cause": "slime",
+            "by": "slime-pit"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "round"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "roll-out"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "completed"
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.now == 60",
+        "LifeState['b1'].alive == true",
+        "LifeState['b2'].alive == true",
+        "LifeState['b3'].alive == false",
+        "LevelState['main'].completed == true",
+        "not exists(Timers['round'])",
+        "count(Outcome) == 0"
+      ]
+    },
+    {
+      "name": "Team goal scoring and overtime golden-goal win: entering a non-scoring zone awards nothing; when the show-final timer expires tied 1-1, win-timer starts a 30 s overtime timer; a ball entering yellow-goal awards 1 point to blue via zone-goal-score, and win-timer declares blue the overtime winner",
+      "state": {
+        "ZoneDefs": [
+          {
+            "zoneId": "yellow-goal",
+            "scores": "blue"
+          },
+          {
+            "zoneId": "center-field",
+            "scores": ""
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "b1"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "b2"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "b1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "b2",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "yellow"
+          }
+        ],
+        "Scores": [
+          {
+            "who": "blue",
+            "points": 1
+          },
+          {
+            "who": "yellow",
+            "points": 1
+          }
+        ],
+        "Timers": [
+          {
+            "name": "show-final",
+            "endsAt": 60,
+            "paused": false,
+            "for": "",
+            "data": "",
+            "clock": "game",
+            "every": 0,
+            "scope": "round"
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "center-field",
+            "entityId": "ball#1"
+          }
+        },
+        {
+          "wait": 60
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "yellow-goal",
+            "entityId": "ball#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "overtime",
+            "seconds": 30
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "blue",
+            "points": 1,
+            "reason": "goal"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "blue",
+            "reason": "overtime"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "show-final"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "blue",
+            "points": 2,
+            "previous": 1
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "blue",
+            "reason": "overtime"
+          }
+        }
+      ],
+      "expectState": [
+        "Scores['blue'].points == 2",
+        "Scores['yellow'].points == 1",
+        "Outcome.winner == 'blue'",
+        "Outcome.reason == 'overtime'",
+        "exists(Timers['overtime'])",
+        "Wallets['p1']['kudos'].amount == 50",
+        "Profile['p1'].xp == 50"
+      ]
+    },
+    {
+      "name": "Final round Crown grab, payouts, and refused second grab: p1 interacts with the Crown on Fall Mountain; crown-grabbed declares p1 the winner, winner-crown grants 1 Crown, payout-formula pays 100/50/25 Kudos, progression.payout-xp pays 200/50/50 XP, the round timer is cancelled, and p2's subsequent Crown grab is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "b1"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "b2"
+          },
+          {
+            "playerId": "p3",
+            "entityId": "b3"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "b1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "b2",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "b3",
+            "alive": false,
+            "downed": false
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "crown#1",
+            "defId": "crown-grab",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "crown#1",
+            "tags": [
+              "crown"
+            ]
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "crown-grab",
+            "holdSeconds": 0
+          }
+        ],
+        "Timers": [
+          {
+            "name": "round",
+            "endsAt": 120,
+            "paused": false,
+            "for": "",
+            "data": "",
+            "clock": "game",
+            "every": 0,
+            "scope": "round"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "kudos",
+            "amount": 100
+          },
+          {
+            "playerId": "p1",
+            "currency": "crowns",
+            "amount": 2
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 1000,
+            "unlocks": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "crown#1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p2",
+            "entityId": "crown#1",
+            "phase": "pressed"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "crown#1"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "p1",
+            "reason": "crown grabbed"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 200,
+            "reason": "show"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p2",
+            "amount": 50,
+            "reason": "show"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p3",
+            "amount": 50,
+            "reason": "show"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "crowns",
+            "amount": 1
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "round"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "kudos",
+            "amount": 100
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p2",
+            "currency": "kudos",
+            "amount": 50
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p3",
+            "currency": "kudos",
+            "amount": 25
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "p2",
+            "reason": "crown grabbed"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "crown#1"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "p1",
+            "reason": "crown grabbed"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "crowns",
+            "amount": 3,
+            "previous": 2
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "kudos",
+            "amount": 200,
+            "previous": 100
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.winner == 'p1'",
+        "Outcome.reason == 'crown grabbed'",
+        "Wallets['p1']['crowns'].amount == 3",
+        "Wallets['p1']['kudos'].amount == 200",
+        "Wallets['p2']['kudos'].amount == 50",
+        "Wallets['p3']['kudos'].amount == 25",
+        "Profile['p1'].xp == 1200",
+        "Profile['p2'].xp == 50",
+        "not exists(Timers['round'])"
+      ]
+    },
+    {
+      "name": "Party groups, obstacle knockback, and Survival Final last-bean-standing: p1 creates a 2-player party, p2 joins, and p3 is refused at the limit; in Hex-A-Gone, b1 collides with spinning-bar#1 and receives ApplyForce; b2 falls into the slime pit and is eliminated, leaving b1 as the last standing winner",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "b1"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "b2"
+          },
+          {
+            "playerId": "p3",
+            "entityId": "b3"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "b1",
+            "defId": "bean",
+            "owner": "p1"
+          },
+          {
+            "entityId": "b2",
+            "defId": "bean",
+            "owner": "p2"
+          },
+          {
+            "entityId": "spinning-bar#1",
+            "defId": "spinning-bar",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "spinning-bar#1",
+            "tags": [
+              "obstacle"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "b1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "b2",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "hex-a-gone",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "hex-a-gone",
+            "map": "hex_a_gone",
+            "tags": [
+              "final",
+              "survival"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CreateGroup",
+          "fields": {
+            "kind": "party",
+            "leader": "p1",
+            "limit": 2,
+            "name": "Squad"
+          }
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p2"
+          }
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p3"
+          }
+        },
+        {
+          "id": "Collided",
+          "payload": {
+            "a": "b1",
+            "b": "spinning-bar#1",
+            "impulse": [
+              5,
+              2,
+              0
+            ]
+          }
+        },
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "slime-pit",
+            "hazardId": "slime-pit",
+            "victim": "b2"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CreateGroup",
+          "fields": {
+            "kind": "party",
+            "leader": "p1"
+          },
+          "refused": false
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p2"
+          },
+          "refused": false
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p3"
+          },
+          "refused": true
+        },
+        {
+          "send": "ApplyForce",
+          "fields": {
+            "entityId": "b1",
+            "force": [
+              5,
+              2,
+              0
+            ]
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "b2",
+            "cause": "slime",
+            "by": "slime-pit"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "b1",
+            "reason": "last standing"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "GroupChanged",
+          "payload": {
+            "groupId": "party#1",
+            "playerId": "p1",
+            "change": "created"
+          }
+        },
+        {
+          "id": "GroupChanged",
+          "payload": {
+            "groupId": "party#1",
+            "playerId": "p2",
+            "change": "joined"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "b2",
+            "cause": "slime",
+            "by": "slime-pit"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "b1",
+            "reason": "last standing"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Groups['party#1'].members) == 2",
+        "hasAll(Groups['party#1'].members, ['p1', 'p2'])",
+        "Motion['b1'].lastForce[0] == 5",
+        "LifeState['b2'].alive == false",
+        "Outcome.winner == 'b1'",
+        "Outcome.reason == 'last standing'"
+      ]
+    },
+    {
+      "name": "Cosmetic shop purchase and refused insufficient-funds purchase: p1 buys costume-pineapple for 400 kudos (500 -> 100) and receives unlock-pineapple; buying emote-clap for 200 show-bucks with only 100 left is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "b1"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "kudos",
+            "amount": 500
+          },
+          {
+            "playerId": "p1",
+            "currency": "show-bucks",
+            "amount": 100
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 0,
+            "unlocks": []
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "costume-pineapple",
+            "sells": "unlock-pineapple",
+            "price": {
+              "amount": 400,
+              "currency": "kudos"
+            },
+            "kind": "unlock",
+            "stock": 1,
+            "restocks": "never"
+          },
+          {
+            "offerId": "emote-clap",
+            "sells": "unlock-clap",
+            "price": {
+              "amount": 200,
+              "currency": "show-bucks"
+            },
+            "kind": "unlock",
+            "stock": 1,
+            "restocks": "never"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "costume-pineapple"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "emote-clap"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "costume-pineapple"
+          },
+          "refused": false
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "unlock-pineapple"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "emote-clap"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "kudos",
+            "amount": 100,
+            "previous": 500
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "costume-pineapple"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "unlock-pineapple"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['kudos'].amount == 100",
+        "Wallets['p1']['show-bucks'].amount == 100",
+        "has(Profile['p1'].unlocks, 'unlock-pineapple')",
+        "not has(Profile['p1'].unlocks, 'unlock-clap')"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: runs; scopes: round. phases: lobby, intro, playing, qualification, results. A Show is one match of 3 to 5 rounds; each round opens and closes a round scope via levels.open-scope and levels.close-scope."
+    },
+    {
+      "table": "GameRules",
+      "rows": "roundSeconds (90-180 per round), teamCount (2-4 for team rounds), seed, tuning: qualifyLimit (number of finishers that advance in Race rounds, e.g. 42 -> 28 -> 12), famePerRound, winnerBonusFame."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "bean (the player character, movementProfile bean, startTags [player]), crown (interactable Final goal, startTags [crown]), fall-ball (physics ball, startTags [ball]), spinning-bar / big-yeetus (obstacles, startTags [obstacle])."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "bean: rule move-character, speed, jump, dash (dive), airControl, actions { dive, grab }."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Obstacle courses and arenas tagged by round kind: race (Door Dash, Dizzy Heights, Slime Climb, Whirlygig), survival (Roll Out, Jump Club, Block Party, Hex-A-Gone), team (Fall Ball, Egg Scramble, Hoopsie Daisy), final (Fall Mountain, Hex-A-Gone, Jump Showdown)."
+    },
+    {
+      "table": "TrackDefs",
+      "rows": "Checkpoint count and laps (1) for each Race course (e.g., dizzy-heights: 4 checkpoints, 1 lap; fall-mountain: 3 checkpoints, 1 lap)."
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "slime-pit (instant elimination in survival/final; checkpoint respawn in race), blast-ball, rhino-charge."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "Goal nets in Fall Ball (scores: blue / yellow), team baskets in Egg Scramble, scoring hoops in Hoopsie Daisy."
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "crown-grab (holdSeconds 0, range 1.5) for winning Fall Mountain / Lost Temple."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "kudos (start 0, keptAcross saved), crowns (start 0, keptAcross saved), show-bucks (start 0, keptAcross saved)."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Daily and featured cosmetics (costumes, colours, patterns, faceplates, emotes) priced in kudos or show-bucks, restocks never (kind: unlock)."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Cosmetic skins and Season Pass tier rewards unlocked by Fame XP or Shop purchases."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "player, obstacle, crown, ball, eliminated."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "60-player Show & multi-round flow",
+      "to": "online (net-authoritative) + levels + flow (round scope) + GameRules",
+      "how": "Each round loads a course via LoadLevel, opening a round scope (levels.open-scope) and starting a round timer. Completing the round ends its scope (clearing RaceState and Scores) while LifeState persists for the match."
+    },
+    {
+      "concept": "4-player Party / Squads",
+      "to": "groups (CreateGroup, JoinGroup, LeaveGroup)",
+      "how": "Players form a party of up to 4 before queueing into a 60-player Show."
+    },
+    {
+      "concept": "Bean platforming, diving & obstacle knockback",
+      "to": "motion (move-character, MoveAction) + space (Collided) + obstacle-knockback link (ApplyForce)",
+      "how": "Controls send movement and MoveAction (jump, dive, grab); obstacle collisions emit Collided and apply physics impulses via ApplyForce."
+    },
+    {
+      "concept": "Race courses & qualification quota",
+      "to": "racing (PassCheckpoint, RaceFinished) + tallies (qualified) + race-qualify-count / race-quota-reached / race-eliminate-unqualified",
+      "how": "Checkpoints must be passed in order; crossing the finish line emits RaceFinished, increments the qualified tally, and completes the level once qualifyLimit is reached. Unqualified players are eliminated via Kill."
+    },
+    {
+      "concept": "Slime hazards & checkpoint respawn",
+      "to": "hazards + spawning (spawn-checkpoint) + hazards.kill / race-hazard-respawn",
+      "how": "In Race rounds, HazardTriggered teleports the bean back to its last checkpoint; in Survival and Final rounds, HazardTriggered sends Kill with cause slime."
+    },
+    {
+      "concept": "Team & goal-scoring rounds",
+      "to": "teams (teams-balanced) + zones (ZoneEntered) + scoring (points-direct) + zone-goal-score",
+      "how": "Teams splits players into balanced sides; entering a goal zone awards 1 point to the owning team via AwardPoints."
+    },
+    {
+      "concept": "Final round win (Crown grab or Last Bean Standing)",
+      "to": "win (win-any: win-last-standing + win-timer) + interaction (crown-grabbed)",
+      "how": "In survival finals, the last living bean triggers win-last-standing; in Fall Mountain, completing the Interact on the Crown sends DeclareOutcome directly."
+    },
+    {
+      "concept": "Rewards, Season Pass & Cosmetic Shop",
+      "to": "economy (payout-formula, winner-crown) + progression (payout-xp) + shop (Purchase)",
+      "how": "OutcomeReached pays Kudos, Crowns (for 1st place) and Fame XP into saved Wallets and Profile; players spend Kudos/Show-Bucks on cosmetic unlocks."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Server-authoritative Show & round manager (flow, levels, win, tallies, racing, teams)",
+      "home": "Dedicated headless server NetworkManager + ServerGameManager (NetworkBehaviour) running authoritative round state, qualification quotas, and eliminations."
+    },
+    {
+      "thing": "60-player state & replication (Players, LifeState, RaceState, Scores, Motion)",
+      "home": "Player NetworkObject with NetworkVariables for placement/alive state, plus NetworkTransform / server-reconciled CharacterController for 60 beans."
+    },
+    {
+      "thing": "Bean character, physics obstacles & triggers (motion, space, hazards, zones)",
+      "home": "Bean prefab with CharacterController + Rigidbody ragdoll recovery; obstacle prefabs with kinematic Rigidbody sweepers and Collider trigger volumes."
+    },
+    {
+      "thing": "Third-person follow camera & HUD / Lobby menus",
+      "home": "Cinemachine FreeLook camera following the local bean; UI Toolkit / uGUI Canvas for qualification counter, round timer, elimination banner, and cosmetic shop."
+    },
+    {
+      "thing": "Course & cosmetic definitions (LevelDefs, TrackDefs, HazardDefs, ShopDefs, CurrencyDefs)",
+      "home": "ScriptableObject assets loaded via Addressables per round scene."
+    },
+    {
+      "thing": "Saved wallets, unlocks & party groups (Wallets, Profile, ShopStock, Groups)",
+      "home": "Persistent backend service / Cloud Save REST API synced with Unity Lobby/Relay for 4-player parties."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 78,
+    "verdict": "fits",
+    "summary": "Fall Guys maps cleanly onto v1.2 with zero extensions (18 modules, 31/81 model systems), using levels, racing, hazards, zones, teams, groups, win-any, and economy/shop to drive a multi-round 60-player Show. The core loop—race qualification quotas, survival eliminations, team golden-goal overtime, Final Crown grabs, and cosmetic purchases—runs end-to-end in the dry run, though chaotic bean-to-bean physics (grabbing, ragdolling), dynamic Show playlist selection, and daily/weekly shop rotations remain outside the model's typed fields.",
+    "strengths": [
+      "Nested round scopes via levels (LoadLevel, CompleteLevel) combined with match-scoped LifeState cleanly model multi-round elimination Shows where RaceState, Scores, and Tallies reset each round while eliminated players stay out.",
+      "racing.PassCheckpoint enforces sequential checkpoint order, lap completion, and place ranking out of the box, pairing directly with Tallies and GameRules.tuning.qualifyLimit for Race qualification quotas.",
+      "win-any (combining win-last-standing and win-timer with overtime) plus interaction.InteractionCompleted handles both Survival Finals (Hex-A-Gone) and interactable goal Finals (Fall Mountain Crown grab) without custom rules.",
+      "groups (CreateGroup, JoinGroup) and shop/progression (Purchase with { amount, currency }, GrantUnlock, GrantXP) express 4-player party limits and Kudos/Show-Bucks cosmetic unlocks natively."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves sequential checkpoint validation (out-of-order and repeat PassCheckpoint calls are ignored/refused), Race hazard checkpoint respawn via Teleport, qualification quota completion via Tallies, round-scope cleanup of RaceState/Tallies, and timeout elimination of unqualified beans via Kill.",
+      "Scenario 2 proves Survival round elimination via hazards.kill on HazardTriggered and real/game-time 60 s round timer expiration completing the level while survivors advance.",
+      "Scenario 3 proves non-scoring vs. scoring ZoneEntered handling, 1-1 tie detection on win-timer expiration, 30 s overtime timer creation, and golden-goal DeclareOutcome for the blue team.",
+      "Scenario 4 proves Crown InteractionCompleted triggering immediate DeclareOutcome, cancelling the active round timer, granting 1 Crown, paying 100/50/25 Kudos via payout-formula and 200/50/50 XP via progression.payout-xp, and refusing a second player's Crown grab.",
+      "Scenario 5 proves 2-player party creation and member-limit refusal via groups, obstacle Collided impulse application via ApplyForce, and last-bean-standing victory in a Survival Final.",
+      "Scenario 6 proves cosmetic shop Purchase deducting Kudos and granting UnlockDefs into Profile.unlocks, and refusing a Show-Bucks purchase when wallet funds are insufficient."
+    ],
+    "gaps": [
+      "levels.open-scope in core.json omits a default scope ('round'), so ScopeStarted fires with an empty scope unless the game file explicitly overrides it with set: { scope: 'round' } (shown in Scenarios 1 and 2).",
+      "EntityRegistry defaults to lifetime 'round'; when a round scope ends, clearScope calls forgetEntity and wipes all entity-keyed data including LifeState even when LifeState.lifetime is overridden to 'match'. Overriding EntityRegistry to 'match' preserves player eliminations across Show rounds (Scenarios 1 and 2), but prevents automatic cleanup of round-only entities like obstacles or the Crown.",
+      "LevelDefs has no qualifyLimit, roundKind, minPlayers, maxPlayers, or roundSlot (opener/mid/final) fields for Show playlist selection, forcing quotas into GameRules.tuning and round types into LevelDefs.tags (Scenarios 1, 2, 4, 5).",
+      "Bean-to-bean grabbing, pushing, diving, and ragdoll physics recovery have no dedicated fields in MovementDefs or InteractionDefs; Collided and ApplyForce only record lastForce while physical resolution remains opaque in the Unity engine (Scenario 5).",
+      "ShopDefs.restocks only supports 'round', 'run', or 'never', with no 'daily' or 'weekly' rotation option despite v1.2 adding the resets module (Scenario 6).",
+      "Teams and Groups are disconnected: there is no built-in way to keep a 4-player party (Groups) together on the same team in team rounds or sum squad points for Squads Show qualification (Scenario 5).",
+      "Engine-mapping: settings.players 'online-large' (50-100 online) pulls the 'massive-scale' capability ('100+ players in one match'), triggering a Unity partial-support warning even for 60-player matches; Unity's Netcode for GameObjects mapping (NetworkObject + NetworkTransform) also strains at 60 physics-simulated beans without custom interest management or Netcode for Entities, and cloud-saves is marked partial."
+    ],
+    "recommendations": [
+      "Give levels.open-scope a default set: { scope: 'round' } in core.json so round-scoped timers and links work out of the box.",
+      "Have clearScope in check.js respect EntityDefs.dataLifetime (or skip forgetting match-scoped tables like LifeState when an entity's own lifetime is 'match') so round props can despawn on round end without wiping player elimination state.",
+      "Add optional roundSlot, minPlayers, maxPlayers, and qualifyLimit fields to LevelDefs (or a Show/Tournament flow preset) for multi-round elimination playlists.",
+      "Add 'daily' and 'weekly' to ShopDefs.restocks and connect it to the resets module so live-service cosmetic stores can rotate on real-world timers.",
+      "Separate 50-100 player lobbies ('online-large') from 'massive-scale' (100+ players) in gameSettings/capabilities, or add a dedicated '60-player-lobby' capability tier so Unity isn't flagged for 100+ MMO scale."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Party battle royale",
+      "signatureMechanics": [
+        "Multi-round elimination Show (3-5 rounds shrinking from 60 players to 1 winner)",
+        "Obstacle course racing with sequential checkpoints, hazard respawns, and qualification quotas",
+        "Survival arenas with instant-elimination slime hazards and round timers",
+        "Team mini-games with goal-zone scoring and golden-goal overtime",
+        "Final round Crown grab or last-bean-standing victory with Fame XP and cosmetic shop progression"
+      ],
+      "modulesThatMatter": [
+        "online (net-authoritative), groups, teams (teams-balanced)",
+        "levels, flow, tallies, racing, spawning (spawn-checkpoint)",
+        "space, motion (move-character), hazards, zones, interaction",
+        "vitals, scoring (points-direct), win (win-any: win-last-standing + win-timer)",
+        "economy, shop, progression (payout-formula)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do 50 to 100 players compete online in a single match made of multiple elimination rounds?",
+        "Can small parties of friends queue together into the larger match?",
+        "Do some rounds require racing through checkpoints until a qualification quota is filled, while others eliminate players who fall into hazards or run out of time?",
+        "Are there team-based rounds where players split into balanced sides to score points in goals or zones, with overtime on a tie?",
+        "Does the final round end when one player grabs a goal object or is the last one standing?",
+        "Do players earn persistent currencies and XP from match placement to spend on cosmetic unlocks in a shop?"
+      ],
+      "missingSettings": [
+        "Match structure: multi-round elimination tournament / Show vs. single-stage match",
+        "Party / squad queueing size (e.g., 4-player parties in a 60-player lobby)",
+        "Live-service store cadence (daily/weekly rotating cosmetic shop and season pass)",
+        "Physics simulation model (server-reconciled character physics and ragdoll collisions)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "runs",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "tallies",
+            "scoring",
+            "levels"
+          ]
+        },
+        "phases": [
+          "lobby",
+          "intro",
+          "playing",
+          "qualification",
+          "results"
+        ],
+        "roundsToPlay": 4
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 90,
+        "scoreToWin": 1,
+        "lives": 1,
+        "teamCount": 2,
+        "seed": 1,
+        "respawnSeconds": 2,
+        "tuning": {
+          "qualifyLimit": 40,
+          "famePerRound": 50,
+          "winnerBonusFame": 150
+        }
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "bean",
+        "prefab": "Prefabs/Bean",
+        "startTags": [
+          "player"
+        ],
+        "poolSize": 60,
+        "dataLifetime": "match",
+        "movementProfile": "bean"
+      },
+      {
+        "defId": "crown",
+        "prefab": "Prefabs/Crown",
+        "startTags": [
+          "crown"
+        ],
+        "poolSize": 1,
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "fall-ball",
+        "prefab": "Prefabs/FallBall",
+        "startTags": [
+          "ball"
+        ],
+        "poolSize": 4,
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "spinning-bar",
+        "prefab": "Prefabs/SpinningBar",
+        "startTags": [
+          "obstacle"
+        ],
+        "poolSize": 12,
+        "dataLifetime": "round",
+        "tuning": {
+          "knockbackImpulse": 12
+        }
+      },
+      {
+        "defId": "big-yeetus",
+        "prefab": "Prefabs/BigYeetus",
+        "startTags": [
+          "obstacle"
+        ],
+        "poolSize": 4,
+        "dataLifetime": "round",
+        "tuning": {
+          "knockbackImpulse": 24
+        }
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "bean",
+        "rule": "move-character",
+        "speed": 9.5,
+        "accel": 28,
+        "jump": 7.2,
+        "dash": 11,
+        "coyoteMs": 120,
+        "bufferMs": 100,
+        "actions": {
+          "dive": {
+            "resource": "dive",
+            "drainPerSecond": 0
+          },
+          "grab": {
+            "resource": "grab",
+            "drainPerSecond": 0
+          }
+        },
+        "tuning": {
+          "airControl": 0.65,
+          "ragdollRecoverySeconds": 0.9
+        }
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "dizzy-heights",
+        "map": "dizzy_heights",
+        "next": [
+          "roll-out",
+          "fall-ball"
+        ],
+        "tags": [
+          "race"
+        ]
+      },
+      {
+        "levelId": "door-dash",
+        "map": "door_dash",
+        "next": [
+          "roll-out",
+          "jump-club"
+        ],
+        "tags": [
+          "race"
+        ]
+      },
+      {
+        "levelId": "slime-climb",
+        "map": "slime_climb",
+        "next": [
+          "hex-a-gone",
+          "fall-mountain"
+        ],
+        "tags": [
+          "race",
+          "elimination"
+        ]
+      },
+      {
+        "levelId": "roll-out",
+        "map": "roll_out",
+        "next": [
+          "fall-ball",
+          "hex-a-gone"
+        ],
+        "rulesOverride": {
+          "roundSeconds": 60
+        },
+        "tags": [
+          "survival"
+        ]
+      },
+      {
+        "levelId": "jump-club",
+        "map": "jump_club",
+        "next": [
+          "fall-ball",
+          "fall-mountain"
+        ],
+        "rulesOverride": {
+          "roundSeconds": 60
+        },
+        "tags": [
+          "survival"
+        ]
+      },
+      {
+        "levelId": "fall-ball",
+        "map": "fall_ball",
+        "next": [
+          "fall-mountain",
+          "hex-a-gone"
+        ],
+        "rulesOverride": {
+          "roundSeconds": 120,
+          "teamCount": 2
+        },
+        "tags": [
+          "team"
+        ]
+      },
+      {
+        "levelId": "fall-mountain",
+        "map": "fall_mountain",
+        "next": [],
+        "rulesOverride": {
+          "roundSeconds": 180
+        },
+        "tags": [
+          "final",
+          "race"
+        ]
+      },
+      {
+        "levelId": "hex-a-gone",
+        "map": "hex_a_gone",
+        "next": [],
+        "rulesOverride": {
+          "roundSeconds": 300
+        },
+        "tags": [
+          "final",
+          "survival"
+        ]
+      }
+    ],
+    "TrackDefs": [
+      {
+        "trackId": "dizzy-heights",
+        "checkpoints": 3,
+        "laps": 1
+      },
+      {
+        "trackId": "door-dash",
+        "checkpoints": 3,
+        "laps": 1
+      },
+      {
+        "trackId": "slime-climb",
+        "checkpoints": 4,
+        "laps": 1
+      },
+      {
+        "trackId": "fall-mountain",
+        "checkpoints": 3,
+        "laps": 1
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "slime-pit",
+        "effect": "instant-elimination",
+        "interval": 0
+      },
+      {
+        "hazardId": "blast-ball",
+        "effect": "knockback-impulse",
+        "interval": 0
+      },
+      {
+        "hazardId": "rhino-charge",
+        "effect": "knockback-impulse",
+        "interval": 0
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "blue-goal",
+        "volume": "box-6x4x3",
+        "properties": [
+          {
+            "property": "goal",
+            "value": "yellow"
+          }
+        ],
+        "scores": "yellow"
+      },
+      {
+        "zoneId": "yellow-goal",
+        "volume": "box-6x4x3",
+        "properties": [
+          {
+            "property": "goal",
+            "value": "blue"
+          }
+        ],
+        "scores": "blue"
+      },
+      {
+        "zoneId": "center-field",
+        "volume": "box-30x10x30",
+        "properties": [
+          {
+            "property": "playfield",
+            "value": "true"
+          }
+        ],
+        "scores": ""
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "crown-grab",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 1.5,
+        "result": "DeclareOutcome"
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "kudos",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "crowns",
+        "start": 0,
+        "max": 99999,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "show-bucks",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": "saved"
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "costume-pineapple",
+        "sells": "unlock-pineapple",
+        "price": {
+          "amount": 400,
+          "currency": "kudos"
+        },
+        "stock": 1,
+        "restocks": "never",
+        "currency": "kudos",
+        "kind": "unlock"
+      },
+      {
+        "offerId": "emote-clap",
+        "sells": "unlock-clap",
+        "price": {
+          "amount": 200,
+          "currency": "show-bucks"
+        },
+        "stock": 1,
+        "restocks": "never",
+        "currency": "show-bucks",
+        "kind": "unlock"
+      },
+      {
+        "offerId": "pattern-stripes",
+        "sells": "unlock-stripes",
+        "price": {
+          "amount": 250,
+          "currency": "kudos"
+        },
+        "stock": 1,
+        "restocks": "never",
+        "currency": "kudos",
+        "kind": "unlock"
+      },
+      {
+        "offerId": "costume-hotdog",
+        "sells": "unlock-hotdog",
+        "price": {
+          "amount": 800,
+          "currency": "show-bucks"
+        },
+        "stock": 1,
+        "restocks": "never",
+        "currency": "show-bucks",
+        "kind": "unlock"
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "unlock-pineapple",
+        "requires": [],
+        "grants": "Pineapple Costume"
+      },
+      {
+        "unlockId": "unlock-clap",
+        "requires": [],
+        "grants": "Clap Emote"
+      },
+      {
+        "unlockId": "unlock-stripes",
+        "requires": [],
+        "grants": "Stripes Pattern"
+      },
+      {
+        "unlockId": "unlock-hotdog",
+        "requires": [],
+        "grants": "Hotdog Costume"
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "player",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "obstacle",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "crown",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "ball",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "eliminated",
+        "parent": "",
+        "blocks": [
+          "MoveAction",
+          "Interact"
+        ]
+      }
+    ]
+  },
+  "tuningNote": "Numbers are designed to fit Fall Guys (Mediatonic's exact internal physics constants and shop prices vary by season); distances/speeds are in metres and metres per second, timers in seconds, and shop prices in Kudos or Show-Bucks.",
+  "tuningGaps": [
+    "LevelDefs has no qualifyLimit or roundKind field, so qualification quotas sit in GameRules.tuning and round types in LevelDefs.tags.",
+    "LevelDefs has no minPlayers, maxPlayers or roundSlot (opener/mid/final) fields for Show playlist round selection.",
+    "ShopDefs.restocks only supports round, run or never (no daily or weekly cosmetic store rotation).",
+    "MovementDefs has no dedicated grabForce, diveImpulse or ragdollThreshold fields, requiring MovementDefs.tuning."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do 100+ players in one match (needed by this game). Check the limits before building.",
+        "ids": [
+          "massive-scale"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do saves kept online across devices (needed by this game). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LapCompleted (from Racing).",
+        "ids": [
+          "racing",
+          "LapCompleted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to GroupChanged (from Groups).",
+        "ids": [
+          "groups",
+          "GroupChanged"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "zones",
+      "levels",
+      "motion",
+      "vitals",
+      "hazards",
+      "economy",
+      "shop",
+      "tallies",
+      "scoring",
+      "win",
+      "racing",
+      "progression",
+      "groups"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "levels",
+      "vitals",
+      "hazards",
+      "economy",
+      "shop",
+      "scoring",
+      "win",
+      "racing",
+      "progression",
+      "motion",
+      "zones",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "groups"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "physics-ball",
+        "name": "Responsive physics objects (balls, crates)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "massive-scale",
+        "name": "100+ players in one match",
+        "by": "this game",
+        "support": "partial"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "this game",
+        "support": "partial"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 31,
+    "totalSystems": 81,
+    "usedPercent": 38,
+    "usedModules": 18,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Race qualification quota, checkpoint respawn, and timeout elimination: loading Dizzy Heights opens the round scope and starts the 90 s timer; falling into slime teleports b1 to its last checkpoint instead of eliminating it; p1 passes checkpoints in order (skipping checkpoint 2 is ignored) to finish 1st and a repeat checkpoint is refused; p2 finishes 2nd, filling the qualifyLimit (2), which completes the level, closes the round scope, and eliminates unqualified p3 (b3)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "dizzy-heights"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "dizzy-heights"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "round-timer-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "round",
+              "clock": "game",
+              "seconds": 90
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "race-hazard-respawn",
+            "send": "Teleport",
+            "fields": {
+              "at": "checkpoint",
+              "resetVelocity": true,
+              "entityId": "b1"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p1",
+              "checkpoint": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p1",
+              "checkpoint": 0
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p1",
+              "checkpoint": 2
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p1",
+              "checkpoint": 0
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "race-qualify-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "qualified",
+              "amount": 1
+            },
+            "on": "RaceFinished"
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p1",
+              "checkpoint": 1
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p2",
+              "checkpoint": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p2",
+              "checkpoint": 2
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p2",
+              "checkpoint": 0
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "race-qualify-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "qualified",
+              "amount": 1
+            },
+            "on": "RaceFinished"
+          },
+          {
+            "link": "race-quota-reached",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "dizzy-heights"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "completed"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "race-eliminate-unqualified",
+            "send": "Kill",
+            "fields": {
+              "cause": "time",
+              "by": "round",
+              "entityId": "b3"
+            },
+            "on": "LevelCompleted"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "HazardTriggered",
+          "Teleported",
+          "CheckpointPassed",
+          "CheckpointPassed",
+          "CheckpointPassed",
+          "RaceFinished",
+          "TallyChanged",
+          "CheckpointPassed",
+          "CheckpointPassed",
+          "CheckpointPassed",
+          "RaceFinished",
+          "TallyChanged",
+          "LevelCompleted",
+          "ScopeEnded",
+          "Died"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Survival round slime elimination and timer completion: loading Roll Out opens the round scope and starts the 60 s timer; b3 touches the slime pit and is eliminated via hazards.kill; waiting 60 s expires the round timer, completing the level and ending the round scope while survivors b1 and b2 advance",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "roll-out"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "roll-out"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "round-timer-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "round",
+              "clock": "game",
+              "seconds": 60
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "hazards.kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "slime",
+              "entityId": "b3",
+              "by": "slime-pit"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "round-timeout-complete",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "roll-out"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "completed"
+            },
+            "on": "LevelCompleted"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "HazardTriggered",
+          "Died",
+          "TimerExpired",
+          "LevelCompleted",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Team goal scoring and overtime golden-goal win: entering a non-scoring zone awards nothing; when the show-final timer expires tied 1-1, win-timer starts a 30 s overtime timer; a ball entering yellow-goal awards 1 point to blue via zone-goal-score, and win-timer declares blue the overtime winner",
+        "sent": [
+          {
+            "link": "rule:win-timer#3",
+            "send": "StartTimer",
+            "fields": {
+              "name": "overtime",
+              "scope": "match",
+              "seconds": 30
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "zone-goal-score",
+            "send": "AwardPoints",
+            "fields": {
+              "points": 1,
+              "reason": "goal",
+              "who": "blue"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "rule:win-timer#4",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "overtime",
+              "winner": "blue"
+            },
+            "on": "ScoreChanged"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "show",
+              "playerId": "p1",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "show",
+              "playerId": "p2",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "winner-crown",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "crowns",
+              "amount": 1,
+              "playerId": "blue"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "show-over-cancel-timer",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "round"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "kudos",
+              "playerId": "p1",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "kudos",
+              "playerId": "p2",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "ZoneEntered",
+          "TimerExpired",
+          "ZoneEntered",
+          "ScoreChanged",
+          "OutcomeReached",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Final round Crown grab, payouts, and refused second grab: p1 interacts with the Crown on Fall Mountain; crown-grabbed declares p1 the winner, winner-crown grants 1 Crown, payout-formula pays 100/50/25 Kudos, progression.payout-xp pays 200/50/50 XP, the round timer is cancelled, and p2's subsequent Crown grab is refused",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "crown#1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "crown-grabbed",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "crown grabbed",
+              "winner": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "show",
+              "playerId": "p1",
+              "amount": 200
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "show",
+              "playerId": "p2",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "show",
+              "playerId": "p3",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "winner-crown",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "crowns",
+              "amount": 1,
+              "playerId": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "show-over-cancel-timer",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "round"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "kudos",
+              "playerId": "p1",
+              "amount": 100
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "kudos",
+              "playerId": "p2",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "kudos",
+              "playerId": "p3",
+              "amount": 25
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p2",
+              "entityId": "crown#1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "crown-grabbed",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "crown grabbed",
+              "winner": "p2"
+            },
+            "on": "InteractionCompleted",
+            "refused": true
+          }
+        ],
+        "events": [
+          "Interacted",
+          "InteractionCompleted",
+          "OutcomeReached",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "Interacted",
+          "InteractionCompleted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Party groups, obstacle knockback, and Survival Final last-bean-standing: p1 creates a 2-player party, p2 joins, and p3 is refused at the limit; in Hex-A-Gone, b1 collides with spinning-bar#1 and receives ApplyForce; b2 falls into the slime pit and is eliminated, leaving b1 as the last standing winner",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CreateGroup",
+            "fields": {
+              "kind": "party",
+              "leader": "p1",
+              "limit": 2,
+              "name": "Squad"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "JoinGroup",
+            "fields": {
+              "groupId": "party#1",
+              "playerId": "p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "JoinGroup",
+            "fields": {
+              "groupId": "party#1",
+              "playerId": "p3"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "obstacle-knockback",
+            "send": "ApplyForce",
+            "fields": {
+              "entityId": "b1",
+              "force": [
+                5,
+                2,
+                0
+              ]
+            },
+            "on": "Collided"
+          },
+          {
+            "link": "hazards.kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "slime",
+              "entityId": "b2",
+              "by": "slime-pit"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "rule:win-last-standing",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "last standing",
+              "winner": "b1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "show",
+              "playerId": "p1",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "show",
+              "playerId": "p2",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "show",
+              "playerId": "p3",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "winner-crown",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "crowns",
+              "amount": 1,
+              "playerId": "b1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "show-over-cancel-timer",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "round"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "kudos",
+              "playerId": "p1",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "kudos",
+              "playerId": "p2",
+              "amount": 25
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "kudos",
+              "playerId": "p3",
+              "amount": 25
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "GroupChanged",
+          "GroupChanged",
+          "Collided",
+          "HazardTriggered",
+          "Died",
+          "OutcomeReached",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Cosmetic shop purchase and refused insufficient-funds purchase: p1 buys costume-pineapple for 400 kudos (500 -> 100) and receives unlock-pineapple; buying emote-clap for 200 show-bucks with only 100 left is refused",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "costume-pineapple"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-unlock",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "unlock-pineapple"
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "emote-clap"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "Unlocked"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

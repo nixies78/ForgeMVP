@@ -1,0 +1,4448 @@
+{
+  "id": "balatro",
+  "name": "Balatro",
+  "type": "Poker-hand roguelike deckbuilder with jokers",
+  "preset": "card_board",
+  "engine": "godot",
+  "players": "1",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Single-player poker-hand roguelike deckbuilder across 8 Antes of Small, Big, and Boss Blinds: players draw from a 52-card deck, submit or discard up to 5 cards to trigger Chips x Mult poker-hand scoring modified by Joker triggers and card enhancements, spend dollars in the between-blind shop on Jokers, Tarot/Planet/Spectral consumables, Booster Packs, and Vouchers, and win by clearing the Ante 8 Boss Blind or lose on running out of hands.",
+  "settings": {
+    "view": "fixed-screen",
+    "camera": "fixed",
+    "platform": [
+      "pc",
+      "console",
+      "mobile"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "session": "run",
+    "save": "checkpoint",
+    "world": [
+      "run",
+      "save"
+    ],
+    "time": "turns",
+    "players": "solo"
+  },
+  "modules": [
+    "cards",
+    "turns",
+    "attributes",
+    "scoring",
+    "win",
+    "levels",
+    "economy",
+    "shop",
+    "inventory",
+    "offers",
+    "triggers",
+    "tallies",
+    "difficulty",
+    "progression"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "turns-alternate",
+    "points-direct",
+    "win-any",
+    "win-final-level",
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-final-level",
+        "win-conditions"
+      ]
+    },
+    "win-final-level": {
+      "finalLevel": "ante-8-boss",
+      "side": "player"
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "player",
+          "result": "lose",
+          "reads": [
+            "AttributeState",
+            "Scores",
+            "LevelState",
+            "BlindDefs"
+          ],
+          "when": "exists(LevelState['main']) and exists(BlindDefs[LevelState['main'].levelId]) and not default(LevelState['main'].completed, false) and default(AttributeState['p1']['hands'].current, 1) <= 0 and default(Scores['p1'].points, 0) < BlindDefs[LevelState['main'].levelId].targetChips",
+          "reason": "out of hands"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Wallets": "run",
+    "Inventories": "run",
+    "DeckList": "run",
+    "Decks": "round",
+    "Scores": "round",
+    "Tallies": "run",
+    "Outcome": "run",
+    "Difficulty": "run",
+    "ShopStock": "round",
+    "Offers": "round",
+    "Flags": "run"
+  },
+  "settleOrder": {
+    "round": [
+      "offers",
+      "shop",
+      "scoring"
+    ],
+    "run": [
+      "economy",
+      "tallies",
+      "progression"
+    ]
+  },
+  "needs": [
+    "two-d",
+    "custom-ui",
+    "saved-per-player"
+  ],
+  "tags": {
+    "commands": {
+      "SubmitHand": [
+        "choice"
+      ],
+      "DiscardCards": [
+        "choice"
+      ],
+      "SetItemState": [
+        "choice"
+      ],
+      "SelectSlot": [
+        "choice"
+      ]
+    },
+    "events": {
+      "HandEvaluated": [
+        "trigger"
+      ],
+      "CardsDiscarded": [
+        "trigger"
+      ],
+      "PokerHandUpgraded": [
+        "hud",
+        "cue"
+      ]
+    },
+    "data": {
+      "PokerHands": [
+        "hud",
+        "menu"
+      ],
+      "BlindDefs": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "if": {
+        "reads": [],
+        "test": "event.levelId != 'shop'"
+      },
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "id": "blind-setup",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [
+          "BlindDefs"
+        ],
+        "test": "event.scope == 'round' and exists(BlindDefs[event.id])"
+      },
+      "sends": [
+        {
+          "send": "ShuffleDeck",
+          "set": {
+            "playerId": "p1"
+          },
+          "copy": false
+        },
+        {
+          "send": "DrawCards",
+          "set": {
+            "playerId": "p1"
+          },
+          "expr": {
+            "count": "default(GameRules.tuning.handSize, 8)"
+          },
+          "copy": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "set": {
+            "entityId": "p1",
+            "attribute": "hands",
+            "source": "blind"
+          },
+          "expr": {
+            "to": "default(GameRules.tuning.baseHands, 4)"
+          },
+          "copy": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "set": {
+            "entityId": "p1",
+            "attribute": "discards",
+            "source": "blind"
+          },
+          "expr": {
+            "to": "default(GameRules.tuning.baseDiscards, 3)"
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTurns",
+          "set": {
+            "participants": [
+              "p1"
+            ],
+            "mode": "alternate"
+          },
+          "copy": false
+        }
+      ],
+      "reads": [
+        "GameRules"
+      ],
+      "order": 1
+    },
+    {
+      "id": "discard-draws",
+      "on": "CardsDiscarded",
+      "send": "DrawCards",
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "expr": {
+        "count": "count(event.cards)"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "hand-score-points",
+      "on": "HandReadyToScore",
+      "send": "AwardPoints",
+      "reads": [
+        "AttributeState"
+      ],
+      "let": {
+        "c": "default(AttributeState[event.playerId]['chips'].current, 0)",
+        "m": "default(AttributeState[event.playerId]['mult'].current, 1)"
+      },
+      "map": {
+        "who": "event.playerId"
+      },
+      "expr": {
+        "points": "floor(c * m)"
+      },
+      "set": {
+        "reason": "poker hand"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "hand-draw-back",
+      "on": "HandReadyToScore",
+      "send": "DrawCards",
+      "reads": [
+        "Decks",
+        "GameRules",
+        "Scores",
+        "LevelState",
+        "BlindDefs"
+      ],
+      "if": {
+        "reads": [
+          "Scores",
+          "LevelState",
+          "BlindDefs",
+          "AttributeState"
+        ],
+        "test": "default(AttributeState[event.playerId]['hands'].current, 0) > 0 and exists(LevelState['main']) and exists(BlindDefs[LevelState['main'].levelId]) and default(Scores[event.playerId].points, 0) < BlindDefs[LevelState['main'].levelId].targetChips"
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "expr": {
+        "count": "max(0, default(GameRules.tuning.handSize, 8) - count(default(Decks[event.playerId].hand, [])))"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "blind-cleared",
+      "on": "ScoreChanged",
+      "send": "CompleteLevel",
+      "reads": [
+        "LevelState",
+        "BlindDefs"
+      ],
+      "if": {
+        "reads": [
+          "LevelState",
+          "BlindDefs"
+        ],
+        "test": "exists(LevelState['main']) and not default(LevelState['main'].completed, false) and exists(BlindDefs[LevelState['main'].levelId]) and event.points >= BlindDefs[LevelState['main'].levelId].targetChips"
+      },
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "blind-payout",
+      "on": "LevelCompleted",
+      "send": "GrantCurrency",
+      "reads": [
+        "BlindDefs",
+        "AttributeState",
+        "Wallets",
+        "GameRules"
+      ],
+      "if": {
+        "reads": [
+          "BlindDefs"
+        ],
+        "test": "exists(BlindDefs[event.levelId])"
+      },
+      "let": {
+        "base": "default(BlindDefs[event.levelId].reward, 3)",
+        "handsLeft": "default(AttributeState['p1']['hands'].current, 0)",
+        "dollars": "default(Wallets['p1']['dollars'].amount, 0)",
+        "interestCap": "default(GameRules.tuning.interestCap, 5)",
+        "interest": "min(interestCap, floor(dollars / 5))"
+      },
+      "set": {
+        "playerId": "p1",
+        "currency": "dollars"
+      },
+      "expr": {
+        "amount": "base + handsLeft + interest"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "use": "levels.close-scope",
+      "set": {
+        "scope": "round",
+        "reason": "cleared"
+      },
+      "order": 2
+    },
+    {
+      "id": "round-exit",
+      "on": "NextChosen",
+      "send": "EndScope",
+      "set": {
+        "scope": "round",
+        "reason": "next"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "shop-pack-offer",
+      "on": "Purchased",
+      "send": "MakeOffer",
+      "reads": [
+        "ShopDefs",
+        "RewardPools"
+      ],
+      "if": {
+        "reads": [
+          "ShopDefs"
+        ],
+        "test": "exists(ShopDefs[event.offerId]) and startsWith(event.offerId, 'pack-')"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "poolId": "ShopDefs[event.offerId].sells",
+        "count": "default(RewardPools[ShopDefs[event.offerId].sells].count, 3)"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "planet-upgrades-hand",
+      "on": "ItemUsed",
+      "send": "UpgradePokerHand",
+      "reads": [
+        "ItemDefs"
+      ],
+      "if": {
+        "reads": [],
+        "test": "startsWith(event.itemId, 'planet-')"
+      },
+      "map": {
+        "playerId": "event.containerId",
+        "handType": "default(ItemDefs[event.itemId].states[0], 'Pair')",
+        "chips": "default(ItemDefs[event.itemId].states[1], 15)",
+        "mult": "default(ItemDefs[event.itemId].states[2], 1)"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "run-close",
+      "on": "OutcomeReached",
+      "sends": [
+        {
+          "send": "EndScope",
+          "set": {
+            "scope": "round",
+            "reason": "runOver"
+          },
+          "copy": false
+        },
+        {
+          "send": "EndScope",
+          "set": {
+            "scope": "run"
+          },
+          "map": {
+            "reason": "event.reason"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1
+    },
+    {
+      "id": "best-hand-record",
+      "on": "ScoreChanged",
+      "send": "RecordBest",
+      "reads": [
+        "Tallies"
+      ],
+      "set": {
+        "for": "p1",
+        "name": "bestHand",
+        "key": "run"
+      },
+      "copy": false,
+      "order": 2
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Blind setup, Joker triggers, poker hand scoring, and blind clear with interest payout",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "p1"
+          }
+        ],
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "handSize": 8,
+            "baseHands": 4,
+            "baseDiscards": 3,
+            "interestCap": 5
+          }
+        },
+        "BlindDefs": [
+          {
+            "blindId": "ante-1-small",
+            "ante": 1,
+            "kind": "small",
+            "targetChips": 300,
+            "reward": 3,
+            "bossEffect": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "ante-1-small",
+            "map": "blind_small",
+            "next": "ante-1-big",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "blind",
+              "small"
+            ]
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "lobby",
+            "loaded": true,
+            "completed": true,
+            "offered": [
+              "ante-1-small"
+            ]
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [
+              "AS",
+              "AD",
+              "KH",
+              "KD",
+              "JC",
+              "10S",
+              "9H",
+              "8D",
+              "7C",
+              "6S",
+              "5H",
+              "4D"
+            ],
+            "hand": [],
+            "discard": [],
+            "exhaust": []
+          }
+        ],
+        "PokerHands": [
+          {
+            "playerId": "p1",
+            "handType": "Pair",
+            "level": 1,
+            "baseChips": 10,
+            "baseMult": 2,
+            "playedCount": 0
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "jolly-joker",
+                "count": 1
+              },
+              {
+                "itemId": "scary-face",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "jolly-joker",
+            "stack": 1,
+            "consumedOnUse": false,
+            "triggers": [
+              {
+                "on": "HandEvaluated",
+                "if": "event.playerId == holder and event.handType == 'Pair'",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "addMult",
+                  "magnitude": 8
+                },
+                "map": {
+                  "target": "holder",
+                  "source": "'jolly-joker'"
+                }
+              }
+            ]
+          },
+          {
+            "itemId": "scary-face",
+            "stack": 1,
+            "consumedOnUse": false,
+            "triggers": [
+              {
+                "on": "HandEvaluated",
+                "if": "event.playerId == holder and has(event.cards, 'KH')",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "addChips",
+                  "magnitude": 30
+                },
+                "map": {
+                  "target": "holder",
+                  "source": "'scary-face'"
+                }
+              }
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "addChips",
+            "duration": "instant",
+            "attribute": "chips",
+            "attributeChange": "add",
+            "amount": 0
+          },
+          {
+            "effectId": "addMult",
+            "duration": "instant",
+            "attribute": "mult",
+            "attributeChange": "add",
+            "amount": 0
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "hands",
+            "min": 0,
+            "max": 20,
+            "default": 4
+          },
+          {
+            "attribute": "discards",
+            "min": 0,
+            "max": 20,
+            "default": 3
+          },
+          {
+            "attribute": "chips",
+            "min": 0,
+            "max": 1000000,
+            "default": 0
+          },
+          {
+            "attribute": "mult",
+            "min": 0,
+            "max": 1000000,
+            "default": 1
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "dollars",
+            "amount": 10
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "dollars",
+            "start": 4,
+            "keptAcross": [
+              "round"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "ante-1-small"
+          }
+        },
+        {
+          "send": "SubmitHand",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "AS",
+              "AD",
+              "KH"
+            ],
+            "handType": "Pair"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "ante-1-small"
+          },
+          "refused": false
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "ante-1-small"
+          }
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 8
+          }
+        },
+        {
+          "send": "SubmitHand",
+          "fields": {
+            "playerId": "p1",
+            "handType": "Pair"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "addMult",
+            "target": "p1",
+            "magnitude": 8
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "addChips",
+            "target": "p1",
+            "magnitude": 30
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "p1",
+            "points": 400,
+            "reason": "poker hand"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "ante-1-small"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "dollars",
+            "amount": 8
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "cleared"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "ante-1-small"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "ante-1-small"
+          }
+        },
+        {
+          "id": "HandEvaluated",
+          "payload": {
+            "playerId": "p1",
+            "handType": "Pair"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "p1",
+            "attribute": "mult",
+            "from": 2,
+            "to": 10
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "p1",
+            "attribute": "chips",
+            "from": 10,
+            "to": 40
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "p1",
+            "points": 400,
+            "previous": 0
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "ante-1-small"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "dollars",
+            "amount": 18,
+            "previous": 10
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "cleared"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['dollars'].amount == 18",
+        "LevelState['main'].levelId == 'ante-1-small'",
+        "LevelState['main'].completed == true",
+        "PokerHands['p1']['Pair'].playedCount == 1",
+        "not exists(AttributeState['p1'])",
+        "not exists(Scores['p1'])",
+        "not exists(Decks['p1'])"
+      ]
+    },
+    {
+      "name": "Multi-card discard, replacement draw, and refused invalid plays",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "p1"
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [
+              "9C",
+              "10D",
+              "JH",
+              "QS",
+              "KC",
+              "AD"
+            ],
+            "hand": [
+              "2C",
+              "3D",
+              "4H",
+              "5S",
+              "6C",
+              "7D",
+              "8H",
+              "9S"
+            ],
+            "discard": [],
+            "exhaust": []
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "hands",
+            "min": 0,
+            "max": 20,
+            "default": 4
+          },
+          {
+            "attribute": "discards",
+            "min": 0,
+            "max": 20,
+            "default": 3
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "p1",
+            "attribute": "hands",
+            "base": 4,
+            "current": 4
+          },
+          {
+            "entityId": "p1",
+            "attribute": "discards",
+            "base": 3,
+            "current": 3
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "DiscardCards",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "2C",
+              "3D",
+              "4H"
+            ]
+          }
+        },
+        {
+          "send": "DiscardCards",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "5S",
+              "6C",
+              "7D",
+              "8H",
+              "9S",
+              "9C"
+            ]
+          }
+        },
+        {
+          "send": "SubmitHand",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "ZZ"
+            ],
+            "handType": "High Card"
+          }
+        },
+        {
+          "send": "DiscardCards",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "5S"
+            ]
+          }
+        },
+        {
+          "send": "DiscardCards",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "6C"
+            ]
+          }
+        },
+        {
+          "send": "DiscardCards",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "7D"
+            ]
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "DiscardCards",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "2C",
+              "3D",
+              "4H"
+            ]
+          },
+          "refused": false
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 3
+          }
+        },
+        {
+          "send": "DiscardCards",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "5S",
+              "6C",
+              "7D",
+              "8H",
+              "9S",
+              "9C"
+            ]
+          },
+          "refused": true
+        },
+        {
+          "send": "SubmitHand",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "ZZ"
+            ]
+          },
+          "refused": true
+        },
+        {
+          "send": "DiscardCards",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "5S"
+            ]
+          },
+          "refused": false
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 1
+          }
+        },
+        {
+          "send": "DiscardCards",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "6C"
+            ]
+          },
+          "refused": false
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 1
+          }
+        },
+        {
+          "send": "DiscardCards",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "7D"
+            ]
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "p1",
+            "attribute": "discards",
+            "from": 3,
+            "to": 2
+          }
+        },
+        {
+          "id": "CardsDiscarded",
+          "payload": {
+            "playerId": "p1",
+            "cards": [
+              "2C",
+              "3D",
+              "4H"
+            ]
+          }
+        },
+        {
+          "id": "CardDrawn",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "9C"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "p1",
+            "attribute": "discards",
+            "from": 2,
+            "to": 1
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "p1",
+            "attribute": "discards",
+            "from": 1,
+            "to": 0
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['p1']['discards'].current == 0",
+        "AttributeState['p1']['hands'].current == 4",
+        "count(Decks['p1'].hand) == 8",
+        "count(Decks['p1'].discard) == 5",
+        "count(Decks['p1'].draw) == 1",
+        "hasAll(Decks['p1'].hand, ['7D', '8H', '9S', '9C', '10D', 'JH', 'QS', 'KC'])"
+      ]
+    },
+    {
+      "name": "Shop purchase, Celestial Pack offer, Planet card upgrade, and refused purchase",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "p1"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "dollars",
+            "amount": 15
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": []
+          }
+        ],
+        "PokerHands": [
+          {
+            "playerId": "p1",
+            "handType": "Pair",
+            "level": 1,
+            "baseChips": 10,
+            "baseMult": 2,
+            "playedCount": 0
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "joker-basic",
+            "sells": "joker-basic",
+            "price": 4,
+            "currency": "dollars",
+            "kind": "item",
+            "stock": 1,
+            "restocks": "round"
+          },
+          {
+            "offerId": "pack-celestial",
+            "sells": "celestial-pack",
+            "price": 4,
+            "currency": "dollars",
+            "kind": "offer",
+            "stock": 1,
+            "restocks": "round"
+          },
+          {
+            "offerId": "voucher-overstock",
+            "sells": "overstock",
+            "price": 10,
+            "currency": "dollars",
+            "kind": "unlock",
+            "stock": 1,
+            "restocks": "never"
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "celestial-pack",
+            "entries": [
+              {
+                "reward": "planet-mercury",
+                "kind": "item",
+                "weight": 10,
+                "rarity": "common",
+                "slot": "",
+                "amount": 1
+              },
+              {
+                "reward": "planet-venus",
+                "kind": "item",
+                "weight": 10,
+                "rarity": "common",
+                "slot": "",
+                "amount": 1
+              }
+            ],
+            "from": "pool",
+            "count": 2,
+            "unique": true
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "joker-basic",
+            "stack": 1,
+            "consumedOnUse": false
+          },
+          {
+            "itemId": "planet-mercury",
+            "stack": 1,
+            "states": [
+              "Pair",
+              15,
+              1
+            ],
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "planet-venus",
+            "stack": 1,
+            "states": [
+              "Three of a Kind",
+              20,
+              2
+            ],
+            "consumedOnUse": true
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "joker-basic"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "pack-celestial"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "voucher-overstock"
+          }
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "celestial-pack#1",
+            "choice": "planet-mercury"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "planet-mercury",
+            "target": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "joker-basic"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "joker-basic",
+            "count": 1
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "pack-celestial"
+          },
+          "refused": false
+        },
+        {
+          "send": "MakeOffer",
+          "fields": {
+            "playerId": "p1",
+            "poolId": "celestial-pack",
+            "count": 2
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "voucher-overstock"
+          },
+          "refused": true
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "celestial-pack#1",
+            "choice": "planet-mercury"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "planet-mercury",
+            "count": 1
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "planet-mercury"
+          },
+          "refused": false
+        },
+        {
+          "send": "UpgradePokerHand",
+          "fields": {
+            "playerId": "p1",
+            "handType": "Pair",
+            "chips": 15,
+            "mult": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "dollars",
+            "amount": 11,
+            "previous": 15
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "joker-basic",
+            "count": 1
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "dollars",
+            "amount": 7,
+            "previous": 11
+          }
+        },
+        {
+          "id": "OfferMade",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "celestial-pack#1"
+          }
+        },
+        {
+          "id": "OfferPicked",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "celestial-pack#1",
+            "reward": "planet-mercury",
+            "kind": "item"
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "planet-mercury",
+            "consumed": true
+          }
+        },
+        {
+          "id": "PokerHandUpgraded",
+          "payload": {
+            "playerId": "p1",
+            "handType": "Pair",
+            "level": 2,
+            "baseChips": 25,
+            "baseMult": 3
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['dollars'].amount == 7",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'joker-basic').count) == 1",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'planet-mercury').count) == 0",
+        "PokerHands['p1']['Pair'].level == 2",
+        "PokerHands['p1']['Pair'].baseChips == 25",
+        "PokerHands['p1']['Pair'].baseMult == 3"
+      ]
+    },
+    {
+      "name": "Out of hands loss condition and run-scope reset",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "p1"
+          }
+        ],
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "handSize": 8
+          }
+        },
+        "BlindDefs": [
+          {
+            "blindId": "ante-1-boss",
+            "ante": 1,
+            "kind": "boss",
+            "targetChips": 600,
+            "reward": 5,
+            "bossEffect": "The Hook"
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "ante-1-boss",
+            "loaded": true,
+            "completed": false,
+            "offered": []
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [
+              "9C",
+              "10D",
+              "JH"
+            ],
+            "hand": [
+              "2C",
+              "3D",
+              "4H",
+              "5S",
+              "6C",
+              "7D",
+              "8H",
+              "9S"
+            ],
+            "discard": [],
+            "exhaust": []
+          }
+        ],
+        "PokerHands": [
+          {
+            "playerId": "p1",
+            "handType": "High Card",
+            "level": 1,
+            "baseChips": 5,
+            "baseMult": 1,
+            "playedCount": 0
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "hands",
+            "min": 0,
+            "max": 20,
+            "default": 4
+          },
+          {
+            "attribute": "chips",
+            "min": 0,
+            "max": 1000000,
+            "default": 0
+          },
+          {
+            "attribute": "mult",
+            "min": 0,
+            "max": 1000000,
+            "default": 1
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "p1",
+            "attribute": "hands",
+            "base": 2,
+            "current": 2
+          }
+        ],
+        "Scores": [
+          {
+            "who": "p1",
+            "points": 0
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "dollars",
+            "amount": 12
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "dollars",
+            "start": 4,
+            "keptAcross": [
+              "round"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SubmitHand",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "2C"
+            ],
+            "handType": "High Card"
+          }
+        },
+        {
+          "send": "SubmitHand",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "3D"
+            ],
+            "handType": "High Card"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SubmitHand",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "2C"
+            ],
+            "handType": "High Card"
+          },
+          "refused": false
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "p1",
+            "points": 5,
+            "reason": "poker hand"
+          }
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 1
+          }
+        },
+        {
+          "send": "SubmitHand",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "3D"
+            ],
+            "handType": "High Card"
+          },
+          "refused": false
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "p1",
+            "points": 5,
+            "reason": "poker hand"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "",
+            "loser": "player",
+            "reason": "out of hands"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "runOver"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "run",
+            "reason": "out of hands"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "p1",
+            "points": 5,
+            "previous": 0
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "p1",
+            "points": 10,
+            "previous": 5
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "player",
+            "reason": "out of hands"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "runOver"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "run",
+            "reason": "out of hands"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Outcome) == 0",
+        "not exists(Wallets['p1'])",
+        "not exists(Scores['p1'])",
+        "not exists(Decks['p1'])",
+        "not exists(PokerHands['p1'])"
+      ]
+    },
+    {
+      "name": "Clearing Ante 8 Boss Blind wins the run",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "p1"
+          }
+        ],
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "handSize": 8,
+            "interestCap": 5
+          }
+        },
+        "BlindDefs": [
+          {
+            "blindId": "ante-8-boss",
+            "ante": 8,
+            "kind": "boss",
+            "targetChips": 100000,
+            "reward": 5,
+            "bossEffect": "The Wall"
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "ante-8-boss",
+            "loaded": true,
+            "completed": false,
+            "offered": []
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [],
+            "hand": [
+              "AS1",
+              "AS2",
+              "AS3",
+              "AS4",
+              "AS5"
+            ],
+            "discard": [],
+            "exhaust": []
+          }
+        ],
+        "PokerHands": [
+          {
+            "playerId": "p1",
+            "handType": "Flush Five",
+            "level": 10,
+            "baseChips": 2000,
+            "baseMult": 20,
+            "playedCount": 4
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "cavendish",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "cavendish",
+            "stack": 1,
+            "consumedOnUse": false,
+            "triggers": [
+              {
+                "on": "HandEvaluated",
+                "if": "event.playerId == holder",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "setMult"
+                },
+                "map": {
+                  "target": "holder",
+                  "magnitude": "AttributeState[holder]['mult'].current * 3",
+                  "source": "'cavendish'"
+                }
+              }
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "setMult",
+            "duration": "instant",
+            "attribute": "mult",
+            "attributeChange": "set",
+            "amount": 1
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "hands",
+            "min": 0,
+            "max": 20,
+            "default": 4
+          },
+          {
+            "attribute": "chips",
+            "min": 0,
+            "max": 1000000,
+            "default": 0
+          },
+          {
+            "attribute": "mult",
+            "min": 0,
+            "max": 1000000,
+            "default": 1
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "p1",
+            "attribute": "hands",
+            "base": 4,
+            "current": 4
+          }
+        ],
+        "Scores": [
+          {
+            "who": "p1",
+            "points": 0
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "dollars",
+            "amount": 25
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "dollars",
+            "start": 4,
+            "keptAcross": [
+              "round"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SubmitHand",
+          "fields": {
+            "playerId": "p1",
+            "cards": [
+              "AS1",
+              "AS2",
+              "AS3",
+              "AS4",
+              "AS5"
+            ],
+            "handType": "Flush Five"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SubmitHand",
+          "fields": {
+            "playerId": "p1",
+            "handType": "Flush Five"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "setMult",
+            "target": "p1",
+            "magnitude": 60
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "p1",
+            "points": 120000,
+            "reason": "poker hand"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "ante-8-boss"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "dollars",
+            "amount": 13
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "final level"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "runOver"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "run",
+            "reason": "final level"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "HandEvaluated",
+          "payload": {
+            "playerId": "p1",
+            "handType": "Flush Five"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "p1",
+            "attribute": "mult",
+            "from": 20,
+            "to": 60
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "p1",
+            "points": 120000,
+            "previous": 0
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "ante-8-boss"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "loser": "",
+            "reason": "final level"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "runOver"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "run",
+            "reason": "final level"
+          }
+        }
+      ],
+      "expectState": [
+        "LevelState['main'].levelId == 'ante-8-boss'",
+        "LevelState['main'].completed == true",
+        "count(Outcome) == 0",
+        "not exists(Wallets['p1'])",
+        "not exists(Scores['p1'])",
+        "not exists(Decks['p1'])"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: runs; scopes: run, round. Each round is one Blind (Small, Big, or Boss) opened on LevelLoaded and closed on LevelCompleted or NextChosen; the run scope holds DeckList, Wallets, Inventories (Jokers and Consumables), PokerHands, Tallies, and Difficulty."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "dollars: start 4, keptAcross [round] (persists across blinds within a run, cleared when the run ends)."
+    },
+    {
+      "table": "BlindDefs",
+      "rows": "24 Blinds across 8 Antes (ante-1-small at 300, ante-1-big at 450, ante-1-boss at 600, scaling up to ante-8-boss at 100000), each with reward ($3/$4/$5) and optional bossEffect (e.g. The Hook, The Wall, The Needle, The Psychic)."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "One level per Blind (ante-1-small through ante-8-boss) plus shop; next points to the next Blind or choices."
+    },
+    {
+      "table": "CardDefs",
+      "rows": "Standard 52-card deck (rank + suit, base chips 2..11) plus Playing Card enhancements (Bonus, Mult, Wild, Glass, Steel, Stone, Gold, Lucky) and Editions (Foil, Holographic, Polychrome)."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Jokers (e.g. Joker +4 Mult, Jolly Joker +8 Mult on Pair, Scary Face +30 Chips per face card, Cavendish x3 Mult) with ItemDefs.triggers reacting to HandEvaluated or CardsDiscarded; Planet cards (Mercury, Venus, Earth, Mars, Jupiter, etc.) with states [handType, chipsPerLevel, multPerLevel]; Tarot cards (The Empress, The Hierophant, Hermit, Temperance) and Spectral cards."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "hands (default 4), discards (default 3), chips (default 0), mult (default 1) on the player entity."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "addChips (instant, attribute chips, add), addMult (instant, attribute mult, add), setMult (instant, attribute mult, set), bossDebuff (forever/round, tags)."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Shop offers for Jokers (kind item), Tarot/Planet consumables (kind item), Playing Cards (kind card), Booster Packs (Arcana, Celestial, Buffoon, Standard, Spectral — triggering MakeOffer via shop-pack-offer link), and Vouchers (kind unlock, restocks never)."
+    },
+    {
+      "table": "RewardPools",
+      "rows": "Booster Pack pools (arcana-pack, celestial-pack, buffoon-pack, standard-pack, spectral-pack) with count 2..5 and pick 1..2."
+    },
+    {
+      "table": "PokerHands",
+      "rows": "12 poker hand types (High Card, Pair, Two Pair, Three of a Kind, Straight, Flush, Full House, Four of a Kind, Straight Flush, Five of a Kind, Flush House, Flush Five) with level, baseChips, baseMult, and playedCount."
+    },
+    {
+      "table": "DifficultyDefs",
+      "rows": "8 Stakes (White through Gold Stake): Red (no Small Blind reward), Green (faster ante scaling), Black (Eternal Jokers), Blue (-1 Discard), Purple (higher scaling), Orange (Perishable Jokers), Gold (Rental Jokers)."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Vouchers (Overstock, Clearance Sale, Hone, Grabber, Wasteful, Seed Money) and unlockable Jokers/Decks."
+    },
+    {
+      "table": "GameRules",
+      "rows": "seed, tuning: handSize 8, baseHands 4, baseDiscards 3, jokerSlots 5, consumableSlots 2, interestCap 5, rerollBaseCost 5, maxAnte 8."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Run & Ante/Blind progression",
+      "to": "flow run/round scopes + levels (LevelDefs, LevelState, ChooseNext) + BlindDefs",
+      "how": "Each Blind is a LevelDefs/BlindDefs row; LevelLoaded opens the round, sets hands/discards, shuffles and draws 8 cards, and starts turns. Reaching targetChips completes the level and pays out dollars."
+    },
+    {
+      "concept": "52-card deck, hand, discard",
+      "to": "cards (DeckList, Decks, CardDefs, DrawCards, ShuffleDeck) + DiscardCards",
+      "how": "DeckList holds the run's modified deck; Decks holds per-blind draw, hand, and discard piles. DiscardCards spends 1 discard, moves selected cards to discard, and draws replacements."
+    },
+    {
+      "concept": "Playing a poker hand",
+      "to": "SubmitHand -> PokerHands + PlayedHand -> HandEvaluated -> HandReadyToScore -> AwardPoints",
+      "how": "SubmitHand validates 1-5 cards in hand and hands > 0, moves cards to discard, sets chips/mult from PokerHands[playerId][handType], and emits HandEvaluated followed by HandReadyToScore."
+    },
+    {
+      "concept": "Jokers & scoring triggers",
+      "to": "inventory (Inventories, ItemDefs.triggers) + triggers + attributes (ApplyEffect addChips/addMult/setMult)",
+      "how": "Jokers sit in Inventories[playerId].slots; their ItemDefs.triggers react to HandEvaluated or CardsDiscarded, sending ApplyEffect to add Chips, add Mult, or multiply Mult before HandReadyToScore awards floor(chips * mult)."
+    },
+    {
+      "concept": "Planet, Tarot & Spectral cards",
+      "to": "inventory (UseItem, ItemDefs) + UpgradePokerHand + links",
+      "how": "Consumables sit in Inventories; UseItem consumes them and emits ItemUsed. Planet cards trigger UpgradePokerHand via planet-upgrades-hand link to raise baseChips and baseMult in PokerHands."
+    },
+    {
+      "concept": "Economy, interest & Shop",
+      "to": "economy (Wallets, dollars keptAcross round) + shop (ShopDefs, Purchase) + offers (RewardPools, MakeOffer, PickOffer)",
+      "how": "Beating a Blind pays base reward + $1 per remaining hand + $1 per $5 held (capped at $5). Purchase buys Jokers, consumables, Vouchers, or Booster Packs (which open MakeOffer)."
+    },
+    {
+      "concept": "Stakes & Meta-progression",
+      "to": "difficulty (Difficulty, DifficultyDefs) + progression (Profile, WorldUnlocks, UnlockDefs) + tallies (TallyBests)",
+      "how": "Stakes modify run rules via Difficulty; beating Antes/Blinds unlocks Jokers/Vouchers/Decks in Profile."
+    },
+    {
+      "concept": "Winning & Losing the run",
+      "to": "win-any { win-final-level (ante-8-boss), win-conditions (hands <= 0 and points < targetChips) }",
+      "how": "Completing ante-8-boss declares a player win; running out of hands before reaching targetChips (after HandReadyToScore awards points) declares a loss and closes the run."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "poker",
+      "name": "Poker hand evaluator",
+      "layer": "systems",
+      "pattern": "Command + state",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [
+        "PokerHands",
+        "PlayedHand"
+      ],
+      "reads": [
+        "Decks",
+        "CardDefs",
+        "AttributeState",
+        "BlindDefs",
+        "LevelState"
+      ],
+      "handles": [
+        "SubmitHand",
+        "DiscardCards",
+        "UpgradePokerHand"
+      ],
+      "emits": [
+        "HandEvaluated",
+        "HandReadyToScore",
+        "CardsDiscarded",
+        "PokerHandUpgraded"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Evaluates 1-5 submitted cards into a poker hand, seeds Chips and Mult from PokerHands, handles multi-card discards, and upgrades poker hand levels.",
+      "why": "The model's cards module only plays one card at a time (PlayCard) or discards the entire hand (DiscardHand), and has no poker hand ranking or per-hand level table."
+    },
+    {
+      "kind": "data",
+      "id": "PokerHands",
+      "lifetime": "run",
+      "authority": "owner",
+      "keyedBy": "player",
+      "key": [
+        "playerId",
+        "handType"
+      ],
+      "fields": [
+        "playerId",
+        "handType",
+        "level",
+        "baseChips",
+        "baseMult",
+        "playedCount"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ],
+      "why": "Stores each poker hand's current level, base Chips, base Mult, and play count across a run so Planet cards can upgrade them."
+    },
+    {
+      "kind": "data",
+      "id": "PlayedHand",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "cards",
+        "handType"
+      ],
+      "why": "Holds the 1-5 cards submitted in the current hand and the evaluated poker hand type."
+    },
+    {
+      "kind": "data",
+      "id": "BlindDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "blindId",
+        "ante",
+        "kind",
+        "targetChips",
+        "reward",
+        "bossEffect"
+      ],
+      "tags": [
+        "hud"
+      ],
+      "why": "LevelDefs has no numeric targetChips, reward, or bossEffect fields for Balatro's Blinds."
+    },
+    {
+      "kind": "command",
+      "id": "SubmitHand",
+      "payload": [
+        "playerId",
+        "cards",
+        "handType"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "count(default(cmd.cards, [])) == 0 or count(cmd.cards) > 5 or not hasAll(default(Decks[cmd.playerId].hand, []), cmd.cards) or default(AttributeState[cmd.playerId]['hands'].current, 0) <= 0",
+      "effect": [
+        {
+          "data": "AttributeState",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.playerId",
+            "attribute": "'hands'"
+          },
+          "set": {
+            "current": "old.current - 1"
+          },
+          "emits": [
+            {
+              "event": "AttributeChanged",
+              "map": {
+                "entityId": "cmd.playerId",
+                "attribute": "'hands'",
+                "from": "old.current",
+                "to": "row.current",
+                "source": "'submitHand'"
+              }
+            }
+          ]
+        },
+        {
+          "data": "Decks",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId"
+          },
+          "set": {
+            "hand": "without(old.hand, cmd.cards)",
+            "discard": "concat(old.discard, cmd.cards)"
+          }
+        },
+        {
+          "data": "AttributeState",
+          "op": "upsert",
+          "match": {
+            "entityId": "cmd.playerId",
+            "attribute": "'chips'"
+          },
+          "set": {
+            "base": "default(PokerHands[cmd.playerId][cmd.handType].baseChips, 5)",
+            "current": "default(PokerHands[cmd.playerId][cmd.handType].baseChips, 5)"
+          }
+        },
+        {
+          "data": "AttributeState",
+          "op": "upsert",
+          "match": {
+            "entityId": "cmd.playerId",
+            "attribute": "'mult'"
+          },
+          "set": {
+            "base": "default(PokerHands[cmd.playerId][cmd.handType].baseMult, 1)",
+            "current": "default(PokerHands[cmd.playerId][cmd.handType].baseMult, 1)"
+          }
+        },
+        {
+          "data": "PokerHands",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId",
+            "handType": "cmd.handType"
+          },
+          "set": {
+            "playedCount": "default(old.playedCount, 0) + 1"
+          }
+        },
+        {
+          "data": "PlayedHand",
+          "op": "upsert",
+          "match": {
+            "playerId": "cmd.playerId"
+          },
+          "set": {
+            "cards": "cmd.cards",
+            "handType": "cmd.handType"
+          },
+          "emits": [
+            {
+              "event": "HandEvaluated",
+              "map": {
+                "playerId": "cmd.playerId",
+                "handType": "cmd.handType",
+                "cards": "cmd.cards"
+              }
+            },
+            {
+              "event": "HandReadyToScore",
+              "map": {
+                "playerId": "cmd.playerId",
+                "handType": "cmd.handType"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Plays 1-5 selected cards simultaneously, spends 1 hand, seeds Chips and Mult from PokerHands, and emits HandEvaluated for Joker triggers before HandReadyToScore."
+    },
+    {
+      "kind": "command",
+      "id": "DiscardCards",
+      "payload": [
+        "playerId",
+        "cards"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "count(default(cmd.cards, [])) == 0 or count(cmd.cards) > 5 or not hasAll(default(Decks[cmd.playerId].hand, []), cmd.cards) or default(AttributeState[cmd.playerId]['discards'].current, 0) <= 0",
+      "effect": [
+        {
+          "data": "AttributeState",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.playerId",
+            "attribute": "'discards'"
+          },
+          "set": {
+            "current": "old.current - 1"
+          },
+          "emits": [
+            {
+              "event": "AttributeChanged",
+              "map": {
+                "entityId": "cmd.playerId",
+                "attribute": "'discards'",
+                "from": "old.current",
+                "to": "row.current",
+                "source": "'discardCards'"
+              }
+            }
+          ]
+        },
+        {
+          "data": "Decks",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId"
+          },
+          "set": {
+            "hand": "without(old.hand, cmd.cards)",
+            "discard": "concat(old.discard, cmd.cards)"
+          },
+          "emits": [
+            {
+              "event": "CardsDiscarded",
+              "map": {
+                "playerId": "cmd.playerId",
+                "cards": "cmd.cards"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Discards 1-5 selected cards and spends 1 discard; DiscardHand in the model discards the entire hand."
+    },
+    {
+      "kind": "command",
+      "id": "UpgradePokerHand",
+      "payload": [
+        "playerId",
+        "handType",
+        "chips",
+        "mult"
+      ],
+      "tags": [
+        "dialogue"
+      ],
+      "effect": [
+        {
+          "data": "PokerHands",
+          "op": "upsert",
+          "match": {
+            "playerId": "cmd.playerId",
+            "handType": "cmd.handType"
+          },
+          "set": {
+            "level": "default(old.level, 1) + 1",
+            "baseChips": "default(old.baseChips, 5) + default(cmd.chips, 10)",
+            "baseMult": "default(old.baseMult, 1) + default(cmd.mult, 1)"
+          },
+          "emits": [
+            {
+              "event": "PokerHandUpgraded",
+              "map": {
+                "playerId": "cmd.playerId",
+                "handType": "cmd.handType",
+                "level": "row.level",
+                "baseChips": "row.baseChips",
+                "baseMult": "row.baseMult"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Upgrades a poker hand's level, baseChips, and baseMult when a Planet card is used."
+    },
+    {
+      "kind": "event",
+      "id": "HandEvaluated",
+      "payload": [
+        "playerId",
+        "handType",
+        "cards"
+      ],
+      "tags": [
+        "progress",
+        "trigger"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "HandReadyToScore",
+      "payload": [
+        "playerId",
+        "handType"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "CardsDiscarded",
+      "payload": [
+        "playerId",
+        "cards"
+      ],
+      "tags": [
+        "progress",
+        "trigger"
+      ]
+    },
+    {
+      "kind": "event",
+      "id": "PokerHandUpgraded",
+      "payload": [
+        "playerId",
+        "handType",
+        "level",
+        "baseChips",
+        "baseMult"
+      ],
+      "tags": [
+        "hud",
+        "cue"
+      ]
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Game director, EventBus, Clock, Random",
+      "home": "Autoload singletons in Godot (EventBus with a FIFO Array drained per _physics_process step; RandomNumberGenerator seeded from GameRules.seed for reproducible run seeds)."
+    },
+    {
+      "thing": "Poker hand evaluator, Decks, PokerHands, BlindDefs",
+      "home": "Table.tscn root Node2D with poker_manager.gd; CardDefs, BlindDefs, ItemDefs, and ShopDefs as .tres Resource tables."
+    },
+    {
+      "thing": "Jokers & Consumables (Inventories + ItemDefs.triggers)",
+      "home": "JokerTray and ConsumableTray Control/Node2D containers under Table.tscn; each card/joker instance is a PackedScene with shader-driven Edition visuals."
+    },
+    {
+      "thing": "Playing card hand, selection & animations",
+      "home": "HandArea Node2D managing card fan layout, multi-select state (up to 5 cards), and Tween scoring popups; sends SubmitHand and DiscardCards to EventBus."
+    },
+    {
+      "thing": "HUD (Chips x Mult flame display, Blind target, Hands, Discards, Dollars)",
+      "home": "CanvasLayer Control scene listening to AttributeChanged, ScoreChanged, CurrencyChanged, and PokerHandUpgraded."
+    },
+    {
+      "thing": "Shop, Booster Pack Offers & Run Info / Collection Menus",
+      "home": "Control scenes driven by ShopStock, Offers, PokerHands, and Profile; Save autoload writes user://save.cfg via ConfigFile."
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 62,
+    "verdict": "fits with extensions",
+    "summary": "Forge v1.2 captures Balatro's meta-loop well—run vs. round scopes, CurrencyDefs.keptAcross, ShopDefs + RewardPools Booster Packs, ItemDefs.triggers for reactive Jokers, and win-any for Ante 8 clear vs. out-of-hands loss—using 14 model modules. However, the cards module assumes single-card Slay-the-Spire play rather than multi-card poker-hand selection, scoring, and hand-level scaling, requiring 11 extensions (poker system, PokerHands, PlayedHand, BlindDefs, SubmitHand, DiscardCards, UpgradePokerHand, and 4 events).",
+    "strengths": [
+      "Nested run and round scopes with settleOrder and CurrencyDefs.keptAcross cleanly separate per-Blind state (Decks, Scores, AttributeState) from run-wide state (Wallets, Inventories, PokerHands).",
+      "ItemDefs.triggers + triggers system + ApplyEffect express reactive Joker effects (Jolly Joker, Scary Face, Cavendish) without per-item game links.",
+      "ShopDefs + RewardPools + Offers (MakeOffer, PickOffer) model Jokers, consumables, Vouchers (restocks: never, kind: unlock), and Booster Packs in one chain.",
+      "win-any combining win-final-level (ante-8-boss) and win-conditions (hands <= 0) handles both win and loss outcomes cleanly."
+    ],
+    "scenariosProve": [
+      "Blind setup, Joker triggers, poker hand scoring, and blind clear with interest payout: proves LevelLoaded -> StartScope -> ShuffleDeck/DrawCards -> SubmitHand -> ItemDefs.triggers (addMult/addChips) -> AwardPoints -> CompleteLevel -> GrantCurrency (base + handsLeft + interest) -> round EndScope reset.",
+      "Multi-card discard, replacement draw, and refused invalid plays: proves DiscardCards spends 1 discard, moves 1-5 cards to discard, draws replacements, and refuses >5 cards, unowned cards, or 0 discards.",
+      "Shop purchase, Celestial Pack offer, Planet card upgrade, and refused purchase: proves Purchase (with refused insufficient funds), shop-pack-offer MakeOffer, PickOffer granting a Planet card, UseItem consuming it, and UpgradePokerHand raising baseChips and baseMult.",
+      "Out of hands loss condition and run-scope reset: proves win-conditions fires DeclareOutcome when hands reach 0 below targetChips and run-scope EndScope clears Wallets, Scores, Decks, and PokerHands.",
+      "Clearing Ante 8 Boss Blind wins the run: proves Cavendish x3 setMult trigger, CompleteLevel on ante-8-boss, win-final-level DeclareOutcome, and full run-scope cleanup."
+    ],
+    "gaps": [
+      "cards module only supports playing one card at a time (PlayCard) or discarding the entire hand (DiscardHand), with no multi-card selection, poker hand evaluation, or per-hand level table (shown by the poker system, SubmitHand, DiscardCards, and PokerHands extensions in Scenarios 1-5).",
+      "ShuffleDeck only concats Decks.draw and Decks.discard and never reads DeckList, so ending a round scope (which clears Decks) leaves the next Blind with an empty deck (shown when Scenario 1 originally used ChooseNext -> EndScope -> LoadLevel).",
+      "LevelDefs has no numeric targetChips, reward, or bossEffect fields for Blinds, requiring the BlindDefs data extension (Scenarios 1, 4, 5).",
+      "CardDefs lacks rank, suit, enhancement, edition, and seal fields, forcing metadata into CardDefs.flags; ItemDefs lacks rarity, edition, and left-to-right Joker ordering.",
+      "ShopDefs has no built-in shop reroll command or scaling reroll cost, and Inventories lacks per-category slot caps (5 Joker slots vs. 2 Consumable slots).",
+      "tuning.mjs checks uniqueness on fields[0] rather than the declared composite key, flagging per-player composite-keyed tables like PokerHands (key: [playerId, handType]) unless placeholder playerIds are used.",
+      "Godot engine-mapping: Godot lacks built-in attributes, effects, and abilities (noted by checker on attributes), and core.json's board role assumes TileMapLayer/Node2D rather than Control/Node2D card-fan and tray containers."
+    ],
+    "recommendations": [
+      "Extend cards (PlayCards / DiscardCards or a multi-select flag on PlayCard/DiscardHand) and add a DeckList -> Decks deal/reset command so ShuffleDeck can repopulate Decks from DeckList at the start of each round.",
+      "Add optional numeric target, reward, and modifier fields to LevelDefs (or a Blind/Stage variant) so roguelike score-target games do not need a separate BlindDefs table.",
+      "Support composite key uniqueness in tools/tuning.mjs using data.key when present instead of assuming fields[0] is globally unique.",
+      "Add a RerollShop command and scaling cost support to the shop module, plus category slot limits to Inventories."
+    ],
+    "extensions": 11,
+    "genrePattern": {
+      "genre": "Roguelike deckbuilder (poker-hand)",
+      "signatureMechanics": [
+        "Draw and play/discard subsets of cards from a run-persistent deck against escalating score targets (Blinds)",
+        "Multiplicative and additive scoring (Chips x Mult) modified by ordered passive relics (Jokers)",
+        "Between-round shop with currency, interest, Booster Pack weighted offers, and permanent Vouchers",
+        "Consumable cards that permanently upgrade base hand scores or modify cards in the deck",
+        "Escalating difficulty modifiers (Stakes) and meta-progression unlocks"
+      ],
+      "modulesThatMatter": [
+        "cards",
+        "attributes",
+        "triggers",
+        "scoring",
+        "levels",
+        "economy",
+        "shop",
+        "offers",
+        "inventory",
+        "win (win-any, win-final-level, win-conditions)",
+        "difficulty",
+        "progression"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players build and modify a deck of cards over a run, drawing a fresh hand each round?",
+        "Do passive relics or items trigger automatically when specific cards or hand types are played?",
+        "Does each stage require reaching a target score within a limited number of hands or turns?",
+        "Is there a shop between stages where players spend earned money on items, packs of random choices, and permanent upgrades?",
+        "Do players choose difficulty modifiers (stakes/ascension) before starting a run?"
+      ],
+      "missingSettings": [
+        "Run structure / ante-blind cadence (stages per act and escalating score targets)",
+        "Deckbuilding card-selection mode (single-card vs. multi-card poker/combo submission)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "runs",
+        "scopes": [
+          "run",
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "offers",
+            "shop",
+            "scoring"
+          ],
+          "run": [
+            "economy",
+            "tallies",
+            "progression"
+          ]
+        },
+        "phases": [
+          "lobby",
+          "blind",
+          "shop",
+          "results"
+        ],
+        "roundsToPlay": 24,
+        "eventOrder": {}
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "dollars",
+        "start": 4,
+        "max": 9999,
+        "keptAcross": [
+          "round"
+        ]
+      }
+    ],
+    "BlindDefs": [
+      {
+        "blindId": "ante-1-small",
+        "ante": 1,
+        "kind": "small",
+        "targetChips": 300,
+        "reward": 3,
+        "bossEffect": ""
+      },
+      {
+        "blindId": "ante-1-big",
+        "ante": 1,
+        "kind": "big",
+        "targetChips": 450,
+        "reward": 4,
+        "bossEffect": ""
+      },
+      {
+        "blindId": "ante-1-boss",
+        "ante": 1,
+        "kind": "boss",
+        "targetChips": 600,
+        "reward": 5,
+        "bossEffect": "The Hook"
+      },
+      {
+        "blindId": "ante-2-small",
+        "ante": 2,
+        "kind": "small",
+        "targetChips": 800,
+        "reward": 3,
+        "bossEffect": ""
+      },
+      {
+        "blindId": "ante-2-big",
+        "ante": 2,
+        "kind": "big",
+        "targetChips": 1200,
+        "reward": 4,
+        "bossEffect": ""
+      },
+      {
+        "blindId": "ante-2-boss",
+        "ante": 2,
+        "kind": "boss",
+        "targetChips": 1600,
+        "reward": 5,
+        "bossEffect": "The Psychic"
+      },
+      {
+        "blindId": "ante-4-boss",
+        "ante": 4,
+        "kind": "boss",
+        "targetChips": 12000,
+        "reward": 5,
+        "bossEffect": "The Needle"
+      },
+      {
+        "blindId": "ante-6-boss",
+        "ante": 6,
+        "kind": "boss",
+        "targetChips": 40000,
+        "reward": 5,
+        "bossEffect": "The Flint"
+      },
+      {
+        "blindId": "ante-8-small",
+        "ante": 8,
+        "kind": "small",
+        "targetChips": 50000,
+        "reward": 3,
+        "bossEffect": ""
+      },
+      {
+        "blindId": "ante-8-big",
+        "ante": 8,
+        "kind": "big",
+        "targetChips": 75000,
+        "reward": 4,
+        "bossEffect": ""
+      },
+      {
+        "blindId": "ante-8-boss",
+        "ante": 8,
+        "kind": "boss",
+        "targetChips": 100000,
+        "reward": 5,
+        "bossEffect": "The Wall"
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "ante-1-small",
+        "map": "blind_small",
+        "next": "ante-1-big",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "blind",
+          "small"
+        ]
+      },
+      {
+        "levelId": "ante-1-big",
+        "map": "blind_big",
+        "next": "ante-1-boss",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "blind",
+          "big"
+        ]
+      },
+      {
+        "levelId": "ante-1-boss",
+        "map": "blind_boss",
+        "next": "shop",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "blind",
+          "boss"
+        ]
+      },
+      {
+        "levelId": "ante-2-small",
+        "map": "blind_small",
+        "next": "ante-2-big",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "blind",
+          "small"
+        ]
+      },
+      {
+        "levelId": "ante-8-boss",
+        "map": "blind_boss",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "blind",
+          "boss",
+          "final"
+        ]
+      },
+      {
+        "levelId": "shop",
+        "map": "shop",
+        "next": [
+          "ante-2-small",
+          "ante-8-small"
+        ],
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "shop"
+        ]
+      }
+    ],
+    "CardDefs": [
+      {
+        "cardId": "2C",
+        "cost": 0,
+        "effects": [],
+        "rarity": "common",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "skill",
+        "target": "none",
+        "flags": [
+          "clubs",
+          "rank-2",
+          "chips-2"
+        ]
+      },
+      {
+        "cardId": "5H",
+        "cost": 0,
+        "effects": [],
+        "rarity": "common",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "skill",
+        "target": "none",
+        "flags": [
+          "hearts",
+          "rank-5",
+          "chips-5"
+        ]
+      },
+      {
+        "cardId": "10S",
+        "cost": 0,
+        "effects": [],
+        "rarity": "common",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "skill",
+        "target": "none",
+        "flags": [
+          "spades",
+          "rank-10",
+          "chips-10"
+        ]
+      },
+      {
+        "cardId": "KH",
+        "cost": 0,
+        "effects": [],
+        "rarity": "common",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "skill",
+        "target": "none",
+        "flags": [
+          "hearts",
+          "king",
+          "face",
+          "chips-10"
+        ]
+      },
+      {
+        "cardId": "AS",
+        "cost": 0,
+        "effects": [],
+        "rarity": "common",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "skill",
+        "target": "none",
+        "flags": [
+          "spades",
+          "ace",
+          "chips-11"
+        ]
+      },
+      {
+        "cardId": "AS-bonus",
+        "cost": 0,
+        "effects": [
+          "addChips"
+        ],
+        "rarity": "uncommon",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "skill",
+        "target": "none",
+        "flags": [
+          "spades",
+          "ace",
+          "bonus",
+          "chips-41"
+        ]
+      },
+      {
+        "cardId": "KH-mult",
+        "cost": 0,
+        "effects": [
+          "addMult"
+        ],
+        "rarity": "uncommon",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "skill",
+        "target": "none",
+        "flags": [
+          "hearts",
+          "king",
+          "face",
+          "mult",
+          "chips-10"
+        ]
+      },
+      {
+        "cardId": "7D-glass",
+        "cost": 0,
+        "effects": [
+          "setMult"
+        ],
+        "rarity": "rare",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "skill",
+        "target": "none",
+        "flags": [
+          "diamonds",
+          "rank-7",
+          "glass",
+          "chips-7"
+        ]
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "joker-basic",
+        "stack": 1,
+        "useEffect": "",
+        "price": 2,
+        "states": [
+          "common"
+        ],
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [
+          {
+            "on": "HandEvaluated",
+            "if": "event.playerId == holder",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "addMult",
+              "magnitude": 4
+            },
+            "map": {
+              "target": "holder",
+              "source": "'joker-basic'"
+            }
+          }
+        ],
+        "consumedOnUse": false,
+        "sellPrice": 1,
+        "qualities": {}
+      },
+      {
+        "itemId": "jolly-joker",
+        "stack": 1,
+        "useEffect": "",
+        "price": 3,
+        "states": [
+          "common"
+        ],
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [
+          {
+            "on": "HandEvaluated",
+            "if": "event.playerId == holder and event.handType == 'Pair'",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "addMult",
+              "magnitude": 8
+            },
+            "map": {
+              "target": "holder",
+              "source": "'jolly-joker'"
+            }
+          }
+        ],
+        "consumedOnUse": false,
+        "sellPrice": 1,
+        "qualities": {}
+      },
+      {
+        "itemId": "scary-face",
+        "stack": 1,
+        "useEffect": "",
+        "price": 4,
+        "states": [
+          "common"
+        ],
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [
+          {
+            "on": "HandEvaluated",
+            "if": "event.playerId == holder and has(event.cards, 'KH')",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "addChips",
+              "magnitude": 30
+            },
+            "map": {
+              "target": "holder",
+              "source": "'scary-face'"
+            }
+          }
+        ],
+        "consumedOnUse": false,
+        "sellPrice": 2,
+        "qualities": {}
+      },
+      {
+        "itemId": "cavendish",
+        "stack": 1,
+        "useEffect": "",
+        "price": 4,
+        "states": [
+          "common"
+        ],
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [
+          {
+            "on": "HandEvaluated",
+            "if": "event.playerId == holder",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "setMult"
+            },
+            "map": {
+              "target": "holder",
+              "magnitude": "AttributeState[holder]['mult'].current * 3",
+              "source": "'cavendish'"
+            }
+          }
+        ],
+        "consumedOnUse": false,
+        "sellPrice": 2,
+        "qualities": {}
+      },
+      {
+        "itemId": "planet-pluto",
+        "stack": 1,
+        "useEffect": "",
+        "price": 3,
+        "states": [
+          "High Card",
+          10,
+          1
+        ],
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": true,
+        "sellPrice": 1,
+        "qualities": {}
+      },
+      {
+        "itemId": "planet-mercury",
+        "stack": 1,
+        "useEffect": "",
+        "price": 3,
+        "states": [
+          "Pair",
+          15,
+          1
+        ],
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": true,
+        "sellPrice": 1,
+        "qualities": {}
+      },
+      {
+        "itemId": "planet-venus",
+        "stack": 1,
+        "useEffect": "",
+        "price": 3,
+        "states": [
+          "Three of a Kind",
+          20,
+          2
+        ],
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": true,
+        "sellPrice": 1,
+        "qualities": {}
+      },
+      {
+        "itemId": "planet-jupiter",
+        "stack": 1,
+        "useEffect": "",
+        "price": 3,
+        "states": [
+          "Flush",
+          15,
+          2
+        ],
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": true,
+        "sellPrice": 1,
+        "qualities": {}
+      },
+      {
+        "itemId": "tarot-empress",
+        "stack": 1,
+        "useEffect": "",
+        "price": 3,
+        "states": [
+          "enhance-mult"
+        ],
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": true,
+        "sellPrice": 1,
+        "qualities": {}
+      },
+      {
+        "itemId": "tarot-hermit",
+        "stack": 1,
+        "useEffect": "",
+        "price": 3,
+        "states": [
+          "double-dollars"
+        ],
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": true,
+        "sellPrice": 1,
+        "qualities": {}
+      },
+      {
+        "itemId": "spectral-black-hole",
+        "stack": 1,
+        "useEffect": "",
+        "price": 4,
+        "states": [
+          "upgrade-all"
+        ],
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": true,
+        "sellPrice": 2,
+        "qualities": {}
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "hands",
+        "min": 0,
+        "max": 20,
+        "default": 4,
+        "atZero": "none"
+      },
+      {
+        "attribute": "discards",
+        "min": 0,
+        "max": 20,
+        "default": 3,
+        "atZero": "none"
+      },
+      {
+        "attribute": "chips",
+        "min": 0,
+        "max": 1000000,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "mult",
+        "min": 0,
+        "max": 1000000,
+        "default": 1,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "addChips",
+        "duration": "instant",
+        "attribute": "chips",
+        "attributeChange": "add",
+        "amount": 0,
+        "reverts": false
+      },
+      {
+        "effectId": "addMult",
+        "duration": "instant",
+        "attribute": "mult",
+        "attributeChange": "add",
+        "amount": 0,
+        "reverts": false
+      },
+      {
+        "effectId": "setMult",
+        "duration": "instant",
+        "attribute": "mult",
+        "attributeChange": "set",
+        "amount": 1,
+        "reverts": false
+      },
+      {
+        "effectId": "bossDebuff",
+        "duration": "forever",
+        "grantsTags": [
+          "Debuffed"
+        ],
+        "reverts": true
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "joker-basic",
+        "sells": "joker-basic",
+        "price": 4,
+        "stock": 1,
+        "restocks": "round",
+        "requires": [],
+        "currency": "dollars",
+        "kind": "item",
+        "materials": []
+      },
+      {
+        "offerId": "jolly-joker",
+        "sells": "jolly-joker",
+        "price": 4,
+        "stock": 1,
+        "restocks": "round",
+        "requires": [],
+        "currency": "dollars",
+        "kind": "item",
+        "materials": []
+      },
+      {
+        "offerId": "planet-mercury",
+        "sells": "planet-mercury",
+        "price": 3,
+        "stock": 1,
+        "restocks": "round",
+        "requires": [],
+        "currency": "dollars",
+        "kind": "item",
+        "materials": []
+      },
+      {
+        "offerId": "tarot-empress",
+        "sells": "tarot-empress",
+        "price": 3,
+        "stock": 1,
+        "restocks": "round",
+        "requires": [],
+        "currency": "dollars",
+        "kind": "item",
+        "materials": []
+      },
+      {
+        "offerId": "pack-celestial",
+        "sells": "celestial-pack",
+        "price": 4,
+        "stock": 1,
+        "restocks": "round",
+        "requires": [],
+        "currency": "dollars",
+        "kind": "offer",
+        "materials": []
+      },
+      {
+        "offerId": "pack-arcana",
+        "sells": "arcana-pack",
+        "price": 4,
+        "stock": 1,
+        "restocks": "round",
+        "requires": [],
+        "currency": "dollars",
+        "kind": "offer",
+        "materials": []
+      },
+      {
+        "offerId": "pack-buffoon",
+        "sells": "buffoon-pack",
+        "price": 4,
+        "stock": 1,
+        "restocks": "round",
+        "requires": [],
+        "currency": "dollars",
+        "kind": "offer",
+        "materials": []
+      },
+      {
+        "offerId": "voucher-overstock",
+        "sells": "overstock",
+        "price": 10,
+        "stock": 1,
+        "restocks": "never",
+        "requires": [],
+        "currency": "dollars",
+        "kind": "unlock",
+        "materials": []
+      }
+    ],
+    "RewardPools": [
+      {
+        "poolId": "celestial-pack",
+        "entries": [
+          {
+            "reward": "planet-mercury",
+            "kind": "item",
+            "weight": 10,
+            "rarity": "common",
+            "slot": "",
+            "amount": 1
+          },
+          {
+            "reward": "planet-venus",
+            "kind": "item",
+            "weight": 10,
+            "rarity": "common",
+            "slot": "",
+            "amount": 1
+          },
+          {
+            "reward": "planet-jupiter",
+            "kind": "item",
+            "weight": 10,
+            "rarity": "common",
+            "slot": "",
+            "amount": 1
+          }
+        ],
+        "from": "pool",
+        "count": 3,
+        "unique": true
+      },
+      {
+        "poolId": "arcana-pack",
+        "entries": [
+          {
+            "reward": "tarot-empress",
+            "kind": "item",
+            "weight": 10,
+            "rarity": "common",
+            "slot": "",
+            "amount": 1
+          },
+          {
+            "reward": "tarot-hermit",
+            "kind": "item",
+            "weight": 10,
+            "rarity": "common",
+            "slot": "",
+            "amount": 1
+          }
+        ],
+        "from": "pool",
+        "count": 3,
+        "unique": true
+      },
+      {
+        "poolId": "buffoon-pack",
+        "entries": [
+          {
+            "reward": "joker-basic",
+            "kind": "item",
+            "weight": 10,
+            "rarity": "common",
+            "slot": "",
+            "amount": 1
+          },
+          {
+            "reward": "jolly-joker",
+            "kind": "item",
+            "weight": 10,
+            "rarity": "common",
+            "slot": "",
+            "amount": 1
+          },
+          {
+            "reward": "scary-face",
+            "kind": "item",
+            "weight": 10,
+            "rarity": "common",
+            "slot": "",
+            "amount": 1
+          }
+        ],
+        "from": "pool",
+        "count": 2,
+        "unique": true
+      }
+    ],
+    "PokerHands": [
+      {
+        "playerId": "p1:High Card",
+        "handType": "High Card",
+        "level": 1,
+        "baseChips": 5,
+        "baseMult": 1,
+        "playedCount": 0
+      },
+      {
+        "playerId": "p1:Pair",
+        "handType": "Pair",
+        "level": 1,
+        "baseChips": 10,
+        "baseMult": 2,
+        "playedCount": 0
+      },
+      {
+        "playerId": "p1:Two Pair",
+        "handType": "Two Pair",
+        "level": 1,
+        "baseChips": 20,
+        "baseMult": 2,
+        "playedCount": 0
+      },
+      {
+        "playerId": "p1:Three of a Kind",
+        "handType": "Three of a Kind",
+        "level": 1,
+        "baseChips": 30,
+        "baseMult": 3,
+        "playedCount": 0
+      },
+      {
+        "playerId": "p1:Straight",
+        "handType": "Straight",
+        "level": 1,
+        "baseChips": 30,
+        "baseMult": 4,
+        "playedCount": 0
+      },
+      {
+        "playerId": "p1:Flush",
+        "handType": "Flush",
+        "level": 1,
+        "baseChips": 35,
+        "baseMult": 4,
+        "playedCount": 0
+      },
+      {
+        "playerId": "p1:Full House",
+        "handType": "Full House",
+        "level": 1,
+        "baseChips": 40,
+        "baseMult": 4,
+        "playedCount": 0
+      },
+      {
+        "playerId": "p1:Four of a Kind",
+        "handType": "Four of a Kind",
+        "level": 1,
+        "baseChips": 60,
+        "baseMult": 7,
+        "playedCount": 0
+      },
+      {
+        "playerId": "p1:Straight Flush",
+        "handType": "Straight Flush",
+        "level": 1,
+        "baseChips": 100,
+        "baseMult": 8,
+        "playedCount": 0
+      },
+      {
+        "playerId": "p1:Five of a Kind",
+        "handType": "Five of a Kind",
+        "level": 1,
+        "baseChips": 120,
+        "baseMult": 12,
+        "playedCount": 0
+      },
+      {
+        "playerId": "p1:Flush House",
+        "handType": "Flush House",
+        "level": 1,
+        "baseChips": 140,
+        "baseMult": 14,
+        "playedCount": 0
+      },
+      {
+        "playerId": "p1:Flush Five",
+        "handType": "Flush Five",
+        "level": 1,
+        "baseChips": 160,
+        "baseMult": 16,
+        "playedCount": 0
+      }
+    ],
+    "DifficultyDefs": [
+      {
+        "modifierId": "white-stake",
+        "ranks": 1,
+        "costPerRank": 0,
+        "effect": "base"
+      },
+      {
+        "modifierId": "red-stake",
+        "ranks": 1,
+        "costPerRank": 1,
+        "effect": "no-small-blind-reward"
+      },
+      {
+        "modifierId": "green-stake",
+        "ranks": 1,
+        "costPerRank": 1,
+        "effect": "faster-ante-scaling"
+      },
+      {
+        "modifierId": "black-stake",
+        "ranks": 1,
+        "costPerRank": 1,
+        "effect": "eternal-jokers"
+      },
+      {
+        "modifierId": "blue-stake",
+        "ranks": 1,
+        "costPerRank": 1,
+        "effect": "minus-1-discard"
+      },
+      {
+        "modifierId": "purple-stake",
+        "ranks": 1,
+        "costPerRank": 1,
+        "effect": "higher-ante-scaling"
+      },
+      {
+        "modifierId": "orange-stake",
+        "ranks": 1,
+        "costPerRank": 1,
+        "effect": "perishable-jokers"
+      },
+      {
+        "modifierId": "gold-stake",
+        "ranks": 1,
+        "costPerRank": 1,
+        "effect": "rental-jokers"
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "overstock",
+        "requires": [],
+        "grants": [
+          "shop-slots-3"
+        ]
+      },
+      {
+        "unlockId": "clearance-sale",
+        "requires": [],
+        "grants": [
+          "shop-discount-25"
+        ]
+      },
+      {
+        "unlockId": "grabber",
+        "requires": [],
+        "grants": [
+          "plus-1-hand"
+        ]
+      },
+      {
+        "unlockId": "wasteful",
+        "requires": [],
+        "grants": [
+          "plus-1-discard"
+        ]
+      },
+      {
+        "unlockId": "seed-money",
+        "requires": [],
+        "grants": [
+          "interest-cap-10"
+        ]
+      },
+      {
+        "unlockId": "cavendish",
+        "requires": [
+          "gros-michel-extinct"
+        ],
+        "grants": [
+          "joker-cavendish"
+        ]
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 0,
+        "teamCount": 1,
+        "seed": 0,
+        "respawnSeconds": 0,
+        "vote": "",
+        "defaultRole": "",
+        "tuning": {
+          "handSize": 8,
+          "baseHands": 4,
+          "baseDiscards": 3,
+          "jokerSlots": 5,
+          "consumableSlots": 2,
+          "interestCap": 5,
+          "rerollBaseCost": 5,
+          "maxAnte": 8
+        },
+        "cardCost": ""
+      }
+    ]
+  },
+  "tuningNote": "Values (base Chips/Mult for all 12 poker hands, Ante 1-8 blind chip targets and rewards, hand size 8, 4 hands, 3 discards, $5 interest cap, and Joker/Planet prices) come from Balatro's published White Stake rules; Booster Pack pool weights are designed to fit. Units are chips, mult, dollars ($), hands/discards, and antes.",
+  "tuningGaps": [
+    "CardDefs has no rank, suit, enhancement (Bonus/Mult/Glass/Steel/Stone/Gold/Lucky), edition (Foil/Holographic/Polychrome), or seal fields; these are currently packed into CardDefs.flags.",
+    "ItemDefs has no rarity, edition, or left-to-right Joker evaluation order fields.",
+    "PokerHands has no per-level scaling increments (chipsPerLevel, multPerLevel) on the hand table itself, so Planet cards carry them in ItemDefs.states.",
+    "GameRules has no built-in shopRerollCost or hand/joker slot limit fields outside the free-form GameRules.tuning map."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CardMoved (from Cards).",
+        "ids": [
+          "cards",
+          "CardMoved"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "levels",
+      "attributes",
+      "inventory",
+      "economy",
+      "shop",
+      "cards",
+      "offers",
+      "triggers",
+      "tallies",
+      "scoring",
+      "win",
+      "difficulty",
+      "turns",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "levels",
+      "attributes",
+      "inventory",
+      "economy",
+      "shop",
+      "cards",
+      "scoring",
+      "win",
+      "turns",
+      "progression",
+      "offers",
+      "triggers",
+      "tallies",
+      "difficulty",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "poker"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 27,
+    "totalSystems": 81,
+    "usedPercent": 33,
+    "usedModules": 14,
+    "totalModules": 68,
+    "extensionCount": 11,
+    "extensionSystems": 1,
+    "scenarios": [
+      {
+        "name": "Blind setup, Joker triggers, poker hand scoring, and blind clear with interest payout",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "ante-1-small"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "ante-1-small"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "blind-setup",
+            "send": "ShuffleDeck",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "blind-setup",
+            "send": "DrawCards",
+            "fields": {
+              "playerId": "p1",
+              "count": 8
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "blind-setup",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "p1",
+              "attribute": "hands",
+              "source": "blind",
+              "to": 4
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "blind-setup",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "p1",
+              "attribute": "discards",
+              "source": "blind",
+              "to": 3
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "blind-setup",
+            "send": "StartTurns",
+            "fields": {
+              "participants": [
+                "p1"
+              ],
+              "mode": "alternate"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitHand",
+            "fields": {
+              "playerId": "p1",
+              "cards": [
+                "AS",
+                "AD",
+                "KH"
+              ],
+              "handType": "Pair"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:ItemDefs.jolly-joker",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "addMult",
+              "magnitude": 8,
+              "target": "p1",
+              "source": "jolly-joker"
+            },
+            "on": "HandEvaluated"
+          },
+          {
+            "link": "trigger:ItemDefs.scary-face",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "addChips",
+              "magnitude": 30,
+              "target": "p1",
+              "source": "scary-face"
+            },
+            "on": "HandEvaluated"
+          },
+          {
+            "link": "hand-score-points",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "poker hand",
+              "who": "p1",
+              "points": 400
+            },
+            "on": "HandReadyToScore"
+          },
+          {
+            "link": "blind-cleared",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "ante-1-small"
+            },
+            "on": "ScoreChanged"
+          },
+          {
+            "link": "best-hand-record",
+            "send": "RecordBest",
+            "fields": {
+              "for": "p1",
+              "name": "bestHand",
+              "key": "run"
+            },
+            "on": "ScoreChanged"
+          },
+          {
+            "link": "blind-payout",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "dollars",
+              "amount": 8
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "cleared"
+            },
+            "on": "LevelCompleted"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "TurnStarted",
+          "AttributeChanged",
+          "HandEvaluated",
+          "HandReadyToScore",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "ScoreChanged",
+          "LevelCompleted",
+          "NewBest",
+          "CurrencyChanged",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Multi-card discard, replacement draw, and refused invalid plays",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "DiscardCards",
+            "fields": {
+              "playerId": "p1",
+              "cards": [
+                "2C",
+                "3D",
+                "4H"
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "discard-draws",
+            "send": "DrawCards",
+            "fields": {
+              "playerId": "p1",
+              "count": 3
+            },
+            "on": "CardsDiscarded"
+          },
+          {
+            "link": "scenario",
+            "send": "DiscardCards",
+            "fields": {
+              "playerId": "p1",
+              "cards": [
+                "5S",
+                "6C",
+                "7D",
+                "8H",
+                "9S",
+                "9C"
+              ]
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitHand",
+            "fields": {
+              "playerId": "p1",
+              "cards": [
+                "ZZ"
+              ],
+              "handType": "High Card"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "DiscardCards",
+            "fields": {
+              "playerId": "p1",
+              "cards": [
+                "5S"
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "discard-draws",
+            "send": "DrawCards",
+            "fields": {
+              "playerId": "p1",
+              "count": 1
+            },
+            "on": "CardsDiscarded"
+          },
+          {
+            "link": "scenario",
+            "send": "DiscardCards",
+            "fields": {
+              "playerId": "p1",
+              "cards": [
+                "6C"
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "discard-draws",
+            "send": "DrawCards",
+            "fields": {
+              "playerId": "p1",
+              "count": 1
+            },
+            "on": "CardsDiscarded"
+          },
+          {
+            "link": "scenario",
+            "send": "DiscardCards",
+            "fields": {
+              "playerId": "p1",
+              "cards": [
+                "7D"
+              ]
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "CardsDiscarded",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "AttributeChanged",
+          "CardsDiscarded",
+          "CardDrawn",
+          "AttributeChanged",
+          "CardsDiscarded",
+          "CardDrawn"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Shop purchase, Celestial Pack offer, Planet card upgrade, and refused purchase",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "joker-basic"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "joker-basic",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "pack-celestial"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop-pack-offer",
+            "send": "MakeOffer",
+            "fields": {
+              "playerId": "p1",
+              "poolId": "celestial-pack",
+              "count": 2
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "voucher-overstock"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PickOffer",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "celestial-pack#1",
+              "choice": "planet-mercury"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "offers.grant-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "planet-mercury",
+              "count": 1
+            },
+            "on": "OfferPicked"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "planet-mercury",
+              "target": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "planet-upgrades-hand",
+            "send": "UpgradePokerHand",
+            "fields": {
+              "playerId": "p1",
+              "handType": "Pair",
+              "chips": 15,
+              "mult": 1
+            },
+            "on": "ItemUsed"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded",
+          "CurrencyChanged",
+          "Purchased",
+          "OfferMade",
+          "OfferPicked",
+          "ItemAdded",
+          "ItemUsed",
+          "PokerHandUpgraded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Out of hands loss condition and run-scope reset",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SubmitHand",
+            "fields": {
+              "playerId": "p1",
+              "cards": [
+                "2C"
+              ],
+              "handType": "High Card"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "hand-score-points",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "poker hand",
+              "who": "p1",
+              "points": 5
+            },
+            "on": "HandReadyToScore"
+          },
+          {
+            "link": "hand-draw-back",
+            "send": "DrawCards",
+            "fields": {
+              "playerId": "p1",
+              "count": 1
+            },
+            "on": "HandReadyToScore"
+          },
+          {
+            "link": "best-hand-record",
+            "send": "RecordBest",
+            "fields": {
+              "for": "p1",
+              "name": "bestHand",
+              "key": "run"
+            },
+            "on": "ScoreChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitHand",
+            "fields": {
+              "playerId": "p1",
+              "cards": [
+                "3D"
+              ],
+              "handType": "High Card"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "hand-score-points",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "poker hand",
+              "who": "p1",
+              "points": 5
+            },
+            "on": "HandReadyToScore"
+          },
+          {
+            "link": "best-hand-record",
+            "send": "RecordBest",
+            "fields": {
+              "for": "p1",
+              "name": "bestHand",
+              "key": "run"
+            },
+            "on": "ScoreChanged"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "player",
+              "reason": "out of hands"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "run-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "runOver"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "run",
+              "reason": "out of hands"
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "HandEvaluated",
+          "HandReadyToScore",
+          "ScoreChanged",
+          "CardDrawn",
+          "NewBest",
+          "AttributeChanged",
+          "HandEvaluated",
+          "HandReadyToScore",
+          "ScoreChanged",
+          "OutcomeReached",
+          "ScopeEnded",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Clearing Ante 8 Boss Blind wins the run",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SubmitHand",
+            "fields": {
+              "playerId": "p1",
+              "cards": [
+                "AS1",
+                "AS2",
+                "AS3",
+                "AS4",
+                "AS5"
+              ],
+              "handType": "Flush Five"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:ItemDefs.cavendish",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "setMult",
+              "target": "p1",
+              "magnitude": 60,
+              "source": "cavendish"
+            },
+            "on": "HandEvaluated"
+          },
+          {
+            "link": "hand-score-points",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "poker hand",
+              "who": "p1",
+              "points": 120000
+            },
+            "on": "HandReadyToScore"
+          },
+          {
+            "link": "blind-cleared",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "ante-8-boss"
+            },
+            "on": "ScoreChanged"
+          },
+          {
+            "link": "best-hand-record",
+            "send": "RecordBest",
+            "fields": {
+              "for": "p1",
+              "name": "bestHand",
+              "key": "run"
+            },
+            "on": "ScoreChanged"
+          },
+          {
+            "link": "blind-payout",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "dollars",
+              "amount": 13
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "cleared"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "rule:win-final-level",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "final level"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "run-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "runOver"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "run",
+              "reason": "final level"
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "HandEvaluated",
+          "HandReadyToScore",
+          "AttributeChanged",
+          "EffectApplied",
+          "ScoreChanged",
+          "LevelCompleted",
+          "NewBest",
+          "CurrencyChanged",
+          "OutcomeReached",
+          "ScopeEnded",
+          "ScopeEnded",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

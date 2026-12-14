@@ -6,6 +6,29 @@
   "engine": "uefn",
   "players": "1",
   "summary": "Single-player tower defence on a fixed top-down camera: enemies walk set paths in waves, the player builds, upgrades and branches towers on fixed plots with gold and buys ranked skills on branch towers, barracks squads and a hero block the road, two cooldown spells help, leaked enemies cost lives, a difficulty is chosen per campaign, and each level's star rating buys permanent upgrades.",
+  "laidOutBy": {
+    "model": "Claude",
+    "via": "Claude Code subagent (v1.2 re-run)"
+  },
+  "settings": {
+    "view": "top-down",
+    "camera": "fixed",
+    "platform": [
+      "pc",
+      "console",
+      "mobile"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "session": "match",
+    "save": "scores",
+    "world": "match",
+    "time": "realtime",
+    "players": "solo"
+  },
   "history": [
     {
       "modelVersion": "0.2.0-draft",
@@ -62,12 +85,19 @@
       "fitPercent": 93,
       "verdict": "fits",
       "extensions": 0
+    },
+    {
+      "modelVersion": "1.0.0-draft",
+      "score": 9,
+      "fitPercent": 95,
+      "verdict": "fits",
+      "extensions": 0
     }
   ],
   "previous": {
-    "modelVersion": "1.0.0-draft",
+    "modelVersion": "1.1.0-draft",
     "score": 9,
-    "fitPercent": 95,
+    "fitPercent": 96,
     "verdict": "fits",
     "extensions": 0
   },
@@ -295,96 +325,132 @@
   "engineLayout": [
     {
       "thing": "Game rules authority: flow, links, waves, win, levels, building, vitals' Lives, tallies, shop, squads, difficulty",
-      "home": "One td_game_device (Verse creative_device) placed once per level; each system a Verse class it owns; links is a table of event subscriptions that evaluate the parsed if/map/expr trees and call the target system's command handler. The forEach-over-LaneProgress and forEach-over-Squads links are loops over maps on the device"
+      "home": "One td_game entity at the level root carrying a td_game_component (Verse, Scene Graph); each system is a Verse class the component owns, and links are a table of event subscriptions that evaluate the parsed if/map/expr trees and call the target system's command handler. GameRules, WaveState, Lives and LevelState are fields on it (the model's home for keyedBy game)"
     },
     {
-      "thing": "Enemies, squad soldiers, hero (AttributeState, Tags, AiState, Motion, LaneProgress, Squads)",
-      "home": "Scene Graph entities or creative_props moved along PathDefs by one Verse loop that is lanes + motion (MoveTo/TeleportTo per step); per-entity data in maps on the game device rather than one Scene Graph component per entity, which is the model's default home for keyedBy entity. Not guard/NPC spawners: they cap counts and want navmesh"
+      "thing": "Enemies, squad soldiers, hero (EntityRegistry, AttributeState, Tags, AiState, LaneProgress, Squads)",
+      "home": "Each a Scene Graph entity spawned from a prefab (mesh_component plus a td_unit_component holding its AttributeState, Tags and LaneProgress row), as the model's keyedBy-entity home says. Movement is not per-component: one Verse loop on td_game_component steps every unit along PathDefs each tick (SetGlobalTransform), because 100+ components each with its own Sleep loop cost more than one loop over a list"
     },
     {
       "thing": "Plots and towers (Plots, Structures with skillRanks)",
-      "home": "Pre-placed plot props per level; a build or upgrade swaps the plot's mesh per tier (or spawns a tower prop on it). On UEFN a mesh swap is cheaper than a runtime spawn"
+      "home": "Plot entities placed in the level prefab with a td_plot_component; a build adds a tower child entity from the tier's prefab, an upgrade replaces that child (the body swap the model does not do yet), a sale removes it"
     },
     {
-      "thing": "Tower range and blocker sight (perception), targets filter and lane targeting",
-      "home": "A Verse distance check per tower and soldier each tick against the enemy list on the game device, filtered by Flying tag and sorted by LaneProgress.distance; Perceived and LostSight are raised from that check, not from trigger devices"
+      "thing": "Tower range and blocker sight (Perceived, LostSight), target filters and lane order",
+      "home": "A Verse distance check per tower and blocker each tick against the unit list on td_game_component, filtered by the Flying tag and sorted by LaneProgress.distance; it raises Perceived and LostSight. No trigger volumes and no trigger devices"
+    },
+    {
+      "thing": "Effects, abilities, cooldowns (ActiveEffects, GrantedAbilities, AttributeState)",
+      "home": "Forge's adapter in Verse (UEFN has no ability system): GrantedAbilities and ActiveEffects as maps on td_game_component keyed by entity, timers as spawned Verse tasks that Sleep and then send RemoveEffect or Revive"
     },
     {
       "thing": "Summoned reinforcements (EntityDefs.lifespan)",
-      "home": "Props spawned by the abilities class; the entities system despawns each after its lifespan, which in Verse is a spawned task that Sleeps then disposes the prop"
+      "home": "Entities spawned by the abilities class; a spawned task Sleeps for the lifespan and removes the entity from its parent. The model does not start this itself (spell scenario), so the adapter would have to"
     },
     {
-      "thing": "Path ends (LaneEnded) and the leak links",
-      "home": "lanes decides the end by distance along the path; the two leak links are handlers on the game device. No trigger devices"
+      "thing": "Gold, stars, Lives, wave counter, spell cooldowns, plot tiers, skill ranks (hud-tagged data)",
+      "home": "A Verse UI canvas per player built from widgets, fed by td_game_component. Custom UI is partial: no drag-and-drop and limited layout"
     },
     {
-      "thing": "Gold, stars, Lives, wave counter, spell cooldowns, plot tiers, skill ranks (HUD readsAny hud)",
-      "home": "Verse UI canvas on the player, fed by the game device; GrantedAbilities, Plots and Structures are hud-tagged in the game file"
-    },
-    {
-      "thing": "Build/upgrade/skill rings, rally flag, spell targets, early-call skull, star shop, campaign map (Controls, Menus)",
-      "home": "Verse UI widgets; picking a world point is the hard part (world-pointer partial): a UI-driven plot list, or the character walking to plot button devices"
+      "thing": "Build, upgrade and skill rings, rally flag, spell targets, early-call skull, star shop, campaign map",
+      "home": "Verse UI widgets. Picking a point in the world is partial on UEFN: plots are chosen from a UI list or by the player character standing on the plot; free spell targeting and rally points have no clean Verse or Scene Graph pointer and still lean on devices today"
     },
     {
       "thing": "Camera",
-      "home": "Fixed top-down camera device per level; the player character hidden or used as the cursor"
+      "home": "A fixed top-down camera; today that is still the gameplay camera device, since Scene Graph has no camera component yet. The player character is hidden or used as the cursor"
     },
     {
-      "thing": "TallyBests (best stars per level, by key), LevelState, Profile unlocks, stars currency, never-restock ShopStock",
-      "home": "One persistable class in a weak_map(player, td_save) on the game device, written at savepoint events"
+      "thing": "TallyBests, LevelState, Profile unlocks, stars wallet, never-restock ShopStock (saved)",
+      "home": "One persistable class in a weak_map(player, td_save) on td_game_component, written when the level closes (settings.save scores)"
     }
   ],
   "review": {
     "score": 9,
     "fitPercent": 96,
     "verdict": "fits",
-    "summary": "On v1.1 Kingdom Rush runs further on the model's own effects: five of seven scenarios start from a player command (PlaceStructure, ActivateAbility, StartWave twice, Purchase), with no extensions. Spawned enemies now carry their own health, armor and tags; hits roll, resist by armor and kill with the killer named; the Ranger's poison passive is back on its own skill; UpgradeSkill, Purchase and squad disbanding work; a wrong branch is refused. It stays at 9: waves.spawn ignores WaveDefs.levelId (two levels sharing a wave number spawn nothing), UpgradeSkill and Purchase skip the rules in their own data (skill cost and rank cap; requires), UpgradeStructure still does not swap the tower body, lifespans never end, and a timed effect hurts once rather than each second.",
+    "extensions": 0,
+    "summary": "Kingdom Rush re-runs on v1.2 with no extensions and all seven scenarios passing; it now gives settings (top-down, fixed camera, solo, real time, scores saved). v1.2 brings three small wins for this game: the hero comes back at full health (Revive health max, refilled by the attributes system), a hero move order lands in AiState (SetAiGoal), and poison carries its Poisoned tag on and off (grantsTags). None of the six faults the v1.1 run named is fixed: waves.spawn still ignores the level, UpgradeSkill and Purchase skip their own costs and requirements, UpgradeStructure keeps the old body, lifespans never end and timed effects hurt once. It stays at 9 because the model's v1.2 work went to other genres; tower defence was already a near fit.",
     "fixed": [
-      "Ability triggers are scoped by holder: poison-arrows carries its own trigger again, with match event.abilityId == 'ranger-arrow', and fires for the holder's ranger-arrow shot by its own rank (towers scenario, damage scenario). The v1.0 workaround on the attack row is gone, in the scenarios and in tuning.",
-      "Kill credit: AttributeChanged carries source and zero-health sends Kill with by, so Died names t5, and the bounty link pays the killer's owner with no fallback to the only player (win scenario).",
-      "UpgradeStructure refuses a to off upgradesTo: barracks-1 to paladins is refused (towers scenario).",
-      "UpgradeSkill has an effect: the player's command appends to Structures.skillRanks and announces StructureUpgraded with skill and rank, which the skill-unlock and skill-rank links turn into GrantAbility and RankUpAbility; the given StructureUpgraded events are gone (towers scenario).",
-      "SpawnEntity applies EntityDefs startTags, startAttributes and startAbilities, with maxAttributes as the entity's own maximum: goblins spawn at 20 health, the orc at 80 with 20 armor, reinforcements at 30, the juggernaut at 2500 over AttributeDefs.max 1000; the Veteran and bounty links now read the entity's Tags (spell, win and damage scenarios).",
-      "ApplyEffect works the numbers: rolled amount (arrow 10-14 gives 12, musket 40-60 gives 50), crit chance, resistedBy armor (50 to 40, 26 to 20), chance refusing the sniper's kill, and seconds ending poison through attributes.effect-ends (win and damage scenarios).",
-      "DisbandSquad despawns its members: three militia on upgrade and three footmen on sale (towers scenario).",
-      "Purchase has an effect: stars are paid in ShopDefs.currency, refused when short, and shop.deliver-unlock grants the perk, which tags the next upgraded tower (shop scenario).",
-      "StartWave counts the loaded level's WaveDefs row (alive 2 for L2's brigands), and the clear-level link counts the level's own waves (damage and win scenarios).",
-      "The tuning gaps for effect length, damage ranges, splash radius, chance effects, a per-unit health cap and skill numbers per rank are now fields or tuning maps."
+      "Revive takes health: the hero-revive link sends health max and the attributes system's revive-health reaction refills it with ChangeAttribute, 0 to 220 (spell scenario). On v1.1 the hero came back with whatever health it died with.",
+      "SetAiGoal has an effect: the player's order sends the hero to road-7 and AiState holds goal move and target road-7, with AiGoalChanged (spell scenario).",
+      "EffectDefs.grantsTags are added and removed with the effect: poison adds Poisoned when it lands and the tag goes when the timer removes it (damage scenario).",
+      "Settings: the game states view, camera, platform, input, session, save, world, time and players from the catalogue; mobile is allowed because UEFN has touch-input."
     ],
     "strengths": [
-      "Build ring to win in the chain: PlaceStructure, UpgradeStructure, SellStructure, UpgradeSkill, Purchase, StartWave and ActivateAbility are all player input with refuses proved (taken plot, wrong branch, cooldown, short stars, failed chance).",
-      "Damage is data: one ApplyEffect with amount, amountMax, resistedBy, critChance and chance covers arrows, magic bolts, armor and the sniper; per-rank skill numbers live in StructureDefs.tuning and are read by the trigger.",
-      "Squads fill, swap and disband with their bodies; a dead member's respawn timer is in the model (LeaveSquad).",
-      "Kept currencies across scopes: gold clears with the level, stars are saved and spent in the shop."
+      "Build ring to win in the chain: PlaceStructure, UpgradeStructure, SellStructure, UpgradeSkill, Purchase, StartWave, ActivateAbility and now SetAiGoal are player input with refuses proved (taken plot, wrong branch, cooldown, short stars, failed chance).",
+      "Damage is data: one ApplyEffect with amount, amountMax, resistedBy, critChance, chance and now grantsTags covers arrows, magic, armor, the sniper and status tags.",
+      "Squads fill, swap and disband with their bodies; the hero dies, waits on a game-time timer and returns at full health with no game link for the health.",
+      "Kept currencies across scopes: gold clears with the level, stars are saved and spent in the shop; settings.save scores matches the tallies module."
     ],
     "scenariosProve": [
       "Two leaks: livesCost and despawn without bounty, then win-lives-out.",
       "Blocking cycle: a soldier blocks one ground enemy and is freed when it loses sight.",
-      "Spell, kills and the hero: reinforcements with their own tags and health; Veteran reads the orc's Tags (80 to 85); kills pay the killer's owner; the hero revives after 15 s; the reinforcements outlive their 20 s lifespan (fault).",
+      "Spell, kills and the hero: reinforcements with their own tags and health; Veteran reads the orc's Tags (80 to 85); kills pay the killer's owner; the hero revives after 15 s at full health (v1.2) and takes a move order into AiState (v1.2); the reinforcements outlive their 20 s lifespan (fault still in v1.2).",
       "Towers: taken plot and wrong branch refused; build, upgrade and sell with squad members despawned; UpgradeSkill ranks poison with no gold spent (fault); the poison-arrows passive fires by rank.",
       "Win and stars: StartWave, rolled arrows from two towers, Died.by, bounty, wave clear, level complete, win, stars paid and kept.",
-      "Damage numbers: level wave count from levelId but no spawn (fault), maxAttributes, roll, crit, resist, chance refuse, poison removed after 3 s having hurt once (fault).",
+      "Damage numbers: level wave count from levelId but no spawn (fault), maxAttributes, roll, crit, resist, chance refuse, poison removed after 3 s having hurt once (fault) and its Poisoned tag added and removed (v1.2).",
       "Shop and upgrades: Purchase pays stars and unlocks; requires not checked (fault); short stars refused; Archer to Rangers keeps the old body (fault); a fourth poison rank on a 3-rank skill (fault); SetModifier not modelled."
     ],
     "gaps": [
-      "waves.spawn reads WaveDefs[event.wave].groups, not the loaded level's row: with two levels sharing wave 1, StartWave counts 2 alive but nothing spawns (damage scenario). The tuning check also keys WaveDefs by wave alone, so a game cannot list several levels' waves.",
+      "waves.spawn still reads WaveDefs[event.wave].groups while StartWave picks the loaded level's row: with two levels sharing wave 1, L2 counts 2 alive and spawns nothing (damage scenario). WaveDefs has no [levelId, wave] key, so the tuning check cannot hold several levels' waves.",
       "UpgradeSkill reads neither StructureDefs.skills ranks nor costPerRank: poison ranks up with the wallet unchanged at 128 (towers scenario), and a fourth rank of a 3-rank skill is accepted (shop scenario).",
+      "UpgradeStructure does not swap the body: after Archer 3 to Rangers, t4 keeps archer-tower-3 with arrow-3 and no ranger-arrow (shop scenario).",
       "Purchase does not check ShopDefs.requires or stock: buy-archer-perk-3 is sold before perk 2 (shop scenario).",
-      "UpgradeStructure still does not swap the body: after Archer 3 to Rangers, t4 is archer-tower-3 with arrow-3 and no ranger-arrow (shop scenario).",
       "EntityDefs.lifespan is not applied: reinforcements (lifespan 20) are alive at 21 s (spell scenario).",
-      "An effect with seconds applies its amount once and has no tick: poison takes 3 at the start and nothing more before it is removed (damage scenario). Its magnitude also replaces the amount, so a skill's rank must be multiplied in by the trigger.",
-      "Still not modelled: SetModifier (difficulty, shop scenario), SetRallyPoint and SetAiGoal; WaveState holds one wave, so early-called waves cannot overlap.",
-      "Perception (Perceived, LostSight) and lane movement stay given engine events; that is expected.",
-      "UEFN: 100+ moving units late in a level still want one Verse loop over maps on the game device rather than a Scene Graph component per entity; world-pointer, runtime-spawn and custom-ui are partial."
+      "An effect with seconds applies its amount once and never ticks: poison takes 3 at the start and nothing more (damage scenario). The new reverts flag does not help, since damage over time is not a revertible change.",
+      "SetModifier (difficulty, shop scenario) and SetRallyPoint have no effect; v1.2 gave SetAiGoal one, but squads does not turn SetRallyPoint into SetAiGoal for its members. WaveState holds one wave, so early-called waves cannot overlap.",
+      "Settings: the catalogue has no place for game speed (the x2 fast-forward), build placement (fixed plots or free) or per-level challenge modes.",
+      "UEFN: Scene Graph has no camera component and no world-pointer, so the fixed camera and free spell or rally targeting still need devices today; custom-ui and runtime-spawn are partial; 100+ units want one Verse loop on the game component, not a loop per unit component."
     ],
     "recommendations": [
-      "waves: spawn from the same level-aware row StartWave uses (keep def in WaveState or recompute it in waves.spawn), declare WaveDefs key [levelId, wave] so the tuning check accepts several levels, and add a per-group spacing.",
-      "building: UpgradeSkill should refuse past StructureDefs.skills ranks and spend costPerRank; UpgradeStructure should swap the body (despawn and respawn with the new entityDef, keeping the id).",
+      "waves: spawn from the same level-aware row StartWave uses (store def in WaveState or recompute it in waves.spawn), declare WaveDefs key [levelId, wave], and add per-group spacing and overlapping waves.",
+      "building: UpgradeSkill should refuse past StructureDefs.skills ranks and spend costPerRank; UpgradeStructure should despawn and respawn the body with the new entityDef, keeping the id.",
       "shop: refuse Purchase until ShopDefs.requires are bought and while stock is 0.",
       "spawning: start a lifespan timer in SpawnEntity that despawns the entity.",
-      "attributes: a periodic tick for effects with seconds (amount every tickSeconds), and a separate stacks field so magnitude does not stand for both rank and damage.",
-      "difficulty: give SetModifier an effect so the Veteran choice can be tested."
-    ]
+      "attributes: a periodic tick for effects with seconds (amount every tickSeconds), with stacks kept apart from magnitude.",
+      "squads: handle SetRallyPoint by storing Squads.rally and sending SetAiGoal (goal hold, target rally) to each member; difficulty: give SetModifier an effect.",
+      "gameSettings: add speed (normal, fast-forward, pause-to-plan) and placement (fixed plots, free grid, anywhere)."
+    ],
+    "genrePattern": {
+      "genre": "Tower defence (lane-based, fixed plots)",
+      "signatureMechanics": [
+        "Waves of enemies walking fixed paths",
+        "Towers built, upgraded and branched on fixed plots with gold earned from kills",
+        "Leaks cost lives; lose when lives run out, win by clearing every wave",
+        "Blockers (barracks squads, hero) that stop ground enemies on the road",
+        "Cooldown spells and early-call bonuses",
+        "Star grades per level spent on permanent upgrades"
+      ],
+      "modulesThatMatter": [
+        "waves",
+        "lanes",
+        "building",
+        "economy",
+        "vitals (Lives)",
+        "abilities",
+        "combat",
+        "squads",
+        "levels",
+        "tallies",
+        "shop",
+        "difficulty",
+        "strategies win-any, win-waves, win-lives-out, payout-formula, calc-damage-types"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do enemies come at you in waves along set paths?",
+        "Do you build things in fixed spots, or anywhere on the map?",
+        "Can the things you build be upgraded or turned into a different kind?",
+        "Do you lose when enough enemies get through?",
+        "Can you control a hero or soldiers as well as build?",
+        "Do players earn something per level that buys permanent upgrades?",
+        "Can you speed the game up or call the next wave early?"
+      ],
+      "missingSettings": [
+        "Game speed: normal, fast-forward, pause to plan (no gameSettings entry)",
+        "Build placement: fixed plots, a free grid or anywhere (no gameSettings entry)",
+        "Challenge modes per level (heroic, iron) beyond one difficulty choice"
+      ]
+    }
   },
   "links": [
     {
@@ -480,6 +546,9 @@
       },
       "map": {
         "entityId": "event.for"
+      },
+      "set": {
+        "health": "max"
       }
     },
     {
@@ -1241,7 +1310,7 @@
       ]
     },
     {
-      "name": "Spell, kills and the hero: the player casts Call Reinforcements (an ability trigger in content spawns two soldiers owned by the Commander, each now with its EntityDefs startTags and 30 health: v1.1 fix) and a second cast is refused while it cools down; wave 1's orc, spawned by StartWave, starts with 80 health and 20 armor from EntityDefs, and the Veteran link (now reading the orc's own Tags, not EntityDefs) gives it veteran-hp, 80 to 85, while the soldiers are left alone; a tower kill and a reinforcement kill pay the owner of the killer named in Died.by, with no fallback to the only player; a dead soldier lets its enemies walk on; the dead hero revives only when 15 s of game time have passed; at 21 s the reinforcements, whose lifespan is 20 s, are still alive (a v1.1 fault: SpawnEntity does not start the lifespan)",
+      "name": "Spell, kills and the hero: the player casts Call Reinforcements (an ability trigger in content spawns two soldiers owned by the Commander, each now with its EntityDefs startTags and 30 health: v1.1 fix) and a second cast is refused while it cools down; wave 1's orc, spawned by StartWave, starts with 80 health and 20 armor from EntityDefs, and the Veteran link (now reading the orc's own Tags, not EntityDefs) gives it veteran-hp, 80 to 85, while the soldiers are left alone; a tower kill and a reinforcement kill pay the owner of the killer named in Died.by, with no fallback to the only player; a dead soldier lets its enemies walk on; the dead hero revives only when 15 s of game time have passed, with full health (v1.2: Revive takes health max, and the attributes system refills it with ChangeAttribute, 0 to 220); the player then orders the hero to road-7 (v1.2: SetAiGoal has an effect, AiState holds the goal); at 21 s the reinforcements, whose lifespan is 20 s, are still alive (a fault still in v1.2: SpawnEntity does not start the lifespan)",
       "state": {
         "Players": [
           {
@@ -1364,7 +1433,8 @@
                     },
                     "copy": false
                   }
-                ]
+                ],
+                "match": "event.abilityId == def.abilityId"
               }
             ]
           },
@@ -1509,6 +1579,15 @@
             "max": 100,
             "default": 0
           }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "h1",
+            "attribute": "health",
+            "base": 220,
+            "current": 0,
+            "max": 220
+          }
         ]
       },
       "events": [
@@ -1575,6 +1654,14 @@
         },
         {
           "wait": 5
+        },
+        {
+          "send": "SetAiGoal",
+          "fields": {
+            "entityId": "h1",
+            "goal": "move",
+            "target": "road-7"
+          }
         },
         {
           "wait": 6
@@ -1689,7 +1776,25 @@
         {
           "send": "Revive",
           "fields": {
-            "entityId": "h1"
+            "entityId": "h1",
+            "health": "max"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "h1",
+            "attribute": "health",
+            "to": 220,
+            "source": "revive"
+          }
+        },
+        {
+          "send": "SetAiGoal",
+          "fields": {
+            "entityId": "h1",
+            "goal": "move",
+            "target": "road-7"
           }
         }
       ],
@@ -1778,6 +1883,24 @@
           "payload": {
             "entityId": "h1"
           }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "h1",
+            "attribute": "health",
+            "from": 0,
+            "to": 220,
+            "source": "revive"
+          }
+        },
+        {
+          "id": "AiGoalChanged",
+          "payload": {
+            "entityId": "h1",
+            "goal": "move",
+            "target": "road-7"
+          }
         }
       ],
       "expectState": [
@@ -1797,11 +1920,13 @@
         "AttributeState['orc#1']['armor'].current == 20",
         "AttributeState['reinforcement#1']['health'].current == 30 and AttributeState['reinforcement#2']['health'].current == 30",
         "hasTag('reinforcement#1', 'FactionAlly') and hasTag('orc#1', 'FactionEnemy')",
-        "exists(EntityRegistry['reinforcement#1']) and exists(EntityRegistry['reinforcement#2'])"
+        "exists(EntityRegistry['reinforcement#1']) and exists(EntityRegistry['reinforcement#2'])",
+        "AttributeState['h1']['health'].current == 220",
+        "AiState['h1'].goal == 'move' and AiState['h1'].target == 'road-7'"
       ]
     },
     {
-      "name": "Towers from the build ring: building on a taken plot is refused; a barracks is built (gold spent, its body spawned, its squad formed and filled with three members, owned perks tagged); an upgrade to a branch off its upgradesTo list (barracks-1 to paladins) is refused (v1.1 fix); the real upgrade spends gold and swaps the squad, and disbanding the old squad now despawns its three militia (v1.1 fix); selling refunds, disbands (despawning the footmen) and despawns the body; a Ranger shot before the poison skill does nothing extra; the player's UpgradeSkill (v1.1: a real command, no longer a given StructureUpgraded) takes t7's poison to rank 2 and gives t8 rank 1, a shot while cooling down is refused, and the poison-arrows passive (its trigger back on the skill: v1.1 scopes ability triggers by holder, with match naming ranger-arrow) poisons by each tower's own rank. UpgradeSkill spends no gold (a v1.1 fault: the wallet stays at 128)",
+      "name": "Towers from the build ring: building on a taken plot is refused; a barracks is built (gold spent, its body spawned, its squad formed and filled with three members, owned perks tagged); an upgrade to a branch off its upgradesTo list (barracks-1 to paladins) is refused (v1.1 fix); the real upgrade spends gold and swaps the squad, and disbanding the old squad now despawns its three militia (v1.1 fix); selling refunds, disbands (despawning the footmen) and despawns the body; a Ranger shot before the poison skill does nothing extra; the player's UpgradeSkill (v1.1: a real command, no longer a given StructureUpgraded) takes t7's poison to rank 2 and gives t8 rank 1, a shot while cooling down is refused, and the poison-arrows passive (its trigger back on the skill: v1.1 scopes ability triggers by holder, with match naming ranger-arrow) poisons by each tower's own rank. UpgradeSkill spends no gold (a fault still in v1.2: the wallet stays at 128)",
       "state": {
         "ClockState": [
           {
@@ -2753,7 +2878,8 @@
                 "map": {
                   "target": "event.target",
                   "source": "holder"
-                }
+                },
+                "match": "event.abilityId == def.abilityId"
               }
             ]
           }
@@ -3189,7 +3315,7 @@
       "random": 0.5
     },
     {
-      "name": "Damage by the numbers on level L2: StartWave 1 on L2 counts L2's two brigands (v1.1: WaveDefs.levelId), but the waves system spawns nothing, because waves.spawn reads WaveDefs[event.wave].groups and two levels share wave 1 (a v1.1 fault), so the level's spawner sends SpawnEntity for an orc and a juggernaut by hand; each starts with its EntityDefs tags, attributes and abilities, and the juggernaut at 2500 health, above AttributeDefs.max 1000, from its own maxAttributes (v1.1 fix); with random 0.5 the musket rolls 40-60 to 50, does not crit (critChance 0.1) and the orc's 20 armor (resistedBy) cuts it to 40 (v1.1 fix); the sniper's instant kill (chance 0.15) fails its chance and is refused; the Ranger's arrow rolls 22-30 to 26, cut to 20, and its poison-arrows passive (match on ranger-arrow; rank 1 times the rangers' StructureDefs.tuning poisonPerRank 3) poisons for 3 seconds; when the poison's timer ends attributes.effect-ends removes it, but it hurt only once, at the start (a v1.1 fault: an effect with seconds has no per-second tick), so the orc ends at 17",
+      "name": "Damage by the numbers on level L2: StartWave 1 on L2 counts L2's two brigands (v1.1: WaveDefs.levelId), but the waves system spawns nothing, because waves.spawn reads WaveDefs[event.wave].groups and two levels share wave 1 (a fault still in v1.2), so the level's spawner sends SpawnEntity for an orc and a juggernaut by hand; each starts with its EntityDefs tags, attributes and abilities, and the juggernaut at 2500 health, above AttributeDefs.max 1000, from its own maxAttributes (v1.1 fix); with random 0.5 the musket rolls 40-60 to 50, does not crit (critChance 0.1) and the orc's 20 armor (resistedBy) cuts it to 40 (v1.1 fix); the sniper's instant kill (chance 0.15) fails its chance and is refused; the Ranger's arrow rolls 22-30 to 26, cut to 20, and its poison-arrows passive (match on ranger-arrow; rank 1 times the rangers' StructureDefs.tuning poisonPerRank 3) poisons for 3 seconds; when the poison's timer ends attributes.effect-ends removes it, but it hurt only once, at the start (a fault still in v1.2: an effect with seconds has no per-second tick), so the orc ends at 17; the poison's grantsTags Poisoned is added with it and taken away when it ends (v1.2 fix)",
       "random": 0.5,
       "state": {
         "ClockState": [
@@ -3393,7 +3519,10 @@
             "attribute": "health",
             "attributeChange": "subtract",
             "amount": 3,
-            "stacking": "refresh"
+            "stacking": "refresh",
+            "grantsTags": [
+              "Poisoned"
+            ]
           }
         ],
         "AbilityDefs": [
@@ -3626,10 +3755,24 @@
           }
         },
         {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "orc#1",
+            "tag": "Poisoned"
+          }
+        },
+        {
           "send": "RemoveEffect",
           "fields": {
             "effectId": "poison",
             "target": "orc#1"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "orc#1",
+            "tag": "Poisoned"
           }
         }
       ],
@@ -3722,6 +3865,14 @@
             "effectId": "poison",
             "target": "orc#1"
           }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "orc#1",
+            "tag": "Poisoned",
+            "added": false
+          }
         }
       ],
       "expectState": [
@@ -3733,11 +3884,12 @@
         "count(where(ActiveEffects, 'effectId', 'poison')) == 0 and count(Timers) == 0",
         "GrantedAbilities['t9']['sniper'].cooldownEndsAt == 14",
         "ClockState.now == 3",
-        "hasTag('juggernaut#1', 'Armored') and AttributeState['juggernaut#1']['armor'].current == 60"
+        "hasTag('juggernaut#1', 'Armored') and AttributeState['juggernaut#1']['armor'].current == 60",
+        "not hasTag('orc#1', 'Poisoned')"
       ]
     },
     {
-      "name": "Star shop, branch upgrade and skill ranks from the player's input: Purchase of the first archer perk (1 star, ShopDefs.currency stars, kind unlock) pays and the shop delivers the unlock (v1.1 fix: Purchase has an effect); the third perk (2 stars) is sold although its requires, the second perk, was never bought (a v1.1 fault: ShopDefs.requires and stock are not checked); the second perk is then refused for want of stars (v1.1 fix); the Archer tier 3 upgrades to Rangers for 230 gold and the bought perk tags it, but its body keeps the archer-tower-3 def and the arrow-3 attack, with no ranger-arrow (a v1.1 fault: UpgradeStructure does not swap the body); a fourth poison rank is bought on a tower whose skill has 3 ranks and is free (a v1.1 fault: UpgradeSkill reads neither StructureDefs.skills ranks nor costPerRank); SetModifier, the Veteran choice, is still not modelled",
+      "name": "Star shop, branch upgrade and skill ranks from the player's input: Purchase of the first archer perk (1 star, ShopDefs.currency stars, kind unlock) pays and the shop delivers the unlock (v1.1 fix: Purchase has an effect); the third perk (2 stars) is sold although its requires, the second perk, was never bought (a fault still in v1.2: ShopDefs.requires and stock are not checked); the second perk is then refused for want of stars (v1.1 fix); the Archer tier 3 upgrades to Rangers for 230 gold and the bought perk tags it, but its body keeps the archer-tower-3 def and the arrow-3 attack, with no ranger-arrow (a fault still in v1.2: UpgradeStructure does not swap the body); a fourth poison rank is bought on a tower whose skill has 3 ranks and is free (a fault still in v1.2: UpgradeSkill reads neither StructureDefs.skills ranks nor costPerRank); SetModifier, the Veteran choice, is still not modelled",
       "state": {
         "ClockState": [
           {
@@ -4142,7 +4294,7 @@
     }
   ],
   "checker": {
-    "modelVersion": "1.1.0-draft",
+    "modelVersion": "1.2.0-draft",
     "errors": [],
     "warnings": [
       {
@@ -4207,6 +4359,14 @@
       },
       {
         "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
         "text": "In this game nothing reacts to FlagChanged (from Game flags).",
         "ids": [
           "blackboard",
@@ -4235,14 +4395,6 @@
         "ids": [
           "space",
           "TriggerExited"
-        ]
-      },
-      {
-        "rule": "messages",
-        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
-        "ids": [
-          "attributes",
-          "EffectRemoved"
         ]
       },
       {
@@ -4283,6 +4435,14 @@
         "ids": [
           "ai",
           "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
         ]
       },
       {
@@ -4412,13 +4572,19 @@
         "name": "Saved data per player (local save file)",
         "by": "Progression",
         "support": "yes"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
       }
     ],
     "usedSystems": 34,
-    "totalSystems": 69,
-    "usedPercent": 49,
+    "totalSystems": 81,
+    "usedPercent": 42,
     "usedModules": 21,
-    "totalModules": 56,
+    "totalModules": 68,
     "extensionCount": 0,
     "extensionSystems": 0,
     "scenarios": [
@@ -4569,7 +4735,7 @@
         "passed": true
       },
       {
-        "name": "Spell, kills and the hero: the player casts Call Reinforcements (an ability trigger in content spawns two soldiers owned by the Commander, each now with its EntityDefs startTags and 30 health: v1.1 fix) and a second cast is refused while it cools down; wave 1's orc, spawned by StartWave, starts with 80 health and 20 armor from EntityDefs, and the Veteran link (now reading the orc's own Tags, not EntityDefs) gives it veteran-hp, 80 to 85, while the soldiers are left alone; a tower kill and a reinforcement kill pay the owner of the killer named in Died.by, with no fallback to the only player; a dead soldier lets its enemies walk on; the dead hero revives only when 15 s of game time have passed; at 21 s the reinforcements, whose lifespan is 20 s, are still alive (a v1.1 fault: SpawnEntity does not start the lifespan)",
+        "name": "Spell, kills and the hero: the player casts Call Reinforcements (an ability trigger in content spawns two soldiers owned by the Commander, each now with its EntityDefs startTags and 30 health: v1.1 fix) and a second cast is refused while it cools down; wave 1's orc, spawned by StartWave, starts with 80 health and 20 armor from EntityDefs, and the Veteran link (now reading the orc's own Tags, not EntityDefs) gives it veteran-hp, 80 to 85, while the soldiers are left alone; a tower kill and a reinforcement kill pay the owner of the killer named in Died.by, with no fallback to the only player; a dead soldier lets its enemies walk on; the dead hero revives only when 15 s of game time have passed, with full health (v1.2: Revive takes health max, and the attributes system refills it with ChangeAttribute, 0 to 220); the player then orders the hero to road-7 (v1.2: SetAiGoal has an effect, AiState holds the goal); at 21 s the reinforcements, whose lifespan is 20 s, are still alive (a fault still in v1.2: SpawnEntity does not start the lifespan)",
         "sent": [
           {
             "link": "scenario",
@@ -4709,9 +4875,31 @@
             "link": "hero-revive",
             "send": "Revive",
             "fields": {
+              "health": "max",
               "entityId": "h1"
             },
             "on": "TimerExpired"
+          },
+          {
+            "link": "attributes.revive-health",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "h1",
+              "attribute": "health",
+              "to": 220,
+              "source": "revive"
+            },
+            "on": "Revived"
+          },
+          {
+            "link": "scenario",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "h1",
+              "goal": "move",
+              "target": "road-7"
+            },
+            "on": "(scenario)"
           }
         ],
         "events": [
@@ -4730,14 +4918,16 @@
           "Died",
           "Died",
           "TimerExpired",
-          "Revived"
+          "Revived",
+          "AttributeChanged",
+          "AiGoalChanged"
         ],
         "opaque": [],
         "chain": true,
         "passed": true
       },
       {
-        "name": "Towers from the build ring: building on a taken plot is refused; a barracks is built (gold spent, its body spawned, its squad formed and filled with three members, owned perks tagged); an upgrade to a branch off its upgradesTo list (barracks-1 to paladins) is refused (v1.1 fix); the real upgrade spends gold and swaps the squad, and disbanding the old squad now despawns its three militia (v1.1 fix); selling refunds, disbands (despawning the footmen) and despawns the body; a Ranger shot before the poison skill does nothing extra; the player's UpgradeSkill (v1.1: a real command, no longer a given StructureUpgraded) takes t7's poison to rank 2 and gives t8 rank 1, a shot while cooling down is refused, and the poison-arrows passive (its trigger back on the skill: v1.1 scopes ability triggers by holder, with match naming ranger-arrow) poisons by each tower's own rank. UpgradeSkill spends no gold (a v1.1 fault: the wallet stays at 128)",
+        "name": "Towers from the build ring: building on a taken plot is refused; a barracks is built (gold spent, its body spawned, its squad formed and filled with three members, owned perks tagged); an upgrade to a branch off its upgradesTo list (barracks-1 to paladins) is refused (v1.1 fix); the real upgrade spends gold and swaps the squad, and disbanding the old squad now despawns its three militia (v1.1 fix); selling refunds, disbands (despawning the footmen) and despawns the body; a Ranger shot before the poison skill does nothing extra; the player's UpgradeSkill (v1.1: a real command, no longer a given StructureUpgraded) takes t7's poison to rank 2 and gives t8 rank 1, a shot while cooling down is refused, and the poison-arrows passive (its trigger back on the skill: v1.1 scopes ability triggers by holder, with match naming ranger-arrow) poisons by each tower's own rank. UpgradeSkill spends no gold (a fault still in v1.2: the wallet stays at 128)",
         "sent": [
           {
             "link": "scenario",
@@ -5465,7 +5655,7 @@
         "passed": true
       },
       {
-        "name": "Damage by the numbers on level L2: StartWave 1 on L2 counts L2's two brigands (v1.1: WaveDefs.levelId), but the waves system spawns nothing, because waves.spawn reads WaveDefs[event.wave].groups and two levels share wave 1 (a v1.1 fault), so the level's spawner sends SpawnEntity for an orc and a juggernaut by hand; each starts with its EntityDefs tags, attributes and abilities, and the juggernaut at 2500 health, above AttributeDefs.max 1000, from its own maxAttributes (v1.1 fix); with random 0.5 the musket rolls 40-60 to 50, does not crit (critChance 0.1) and the orc's 20 armor (resistedBy) cuts it to 40 (v1.1 fix); the sniper's instant kill (chance 0.15) fails its chance and is refused; the Ranger's arrow rolls 22-30 to 26, cut to 20, and its poison-arrows passive (match on ranger-arrow; rank 1 times the rangers' StructureDefs.tuning poisonPerRank 3) poisons for 3 seconds; when the poison's timer ends attributes.effect-ends removes it, but it hurt only once, at the start (a v1.1 fault: an effect with seconds has no per-second tick), so the orc ends at 17",
+        "name": "Damage by the numbers on level L2: StartWave 1 on L2 counts L2's two brigands (v1.1: WaveDefs.levelId), but the waves system spawns nothing, because waves.spawn reads WaveDefs[event.wave].groups and two levels share wave 1 (a fault still in v1.2), so the level's spawner sends SpawnEntity for an orc and a juggernaut by hand; each starts with its EntityDefs tags, attributes and abilities, and the juggernaut at 2500 health, above AttributeDefs.max 1000, from its own maxAttributes (v1.1 fix); with random 0.5 the musket rolls 40-60 to 50, does not crit (critChance 0.1) and the orc's 20 armor (resistedBy) cuts it to 40 (v1.1 fix); the sniper's instant kill (chance 0.15) fails its chance and is refused; the Ranger's arrow rolls 22-30 to 26, cut to 20, and its poison-arrows passive (match on ranger-arrow; rank 1 times the rangers' StructureDefs.tuning poisonPerRank 3) poisons for 3 seconds; when the poison's timer ends attributes.effect-ends removes it, but it hurt only once, at the start (a fault still in v1.2: an effect with seconds has no per-second tick), so the orc ends at 17; the poison's grantsTags Poisoned is added with it and taken away when it ends (v1.2 fix)",
         "sent": [
           {
             "link": "scenario",
@@ -5566,6 +5756,15 @@
             "on": "AbilityActivated"
           },
           {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "orc#1",
+              "tag": "Poisoned"
+            },
+            "on": "EffectApplied"
+          },
+          {
             "link": "attributes.effect-ends",
             "send": "RemoveEffect",
             "fields": {
@@ -5573,6 +5772,15 @@
               "target": "orc#1"
             },
             "on": "TimerExpired"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "orc#1",
+              "tag": "Poisoned"
+            },
+            "on": "EffectRemoved"
           }
         ],
         "events": [
@@ -5588,15 +5796,17 @@
           "EffectApplied",
           "AttributeChanged",
           "EffectApplied",
+          "TagChanged",
           "TimerExpired",
-          "EffectRemoved"
+          "EffectRemoved",
+          "TagChanged"
         ],
         "opaque": [],
         "chain": true,
         "passed": true
       },
       {
-        "name": "Star shop, branch upgrade and skill ranks from the player's input: Purchase of the first archer perk (1 star, ShopDefs.currency stars, kind unlock) pays and the shop delivers the unlock (v1.1 fix: Purchase has an effect); the third perk (2 stars) is sold although its requires, the second perk, was never bought (a v1.1 fault: ShopDefs.requires and stock are not checked); the second perk is then refused for want of stars (v1.1 fix); the Archer tier 3 upgrades to Rangers for 230 gold and the bought perk tags it, but its body keeps the archer-tower-3 def and the arrow-3 attack, with no ranger-arrow (a v1.1 fault: UpgradeStructure does not swap the body); a fourth poison rank is bought on a tower whose skill has 3 ranks and is free (a v1.1 fault: UpgradeSkill reads neither StructureDefs.skills ranks nor costPerRank); SetModifier, the Veteran choice, is still not modelled",
+        "name": "Star shop, branch upgrade and skill ranks from the player's input: Purchase of the first archer perk (1 star, ShopDefs.currency stars, kind unlock) pays and the shop delivers the unlock (v1.1 fix: Purchase has an effect); the third perk (2 stars) is sold although its requires, the second perk, was never bought (a fault still in v1.2: ShopDefs.requires and stock are not checked); the second perk is then refused for want of stars (v1.1 fix); the Archer tier 3 upgrades to Rangers for 230 gold and the bought perk tags it, but its body keeps the archer-tower-3 def and the arrow-3 attack, with no ranger-arrow (a fault still in v1.2: UpgradeStructure does not swap the body); a fourth poison rank is bought on a tower whose skill has 3 ranks and is free (a fault still in v1.2: UpgradeSkill reads neither StructureDefs.skills ranks nor costPerRank); SetModifier, the Veteran choice, is still not modelled",
         "sent": [
           {
             "link": "scenario",

@@ -1,0 +1,1490 @@
+{
+  "id": "super-mario-odyssey",
+  "name": "Super Mario Odyssey",
+  "type": "3D platformer: collect power moons, throw Cappy, possess enemies",
+  "round": "wave-2",
+  "preset": "platforming",
+  "engine": "godot",
+  "players": "1",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 2)"
+  },
+  "summary": "Single-player 3D platformer on a save file: Mario runs and jumps through kingdoms (levels), throws Cappy to hit and to capture an enemy, which Mario then controls until it dies or he calls Cappy back. Power moons are picked up in the kingdom and tallied per kingdom; lava burns him over time, a death revives him at a spawn point, and completing the final kingdom wins.",
+  "settings": {
+    "view": "third-person",
+    "camera": "follow",
+    "platform": [
+      "console"
+    ],
+    "input": [
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": "realtime",
+    "players": "solo"
+  },
+  "modules": [
+    "motion",
+    "vitals",
+    "combat",
+    "abilities",
+    "ai",
+    "hazards",
+    "pickups",
+    "tallies",
+    "levels",
+    "spawning",
+    "win"
+  ],
+  "strategies": [
+    "move-platformer",
+    "spawn-checkpoint",
+    "win-final-level",
+    "calc-add-multiply"
+  ],
+  "ruleSettings": {
+    "win-final-level": {
+      "finalLevel": "bowser-final",
+      "side": "player"
+    }
+  },
+  "lifetimes": {
+    "Tallies": "saved"
+  },
+  "needs": [
+    "saved-per-player"
+  ],
+  "tags": {},
+  "links": [
+    {
+      "id": "capture-enemy",
+      "on": "Hit",
+      "reads": [
+        "Players"
+      ],
+      "if": {
+        "reads": [],
+        "test": "event.abilityId == 'cappy-capture' and event.target != 'mario'"
+      },
+      "sends": [
+        {
+          "send": "AddTag",
+          "set": {
+            "tag": "captured"
+          },
+          "map": {
+            "entityId": "event.target"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetAiGoal",
+          "set": {
+            "goal": "possessed"
+          },
+          "map": {
+            "entityId": "event.target"
+          },
+          "copy": false
+        },
+        {
+          "send": "SwitchControl",
+          "set": {
+            "playerId": "p1"
+          },
+          "map": {
+            "entityId": "event.target"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Cappy's capture hit: the enemy gets the captured tag, its AI hands over to the player, and the player's control moves to its body."
+    },
+    {
+      "id": "release-possession",
+      "on": "Died",
+      "reads": [
+        "Players"
+      ],
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "event.entityId != 'mario' and Players['p1'].entityId == event.entityId"
+      },
+      "sends": [
+        {
+          "send": "SwitchControl",
+          "set": {
+            "playerId": "p1",
+            "entityId": "mario"
+          },
+          "copy": false
+        }
+      ],
+      "line": "When the possessed enemy dies, control goes back to Mario."
+    },
+    {
+      "id": "count-moon",
+      "on": "PickedUp",
+      "reads": [
+        "LevelState"
+      ],
+      "if": {
+        "reads": [],
+        "test": "event.itemId == 'power-moon'"
+      },
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "moons",
+            "amount": 1
+          },
+          "map": {
+            "for": "event.playerId",
+            "key": "LevelState[\"main\"].levelId"
+          },
+          "copy": false
+        }
+      ],
+      "line": "A power moon adds one to the moon tally for the kingdom the player is in."
+    },
+    {
+      "id": "lava-burn-on-enter",
+      "on": "TriggerEntered",
+      "reads": [
+        "HazardState"
+      ],
+      "if": {
+        "reads": [
+          "HazardState"
+        ],
+        "test": "default(HazardState[event.volumeId].active, false)"
+      },
+      "sends": [
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "lava-burn"
+          },
+          "map": {
+            "target": "event.entityId"
+          },
+          "copy": false
+        }
+      ],
+      "line": "A hazard volume that is active applies its effect to whatever enters (lava-burn). The hazards system listens to TriggerEntered but no link in the model applies the effect."
+    },
+    {
+      "id": "respawn-mario",
+      "on": "Died",
+      "reads": [
+        "SpawnPoints"
+      ],
+      "if": {
+        "reads": [],
+        "test": "event.entityId == \"mario\""
+      },
+      "sends": [
+        {
+          "send": "Revive",
+          "set": {
+            "entityId": "mario",
+            "health": "max"
+          },
+          "copy": false
+        },
+        {
+          "send": "Teleport",
+          "set": {
+            "entityId": "mario",
+            "resetVelocity": true
+          },
+          "map": {
+            "at": "first(where(SpawnPoints, \"inUse\", false)).pointId"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Mario dies: he is revived at full health and put at the first free spawn point. The spawning system listens to Died but no point position is in the model, so Teleport gets a point id."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Capture: Mario throws Cappy at a Goomba with the capture ability; the Goomba gets the captured tag, its AI hands over, and Players p1 now controls it",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Mario",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "mario"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "mario",
+            "defId": "mario",
+            "owner": "p1"
+          },
+          {
+            "entityId": "goomba1",
+            "defId": "goomba",
+            "owner": ""
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "cap-kingdom",
+            "loaded": true,
+            "completed": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "mario",
+            "target": "goomba1",
+            "weaponId": "cappy",
+            "abilityId": "cappy-capture"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "goomba1",
+            "tag": "captured"
+          }
+        },
+        {
+          "send": "SwitchControl",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "goomba1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ControlSwitched",
+          "payload": {
+            "playerId": "p1",
+            "from": "mario",
+            "to": "goomba1"
+          }
+        }
+      ],
+      "expectState": [
+        "Players['p1'].entityId == 'goomba1'"
+      ]
+    },
+    {
+      "name": "Release: the possessed Goomba dies, so control goes back to Mario",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Mario",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "goomba1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "mario",
+            "defId": "mario",
+            "owner": "p1"
+          },
+          {
+            "entityId": "goomba1",
+            "defId": "goomba",
+            "owner": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "goomba1",
+            "by": "lava",
+            "defId": "goomba",
+            "cause": "hazard"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SwitchControl",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "mario"
+          }
+        }
+      ],
+      "expectState": [
+        "Players['p1'].entityId == 'mario'"
+      ]
+    },
+    {
+      "name": "Moons: a power moon picked up in the cap kingdom adds one to the moons tally for that kingdom, and the tally rises from 0 to 1",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Mario",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "mario"
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "cap-kingdom",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "moons",
+            "key": "cap-kingdom",
+            "value": 0,
+            "previous": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "PickedUp",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "moon1",
+            "itemId": "power-moon"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "moons",
+            "key": "cap-kingdom",
+            "amount": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "moons",
+            "value": 1,
+            "previous": 0,
+            "key": "cap-kingdom"
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['p1']['moons'].value == 1"
+      ]
+    },
+    {
+      "name": "Lava: Mario steps into a lava pit and the lava burns him over time; the hazard announces HazardTriggered and applies the burn",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Mario",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "mario"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "mario",
+            "defId": "mario",
+            "owner": "p1"
+          }
+        ],
+        "HazardState": [
+          {
+            "entityId": "lava-pit",
+            "hazardId": "lava",
+            "active": true
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "mario",
+            "attribute": "health",
+            "base": 8,
+            "current": 8,
+            "max": 8
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "lava-pit",
+            "entityId": "mario"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "lava-burn",
+            "target": "mario"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "lava-pit",
+            "entityId": "mario"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Respawn: Mario dies in a pit and the spawn rule puts him back at the last checkpoint",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Mario",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "mario"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "mario",
+            "defId": "mario",
+            "owner": "p1"
+          }
+        ],
+        "SpawnPoints": [
+          {
+            "pointId": "cp-cap-1",
+            "team": "",
+            "inUse": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "mario",
+            "by": "lava",
+            "defId": "mario",
+            "cause": "hazard"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "mario",
+            "health": "max"
+          }
+        },
+        {
+          "send": "Teleport",
+          "fields": {
+            "entityId": "mario",
+            "resetVelocity": true,
+            "at": "cp-cap-1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Final kingdom: completing Bowser's kingdom ends the game with the player as the winner",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Mario",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "mario"
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "bowser-final",
+            "loaded": true,
+            "completed": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "bowser-final"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "reason": "final level"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.winner == 'player'"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "EntityDefs",
+      "rows": "Mario (the player body), a Goomba and a Koopa Troopa (walkers), each with health, movement profile and abilities."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "Mario platformer profile (run, jump with coyote time and input buffer) and a walker profile for enemies."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health: 0 to 8 (Mario hearts), reaching 0 kills."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "cappy-throw (the Cappy attack, short cooldown) and cappy-capture (the capture hit on a capturable enemy)."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "cappy-hit (instant damage) and lava-burn (damage over time per second while in lava)."
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "lava: applies lava-burn while an entity is in its volume."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "The kingdoms: cap-kingdom, cascade-kingdom, sand-kingdom and bowser-final (the win)."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "power-moon: the collectible, stack 99."
+    },
+    {
+      "table": "LootTables",
+      "rows": "kingdom-moons: a power moon, guaranteed."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "goomba-ai: patrol and chase; koopa-ai: patrol with a bite."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Mario (the player's body)",
+      "to": "EntityRegistry mario, Motion (motion); Players.entityId",
+      "how": "MoveAction and jump input drive the movement profile; Players p1 names the body he controls."
+    },
+    {
+      "concept": "Jump, triple jump and long jump",
+      "to": "MovementDefs.mario.actions (motion)",
+      "how": "Named actions on the movement profile, with coyote time and buffered input from move-platformer."
+    },
+    {
+      "concept": "Cappy throw",
+      "to": "AbilityDefs.cappy-throw (abilities), WeaponDefs (combat)",
+      "how": "ActivateAbility, which combat turns into a Hit with the ability id on the target."
+    },
+    {
+      "concept": "Capturing an enemy (possession)",
+      "to": "link capture-enemy (on Hit), SwitchControl, SetAiGoal, AddTag",
+      "how": "The hit tags the enemy, hands its AI to the player and moves Players.entityId to its body."
+    },
+    {
+      "concept": "Releasing a possessed enemy",
+      "to": "link release-possession (on Died)",
+      "how": "When the possessed body dies, SwitchControl sends control back to Mario."
+    },
+    {
+      "concept": "Power moons",
+      "to": "ItemDefs.power-moon, LootTables.kingdom-moons, Tallies (tallies)",
+      "how": "PickedUp for a moon runs count-moon, which adds to the tally keyed by kingdom."
+    },
+    {
+      "concept": "Kingdoms",
+      "to": "LevelDefs, LevelState (levels)",
+      "how": "LoadLevel opens a kingdom; CompleteLevel and ExitLevel move between them."
+    },
+    {
+      "concept": "Lava and pits",
+      "to": "HazardDefs.lava, EffectDefs.lava-burn (hazards)",
+      "how": "A volume in the level; TriggerEntered applies the burn over time."
+    },
+    {
+      "concept": "Death and respawn at a checkpoint",
+      "to": "spawning, spawn-checkpoint, vitals (Died)",
+      "how": "Died for Mario makes spawning place him again; Revive comes with it."
+    },
+    {
+      "concept": "Winning",
+      "to": "win-final-level (winrule)",
+      "how": "LevelCompleted for bowser-final ends the game; OutcomeReached names the player as winner."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Mario and enemy bodies, Motion, movement profiles",
+      "home": "CharacterBody3D scenes per entity, with a movement script reading MovementDefs as Resources"
+    },
+    {
+      "thing": "Game flow, rules, tallies and save",
+      "home": "Autoload singleton (GameRules, Tallies, Players), with saved data written through the user:// save file"
+    },
+    {
+      "thing": "Possession (Players.entityId and the camera follow)",
+      "home": "The autoload sets the controlled CharacterBody3D; the camera rig follows whatever Players p1 controls"
+    },
+    {
+      "thing": "Levels, kingdoms and LevelState",
+      "home": "One scene per kingdom loaded by the autoload; LevelState in the autoload"
+    },
+    {
+      "thing": "Hazards and volumes (lava pits)",
+      "home": "Area3D nodes in the kingdom scene, which send TriggerEntered"
+    },
+    {
+      "thing": "Moons and loot",
+      "home": "Area3D pickups spawned from a LootTables roll; PickedUp goes to the autoload"
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 60,
+    "verdict": "strains",
+    "summary": "Movement, collection, kingdoms as levels, tallies per kingdom and the final-level win all fit v1.2 directly: move-platformer, Tallies keyed by kingdom, LoadLevel and LevelCompleted with win-final-level. Possession, the genre's signature, fits only as a pair of links around SwitchControl: the model has no notion of a borrowed body with an owned body to return to, and no per-body move permissions. Hazards and spawning listen to events but ship no reactions, so the lava burn and the respawn each needed a link written for this game. No extensions were needed; the strain is in what the links must carry.",
+    "strengths": [
+      "move-platformer and MovementDefs express coyote time, input buffering and per-entity profiles, so a possessed walker moves on its own profile.",
+      "SwitchControl (v1.2) moves Players.entityId to another body and refuses a body another player controls; that is the right primitive for possession.",
+      "Tallies keyed by kingdom (key) and saved as a save file lifetime carry the moon count across kingdoms.",
+      "win-final-level ends the game from LevelCompleted with a named final level, without a link of its own."
+    ],
+    "scenariosProve": [
+      "Capture: a Hit with the cappy-capture ability tags the Goomba, hands its AI over and moves control to it (ControlSwitched).",
+      "Release: when the possessed body dies, control returns to Mario.",
+      "Moons: a PickedUp moon adds one to the moons tally for the current kingdom (TallyChanged).",
+      "Lava: entering an active hazard volume applies lava-burn to Mario.",
+      "Respawn: Mario's death revives him at full health and moves him to a free spawn point.",
+      "Final kingdom: LevelCompleted for bowser-final ends the game with the player as winner."
+    ],
+    "gaps": [
+      "Possession has no model (capture and release scenarios): the capture is three commands from one link and the release a second link on Died. Players.entityId is the only record, so Mario's own body has no parked state and no rule says what happens when the controlled body leaves the level.",
+      "Hazards listen to TriggerEntered but no link applies the effect (lava scenario): the hazards module's only link is hazards.kill, so burn-over-time lava needed lava-burn-on-enter written for this game.",
+      "Spawning listens to Died but sends nothing in the dry run (respawn scenario): the spawn-checkpoint rule has no link, so respawn-mario does the revive and teleport itself.",
+      "SpawnPoints have no position (respawn scenario): Teleport's destination is a point id the engine must look up.",
+      "Cappy is a thrown object that flies out and comes back, but WeaponDefs holds only an ability and a range (capture scenario uses the hit only; no scenario proves the flight).",
+      "Per-body action permissions are missing (tuningGaps): MovementDefs names the actions a profile accepts, but a possessed Goomba's allowed moves cannot be set apart from Mario's.",
+      "Moon-gated doors need a link that reads Tallies, since LevelDefs has no count requirement (not tested).",
+      "Godot has no built-in attributes, effects and abilities (checker note on ports): health, Cappy's damage and the lava burn depend on the adapter."
+    ],
+    "recommendations": [
+      "Add a possession concept (v1.3): a ControlSwitched stack per player that remembers the owned body, a release on the controlled body's Died or LevelExited, and the owned body parked rather than left in the registry.",
+      "Add a per-body action allowlist to MovementDefs or EntityDefs, so a possessed enemy can be limited to its own moves.",
+      "Give the hazards system a default reaction: TriggerEntered on an active HazardState applies HazardDefs.effect to stats entities, and announces HazardTriggered otherwise.",
+      "Give SpawnPoints a position field and a default reaction to Died for a player's entity under spawn-checkpoint.",
+      "Add a projectile path to WeaponDefs (speed, range and a return time) so Cappy-style throws can be checked.",
+      "Add a count requirement to LevelDefs (for example needs: { Tallies: moons >= n }), so moon-gated doors are a field, not a link."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "3D collect-a-thon platformer with possession (capture)",
+      "signatureMechanics": [
+        "Precise jumping with a move set (triple jump, long jump, ground pound) on a 3D level",
+        "A throwable companion that hits enemies and, on capture, lets the player control them",
+        "Collectibles (power moons) counted per level and kept across levels",
+        "Open kingdoms with non-linear routes and a final level that ends the game",
+        "Health hearts with damage over time (lava) and respawn after a fall or death"
+      ],
+      "modulesThatMatter": [
+        "motion (move-platformer, MovementDefs), with the space module underneath",
+        "combat and abilities (the Cappy throw and capture hit, cappy-capture on Hit)",
+        "vitals (health, Died, Revive) and hazards (lava volumes, TriggerEntered)",
+        "pickups, inventory and tallies (power moons as items, moon counts per kingdom)",
+        "levels (kingdoms, LoadLevel, LevelCompleted) and win (win-final-level)",
+        "SwitchControl (possession, as a v1.2 command) and the ai module for captured bodies"
+      ],
+      "questionsThatWouldPickThis": [
+        "Does the player run and jump through a 3D world with a lot of precise jumping?",
+        "Does the player throw a companion to hit enemies, and can they take control of an enemy?",
+        "Are there collectibles spread across many levels that are counted and kept?",
+        "Do levels form open worlds that the player can visit in any order before a final level?",
+        "Does the player lose health to hazards, and respawn after falling or dying?",
+        "Does the player have one body, or can they borrow other bodies in the same level?"
+      ],
+      "missingSettings": [
+        "control model: one body, or borrowing other bodies (possession), which decides whether a second body can be controlled and how the first one is parked",
+        "movement moves catalogue: which moves a body has (ground pound, long jump), which the time and input settings do not cover",
+        "collection goal: a count of collectibles that gates a level or door, which the session, save and world settings have no place for"
+      ]
+    }
+  },
+  "tuning": {
+    "EntityDefs": [
+      {
+        "defId": "mario",
+        "prefab": "Mario",
+        "startTags": [
+          "character"
+        ],
+        "startAttributes": {
+          "health": 8
+        },
+        "startAbilities": [
+          "cappy-throw"
+        ],
+        "movementProfile": "mario",
+        "bounty": 0,
+        "maxAttributes": {
+          "health": 8
+        }
+      },
+      {
+        "defId": "goomba",
+        "prefab": "Goomba",
+        "startTags": [
+          "enemy",
+          "capturable"
+        ],
+        "startAttributes": {
+          "health": 1
+        },
+        "startAbilities": [],
+        "movementProfile": "walker",
+        "bounty": 0,
+        "maxAttributes": {
+          "health": 1
+        }
+      },
+      {
+        "defId": "koopa",
+        "prefab": "KoopaTroopa",
+        "startTags": [
+          "enemy",
+          "capturable"
+        ],
+        "startAttributes": {
+          "health": 2
+        },
+        "startAbilities": [],
+        "movementProfile": "walker",
+        "bounty": 0,
+        "maxAttributes": {
+          "health": 2
+        }
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "mario",
+        "rule": "move-platformer",
+        "speed": 9,
+        "accel": 30,
+        "jump": 11,
+        "dash": 0,
+        "coyoteMs": 100,
+        "bufferMs": 100,
+        "stamina": 0,
+        "actions": {},
+        "tuning": {
+          "gravity": 30,
+          "longJumpSpeed": 12
+        }
+      },
+      {
+        "profileId": "walker",
+        "rule": "move-character",
+        "speed": 2.5,
+        "accel": 8,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": {},
+        "tuning": {}
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 8,
+        "default": 8,
+        "atZero": "kill"
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "cappy-throw",
+        "cost": 0,
+        "cooldown": 0.4,
+        "blockedBy": [],
+        "effects": [
+          "cappy-hit"
+        ],
+        "tags": [
+          "cappy"
+        ],
+        "targets": "range 8 m",
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "cappy-capture",
+        "cost": 0,
+        "cooldown": 0.6,
+        "blockedBy": [],
+        "effects": [],
+        "tags": [
+          "cappy",
+          "capture"
+        ],
+        "targets": "range 8 m",
+        "costAttribute": ""
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "cappy-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "damageType": "impact"
+      },
+      {
+        "effectId": "lava-burn",
+        "duration": "seconds",
+        "seconds": 1,
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 2,
+        "damageType": "fire"
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "lava",
+        "effect": "lava-burn",
+        "interval": 0.5
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "cap-kingdom",
+        "map": "cap",
+        "next": "cascade-kingdom",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "kingdom"
+        ]
+      },
+      {
+        "levelId": "cascade-kingdom",
+        "map": "cascade",
+        "next": "sand-kingdom",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "kingdom"
+        ]
+      },
+      {
+        "levelId": "sand-kingdom",
+        "map": "sand",
+        "next": "bowser-final",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "kingdom"
+        ]
+      },
+      {
+        "levelId": "bowser-final",
+        "map": "bowser",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "boss"
+        ]
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "power-moon",
+        "stack": 99,
+        "states": [],
+        "consumedOnUse": false
+      }
+    ],
+    "LootTables": [
+      {
+        "tableId": "kingdom-moons",
+        "entries": [
+          {
+            "itemId": "power-moon",
+            "weight": 1,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          }
+        ]
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "goomba-ai",
+        "behaviour": "patrol",
+        "senses": "sight 12 m",
+        "abilities": [],
+        "schedule": ""
+      },
+      {
+        "aiId": "koopa-ai",
+        "behaviour": "patrol",
+        "senses": "sight 10 m",
+        "abilities": [],
+        "schedule": ""
+      }
+    ]
+  },
+  "tuningNote": "Designed to fit, not the published game values: Mario speed 9 m/s, jump and coyote and buffer times in ms, 8 hearts of health (the Odyssey life meter), walkers 2.5 m/s, Cappy cooldown 0.4 s, lava 2 health per second. Units: metres, metres per second, seconds, milliseconds.",
+  "tuningGaps": [
+    "Cappy as a thrown object with its own flight path, bounce and return: no weapon table holds a projectile path (WeaponDefs has ability and range only).",
+    "Captured enemies keep their own movement profile and attributes, but no table says which of an enemy's moves are allowed while possessed (for example a Goomba cannot jump).",
+    "The spin and hip-drop move set (long jump, ground pound) has no field: MovementDefs.actions takes named actions with a resource, not a list of timed moves.",
+    "Spawn points carry no position: SpawnPoints has a pointId and an inUse flag, so Teleport's destination is an id the engine must resolve.",
+    "Power-moon count gates (a door that needs N moons) are not a field on LevelDefs; they would need a link reading Tallies."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Movement needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Stats and effects is switched on because Abilities needs it.",
+        "ids": [
+          "attributes"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Inventory and containers is switched on because Pickups and loot needs it.",
+        "ids": [
+          "inventory"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LocationChanged (from Levels).",
+        "ids": [
+          "levels",
+          "LocationChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LevelExited (from Levels).",
+        "ids": [
+          "levels",
+          "LevelExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemsTransferred (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemsTransferred"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemDropped (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemDropped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PickupSpawned (from Pickups and loot).",
+        "ids": [
+          "pickups",
+          "PickupSpawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for Died and not all have an order, so they run in file order.",
+        "ids": [
+          "Died"
+        ]
+      }
+    ],
+    "modules": [
+      "spawning",
+      "space",
+      "levels",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "inventory",
+      "pickups",
+      "tallies",
+      "win"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "spawning",
+      "space",
+      "levels",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "inventory",
+      "pickups",
+      "win",
+      "motion",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Pickups and loot",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 27,
+    "totalSystems": 81,
+    "usedPercent": 33,
+    "usedModules": 14,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Capture: Mario throws Cappy at a Goomba with the capture ability; the Goomba gets the captured tag, its AI hands over, and Players p1 now controls it",
+        "sent": [
+          {
+            "link": "capture-enemy",
+            "send": "AddTag",
+            "fields": {
+              "tag": "captured",
+              "entityId": "goomba1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "capture-enemy",
+            "send": "SetAiGoal",
+            "fields": {
+              "goal": "possessed",
+              "entityId": "goomba1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "capture-enemy",
+            "send": "SwitchControl",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "goomba1"
+            },
+            "on": "Hit"
+          }
+        ],
+        "events": [
+          "Hit",
+          "TagChanged",
+          "AiGoalChanged",
+          "ControlSwitched"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Release: the possessed Goomba dies, so control goes back to Mario",
+        "sent": [
+          {
+            "link": "release-possession",
+            "send": "SwitchControl",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "mario"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "Died",
+          "ControlSwitched"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Moons: a power moon picked up in the cap kingdom adds one to the moons tally for that kingdom, and the tally rises from 0 to 1",
+        "sent": [
+          {
+            "link": "count-moon",
+            "send": "AddTally",
+            "fields": {
+              "name": "moons",
+              "amount": 1,
+              "for": "p1",
+              "key": "cap-kingdom"
+            },
+            "on": "PickedUp"
+          }
+        ],
+        "events": [
+          "PickedUp",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Lava: Mario steps into a lava pit and the lava burns him over time; the hazard announces HazardTriggered and applies the burn",
+        "sent": [
+          {
+            "link": "lava-burn-on-enter",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "lava-burn",
+              "target": "mario"
+            },
+            "on": "TriggerEntered"
+          }
+        ],
+        "events": [
+          "TriggerEntered",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Respawn: Mario dies in a pit and the spawn rule puts him back at the last checkpoint",
+        "sent": [
+          {
+            "link": "respawn-mario",
+            "send": "Revive",
+            "fields": {
+              "entityId": "mario",
+              "health": "max"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "respawn-mario",
+            "send": "Teleport",
+            "fields": {
+              "entityId": "mario",
+              "resetVelocity": true,
+              "at": "cp-cap-1"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "Died",
+          "Teleported"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Final kingdom: completing Bowser's kingdom ends the game with the player as the winner",
+        "sent": [
+          {
+            "link": "rule:win-final-level",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "final level"
+            },
+            "on": "LevelCompleted"
+          }
+        ],
+        "events": [
+          "LevelCompleted",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

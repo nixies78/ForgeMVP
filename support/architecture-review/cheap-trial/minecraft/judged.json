@@ -1,0 +1,149 @@
+{
+  "id": "minecraft",
+  "judge": "Claude Opus (Claude Code subagent)",
+  "inputs": {
+    "haiku": {
+      "checker": { "errors": 0, "warnings": 0, "notes": 34, "modules": "15/68", "systems": "28/81 (35%)", "scenarios": "9, all pass (0 errors on replay)" },
+      "tuning": "14 of 14 content tables tuned, 0 problems",
+      "score": 6, "fitPercent": 55, "extensions": 2,
+      "extensionList": ["system lightmap (flood-fill light)", "data LightLevels (per player)"]
+    },
+    "gemini": {
+      "checker": { "errors": 0, "warnings": 1, "notes": 33, "modules": "29/68", "systems": "42/81 (52%)", "scenarios": "6, all pass (0 errors on replay)", "warning": "Godot only partly does hidden info (ChatLog seen by a group)" },
+      "tuning": "25 of 25 content tables tuned, 0 problems",
+      "score": 7, "fitPercent": 78, "extensions": 0,
+      "extensionList": []
+    }
+  },
+  "rubric": {
+    "haiku": {
+      "valid": 5, "coverage": 3, "modelUse": 4, "gapAccuracy": 4, "gapDepth": 4, "settingsQuestions": 3, "honestScore": 4, "total": 27,
+      "note": "Clean and honest. Nine passing scenarios cover mining, tool-gated drops, crafting, chunk streaming, night spawn in light and dark, death and respawn, sleep and eating. Missing: smelting, structures, weather, XP, dimensions. Its light extension is justified. It alone found that abilities never apply AbilityDefs.effects. A few claims are overstated: respawn placement, drop-all, and 'flows give water for free'. Its settings miss the server and shared-world options a 1-8 player server needs. The chunk-follow link hard-codes player p1."
+    },
+    "gemini": {
+      "valid": 4, "coverage": 5, "modelUse": 4, "gapAccuracy": 4, "gapDepth": 4, "settingsQuestions": 5, "honestScore": 3, "total": 29,
+      "note": "Much wider: smelting machines, structures, weather, sunlight burn, hunger regen and starvation, armour and resistances, loot and XP, bed respawn with Teleport, dimensions, the dragon win and logout persistence. Found real core faults (RunMachines float drift, GenerateChunk/FindPath with no effect, RunBlockUpdates ignoring 'at', no reach checks). Settings are right for a server (save server, world shared). It uses 0 extensions, but only by leaving light out entirely, and it leans on a GenerateChunk link that does nothing in core. Its block drops skip the pickup step. 78% fit is too generous given those holes. One engine claim is false (homes.location also allows a scene)."
+    }
+  },
+  "better": "gemini",
+  "betterWhy": "Both validate cleanly. Gemini covers far more of the signature loop (smelting, structures, weather, dimensions, persistence, end goal) and has the right server settings. It also found deeper core faults (no-op GenerateChunk, float drift in RunMachines, missing reach checks). Haiku is more honest about fit and found the abilities and light gaps, but its scope is narrower. The 2-point margin is mostly coverage and settings.",
+  "claims": [
+    { "from": "both", "kind": "gap", "text": "Nothing spreads light through the voxels (BlockDefs.light is a source value only), so darkness cannot decide mob spawns.", "verdict": "true", "evidence": "BlockDefs.light has no reader in any core system or reaction. Zones have area properties ('lights off') and perception mentions lights, but there is no per-cell or per-player light level." },
+    { "from": "haiku", "kind": "extension", "text": "lightmap system plus LightLevels table, because the model has no light.", "verdict": "partly", "evidence": "Voxel light propagation really is missing, so the extension is justified. 'No light' is too strong: zones (area properties) and perception (lights block sight) exist, but neither gives a light level in a cell." },
+    { "from": "haiku", "kind": "gap", "text": "Abilities do not apply AbilityDefs.effects; no core link sends ApplyEffect on AbilityActivated.", "verdict": "true", "evidence": "The abilities system declares sends ApplyEffect and its purpose says it 'applies effects', but it has no reacts. Attributes reacts to AbilityActivated only with ability-cost (ChangeAttribute)." },
+    { "from": "both", "kind": "gap", "text": "Mining is instant; BlockDefs.hardness is ignored and a timed hold cannot target a block.", "verdict": "true", "evidence": "BreakBlock's refuse reads hardness only for < 0 (unbreakable). Its effect sets the cell to air at once. Interact's hold timer reads InteractionDefs[EntityRegistry[cmd.entityId].defId], so it needs an entity, not a cell." },
+    { "from": "both", "kind": "gap", "text": "BlockDefs.tool is a single tool kind; there are no tool tiers.", "verdict": "true", "evidence": "The BlockDefs field 'tool (the tool kind that breaks it fast)' has no tier field, and BreakBlock does not read tool at all." },
+    { "from": "both", "kind": "gap", "text": "Craft ignores RecipeDefs.where (station).", "verdict": "true", "evidence": "Craft's refuse checks only that RecipeDefs[recipeId] exists and hasItems(inputs)." },
+    { "from": "haiku", "kind": "gap", "text": "Respawn has no place: SpawnPoints has no position and Revive does not move the entity.", "verdict": "partly", "evidence": "Both facts are true (SpawnPoints fields: pointId, team, inUse; Revive only sets LifeState). But Teleport exists, and Gemini's player-respawn link places the player at a bed spawn stored in a flag." },
+    { "from": "haiku", "kind": "gap", "text": "PlaceBlock does not spend an item.", "verdict": "true", "evidence": "PlaceBlock's effect only upserts Voxels; it never touches Inventories." },
+    { "from": "haiku", "kind": "gap", "text": "No drop-all; the inventory cannot be emptied on death in one step.", "verdict": "partly", "evidence": "DropItem takes one item. TransferItems takes a list of moves, so a link can empty an inventory into a container in one command, but not into WorldItems." },
+    { "from": "haiku", "kind": "gap", "text": "Mob AI is text (AiDefs.behaviour) and cannot be dry-run.", "verdict": "true", "evidence": "AiDefs.behaviour is a free field, and the ai system only optionally sends MoveEntity/FindPath with no reacts that run a behaviour." },
+    { "from": "both", "kind": "gap", "text": "No hostile mob spawn rule (light test, per-chunk cap, distance band, biome).", "verdict": "true", "evidence": "The spawnrule strategies (spawn-fixed, random, farthest, checkpoint) place players and teams at points, and EntityDefs has no spawn-condition field. Both layouts spawn zombies from timer or flag links." },
+    { "from": "haiku", "kind": "gap", "text": "Starvation: food at zero does nothing (atZero none); a link must hurt the player.", "verdict": "partly", "evidence": "atZero supports only kill, down or none, with no damage-over-time option. This is a small gap: an ordinary timer link covers it, as both layouts did." },
+    { "from": "both", "kind": "gap", "text": "Godot must 'build' the voxel world, chunk streaming and ability system (Gemini adds voice chat, cloud saves, persistent backend, and hidden info as partial).", "verdict": "true", "evidence": "The checker's [ports] notes and warning on both files." },
+    { "from": "gemini", "kind": "gap", "text": "RunMachines accumulates floating point: ten 0.1 steps give 0.9999999999999999, so a 10 s recipe needs 11 s.", "verdict": "true", "evidence": "RunMachines sets p = old.progress + seconds*speed/RecipeDefs.seconds and done = floor(p). Reproduced in node: 0.9999999999999999 after 10 steps." },
+    { "from": "gemini", "kind": "gap", "text": "GenerateChunk has no effect, so Chunks.generated stays false and GenDefs.resources never fill Voxels.", "verdict": "true", "evidence": "The GenerateChunk command in core.json has only payload ['chunk']: no effect and no emits (ChunkGenerated is never raised in a dry run)." },
+    { "from": "gemini", "kind": "gap", "text": "FindPath is unmodelled.", "verdict": "partly", "evidence": "FindPath has no effect (payload only). The navigation port is meant to do this, so the missing part is the dry run, not the model's reach." },
+    { "from": "gemini", "kind": "gap", "text": "Furnace fuel / burn time is missing.", "verdict": "partly", "evidence": "RecipeDefs and Machines have no fuel slot or burn time. Coal can still be listed as a recipe input, but one fuel unit cannot burn for several items." },
+    { "from": "gemini", "kind": "gap", "text": "Item durability has no built-in decrement command.", "verdict": "partly", "evidence": "SetItemState can write a new state from a link, so durability can be expressed. There is no built-in wear or break-at-zero." },
+    { "from": "gemini", "kind": "gap", "text": "RunBlockUpdates ignores BlockUpdates.at and clears every pending update each tick.", "verdict": "true", "evidence": "Its effect emits BlockUpdated for every BlockUpdates.cell, then removes all rows with match {}." },
+    { "from": "gemini", "kind": "gap", "text": "voxels fall assumes the block below is air (sand does not sink through water).", "verdict": "true", "evidence": "The voxels 'fall' reaction tests event.below == 'air'." },
+    { "from": "gemini", "kind": "cannot", "text": "BlockDefs.flows, power, conducts and light have no built-in reactions.", "verdict": "partly", "evidence": "There are no built-in reactions. But voxels has a contentTrigger on BlockDefs.triggers (run on BlockUpdated) made for exactly this ('water flows, wire carries power'), so flow and power can be written per block. Light cannot be done this way." },
+    { "from": "gemini", "kind": "gap", "text": "Interact does not enforce InteractionDefs.range, and PlaceBlock/BreakBlock have no reach check.", "verdict": "true", "evidence": "None of the three refuse expressions reads Motion or a range." },
+    { "from": "gemini", "kind": "cannot", "text": "Godot roles['world-view'] maps to MultiMeshInstance, which does not suit greedy-meshed voxel chunks.", "verdict": "partly", "evidence": "roles.world-view.godot is 'MultiMeshInstance', which suits instanced props, not chunk meshes. That is a fair point, but a mapping hint, not a limit." },
+    { "from": "gemini", "kind": "cannot", "text": "Godot homes['location'] maps to SubViewports (overkill for server-side dimensions).", "verdict": "false", "evidence": "core.json says 'One SubViewport or scene per location'. A plain scene per dimension is already allowed." },
+    { "from": "haiku", "kind": "cannot", "text": "(Strength claim) BlockDefs.falls and flows give sand and water their behaviour for free.", "verdict": "false", "evidence": "falls is built in (the voxels 'fall' reaction). flows only lets PlaceBlock overwrite a liquid cell; nothing spreads water. Spreading needs BlockDefs.triggers links." }
+  ],
+  "merged": {
+    "score": 6,
+    "fitPercent": 64,
+    "verdict": "fits with extensions",
+    "summary": "v1.2 carries the Minecraft loop: voxel break and place, chunk tracking, crafting and timed smelting, calendar sleep, weather, attributes for health, food and armour, loot, XP, levels for dimensions, and a server world. Both layouts reach 0 errors with every scenario passing. The fit stops at the parts that make Minecraft feel like Minecraft: no light, so darkness cannot gate spawns (one extension). Mining is instant with no tool tiers. GenerateChunk does nothing, and procgen does not follow players by itself. There is no hostile spawn rule. Crafting ignores stations, and nothing checks reach. Abilities never apply their effects. Several of these are core faults rather than missing features (GenerateChunk, the RunMachines float drift, RunBlockUpdates ignoring 'at', abilities not applying effects). Godot must build the voxel world, chunk streaming and the server backend.",
+    "settings": {
+      "view": ["first-person", "third-person"],
+      "camera": "follow",
+      "platform": ["pc", "console", "mobile"],
+      "input": ["mouse-keyboard", "gamepad", "touch"],
+      "session": "open",
+      "save": ["anytime", "server"],
+      "world": ["save", "shared"],
+      "time": ["realtime", "calendar"],
+      "players": ["solo", "online-small"]
+    },
+    "gaps": [
+      { "text": "No light: BlockDefs.light is never spread through the voxels and no light level exists per cell or player, so darkness cannot gate mob spawns or crops.", "foundBy": ["haiku", "gemini"], "severity": "high", "shownBy": "Haiku 'Torch-lit camp at night' (needs the lightmap extension); Gemini spawns at nightfall only" },
+      { "text": "Mining is instant: BreakBlock ignores hardness, and a timed hold cannot target a cell because Interact needs an entity defId.", "foundBy": ["haiku", "gemini"], "severity": "high", "shownBy": "Mining scenarios in both" },
+      { "text": "GenerateChunk has no effect: Chunks.generated stays false, ChunkGenerated is never raised and GenDefs.resources never fill Voxels.", "foundBy": ["gemini"], "severity": "high", "shownBy": "Gemini scenario 1 (chunk-generate-fresh link sends a no-op)" },
+      { "text": "No hostile spawn rule: no light test, per-chunk cap, distance band or biome. The spawnrule strategies only place players and teams at points.", "foundBy": ["haiku", "gemini"], "severity": "high", "shownBy": "Night spawn in both (a timer or flag link spawns a zombie at the player)" },
+      { "text": "Abilities do not apply AbilityDefs.effects: the abilities system says it does but has no reaction; every game must write the link.", "foundBy": ["haiku"], "severity": "medium", "shownBy": "Haiku 'Combat and death' (ability-effects link)" },
+      { "text": "BlockDefs.tool is one tool kind with no tier, and BreakBlock does not read it.", "foundBy": ["haiku", "gemini"], "severity": "medium", "shownBy": "Stone broken by hand; diamond ore needing iron" },
+      { "text": "Craft ignores RecipeDefs.where, so station recipes can be made anywhere.", "foundBy": ["haiku", "gemini"], "severity": "medium", "shownBy": "Crafting scenarios in both" },
+      { "text": "No reach checks: Interact ignores InteractionDefs.range, and PlaceBlock and BreakBlock read no position.", "foundBy": ["gemini"], "severity": "medium", "shownBy": "Mining, placing, bed and portal interactions" },
+      { "text": "RunMachines float drift: floor(p) after ten 0.1 steps is 0, so a 10 s smelt finishes at 11 s.", "foundBy": ["gemini"], "severity": "medium", "shownBy": "Gemini scenario 2 (wait 11)" },
+      { "text": "Block updates: RunBlockUpdates ignores BlockUpdates.at and clears all pending updates each tick. 'fall' only drops into air. Flow and power have no built-in rule, only per-block triggers.", "foundBy": ["gemini"], "severity": "medium", "shownBy": "Falling sand; water and redstone (not driven by any scenario)" },
+      { "text": "procgen does not watch players or generate ahead by itself, although its purpose and GenDefs.generateAhead say it does. Games hand-write a chunk-follow link (Haiku's hard-codes player p1).", "foundBy": ["judge"], "severity": "medium", "shownBy": "Haiku chunk-follow and Gemini chunk-generate-fresh links" },
+      { "text": "Mob AI is free text (AiDefs.behaviour); chase and wander cannot be dry-run, and FindPath has no effect.", "foundBy": ["haiku", "gemini"], "severity": "medium", "shownBy": "Combat scenarios prove attacks, not the chase" },
+      { "text": "Godot engine mapping: voxel world, chunk streaming, ability system, cloud saves and persistent server backend are all 'build'. Hidden info is partial. The world-view role (MultiMeshInstance) does not suit chunk meshes.", "foundBy": ["haiku", "gemini"], "severity": "medium", "shownBy": "Checker [ports] notes and warning; engineLayout" },
+      { "text": "Respawn position: SpawnPoints has no position and Revive does not move the entity; a bed spawn needs a flag plus Teleport.", "foundBy": ["haiku"], "severity": "low", "shownBy": "Combat and death / player-respawn" },
+      { "text": "PlaceBlock does not spend an item from the inventory.", "foundBy": ["haiku"], "severity": "low", "shownBy": "Placing blocks (not in a scenario)" },
+      { "text": "No drop-all on death: DropItem takes one item; TransferItems can move many but not into the world.", "foundBy": ["haiku"], "severity": "low", "shownBy": "Death drops (not in a scenario)" },
+      { "text": "No fuel or burn time for machines, and no built-in durability wear (SetItemState only).", "foundBy": ["gemini"], "severity": "low", "shownBy": "Gemini scenario 2 (furnace); tool use" },
+      { "text": "BlockDefs.drops is never read by core: both layouts wrote their own BlockBroken drop link.", "foundBy": ["judge"], "severity": "low", "shownBy": "Haiku drop-loot, Gemini block-drop" },
+      { "text": "PlaceBlock hard-codes chunkOf(cell, 16) and ignores GenDefs.chunkSize.", "foundBy": ["judge"], "severity": "low", "shownBy": "Chunk streaming" },
+      { "text": "AttributeDefs.atZero has no damage-over-time option (starvation).", "foundBy": ["haiku"], "severity": "low", "shownBy": "Eating / hunger" }
+    ],
+    "extensionsNeeded": [
+      "Light propagation through voxels (a light level per cell or per player) that spawn and growth rules can read"
+    ],
+    "recommendations": [
+      "Give GenerateChunk a real effect (mark generated, emit ChunkGenerated, place GenDefs output into Voxels), and give procgen a reaction that loads and unloads chunks around each player by GenDefs.generateAhead and chunkSize.",
+      "Add a light module: BlockDefs.light floods through air cells per chunk, plus sunlight by time of day, giving a light level that spawn rules read.",
+      "Add a hostile spawn rule (light, per-chunk cap, distance band, biome) usable by spawning or ai.",
+      "Timed block breaking: BreakBlock pressed/held/released with hardness divided by tool speed, a tool kind plus tier in BlockDefs, and range checks on BreakBlock, PlaceBlock and Interact.",
+      "Make the abilities system apply AbilityDefs.effects on AbilityActivated in core.",
+      "Make Craft check RecipeDefs.where against a station in range; add fuel and burn time to machines; add a durability wear command.",
+      "Fix RunMachines float drift (round or epsilon-snap progress), make RunBlockUpdates honour 'at', and let sand fall through liquids.",
+      "Have BlockBroken drop BlockDefs.drops by default, let PlaceBlock spend an item, and add a drop-all."
+    ],
+    "genrePattern": {
+      "genre": "Voxel survival sandbox with a small shared server",
+      "signatureMechanics": [
+        "Breaking and placing blocks in an endless chunk-generated 3D world",
+        "Gathering with tool tiers, crafting at stations and smelting over time",
+        "Day and night with monsters spawning in the dark, and sleeping through the night",
+        "Survival: health, hunger, armour, death and respawn at a bed",
+        "Blocks reacting to neighbours (falling sand, flowing water, redstone)",
+        "A persistent shared world for a few friends, with dimensions and an optional end goal"
+      ],
+      "modulesThatMatter": [
+        "voxels", "procgen", "inventory", "pickups", "production", "building", "calendar", "weather",
+        "attributes (calc-damage-types)", "vitals", "combat", "ai", "pathfinding", "spawning", "levels",
+        "online (net-authoritative)", "progression", "win (win-conditions)", "light (extension)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Can players dig into the world and build with the blocks they dig up?",
+        "Is the world made as you explore it, with no edge?",
+        "Do you gather materials and craft better tools, some at a workbench or furnace?",
+        "Do monsters come out at night or in dark places, and can you sleep to skip the night?",
+        "Do you have to eat, and can you die and come back in the same world?",
+        "Do some blocks react to what is around them, like sand falling or water flowing?",
+        "Can a few friends play together in one world that keeps going on a server?"
+      ],
+      "missingSettings": [
+        "Game mode on one world: survival, creative, hardcore",
+        "Difficulty (peaceful to hard), which changes spawns and damage",
+        "Death penalty: keep inventory or drop it",
+        "World generation: seed, world type, bounded or endless, dimensions",
+        "Hosting: player-hosted or dedicated server; PvP and griefing rules",
+        "Day length and simulation tick rate"
+      ]
+    }
+  },
+  "disagreements": [
+    { "topic": "Score and fit", "haiku": "6/10, 55%", "gemini": "7/10, 78%", "resolved": "6/10, 64%. Gemini's coverage shows more of the loop fits, but its 78% ignores light, the no-op GenerateChunk and the missing spawn rule. Haiku's 55% undercounts what smelting, weather, levels and persistence show." },
+    { "topic": "Light and extensions", "haiku": "Needs a lightmap extension (2 extensions).", "gemini": "0 extensions; light only noted as 'no built-in reaction'.", "resolved": "Haiku is right: voxel light cannot be expressed. Gemini reaches 0 extensions by leaving the mechanic out." },
+    { "topic": "Water and block behaviour", "haiku": "falls and flows give sand and water for free.", "gemini": "flows and power have no built-in reactions.", "resolved": "Gemini is closer. Only falling is built in; flow and power need BlockDefs.triggers links." },
+    { "topic": "Respawn at a bed", "haiku": "Has no place in the model.", "gemini": "Revive plus Teleport to a bed spawn stored in a flag.", "resolved": "Gemini's link works. The gap is only that SpawnPoints has no position (low)." },
+    { "topic": "Settings for a 1-8 player server", "haiku": "save anytime, world save.", "gemini": "save anytime+server, world save+shared, time realtime+calendar, plus mobile and touch.", "resolved": "Gemini's settings are taken into the merged layout." }
+  ]
+}

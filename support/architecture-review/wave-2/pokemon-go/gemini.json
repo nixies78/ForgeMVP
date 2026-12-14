@@ -1,0 +1,4311 @@
+{
+  "id": "pokemon-go",
+  "name": "Pokemon GO",
+  "type": "Location-based mobile AR creature collecting with cooperative raids",
+  "preset": "adventure_rpg",
+  "engine": "unity",
+  "players": "1-20 (shared world, 20-player raid lobbies)",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Real-world location-based creature collector on mobile: trainers walk in a shared persistent world to spin Pokestops for items, encounter and catch wild Pokemon with Pokeballs and Berries via skill checks into a saved roster, complete daily/weekly resets and research objectives, and team up in timed Raid instances to defeat bosses for rewards and bonus encounters.",
+  "settings": {
+    "view": "third-person",
+    "camera": "follow",
+    "platform": "mobile",
+    "input": "touch",
+    "session": [
+      "minutes",
+      "open"
+    ],
+    "save": "server",
+    "world": "shared",
+    "time": [
+      "realtime",
+      "real-world"
+    ],
+    "players": [
+      "online-small",
+      "massive"
+    ]
+  },
+  "modules": [
+    "online",
+    "teams",
+    "groups",
+    "space",
+    "motion",
+    "spawning",
+    "interaction",
+    "zones",
+    "levels",
+    "instances",
+    "encounters",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "inventory",
+    "economy",
+    "shop",
+    "objectives",
+    "progression",
+    "calendar",
+    "weather",
+    "resets",
+    "checks",
+    "triggers",
+    "tallies",
+    "win"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "teams-chosen",
+    "spawn-random",
+    "move-character",
+    "calc-damage-types",
+    "win-any",
+    "win-conditions",
+    "win-timer"
+  ],
+  "ruleSettings": {
+    "calc-damage-types": {
+      "types": "normal, fire, water, grass, electric, psychic, fighting, dark"
+    },
+    "win-any": {
+      "rules": [
+        "win-conditions",
+        "win-timer"
+      ]
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "players",
+          "result": "win",
+          "reads": [
+            "EncounterState"
+          ],
+          "when": "count(where(EncounterState, 'cleared', true)) > 0",
+          "reason": "raid boss defeated"
+        }
+      ]
+    },
+    "win-timer": {
+      "timer": "raid",
+      "winner": "'boss'",
+      "tied": "false",
+      "overtime": "no"
+    }
+  },
+  "lifetimes": {
+    "Inventories": "saved",
+    "Wallets": "saved",
+    "ObjectiveState": "saved",
+    "Tallies": "daily",
+    "Timers": "match"
+  },
+  "needs": [
+    "touch-input",
+    "motion-input",
+    "world-pointer",
+    "runtime-spawn",
+    "cloud-saves",
+    "persistent-backend",
+    "custom-ui",
+    "saved-per-player",
+    "ability-system"
+  ],
+  "tags": {
+    "commands": {
+      "Interact": [
+        "choice"
+      ],
+      "UseItem": [
+        "choice"
+      ],
+      "Purchase": [
+        "choice"
+      ]
+    },
+    "events": {
+      "CheckRolled": [
+        "cue"
+      ],
+      "EncounterCleared": [
+        "hud",
+        "cue"
+      ]
+    },
+    "data": {
+      "Wallets": [
+        "hud",
+        "menu"
+      ],
+      "Weather": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "spin-pokestop",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'pokestop')"
+      },
+      "sends": [
+        {
+          "send": "AddItem",
+          "set": {
+            "itemId": "pokeball",
+            "count": 3
+          },
+          "map": {
+            "containerId": "event.playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "GrantXP",
+          "set": {
+            "amount": 50,
+            "reason": "pokestop"
+          },
+          "map": {
+            "playerId": "event.playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "spins",
+            "amount": 1,
+            "key": ""
+          },
+          "map": {
+            "for": "event.playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "pokestop-cd",
+            "seconds": 300,
+            "clock": "real"
+          },
+          "map": {
+            "for": "event.entityId"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "Spinning a Pokestop awards Pokeballs, XP, a daily spin tally, and starts its 5-minute real-time cooldown."
+    },
+    {
+      "id": "throw-pokeball",
+      "on": "ItemUsed",
+      "if": {
+        "reads": [],
+        "test": "event.itemId in ['pokeball', 'greatball', 'ultraball', 'premierball'] and default(event.target, '') != ''"
+      },
+      "send": "RollCheck",
+      "map": {
+        "playerId": "event.containerId",
+        "checkId": "event.itemId",
+        "entityId": "event.target"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Throwing a Pokeball or Premier Ball resolves a skill check against the target wild Pokemon's catchRate attribute."
+    },
+    {
+      "id": "catch-succeeded",
+      "on": "CheckRolled",
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "PokemonDefs"
+        ],
+        "test": "event.passed and event.checkId in ['pokeball', 'greatball', 'ultraball', 'premierball'] and count(where(EntityRegistry, 'owner', 'wild')) > 0"
+      },
+      "let": {
+        "wild": "first(where(EntityRegistry, 'owner', 'wild'))"
+      },
+      "sends": [
+        {
+          "send": "CatchPokemon",
+          "map": {
+            "playerId": "event.playerId",
+            "entityId": "wild.entityId",
+            "speciesId": "wild.defId"
+          },
+          "set": {
+            "cp": 620,
+            "level": 15
+          },
+          "copy": false
+        },
+        {
+          "send": "GrantCurrency",
+          "set": {
+            "currency": "stardust",
+            "amount": 100
+          },
+          "map": {
+            "playerId": "event.playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "GrantXP",
+          "set": {
+            "amount": 100,
+            "reason": "catch"
+          },
+          "map": {
+            "playerId": "event.playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "catches",
+            "amount": 1,
+            "key": ""
+          },
+          "map": {
+            "for": "event.playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "DespawnEntity",
+          "map": {
+            "entityId": "wild.entityId"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "A passed catch check adds the Pokemon to the player's saved roster, grants Stardust and XP, increments daily catches, and despawns the wild entity."
+    },
+    {
+      "id": "catch-quest-progress",
+      "on": "PokemonCaught",
+      "if": {
+        "reads": [
+          "ObjectiveState"
+        ],
+        "test": "count(where(where(ObjectiveState, 'playerId', event.playerId), 'objectiveId', 'catch-3-pokemon')) > 0"
+      },
+      "send": "AdvanceObjective",
+      "set": {
+        "objectiveId": "catch-3-pokemon",
+        "amount": 1
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Catching a Pokemon advances active catch research objectives."
+    },
+    {
+      "id": "raid-start",
+      "on": "InstanceEntered",
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "event.levelId == 'gym-raid' and count(Instances[event.instanceId].players) == 1"
+      },
+      "sends": [
+        {
+          "send": "StartEncounter",
+          "set": {
+            "encounterId": "raid-mewtwo"
+          },
+          "map": {
+            "instanceId": "event.instanceId"
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "raid",
+            "seconds": 300,
+            "clock": "real"
+          },
+          "map": {
+            "for": "event.instanceId"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "Entering a Gym Raid instance starts the boss encounter and the 300-second real-time raid clock."
+    },
+    {
+      "id": "raid-attack-hit",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "count(AbilityDefs[event.abilityId].effects) > 0 and default(event.target, '') != ''"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "first(AbilityDefs[event.abilityId].effects)",
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Activating a Fast or Charged move in a raid applies its damage effect to the target."
+    },
+    {
+      "id": "raid-fast-energy",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "has(default(AbilityDefs[event.abilityId].tags, []), 'fastMove')"
+      },
+      "send": "ChangeAttribute",
+      "set": {
+        "attribute": "energy",
+        "by": 10
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "source": "event.abilityId"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Fast moves generate 10 energy for the attacker's Charged move."
+    },
+    {
+      "id": "raid-win-rewards",
+      "on": "OutcomeReached",
+      "if": {
+        "reads": [],
+        "test": "event.winner == 'players'"
+      },
+      "forEach": "player",
+      "sends": [
+        {
+          "send": "GrantCurrency",
+          "set": {
+            "currency": "stardust",
+            "amount": 1000
+          },
+          "map": {
+            "playerId": "row.playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "GrantXP",
+          "set": {
+            "amount": 10000,
+            "reason": "raid-win"
+          },
+          "map": {
+            "playerId": "row.playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddItem",
+          "set": {
+            "itemId": "premierball",
+            "count": 10
+          },
+          "map": {
+            "containerId": "row.playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "raid"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "Defeating the raid boss awards Stardust, XP, and Premier Balls to each raider and cancels the raid timer."
+    },
+    {
+      "id": "weather-boost",
+      "on": "EntitySpawned",
+      "if": {
+        "reads": [
+          "Weather",
+          "Tags"
+        ],
+        "test": "Weather.today == 'rainy' and hasTag(event.entityId, 'water')"
+      },
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "weatherBoost",
+        "source": "weather"
+      },
+      "map": {
+        "target": "event.entityId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Matching real-world weather applies a weather boost effect to spawned Pokemon of that type."
+    },
+    {
+      "id": "offline-egg-walk",
+      "on": "OfflineTimePassed",
+      "if": {
+        "reads": [
+          "ObjectiveState"
+        ],
+        "test": "event.seconds >= 600 and count(where(where(ObjectiveState, 'playerId', event.playerId), 'objectiveId', 'walk-5km')) > 0"
+      },
+      "send": "AdvanceObjective",
+      "set": {
+        "objectiveId": "walk-5km"
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "expr": {
+        "amount": "floor(event.seconds / 600)"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Adventure Sync converts offline time passed into Egg/walking objective progress when the player returns."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Pokestop spin, real-time cooldown, and daily reset: Interact on a Pokestop awards Pokeballs, XP, a daily spin tally, and starts a 300s real-time cooldown; after 300s the cooldown expires, and at 86400s the daily reset clears daily Tallies while keeping saved Inventories and Profile XP",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "overworld"
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "pokestop",
+            "holdSeconds": 0
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "stop#1",
+            "defId": "pokestop",
+            "owner": "world",
+            "location": "overworld"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "stop#1",
+            "tags": [
+              "pokestop"
+            ]
+          }
+        ],
+        "ResetDefs": [
+          {
+            "resetId": "daily-reset",
+            "scope": "daily",
+            "everySeconds": 86400
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "StartResets",
+          "fields": {}
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "stop#1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 300
+        },
+        {
+          "wait": 86100
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartResets",
+          "fields": {}
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "stop#1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "pokeball",
+            "count": 3
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 50,
+            "reason": "pokestop"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "spins",
+            "amount": 1
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "pokestop-cd",
+            "for": "stop#1",
+            "seconds": 300,
+            "clock": "real"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "daily",
+            "reason": "reset"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "daily"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Interacted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "stop#1",
+            "state": "pressed"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "stop#1",
+            "defId": "pokestop"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "pokeball",
+            "count": 3
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "spins",
+            "value": 1
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "pokestop-cd",
+            "for": "stop#1"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "reset:daily-reset"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "daily",
+            "reason": "reset"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "daily"
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.realNow == 86400",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'pokeball').count) == 3",
+        "Profile['p1'].xp == 50",
+        "not exists(Tallies['p1']['spins'])",
+        "not exists(Timers['pokestop-cd'])",
+        "exists(Timers['reset:daily-reset'])"
+      ]
+    },
+    {
+      "name": "Wild Pokemon catching with Berry boost, white-check retry, and Research progress: throwing a Pokeball fails the white check at catchRate 5, a second throw without raising catchRate is refused, using a Razz Berry adds +15 catchRate, and the third throw succeeds—catching Pikachu into PokemonRoster, awarding Stardust/XP, despawning the wild entity, and advancing catch-3-pokemon",
+      "random": 0.1,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "overworld"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "catchRate",
+            "min": 0,
+            "max": 100,
+            "default": 5
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "wild-pika#1",
+            "attribute": "catchRate",
+            "base": 5,
+            "current": 5,
+            "max": 100
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "pokeball",
+            "skill": "catchRate",
+            "difficulty": 20,
+            "kind": "white",
+            "dice": 2,
+            "sides": 6
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "pokeball",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "razzBerry",
+            "useEffect": "razzBerryBoost",
+            "consumedOnUse": true
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "razzBerryBoost",
+            "duration": "seconds",
+            "seconds": 60,
+            "attribute": "catchRate",
+            "attributeChange": "add",
+            "amount": 15
+          }
+        ],
+        "PokemonDefs": [
+          {
+            "speciesId": "pikachu",
+            "fastMove": "thunderShock",
+            "chargedMove": "thunderbolt",
+            "evolveTo": "raichu"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "wild-pika#1",
+            "defId": "pikachu",
+            "owner": "wild",
+            "location": "overworld"
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "pokeball",
+                "count": 5
+              },
+              {
+                "itemId": "razzBerry",
+                "count": 2
+              }
+            ]
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "catch-3-pokemon",
+            "count": 0,
+            "done": false
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 100,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "pokeball",
+            "target": "wild-pika#1"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "pokeball",
+            "target": "wild-pika#1"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "razzBerry",
+            "target": "wild-pika#1"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "pokeball",
+            "target": "wild-pika#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "pokeball",
+            "target": "wild-pika#1"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "pokeball",
+            "entityId": "wild-pika#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "pokeball",
+            "target": "wild-pika#1"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "pokeball",
+            "entityId": "wild-pika#1"
+          },
+          "refused": true
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "razzBerry",
+            "target": "wild-pika#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "razzBerryBoost",
+            "target": "wild-pika#1",
+            "source": "razzBerry"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "pokeball",
+            "target": "wild-pika#1"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "pokeball",
+            "entityId": "wild-pika#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "CatchPokemon",
+          "fields": {
+            "playerId": "p1",
+            "speciesId": "pikachu",
+            "cp": 620,
+            "level": 15
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "stardust",
+            "amount": 100
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 100,
+            "reason": "catch"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "catches",
+            "amount": 1
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "wild-pika#1"
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "catch-3-pokemon",
+            "amount": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "pokeball",
+            "target": "wild-pika#1",
+            "consumed": true
+          }
+        },
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "playerId": "p1",
+            "checkId": "pokeball",
+            "passed": false,
+            "kind": "white"
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "razzBerry",
+            "target": "wild-pika#1",
+            "consumed": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "wild-pika#1",
+            "attribute": "catchRate",
+            "from": 5,
+            "to": 20
+          }
+        },
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "playerId": "p1",
+            "checkId": "pokeball",
+            "passed": true,
+            "kind": "white"
+          }
+        },
+        {
+          "id": "PokemonCaught",
+          "payload": {
+            "playerId": "p1",
+            "speciesId": "pikachu"
+          }
+        },
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "wild-pika#1"
+          }
+        },
+        {
+          "id": "ObjectiveUpdated",
+          "payload": {
+            "playerId": "p1",
+            "objectiveId": "catch-3-pokemon",
+            "count": 1
+          }
+        }
+      ],
+      "expectState": [
+        "count(PokemonRoster) == 1",
+        "PokemonRoster['poke#1'].speciesId == 'pikachu'",
+        "PokemonRoster['poke#1'].cp == 620",
+        "Wallets['p1']['stardust'].amount == 100",
+        "Profile['p1'].xp == 100",
+        "Tallies['p1']['catches'].value == 1",
+        "not exists(EntityRegistry['wild-pika#1'])",
+        "ObjectiveState['p1']['catch-3-pokemon'].count == 1",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'pokeball').count) == 2",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'razzBerry').count) == 1"
+      ]
+    },
+    {
+      "name": "Pokemon Roster Power-Up, Evolution, and refused actions: PowerUpPokemon raises CP and level, EvolvePokemon evolves Pikachu to Raichu with 1.5x CP, a second EvolvePokemon on Raichu (no evolveTo) is refused, and PowerUpPokemon by another player is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Red",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "playerId": "p2",
+            "name": "Blue",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "PokemonDefs": [
+          {
+            "speciesId": "pikachu",
+            "evolveTo": "raichu",
+            "fastMove": "thunderShock",
+            "chargedMove": "thunderbolt"
+          },
+          {
+            "speciesId": "raichu",
+            "evolveTo": "",
+            "fastMove": "thunderShock",
+            "chargedMove": "thunderbolt"
+          }
+        ],
+        "PokemonRoster": [
+          {
+            "pokemonId": "poke#1",
+            "playerId": "p1",
+            "speciesId": "pikachu",
+            "cp": 620,
+            "hp": 100,
+            "maxHp": 100,
+            "level": 15,
+            "fastMove": "thunderShock",
+            "chargedMove": "thunderbolt",
+            "caughtAt": 100
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PowerUpPokemon",
+          "fields": {
+            "playerId": "p1",
+            "pokemonId": "poke#1",
+            "cpGain": 40
+          }
+        },
+        {
+          "send": "EvolvePokemon",
+          "fields": {
+            "playerId": "p1",
+            "pokemonId": "poke#1"
+          }
+        },
+        {
+          "send": "EvolvePokemon",
+          "fields": {
+            "playerId": "p1",
+            "pokemonId": "poke#1"
+          }
+        },
+        {
+          "send": "PowerUpPokemon",
+          "fields": {
+            "playerId": "p2",
+            "pokemonId": "poke#1",
+            "cpGain": 40
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PowerUpPokemon",
+          "fields": {
+            "playerId": "p1",
+            "pokemonId": "poke#1",
+            "cpGain": 40
+          },
+          "refused": false
+        },
+        {
+          "send": "EvolvePokemon",
+          "fields": {
+            "playerId": "p1",
+            "pokemonId": "poke#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "EvolvePokemon",
+          "fields": {
+            "playerId": "p1",
+            "pokemonId": "poke#1"
+          },
+          "refused": true
+        },
+        {
+          "send": "PowerUpPokemon",
+          "fields": {
+            "playerId": "p2",
+            "pokemonId": "poke#1",
+            "cpGain": 40
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "PokemonPoweredUp",
+          "payload": {
+            "playerId": "p1",
+            "pokemonId": "poke#1",
+            "cp": 660
+          }
+        },
+        {
+          "id": "PokemonEvolved",
+          "payload": {
+            "playerId": "p1",
+            "pokemonId": "poke#1",
+            "speciesId": "raichu"
+          }
+        }
+      ],
+      "expectState": [
+        "PokemonRoster['poke#1'].speciesId == 'raichu'",
+        "PokemonRoster['poke#1'].cp == 990",
+        "PokemonRoster['poke#1'].level == 15.5"
+      ]
+    },
+    {
+      "name": "Cooperative Raid Lobby, Fast/Charged Move Energy & Boss Defeat: trainers form a group, create and enter a gym-raid instance which starts the raid encounter and 300s timer; Shadow Ball with insufficient energy is refused, Shadow Claw deals 50 damage and builds +10 energy, Shadow Ball spends 50 energy to deal 100 damage, defeating Mewtwo and awarding Stardust, XP, and Premier Balls to both raiders while cancelling the raid timer",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "overworld"
+          },
+          {
+            "playerId": "p2",
+            "name": "Misty",
+            "ready": true,
+            "connected": true,
+            "location": "overworld"
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "gym-raid"
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "raid-mewtwo",
+            "groups": [
+              [
+                "mewtwo"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "tier5"
+            ]
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "mewtwo",
+            "startTags": [
+              "raidBoss",
+              "psychic"
+            ],
+            "startAttributes": {
+              "health": 150,
+              "energy": 0
+            }
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100000,
+            "default": 100
+          },
+          {
+            "attribute": "energy",
+            "min": 0,
+            "max": 100,
+            "default": 0
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "gengar#1",
+            "defId": "gengar",
+            "owner": "p1",
+            "location": "gym-raid"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "gengar#1",
+            "attribute": "energy",
+            "base": 40,
+            "current": 40,
+            "max": 100
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "gengar#1",
+            "abilityId": "shadowClaw",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "gengar#1",
+            "abilityId": "shadowBall",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shadowClaw",
+            "cost": 0,
+            "cooldown": 0.5,
+            "effects": [
+              "shadowClawHit"
+            ],
+            "tags": [
+              "fastMove"
+            ]
+          },
+          {
+            "abilityId": "shadowBall",
+            "cost": 50,
+            "costAttribute": "energy",
+            "cooldown": 1.5,
+            "effects": [
+              "shadowBallHit"
+            ],
+            "tags": [
+              "chargedMove"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "shadowClawHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 50
+          },
+          {
+            "effectId": "shadowBallHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "CreateGroup",
+          "fields": {
+            "kind": "party",
+            "leader": "p1",
+            "limit": 20,
+            "name": "MewtwoRaid"
+          }
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p2"
+          }
+        },
+        {
+          "send": "CreateInstance",
+          "fields": {
+            "levelId": "gym-raid",
+            "group": "party#1",
+            "difficulty": "tier5"
+          }
+        },
+        {
+          "send": "EnterInstance",
+          "fields": {
+            "playerId": "p1",
+            "instanceId": "inst#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "gengar#1",
+            "abilityId": "shadowBall",
+            "target": "mewtwo#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "gengar#1",
+            "abilityId": "shadowClaw",
+            "target": "mewtwo#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "gengar#1",
+            "abilityId": "shadowBall",
+            "target": "mewtwo#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CreateGroup",
+          "fields": {
+            "kind": "party",
+            "leader": "p1"
+          }
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p2"
+          }
+        },
+        {
+          "send": "CreateInstance",
+          "fields": {
+            "levelId": "gym-raid",
+            "group": "party#1"
+          }
+        },
+        {
+          "send": "EnterInstance",
+          "fields": {
+            "playerId": "p1",
+            "instanceId": "inst#1"
+          }
+        },
+        {
+          "send": "StartEncounter",
+          "fields": {
+            "encounterId": "raid-mewtwo",
+            "instanceId": "inst#1"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "raid",
+            "for": "inst#1",
+            "seconds": 300,
+            "clock": "real"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "mewtwo",
+            "owner": "raid-mewtwo"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "gengar#1",
+            "abilityId": "shadowBall",
+            "target": "mewtwo#1"
+          },
+          "refused": true
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "gengar#1",
+            "abilityId": "shadowClaw",
+            "target": "mewtwo#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "shadowClawHit",
+            "target": "mewtwo#1",
+            "source": "gengar#1"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "gengar#1",
+            "attribute": "energy",
+            "by": 10
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "gengar#1",
+            "abilityId": "shadowBall",
+            "target": "mewtwo#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "shadowBallHit",
+            "target": "mewtwo#1",
+            "source": "gengar#1"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "gengar#1",
+            "attribute": "energy",
+            "by": -50
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "mewtwo#1",
+            "cause": "health",
+            "by": "gengar#1"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "mewtwo#1"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "players",
+            "reason": "raid boss defeated"
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "raid"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "InstanceCreated",
+          "payload": {
+            "instanceId": "inst#1",
+            "levelId": "gym-raid"
+          }
+        },
+        {
+          "id": "InstanceEntered",
+          "payload": {
+            "playerId": "p1",
+            "instanceId": "inst#1",
+            "levelId": "gym-raid"
+          }
+        },
+        {
+          "id": "EncounterStarted",
+          "payload": {
+            "encounterId": "raid-mewtwo",
+            "instanceId": "inst#1"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "mewtwo#1",
+            "defId": "mewtwo",
+            "owner": "raid-mewtwo"
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "gengar#1",
+            "abilityId": "shadowClaw",
+            "target": "mewtwo#1"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "mewtwo#1",
+            "attribute": "health",
+            "from": 150,
+            "to": 100
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "gengar#1",
+            "attribute": "energy",
+            "from": 40,
+            "to": 50
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "gengar#1",
+            "abilityId": "shadowBall",
+            "target": "mewtwo#1"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "mewtwo#1",
+            "attribute": "health",
+            "from": 100,
+            "to": 0
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "gengar#1",
+            "attribute": "energy",
+            "from": 50,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "mewtwo#1",
+            "by": "gengar#1",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "raid-mewtwo",
+            "instanceId": "inst#1"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "players",
+            "reason": "raid boss defeated"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.winner == 'players'",
+        "Outcome.reason == 'raid boss defeated'",
+        "EncounterState['raid-mewtwo']['inst#1'].cleared == true",
+        "Wallets['p1']['stardust'].amount == 1000",
+        "Wallets['p2']['stardust'].amount == 1000",
+        "Profile['p1'].xp == 10000",
+        "Profile['p2'].xp == 10000",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'premierball').count) == 10",
+        "not exists(Timers['raid'])"
+      ]
+    },
+    {
+      "name": "Raid Timeout Loss (with wait): entering a gym-raid starts the 300s real-time raid timer; waiting 300 seconds expires the timer and win-timer declares the boss the winner with no raid-win rewards paid",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Red",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "gym-raid"
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "raid-mewtwo",
+            "groups": [
+              [
+                "mewtwo"
+              ]
+            ],
+            "kind": "boss"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "mewtwo",
+            "startTags": [
+              "raidBoss",
+              "psychic"
+            ],
+            "startAttributes": {
+              "health": 15000
+            }
+          }
+        ],
+        "Instances": [
+          {
+            "instanceId": "inst#1",
+            "levelId": "gym-raid",
+            "group": "party#1",
+            "difficulty": "tier5",
+            "players": [],
+            "createdAt": 0
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "EnterInstance",
+          "fields": {
+            "playerId": "p1",
+            "instanceId": "inst#1"
+          }
+        },
+        {
+          "wait": 300
+        }
+      ],
+      "expect": [
+        {
+          "send": "EnterInstance",
+          "fields": {
+            "playerId": "p1",
+            "instanceId": "inst#1"
+          }
+        },
+        {
+          "send": "StartEncounter",
+          "fields": {
+            "encounterId": "raid-mewtwo",
+            "instanceId": "inst#1"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "raid",
+            "for": "inst#1",
+            "seconds": 300,
+            "clock": "real"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "boss",
+            "reason": "time"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "InstanceEntered",
+          "payload": {
+            "playerId": "p1",
+            "instanceId": "inst#1"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "raid",
+            "for": "inst#1"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "boss",
+            "reason": "time"
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.realNow == 300",
+        "Outcome.winner == 'boss'",
+        "Outcome.reason == 'time'",
+        "not exists(Wallets['p1'])",
+        "not exists(Timers['raid'])"
+      ]
+    },
+    {
+      "name": "Weather Boost, Shop Purchase, and Adventure Sync Offline Walking: setting weather to rainy applies weatherBoost when a Water-type Magikarp spawns; purchasing a Remote Raid Pass spends 195 Pokecoins and a second purchase without enough Pokecoins is refused; going offline for 1800s and returning emits OfflineTimePassed and advances walk-5km by 3",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "overworld"
+          }
+        ],
+        "Weather": {
+          "today": "sunny",
+          "tomorrow": "rainy"
+        },
+        "EntityDefs": [
+          {
+            "defId": "magikarp",
+            "startTags": [
+              "wild",
+              "water"
+            ],
+            "startAttributes": {
+              "catchRate": 20
+            }
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "weatherBoost",
+            "duration": "forever",
+            "modifiers": [
+              {
+                "stat": "attack",
+                "op": "multiply",
+                "value": 1.2
+              }
+            ]
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "remote-raid-pass",
+            "sells": "remoteRaidPass",
+            "price": 195,
+            "currency": "pokecoins",
+            "kind": "item",
+            "stock": 10,
+            "restocks": "never"
+          },
+          {
+            "offerId": "pokeball-pack",
+            "sells": "pokeball",
+            "price": 100,
+            "currency": "pokecoins",
+            "kind": "item",
+            "stock": 10,
+            "restocks": "never"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "pokecoins",
+            "amount": 200
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "walk-5km",
+            "count": 0,
+            "done": false
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "SetWeather",
+          "fields": {
+            "kind": "rainy",
+            "day": 1
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "magikarp",
+            "owner": "wild",
+            "at": "10,20"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "remote-raid-pass"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "pokeball-pack"
+          }
+        },
+        {
+          "send": "PlayerSeen",
+          "fields": {
+            "playerId": "p1",
+            "online": false
+          }
+        },
+        {
+          "wait": 1800
+        },
+        {
+          "send": "PlayerSeen",
+          "fields": {
+            "playerId": "p1",
+            "online": true
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetWeather",
+          "fields": {
+            "kind": "rainy",
+            "day": 1
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "magikarp",
+            "owner": "wild"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "weatherBoost",
+            "target": "magikarp#1",
+            "source": "weather"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "remote-raid-pass"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "remoteRaidPass",
+            "count": 1
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "pokeball-pack"
+          },
+          "refused": true
+        },
+        {
+          "send": "PlayerSeen",
+          "fields": {
+            "playerId": "p1",
+            "online": false
+          }
+        },
+        {
+          "send": "PlayerSeen",
+          "fields": {
+            "playerId": "p1",
+            "online": true
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "walk-5km",
+            "amount": 3
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "WeatherChanged",
+          "payload": {
+            "today": "rainy"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "magikarp#1",
+            "defId": "magikarp"
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "weatherBoost",
+            "target": "magikarp#1"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "pokecoins",
+            "amount": 5,
+            "previous": 200
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "remote-raid-pass"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "remoteRaidPass",
+            "count": 1
+          }
+        },
+        {
+          "id": "OfflineTimePassed",
+          "payload": {
+            "playerId": "p1",
+            "seconds": 1800
+          }
+        },
+        {
+          "id": "ObjectiveUpdated",
+          "payload": {
+            "playerId": "p1",
+            "objectiveId": "walk-5km",
+            "count": 3
+          }
+        }
+      ],
+      "expectState": [
+        "Weather.today == 'rainy'",
+        "ActiveEffects['weatherBoost']['magikarp#1'].stacks == 1",
+        "Wallets['p1']['pokecoins'].amount == 5",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'remoteRaidPass').count) == 1",
+        "ObjectiveState['p1']['walk-5km'].count == 3"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: continuous; scopes: daily, weekly, round. Overworld play is continuous; raids open a round and instance copy; daily and weekly resets run on the real-world clock."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "stardust (start 0, keptAcross saved), pokecoins (start 0, keptAcross saved)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "trainer (dataLifetime match, movementProfile trainer-walk); wild Pokemon species (pikachu, magikarp, dratini: dataLifetime entity, startTags [wild, type], startAttributes { catchRate }); raid bosses (mewtwo: dataLifetime round, startTags [raidBoss, psychic], startAttributes { health: 15000, energy: 0 }); pokestop (startTags [pokestop])."
+    },
+    {
+      "table": "PokemonDefs",
+      "rows": "Species catalog (pikachu, raichu, magikarp, gyarados, dratini, dragonite, mewtwo) with types, base stats, baseCaptureRate, candyId, evolveTo, evolveCandy, fastMove, and chargedMove."
+    },
+    {
+      "table": "CheckDefs",
+      "rows": "pokeball (skill catchRate, difficulty 55, kind white, dice 2, sides 6), greatball (difficulty 45, kind white), ultraball (difficulty 35, kind white), premierball (difficulty 50, kind white)."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "pokeball, greatball, ultraball, premierball (consumedOnUse true), razzBerry (useEffect razzBerryBoost, consumedOnUse true), goldenRazzBerry (useEffect goldenRazzBoost, consumedOnUse true), hyperPotion (useEffect heal200, consumedOnUse true), raidPass (consumedOnUse true)."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Fast moves (psychoCut, dragonTail, thunderShock: cost 0, cooldown 0.5, tags [fastMove]) and Charged moves (shadowBall, thunderbolt, outrage: cost 50, costAttribute energy, cooldown 1.5, tags [chargedMove])."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "shadowBallHit, thunderboltHit, psychoCutHit (instant subtract health); razzBerryBoost (+15 catchRate), goldenRazzBoost (+35 catchRate); weatherBoost (+20% attack modifier); heal200 (+200 health)."
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "raid-mewtwo (groups [[mewtwo]], kind boss, tags [tier5])."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "overworld (real-world map), gym-raid (raid battle arena)."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "remote-raid-pass (195 pokecoins), pokeball-pack (100 pokecoins), bag-upgrade (200 pokecoins, kind unlock)."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "catch-3-pokemon (required 3, reward stardust), walk-5km (Adventure Sync / Egg hatch, required 5)."
+    },
+    {
+      "table": "ResetDefs",
+      "rows": "daily-reset (scope daily, everySeconds 86400), weekly-reset (scope weekly, everySeconds 604800)."
+    },
+    {
+      "table": "WeatherDefs",
+      "rows": "sunny, rainy, windy, partlyCloudy, cloudy, snow, fog."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Overworld walking & GPS",
+      "to": "motion (MoveEntity, move-character) + space + levels (overworld)",
+      "how": "Player's real-world GPS updates trainer position via MoveEntity; Unity's location service feeds the input."
+    },
+    {
+      "concept": "Pokestop spinning",
+      "to": "interaction (Interact -> InteractionCompleted) + link spin-pokestop + Timers (real clock)",
+      "how": "Pressing Interact on a pokestop entity awards Pokeballs, XP, daily spin tally, and starts a 300s real-time cooldown."
+    },
+    {
+      "concept": "Wild Pokemon catching & Berries",
+      "to": "inventory (UseItem) + attributes (catchRate, razzBerryBoost) + checks (RollCheck) + links throw-pokeball, catch-succeeded",
+      "how": "Using a Berry applies razzBerryBoost to raise the wild Pokemon's catchRate; using a Pokeball triggers RollCheck (white check, retryable if catchRate rises); passing triggers CatchPokemon, Stardust, XP, and DespawnEntity."
+    },
+    {
+      "concept": "Pokemon collection, power-up & evolution",
+      "to": "pokemon extension (PokemonRoster, PokemonDefs, CatchPokemon, PowerUpPokemon, EvolvePokemon)",
+      "how": "Individual caught creatures with CP, level, and moves are stored per player in saved PokemonRoster; PowerUpPokemon and EvolvePokemon mutate roster entries."
+    },
+    {
+      "concept": "Teams & Raid lobbies",
+      "to": "teams (teams-chosen) + groups (CreateGroup, JoinGroup) + instances (CreateInstance, EnterInstance)",
+      "how": "Trainers pick Mystic/Valor/Instinct, form a raid group, and enter a private gym-raid instance copy."
+    },
+    {
+      "concept": "Raid Boss battle & win/loss",
+      "to": "encounters + abilities + combat + attributes (energy, health) + vitals + win-any (win-conditions, win-timer)",
+      "how": "Fast moves build energy via raid-fast-energy; Charged moves spend energy (costAttribute) to deal type-modified damage; defeating the boss clears the encounter and awards Premier Balls, while a 300s real-time timer ends in a timeout loss."
+    },
+    {
+      "concept": "Daily/weekly resets & Adventure Sync",
+      "to": "resets (StartResets, PlayerSeen, OfflineTimePassed) + Tallies (daily) + link offline-egg-walk",
+      "how": "Real-clock daily and weekly timers clear daily tallies; returning online emits OfflineTimePassed which advances walking/egg objectives."
+    },
+    {
+      "concept": "Weather boosts & Research",
+      "to": "weather + link weather-boost + objectives (ObjectiveState) + shop + economy",
+      "how": "Weather boosts matching spawned Pokemon; PokemonCaught advances catch research; Pokecoins buy Raid Passes and items in Shop."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "pokemon",
+      "name": "Pokemon Roster",
+      "layer": "systems",
+      "pattern": "Collection",
+      "instance": "game",
+      "role": "saved",
+      "phase": "commands",
+      "owns": [
+        "PokemonRoster"
+      ],
+      "reads": [
+        "PokemonDefs",
+        "ClockState"
+      ],
+      "handles": [
+        "CatchPokemon",
+        "PowerUpPokemon",
+        "EvolvePokemon"
+      ],
+      "emits": [
+        "PokemonCaught",
+        "PokemonPoweredUp",
+        "PokemonEvolved"
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Owns each player's persistent roster of individual caught Pokemon (CP, level, HP, moves) and handles catching, powering up, and evolving.",
+      "why": "EntityRegistry is for active world entities (no CP/IVs/moves) and Inventories holds stackable items by itemId, so the model has no saved per-player creature collection."
+    },
+    {
+      "kind": "data",
+      "id": "PokemonDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "speciesId",
+        "types",
+        "baseAttack",
+        "baseDefense",
+        "baseStamina",
+        "baseCaptureRate",
+        "candyId",
+        "evolveTo",
+        "evolveCandy",
+        "fastMove",
+        "chargedMove"
+      ],
+      "why": "Species definitions for creature stats, types, evolution chains, and moves."
+    },
+    {
+      "kind": "data",
+      "id": "PokemonRoster",
+      "lifetime": "saved",
+      "authority": "owner",
+      "keyedBy": "player",
+      "key": [
+        "pokemonId"
+      ],
+      "holder": "playerId",
+      "fields": [
+        "pokemonId",
+        "playerId",
+        "speciesId",
+        "cp",
+        "hp",
+        "maxHp",
+        "level",
+        "fastMove",
+        "chargedMove",
+        "caughtAt"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ],
+      "why": "Saved per-player collection of individual caught Pokemon with their CP, level, and moves."
+    },
+    {
+      "kind": "command",
+      "id": "CatchPokemon",
+      "payload": [
+        "playerId",
+        "entityId",
+        "speciesId",
+        "cp",
+        "level"
+      ],
+      "effect": [
+        {
+          "data": "PokemonRoster",
+          "op": "insert",
+          "set": {
+            "pokemonId": "nextId('poke')",
+            "playerId": "cmd.playerId",
+            "speciesId": "cmd.speciesId",
+            "cp": "default(cmd.cp, 500)",
+            "hp": 100,
+            "maxHp": 100,
+            "level": "default(cmd.level, 10)",
+            "fastMove": "default(PokemonDefs[cmd.speciesId].fastMove, 'tackle')",
+            "chargedMove": "default(PokemonDefs[cmd.speciesId].chargedMove, 'bodySlam')",
+            "caughtAt": "default(ClockState.realNow, 0)"
+          },
+          "emits": [
+            {
+              "event": "PokemonCaught",
+              "map": {
+                "playerId": "cmd.playerId",
+                "pokemonId": "row.pokemonId",
+                "speciesId": "cmd.speciesId"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Adds a newly caught creature instance to the player's PokemonRoster."
+    },
+    {
+      "kind": "command",
+      "id": "PowerUpPokemon",
+      "payload": [
+        "playerId",
+        "pokemonId",
+        "cpGain"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "not exists(PokemonRoster[cmd.pokemonId]) or PokemonRoster[cmd.pokemonId].playerId != cmd.playerId",
+      "effect": [
+        {
+          "data": "PokemonRoster",
+          "op": "update",
+          "match": {
+            "pokemonId": "cmd.pokemonId"
+          },
+          "set": {
+            "cp": "old.cp + default(cmd.cpGain, 40)",
+            "level": "old.level + 0.5"
+          },
+          "emits": [
+            {
+              "event": "PokemonPoweredUp",
+              "map": {
+                "playerId": "cmd.playerId",
+                "pokemonId": "cmd.pokemonId",
+                "cp": "row.cp"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Raises an individual Pokemon's CP and level in the player's roster."
+    },
+    {
+      "kind": "command",
+      "id": "EvolvePokemon",
+      "payload": [
+        "playerId",
+        "pokemonId"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "not exists(PokemonRoster[cmd.pokemonId]) or PokemonRoster[cmd.pokemonId].playerId != cmd.playerId or default(PokemonDefs[PokemonRoster[cmd.pokemonId].speciesId].evolveTo, '') == ''",
+      "effect": [
+        {
+          "data": "PokemonRoster",
+          "op": "update",
+          "match": {
+            "pokemonId": "cmd.pokemonId"
+          },
+          "set": {
+            "speciesId": "PokemonDefs[old.speciesId].evolveTo",
+            "cp": "floor(old.cp * 1.5)"
+          },
+          "emits": [
+            {
+              "event": "PokemonEvolved",
+              "map": {
+                "playerId": "cmd.playerId",
+                "pokemonId": "cmd.pokemonId",
+                "speciesId": "row.speciesId"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Evolves a Pokemon in the player's roster into its evolved speciesId and scales CP."
+    },
+    {
+      "kind": "event",
+      "id": "PokemonCaught",
+      "payload": [
+        "playerId",
+        "pokemonId",
+        "speciesId"
+      ],
+      "tags": [
+        "progress",
+        "cue"
+      ],
+      "why": "Announces that a Pokemon was caught and added to PokemonRoster."
+    },
+    {
+      "kind": "event",
+      "id": "PokemonPoweredUp",
+      "payload": [
+        "playerId",
+        "pokemonId",
+        "cp"
+      ],
+      "tags": [
+        "progress",
+        "cue"
+      ],
+      "why": "Announces that a Pokemon's CP was raised."
+    },
+    {
+      "kind": "event",
+      "id": "PokemonEvolved",
+      "payload": [
+        "playerId",
+        "pokemonId",
+        "speciesId"
+      ],
+      "tags": [
+        "progress",
+        "cue"
+      ],
+      "why": "Announces that a Pokemon evolved to a new species."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Overworld GPS map, Pokestops, Gyms & wild spawns",
+      "home": "Main Overworld Unity Scene with a Mapbox/tile-map GPS controller MonoBehaviour feeding MoveEntity; Addressables for wild Pokemon prefabs spawned via Instantiate."
+    },
+    {
+      "thing": "AR Catching & Touch Input",
+      "home": "ARFoundation (ARCore/ARKit) camera rig + Unity Input System Touch actions for curveball throws and world-pointer taps; RollCheck runs server-side."
+    },
+    {
+      "thing": "Persistent Backend, Save, Resets & Cloud Saves",
+      "home": "REST/gRPC backend client service (DontDestroyOnLoad) syncing Profile, PokemonRoster, Inventories, Wallets, and Lockouts; Unity Cloud Save / local cache only for offline prefs."
+    },
+    {
+      "thing": "Raid Lobbies, Instances & Combat",
+      "home": "Dedicated Raid Arena scene loaded additively; Netcode for GameObjects NetworkManager syncing Boss AttributeState (HP), Raid Timer, and player AbilityActivated RPCs."
+    },
+    {
+      "thing": "Content Tables (PokemonDefs, ItemDefs, AbilityDefs, CheckDefs, ShopDefs)",
+      "home": "ScriptableObject assets loaded via Addressables and synced with server catalog."
+    },
+    {
+      "thing": "HUD, Bag, Pokedex, Shop & Raid UI",
+      "home": "uGUI / UI Toolkit screens reading hud/menu-tagged data (PokemonRoster, Inventories, Wallets, ObjectiveState, Weather) and dispatching choice/input commands."
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 65,
+    "verdict": "fits with extensions",
+    "summary": "Forge v1.2 captures Pokemon GO's live-service loop, timed cooperative raids, Pokestop cooldowns, weather boosts, and retryable Berry/Pokeball catch checks cleanly using 27 modules (40/81 systems) and 6 passing end-to-end scenarios. However, the model lacks a built-in per-player saved creature collection (forcing the 9-part pokemon extension), has no GPS/geolocation or AR camera capabilities, and cannot express Pokemon GO's 18x18 type-effectiveness matrix, IV/CPM stat curves, or multi-item shop bundles.",
+    "strengths": [
+      "resets (StartResets, PlayerSeen, OfflineTimePassed) plus daily/weekly scopes model real-clock daily/weekly resets and Adventure Sync offline walking progress without custom timers.",
+      "groups + instances + encounters + win-any (win-conditions + win-timer) cleanly express 20-player raid lobbies, private boss arenas, and the 300-second real-time raid timeout.",
+      "abilities (costAttribute: energy) + attributes + links (raid-attack-hit, raid-fast-energy) model Fast moves generating energy and Charged moves spending it in real time.",
+      "checks (white CheckDefs) paired with inventory (UseItem) and attributes (razzBerryBoost) naturally express retryable catch attempts once a Berry raises catchRate.",
+      "interaction + clock (real-time Timers) + tallies handle Pokestop spinning, 5-minute real-time cooldowns, and daily spin counters."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves real-time Pokestop interaction, 300s cooldown expiry, and 86400s daily reset clearing daily Tallies while preserving saved Inventories and Profile XP.",
+      "Scenario 2 proves white-check catch failure and refusal-until-raised-skill, followed by Razz Berry ApplyEffect (+15 catchRate), catch success into PokemonRoster, Stardust/XP payout, wild entity despawn, and Research objective progress.",
+      "Scenario 3 proves individual saved creature mutation (PowerUpPokemon CP/level gain, EvolvePokemon species transition and 1.5x CP scaling) and ownership/evolution-terminal refusals.",
+      "Scenario 4 proves cooperative raid group/instance creation, EncounterStarted + 300s real-time timer, Charged move energy refusal, Fast move energy generation (+10) + damage, Charged move boss kill, EncounterCleared -> OutcomeReached, raid-win rewards for both players, and timer cancellation.",
+      "Scenario 5 proves wait-driven 300s raid timer expiration triggering win-timer boss victory with zero win rewards.",
+      "Scenario 6 proves WeatherChanged applying weatherBoost on EntitySpawned, Pokecoin ShopDefs purchase + insufficient-funds refusal, and OfflineTimePassed advancing Adventure Sync walking objectives."
+    ],
+    "gaps": [
+      "No built-in per-player saved creature/roster collection (Pokemon catching & evolution, Scenarios 2 & 3): EntityRegistry is for active world entities without CP/IVs/moves and Inventories only holds stackable items by itemId, requiring the 9-extension pokemon system, PokemonDefs, and PokemonRoster.",
+      "No GPS/geolocation, real-world map/POI spawning, or AR camera capability (Overworld walking & AR catching): core.json capabilities and gameSettings include vr-tracking and motion-input but have no geolocation/gps or ar-camera entries.",
+      "ShopDefs lacks quantity or multi-item bundles (Shop purchase, Scenario 6): ShopDefs.sells accepts only a single id and shop.deliver-item hardcodes count: 1, preventing Pokeball packs (e.g. 20 for 100 Pokecoins) or multi-item Raid Boxes.",
+      "calc-damage-types and AttributeDefs cannot express Pokemon GO's 18x18 species type-effectiveness matrix (1.6x/0.625x), hidden Individual Values (0-15), or level-indexed CP Multiplier curves (Raid combat, Scenario 4).",
+      "checks (RollCheck) uses fixed dice + sides + skill, which cannot model continuous catch probabilities scaled by Pokemon level, curveball/throw-ring multipliers, and type medals (Wild catching, Scenario 2).",
+      "Same-event ordering between game links and system reactions (Scenario 4): game links run before system reactions on AbilityActivated, so raid-attack-hit (ApplyEffect) and raid-fast-energy (ChangeAttribute) execute before attributes.ability-cost spends energy, producing non-obvious AttributeChanged ordering.",
+      "Unity engine-mapping gaps (checker warning & engineLayout): Unity is rated 'partial' for cloud-saves (causing a ports warning) and 'build' for ability-system and persistent-backend; additionally, ports has no AR (ARFoundation) or mobile location service port, and Unity's Netcode for GameObjects role mapping fits 20-player raid instances rather than a persistent geo-spatial backend."
+    ],
+    "recommendations": [
+      "Add an optional 'roster' or 'companions' module (owned per-player saved entity/creature instances with speciesDef, level, stats, and moves) so creature-collecting games do not need 9 custom extensions.",
+      "Add 'geolocation' and 'ar-camera' to core.json capabilities and gameSettings (view/input/world) along with an AR/location port for mobile engines.",
+      "Extend ShopDefs.sells (or add ShopDefs.count / bundle entries) and update shop.deliver-item so shops can sell item stacks and multi-item bundles.",
+      "Add a type-matrix lookup strategy (or dual-type effectiveness table) to combat/attributes so calc-damage-types can express attacker-move-vs-defender-types multipliers.",
+      "Allow RollCheck/CheckDefs to support continuous percentage or formula-based success curves in addition to fixed dice + sides."
+    ],
+    "extensions": 9,
+    "genrePattern": {
+      "genre": "Location-based mobile AR creature collector with cooperative raids",
+      "signatureMechanics": [
+        "Real-world GPS walking and POI (Pokestop/Gym) interaction on real-time cooldowns",
+        "Item-assisted creature catching (Berries + Pokeball skill checks) into a persistent personal roster",
+        "Creature power-up and evolution using species-specific resources",
+        "Timed cooperative raid lobbies and real-time Fast/Charged move boss battles",
+        "Real-world clock daily/weekly resets, weather-boosted spawns, and offline walking sync"
+      ],
+      "modulesThatMatter": [
+        "resets",
+        "instances",
+        "groups",
+        "encounters",
+        "checks",
+        "attributes",
+        "abilities",
+        "vitals",
+        "combat",
+        "inventory",
+        "economy",
+        "shop",
+        "objectives",
+        "weather",
+        "interaction",
+        "tallies",
+        "win (win-any, win-conditions, win-timer)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players walk in the real world using GPS and interact with real-world points of interest?",
+        "Do players catch wild creatures into a permanent personal roster and power them up or evolve them?",
+        "Can players use consumable items (like Berries) to improve their odds before retrying a catch check?",
+        "Do players form temporary groups to enter timed, instanced cooperative boss fights?",
+        "Do basic attacks build energy that is spent to unleash stronger charged abilities?",
+        "Do quests, shop limits, and walking rewards reset or progress on the real-world clock even while offline?",
+        "Does real-world or dynamic weather boost specific creature types when they spawn?"
+      ],
+      "missingSettings": [
+        "Location / map source (real-world GPS vs virtual map)",
+        "AR camera mode (optional AR overlay vs full AR vs 3D-only)",
+        "Monetization / live-ops cadence (IAP shop bundles, remote passes, rotating raid/event schedules)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "continuous",
+        "scopes": [
+          "weekly",
+          "daily",
+          "round"
+        ],
+        "settleOrder": {
+          "daily": [
+            "tallies"
+          ],
+          "round": [
+            "encounters"
+          ]
+        },
+        "phases": [
+          "overworld",
+          "raid-lobby",
+          "raid-battle",
+          "catch-bonus"
+        ]
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "stardust",
+        "start": 0,
+        "max": 999999999,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "pokecoins",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": "saved"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 100000,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "energy",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "catchRate",
+        "min": 0,
+        "max": 100,
+        "default": 20,
+        "atZero": "none"
+      },
+      {
+        "attribute": "attack",
+        "min": 1,
+        "max": 1000,
+        "default": 100,
+        "atZero": "none"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "trainer-walk",
+        "rule": "move-character",
+        "speed": 2.9
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "trainer",
+        "dataLifetime": "match",
+        "movementProfile": "trainer-walk",
+        "startTags": [
+          "trainer"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "energy": 0
+        }
+      },
+      {
+        "defId": "pokestop",
+        "dataLifetime": "match",
+        "startTags": [
+          "pokestop"
+        ]
+      },
+      {
+        "defId": "pikachu",
+        "dataLifetime": "entity",
+        "startTags": [
+          "wild",
+          "electric"
+        ],
+        "startAttributes": {
+          "catchRate": 20,
+          "health": 80,
+          "energy": 0
+        },
+        "startAbilities": [
+          "thunderShock",
+          "thunderbolt"
+        ],
+        "lifespan": 1800
+      },
+      {
+        "defId": "magikarp",
+        "dataLifetime": "entity",
+        "startTags": [
+          "wild",
+          "water"
+        ],
+        "startAttributes": {
+          "catchRate": 70,
+          "health": 50,
+          "energy": 0
+        },
+        "lifespan": 1800
+      },
+      {
+        "defId": "dratini",
+        "dataLifetime": "entity",
+        "startTags": [
+          "wild",
+          "dragon"
+        ],
+        "startAttributes": {
+          "catchRate": 40,
+          "health": 100,
+          "energy": 0
+        },
+        "startAbilities": [
+          "dragonTail",
+          "outrage"
+        ],
+        "lifespan": 1800
+      },
+      {
+        "defId": "gengar",
+        "dataLifetime": "round",
+        "startTags": [
+          "ghost",
+          "poison"
+        ],
+        "startAttributes": {
+          "health": 120,
+          "energy": 0
+        },
+        "startAbilities": [
+          "shadowClaw",
+          "shadowBall"
+        ]
+      },
+      {
+        "defId": "mewtwo",
+        "dataLifetime": "round",
+        "startTags": [
+          "raidBoss",
+          "psychic"
+        ],
+        "startAttributes": {
+          "health": 15000,
+          "energy": 0
+        },
+        "maxAttributes": {
+          "health": 15000
+        },
+        "startAbilities": [
+          "psychoCut",
+          "shadowBall"
+        ]
+      }
+    ],
+    "PokemonDefs": [
+      {
+        "speciesId": "pikachu",
+        "types": [
+          "electric"
+        ],
+        "baseAttack": 112,
+        "baseDefense": 96,
+        "baseStamina": 111,
+        "baseCaptureRate": 0.2,
+        "candyId": "pikachu-candy",
+        "evolveTo": "raichu",
+        "evolveCandy": 50,
+        "fastMove": "thunderShock",
+        "chargedMove": "thunderbolt"
+      },
+      {
+        "speciesId": "raichu",
+        "types": [
+          "electric"
+        ],
+        "baseAttack": 193,
+        "baseDefense": 151,
+        "baseStamina": 155,
+        "baseCaptureRate": 0.1,
+        "candyId": "pikachu-candy",
+        "evolveTo": "",
+        "evolveCandy": 0,
+        "fastMove": "thunderShock",
+        "chargedMove": "thunderbolt"
+      },
+      {
+        "speciesId": "magikarp",
+        "types": [
+          "water"
+        ],
+        "baseAttack": 29,
+        "baseDefense": 85,
+        "baseStamina": 85,
+        "baseCaptureRate": 0.7,
+        "candyId": "magikarp-candy",
+        "evolveTo": "gyarados",
+        "evolveCandy": 400,
+        "fastMove": "psychoCut",
+        "chargedMove": "shadowBall"
+      },
+      {
+        "speciesId": "gyarados",
+        "types": [
+          "water",
+          "flying"
+        ],
+        "baseAttack": 237,
+        "baseDefense": 186,
+        "baseStamina": 216,
+        "baseCaptureRate": 0.05,
+        "candyId": "magikarp-candy",
+        "evolveTo": "",
+        "evolveCandy": 0,
+        "fastMove": "dragonTail",
+        "chargedMove": "outrage"
+      },
+      {
+        "speciesId": "dratini",
+        "types": [
+          "dragon"
+        ],
+        "baseAttack": 119,
+        "baseDefense": 91,
+        "baseStamina": 121,
+        "baseCaptureRate": 0.4,
+        "candyId": "dratini-candy",
+        "evolveTo": "dragonite",
+        "evolveCandy": 25,
+        "fastMove": "dragonTail",
+        "chargedMove": "outrage"
+      },
+      {
+        "speciesId": "dragonite",
+        "types": [
+          "dragon",
+          "flying"
+        ],
+        "baseAttack": 263,
+        "baseDefense": 198,
+        "baseStamina": 209,
+        "baseCaptureRate": 0.05,
+        "candyId": "dratini-candy",
+        "evolveTo": "",
+        "evolveCandy": 0,
+        "fastMove": "dragonTail",
+        "chargedMove": "outrage"
+      },
+      {
+        "speciesId": "mewtwo",
+        "types": [
+          "psychic"
+        ],
+        "baseAttack": 300,
+        "baseDefense": 182,
+        "baseStamina": 214,
+        "baseCaptureRate": 0.02,
+        "candyId": "mewtwo-candy",
+        "evolveTo": "",
+        "evolveCandy": 0,
+        "fastMove": "psychoCut",
+        "chargedMove": "shadowBall"
+      }
+    ],
+    "CheckDefs": [
+      {
+        "checkId": "pokeball",
+        "skill": "catchRate",
+        "difficulty": 55,
+        "kind": "white",
+        "dice": 2,
+        "sides": 6
+      },
+      {
+        "checkId": "greatball",
+        "skill": "catchRate",
+        "difficulty": 45,
+        "kind": "white",
+        "dice": 2,
+        "sides": 6
+      },
+      {
+        "checkId": "ultraball",
+        "skill": "catchRate",
+        "difficulty": 35,
+        "kind": "white",
+        "dice": 2,
+        "sides": 6
+      },
+      {
+        "checkId": "premierball",
+        "skill": "catchRate",
+        "difficulty": 50,
+        "kind": "white",
+        "dice": 2,
+        "sides": 6
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "pokeball",
+        "stack": 999,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "greatball",
+        "stack": 999,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "ultraball",
+        "stack": 999,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "premierball",
+        "stack": 999,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "razzBerry",
+        "stack": 999,
+        "useEffect": "razzBerryBoost",
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "goldenRazzBerry",
+        "stack": 999,
+        "useEffect": "goldenRazzBoost",
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "hyperPotion",
+        "stack": 999,
+        "useEffect": "heal200",
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "raidPass",
+        "stack": 1,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "remoteRaidPass",
+        "stack": 3,
+        "price": 195,
+        "consumedOnUse": true
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "psychoCut",
+        "cost": 0,
+        "cooldown": 0.6,
+        "effects": [
+          "psychoCutHit"
+        ],
+        "tags": [
+          "fastMove",
+          "psychic"
+        ]
+      },
+      {
+        "abilityId": "dragonTail",
+        "cost": 0,
+        "cooldown": 1.1,
+        "effects": [
+          "dragonTailHit"
+        ],
+        "tags": [
+          "fastMove",
+          "dragon"
+        ]
+      },
+      {
+        "abilityId": "thunderShock",
+        "cost": 0,
+        "cooldown": 0.6,
+        "effects": [
+          "thunderShockHit"
+        ],
+        "tags": [
+          "fastMove",
+          "electric"
+        ]
+      },
+      {
+        "abilityId": "shadowClaw",
+        "cost": 0,
+        "cooldown": 0.7,
+        "effects": [
+          "shadowClawHit"
+        ],
+        "tags": [
+          "fastMove",
+          "ghost"
+        ]
+      },
+      {
+        "abilityId": "shadowBall",
+        "cost": 50,
+        "costAttribute": "energy",
+        "cooldown": 3,
+        "effects": [
+          "shadowBallHit"
+        ],
+        "tags": [
+          "chargedMove",
+          "ghost"
+        ]
+      },
+      {
+        "abilityId": "thunderbolt",
+        "cost": 50,
+        "costAttribute": "energy",
+        "cooldown": 2.5,
+        "effects": [
+          "thunderboltHit"
+        ],
+        "tags": [
+          "chargedMove",
+          "electric"
+        ]
+      },
+      {
+        "abilityId": "outrage",
+        "cost": 50,
+        "costAttribute": "energy",
+        "cooldown": 3.9,
+        "effects": [
+          "outrageHit"
+        ],
+        "tags": [
+          "chargedMove",
+          "dragon"
+        ]
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "psychoCutHit",
+        "duration": "instant",
+        "damageType": "psychic",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 5
+      },
+      {
+        "effectId": "dragonTailHit",
+        "duration": "instant",
+        "damageType": "dragon",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 15
+      },
+      {
+        "effectId": "thunderShockHit",
+        "duration": "instant",
+        "damageType": "electric",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 5
+      },
+      {
+        "effectId": "shadowClawHit",
+        "duration": "instant",
+        "damageType": "ghost",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 9
+      },
+      {
+        "effectId": "shadowBallHit",
+        "duration": "instant",
+        "damageType": "ghost",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 100
+      },
+      {
+        "effectId": "thunderboltHit",
+        "duration": "instant",
+        "damageType": "electric",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 80
+      },
+      {
+        "effectId": "outrageHit",
+        "duration": "instant",
+        "damageType": "dragon",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 110
+      },
+      {
+        "effectId": "razzBerryBoost",
+        "duration": "seconds",
+        "seconds": 60,
+        "attribute": "catchRate",
+        "attributeChange": "add",
+        "amount": 15
+      },
+      {
+        "effectId": "goldenRazzBoost",
+        "duration": "seconds",
+        "seconds": 60,
+        "attribute": "catchRate",
+        "attributeChange": "add",
+        "amount": 35
+      },
+      {
+        "effectId": "weatherBoost",
+        "duration": "forever",
+        "attribute": "attack",
+        "attributeChange": "add",
+        "amount": 20
+      },
+      {
+        "effectId": "heal200",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 200
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "raid-mewtwo",
+        "groups": [
+          [
+            "mewtwo"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "tier5"
+        ]
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "overworld",
+        "map": "real-world-gps",
+        "tags": [
+          "overworld"
+        ]
+      },
+      {
+        "levelId": "gym-raid",
+        "map": "raid-arena",
+        "encounter": "raid-mewtwo",
+        "tags": [
+          "boss"
+        ]
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "remote-raid-pass",
+        "sells": "remoteRaidPass",
+        "price": 195,
+        "currency": "pokecoins",
+        "kind": "item",
+        "stock": 3,
+        "restocks": "never"
+      },
+      {
+        "offerId": "pokeball-pack",
+        "sells": "pokeball",
+        "price": 100,
+        "currency": "pokecoins",
+        "kind": "item",
+        "stock": 99,
+        "restocks": "never"
+      },
+      {
+        "offerId": "bag-upgrade",
+        "sells": "bag-slot-50",
+        "price": 200,
+        "currency": "pokecoins",
+        "kind": "unlock",
+        "stock": 100,
+        "restocks": "never"
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "catch-3-pokemon",
+        "counts": {
+          "event": "PokemonCaught",
+          "target": "any"
+        },
+        "required": 3,
+        "perPlayer": true,
+        "reward": {
+          "currency": "stardust",
+          "amount": 500
+        },
+        "lists": [
+          "daily"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "walk-5km",
+        "counts": {
+          "event": "OfflineTimePassed",
+          "target": "distance"
+        },
+        "required": 5,
+        "perPlayer": true,
+        "reward": {
+          "currency": "stardust",
+          "amount": 1000
+        },
+        "lists": [
+          "weekly"
+        ],
+        "total": false
+      }
+    ],
+    "ResetDefs": [
+      {
+        "resetId": "daily-reset",
+        "scope": "daily",
+        "everySeconds": 86400
+      },
+      {
+        "resetId": "weekly-reset",
+        "scope": "weekly",
+        "everySeconds": 604800
+      }
+    ],
+    "WeatherDefs": [
+      {
+        "season": "all",
+        "kinds": [
+          {
+            "kind": "sunny",
+            "weight": 25
+          },
+          {
+            "kind": "partlyCloudy",
+            "weight": 20
+          },
+          {
+            "kind": "cloudy",
+            "weight": 20
+          },
+          {
+            "kind": "rainy",
+            "weight": 15
+          },
+          {
+            "kind": "windy",
+            "weight": 10
+          },
+          {
+            "kind": "snow",
+            "weight": 5
+          },
+          {
+            "kind": "fog",
+            "weight": 5
+          }
+        ],
+        "forcedDays": []
+      }
+    ]
+  },
+  "tuningNote": "Base stats (Attack, Defense, Stamina), move cooldowns/damage/energy, Tier-5 raid boss HP (15,000), and Pokecoin shop prices reflect Pokemon GO's published values; catch-check difficulties (2d6 + catchRate) and Adventure Sync walking conversion are designed to fit Forge's skill-check and objective tables. Units are seconds for cooldowns/resets, metres per second for movement speed, and Pokecoins/Stardust for currencies.",
+  "tuningGaps": [
+    "Pokemon GO uses a per-species 18x18 type effectiveness matrix (super effective 1.6x, not very effective 0.625x, double resistances), whereas calc-damage-types only models flat percentage resistance attributes per entity.",
+    "Pokemon GO's CP and damage formulas depend on hidden Individual Values (IVs 0-15) and a level-indexed CP Multiplier (CPM) curve, which AttributeDefs and EffectDefs have no fields to express.",
+    "Pokemon GO's catch probability scales with Pokemon level, curveball/throw-ring radius multipliers (Nice/Great/Excellent), and type medals rather than a fixed 2d6 + catchRate vs difficulty check.",
+    "Shop bundles (e.g. 20 Pokeballs for 100 Pokecoins or multi-item Raid Boxes) cannot specify a bundle count or list of items in ShopDefs.sells."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do saves kept online across devices (needed by this game). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceCreated (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceCreated"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceClosed (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceClosed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to GroupChanged (from Groups).",
+        "ids": [
+          "groups",
+          "GroupChanged"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in persistent server world and database; Forge's adapter has to provide it (needed by Real-world resets).",
+        "ids": [
+          "persistent-backend"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "zones",
+      "levels",
+      "weather",
+      "calendar",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "inventory",
+      "economy",
+      "shop",
+      "triggers",
+      "objectives",
+      "tallies",
+      "win",
+      "encounters",
+      "progression",
+      "checks",
+      "instances",
+      "resets",
+      "groups"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "levels",
+      "calendar",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "inventory",
+      "economy",
+      "shop",
+      "objectives",
+      "win",
+      "progression",
+      "motion",
+      "zones",
+      "triggers",
+      "tallies",
+      "encounters",
+      "weather",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "checks",
+      "instances",
+      "resets",
+      "groups",
+      "pokemon"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "persistent-backend",
+        "name": "Persistent server world and database",
+        "by": "Real-world resets",
+        "support": "build"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "motion-input",
+        "name": "Motion controllers and gestures",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "this game",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 40,
+    "totalSystems": 81,
+    "usedPercent": 49,
+    "usedModules": 27,
+    "totalModules": 68,
+    "extensionCount": 9,
+    "extensionSystems": 1,
+    "scenarios": [
+      {
+        "name": "Pokestop spin, real-time cooldown, and daily reset: Interact on a Pokestop awards Pokeballs, XP, a daily spin tally, and starts a 300s real-time cooldown; after 300s the cooldown expires, and at 86400s the daily reset clears daily Tallies while keeping saved Inventories and Profile XP",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "StartResets",
+            "fields": {},
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "stop#1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "spin-pokestop",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "pokeball",
+              "count": 3,
+              "containerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "spin-pokestop",
+            "send": "GrantXP",
+            "fields": {
+              "amount": 50,
+              "reason": "pokestop",
+              "playerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "spin-pokestop",
+            "send": "AddTally",
+            "fields": {
+              "name": "spins",
+              "amount": 1,
+              "key": "",
+              "for": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "spin-pokestop",
+            "send": "StartTimer",
+            "fields": {
+              "name": "pokestop-cd",
+              "seconds": 300,
+              "clock": "real",
+              "for": "stop#1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "resets.reset",
+            "send": "EndScope",
+            "fields": {
+              "scope": "daily",
+              "reason": "reset"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "resets.reset",
+            "send": "StartScope",
+            "fields": {
+              "scope": "daily",
+              "id": "reset:daily-reset@86400"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "Interacted",
+          "InteractionCompleted",
+          "ItemAdded",
+          "TallyChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "ScopeEnded",
+          "ScopeStarted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Wild Pokemon catching with Berry boost, white-check retry, and Research progress: throwing a Pokeball fails the white check at catchRate 5, a second throw without raising catchRate is refused, using a Razz Berry adds +15 catchRate, and the third throw succeeds—catching Pikachu into PokemonRoster, awarding Stardust/XP, despawning the wild entity, and advancing catch-3-pokemon",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "pokeball",
+              "target": "wild-pika#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "throw-pokeball",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "pokeball",
+              "entityId": "wild-pika#1"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "pokeball",
+              "target": "wild-pika#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "throw-pokeball",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "pokeball",
+              "entityId": "wild-pika#1"
+            },
+            "on": "ItemUsed",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "razzBerry",
+              "target": "wild-pika#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.use-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "razzBerryBoost",
+              "target": "wild-pika#1",
+              "source": "razzBerry"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "pokeball",
+              "target": "wild-pika#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "throw-pokeball",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "pokeball",
+              "entityId": "wild-pika#1"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "catch-succeeded",
+            "send": "CatchPokemon",
+            "fields": {
+              "cp": 620,
+              "level": 15,
+              "playerId": "p1",
+              "entityId": "wild-pika#1",
+              "speciesId": "pikachu"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "catch-succeeded",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stardust",
+              "amount": 100,
+              "playerId": "p1"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "catch-succeeded",
+            "send": "GrantXP",
+            "fields": {
+              "amount": 100,
+              "reason": "catch",
+              "playerId": "p1"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "catch-succeeded",
+            "send": "AddTally",
+            "fields": {
+              "name": "catches",
+              "amount": 1,
+              "key": "",
+              "for": "p1"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "catch-succeeded",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "wild-pika#1"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "catch-quest-progress",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "catch-3-pokemon",
+              "amount": 1,
+              "playerId": "p1"
+            },
+            "on": "PokemonCaught"
+          }
+        ],
+        "events": [
+          "ItemUsed",
+          "CheckRolled",
+          "ItemUsed",
+          "ItemUsed",
+          "AttributeChanged",
+          "EffectApplied",
+          "ItemUsed",
+          "CheckRolled",
+          "PokemonCaught",
+          "CurrencyChanged",
+          "TallyChanged",
+          "EntityDespawned",
+          "ObjectiveUpdated"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Pokemon Roster Power-Up, Evolution, and refused actions: PowerUpPokemon raises CP and level, EvolvePokemon evolves Pikachu to Raichu with 1.5x CP, a second EvolvePokemon on Raichu (no evolveTo) is refused, and PowerUpPokemon by another player is refused",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PowerUpPokemon",
+            "fields": {
+              "playerId": "p1",
+              "pokemonId": "poke#1",
+              "cpGain": 40
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "EvolvePokemon",
+            "fields": {
+              "playerId": "p1",
+              "pokemonId": "poke#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "EvolvePokemon",
+            "fields": {
+              "playerId": "p1",
+              "pokemonId": "poke#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PowerUpPokemon",
+            "fields": {
+              "playerId": "p2",
+              "pokemonId": "poke#1",
+              "cpGain": 40
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "PokemonPoweredUp",
+          "PokemonEvolved"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Cooperative Raid Lobby, Fast/Charged Move Energy & Boss Defeat: trainers form a group, create and enter a gym-raid instance which starts the raid encounter and 300s timer; Shadow Ball with insufficient energy is refused, Shadow Claw deals 50 damage and builds +10 energy, Shadow Ball spends 50 energy to deal 100 damage, defeating Mewtwo and awarding Stardust, XP, and Premier Balls to both raiders while cancelling the raid timer",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CreateGroup",
+            "fields": {
+              "kind": "party",
+              "leader": "p1",
+              "limit": 20,
+              "name": "MewtwoRaid"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "JoinGroup",
+            "fields": {
+              "groupId": "party#1",
+              "playerId": "p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "CreateInstance",
+            "fields": {
+              "levelId": "gym-raid",
+              "group": "party#1",
+              "difficulty": "tier5"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "EnterInstance",
+            "fields": {
+              "playerId": "p1",
+              "instanceId": "inst#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "raid-start",
+            "send": "StartEncounter",
+            "fields": {
+              "encounterId": "raid-mewtwo",
+              "instanceId": "inst#1"
+            },
+            "on": "InstanceEntered"
+          },
+          {
+            "link": "raid-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "raid",
+              "seconds": 300,
+              "clock": "real",
+              "for": "inst#1"
+            },
+            "on": "InstanceEntered"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "mewtwo",
+              "owner": "raid-mewtwo"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "raid-mewtwo",
+              "entityId": "mewtwo#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "gengar#1",
+              "abilityId": "shadowBall",
+              "target": "mewtwo#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "gengar#1",
+              "abilityId": "shadowClaw",
+              "target": "mewtwo#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "raid-attack-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "shadowClawHit",
+              "target": "mewtwo#1",
+              "source": "gengar#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "raid-fast-energy",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "energy",
+              "by": 10,
+              "entityId": "gengar#1",
+              "source": "shadowClaw"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "gengar#1",
+              "abilityId": "shadowBall",
+              "target": "mewtwo#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "raid-attack-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "shadowBallHit",
+              "target": "mewtwo#1",
+              "source": "gengar#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "gengar#1",
+              "attribute": "energy",
+              "by": -50,
+              "source": "shadowBall"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "mewtwo#1",
+              "cause": "health",
+              "by": "gengar#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "mewtwo#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "instances.lockout",
+            "send": "LockOut",
+            "fields": {
+              "playerId": "p1",
+              "levelId": "gym-raid",
+              "difficulty": "tier5"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "players",
+              "loser": "",
+              "reason": "raid boss defeated"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "raid-win-rewards",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stardust",
+              "amount": 1000,
+              "playerId": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "raid-win-rewards",
+            "send": "GrantXP",
+            "fields": {
+              "amount": 10000,
+              "reason": "raid-win",
+              "playerId": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "raid-win-rewards",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "premierball",
+              "count": 10,
+              "containerId": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "raid-win-rewards",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "raid"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "raid-win-rewards",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stardust",
+              "amount": 1000,
+              "playerId": "p2"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "raid-win-rewards",
+            "send": "GrantXP",
+            "fields": {
+              "amount": 10000,
+              "reason": "raid-win",
+              "playerId": "p2"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "raid-win-rewards",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "premierball",
+              "count": 10,
+              "containerId": "p2"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "raid-win-rewards",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "raid"
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "GroupChanged",
+          "GroupChanged",
+          "InstanceCreated",
+          "InstanceEntered",
+          "EncounterStarted",
+          "EntitySpawned",
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "Died",
+          "EncounterCleared",
+          "OutcomeReached",
+          "CurrencyChanged",
+          "ItemAdded",
+          "CurrencyChanged",
+          "ItemAdded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Raid Timeout Loss (with wait): entering a gym-raid starts the 300s real-time raid timer; waiting 300 seconds expires the timer and win-timer declares the boss the winner with no raid-win rewards paid",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "EnterInstance",
+            "fields": {
+              "playerId": "p1",
+              "instanceId": "inst#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "raid-start",
+            "send": "StartEncounter",
+            "fields": {
+              "encounterId": "raid-mewtwo",
+              "instanceId": "inst#1"
+            },
+            "on": "InstanceEntered"
+          },
+          {
+            "link": "raid-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "raid",
+              "seconds": 300,
+              "clock": "real",
+              "for": "inst#1"
+            },
+            "on": "InstanceEntered"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "mewtwo",
+              "owner": "raid-mewtwo"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "raid-mewtwo",
+              "entityId": "mewtwo#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "rule:win-timer#1",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "time",
+              "winner": "boss"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "InstanceEntered",
+          "EncounterStarted",
+          "EntitySpawned",
+          "TimerExpired",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Weather Boost, Shop Purchase, and Adventure Sync Offline Walking: setting weather to rainy applies weatherBoost when a Water-type Magikarp spawns; purchasing a Remote Raid Pass spends 195 Pokecoins and a second purchase without enough Pokecoins is refused; going offline for 1800s and returning emits OfflineTimePassed and advances walk-5km by 3",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SetWeather",
+            "fields": {
+              "kind": "rainy",
+              "day": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "magikarp",
+              "owner": "wild",
+              "at": "10,20"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "weather-boost",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "weatherBoost",
+              "source": "weather",
+              "target": "magikarp#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "remote-raid-pass"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "remoteRaidPass",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "pokeball-pack"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PlayerSeen",
+            "fields": {
+              "playerId": "p1",
+              "online": false
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PlayerSeen",
+            "fields": {
+              "playerId": "p1",
+              "online": true
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "offline-egg-walk",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "walk-5km",
+              "playerId": "p1",
+              "amount": 3
+            },
+            "on": "OfflineTimePassed"
+          }
+        ],
+        "events": [
+          "WeatherChanged",
+          "EntitySpawned",
+          "EffectApplied",
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded",
+          "OfflineTimePassed",
+          "ObjectiveUpdated"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

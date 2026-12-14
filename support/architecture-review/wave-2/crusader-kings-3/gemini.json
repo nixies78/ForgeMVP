@@ -1,0 +1,3909 @@
+{
+  "id": "crusader-kings-3",
+  "name": "Crusader Kings III",
+  "type": "Grand strategy dynasty sim: real-time pausable map with feudal titles, characters, schemes and wars",
+  "preset": "sim_tycoon",
+  "engine": "unity",
+  "players": "1",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Single-player grand strategy dynasty simulator on a real-time pausable map: a daily calendar clock advances construction and scheme queues, characters carry attributes, traits and artifacts, narrative events resolve through dialogue choices and skill checks, wars contest feudal titles, and ruler death passes titles and player control to the dynastic heir.",
+  "settings": {
+    "view": "top-down",
+    "camera": "free",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": [
+      "realtime",
+      "calendar"
+    ],
+    "players": "solo"
+  },
+  "modules": [
+    "calendar",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "ai",
+    "space",
+    "motion",
+    "pathfinding",
+    "zones",
+    "spawning",
+    "teams",
+    "groups",
+    "economy",
+    "building",
+    "queues",
+    "research",
+    "inventory",
+    "relationships",
+    "dialogue",
+    "checks",
+    "triggers",
+    "objectives",
+    "tallies",
+    "win"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "move-steps",
+    "teams-chosen",
+    "spawn-fixed",
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "player",
+          "result": "lose",
+          "reads": [
+            "Tallies"
+          ],
+          "when": "exists(Tallies['game']['dynastyHeirs']) and Tallies['game']['dynastyHeirs'].value <= 0",
+          "reason": "no dynastic heir"
+        },
+        {
+          "side": "player",
+          "result": "win",
+          "reads": [
+            "Calendar",
+            "GameRules"
+          ],
+          "when": "exists(GameRules.tuning.endDay) and Calendar.day >= GameRules.tuning.endDay",
+          "reason": "end date 1453 reached"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "EntityRegistry": {
+      "default": "entity",
+      "ruler": "match"
+    },
+    "AttributeState": "match",
+    "ActiveEffects": "match",
+    "GrantedAbilities": "match",
+    "LifeState": "match",
+    "Tags": "match",
+    "Flags": "match",
+    "Timers": "match",
+    "Inventories": "match",
+    "Wallets": "match",
+    "Structures": "match",
+    "Queues": "match",
+    "QueueProgress": "match",
+    "ObjectiveState": "match",
+    "Conversations": "match",
+    "CheckState": "match",
+    "Tallies": "match",
+    "Outcome": "match"
+  },
+  "needs": [
+    "saved-per-player"
+  ],
+  "tags": {
+    "commands": {
+      "AdvancePhase": [
+        "choice"
+      ],
+      "SetTimeScale": [
+        "choice"
+      ],
+      "GrantTitle": [
+        "dialogue"
+      ],
+      "DeclareWar": [
+        "choice"
+      ],
+      "ResolveWar": [
+        "choice"
+      ]
+    },
+    "events": {
+      "Hit": [
+        "trigger"
+      ],
+      "TitleChanged": [
+        "hud",
+        "progress"
+      ],
+      "WarDeclared": [
+        "hud"
+      ],
+      "WarEnded": [
+        "hud",
+        "progress"
+      ]
+    },
+    "data": {
+      "Titles": [
+        "hud",
+        "menu"
+      ],
+      "Wars": [
+        "hud",
+        "menu"
+      ],
+      "Affinity": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "daily-tick-calendar",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'dayTick'"
+      },
+      "send": "AdvanceTime",
+      "set": {
+        "minutes": 1440,
+        "reason": "dayTick"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Each dayTick timer expiration advances the narrative/strategy calendar by 1440 minutes (one day), emitting DayStarted."
+    },
+    {
+      "id": "daily-build-queue",
+      "on": "DayStarted",
+      "forEach": "QueueProgress",
+      "if": {
+        "reads": [
+          "QueueProgress"
+        ],
+        "test": "row.queue == 'build'"
+      },
+      "send": "AdvanceQueue",
+      "map": {
+        "holder": "row.holder",
+        "queue": "row.queue"
+      },
+      "set": {
+        "amount": 1
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Each new day advances every active holding construction queue by 1 day."
+    },
+    {
+      "id": "daily-scheme-queue",
+      "on": "DayStarted",
+      "forEach": "QueueProgress",
+      "if": {
+        "reads": [
+          "QueueProgress"
+        ],
+        "test": "row.queue == 'schemes'"
+      },
+      "send": "AdvanceQueue",
+      "map": {
+        "holder": "row.holder",
+        "queue": "row.queue"
+      },
+      "set": {
+        "amount": 1
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Each new day advances every active hostile or personal scheme queue by 1 day."
+    },
+    {
+      "id": "complete-building",
+      "on": "QueueItemDone",
+      "if": {
+        "reads": [],
+        "test": "event.queue == 'build'"
+      },
+      "send": "PlaceStructure",
+      "map": {
+        "playerId": "event.holder",
+        "structureId": "event.defId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "When a holding building finishes in the build queue, PlaceStructure constructs it in the province."
+    },
+    {
+      "id": "resolve-scheme-check",
+      "on": "QueueItemDone",
+      "if": {
+        "reads": [],
+        "test": "event.queue == 'schemes'"
+      },
+      "send": "RollCheck",
+      "set": {
+        "playerId": "p1"
+      },
+      "map": {
+        "checkId": "event.defId",
+        "entityId": "event.holder"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "When a scheme completes its progress queue, it rolls its intrigue/diplomacy skill check."
+    },
+    {
+      "id": "murder-scheme-success",
+      "on": "CheckRolled",
+      "if": {
+        "reads": [
+          "Flags",
+          "Players"
+        ],
+        "test": "event.passed and event.checkId == 'murderScheme' and exists(Flags['schemeTarget'])"
+      },
+      "send": "Kill",
+      "set": {
+        "cause": "murder"
+      },
+      "map": {
+        "entityId": "Flags['schemeTarget'].value",
+        "by": "Players[event.playerId].entityId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "A passed murder scheme check assassinates the target stored in Flags.schemeTarget."
+    },
+    {
+      "id": "succession-switch-player",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Players",
+          "Titles"
+        ],
+        "test": "Players['p1'].entityId == event.entityId and count(where(Titles, 'holder', event.entityId)) > 0 and default(first(where(Titles, 'holder', event.entityId)).heir, '') != ''"
+      },
+      "send": "SwitchControl",
+      "set": {
+        "playerId": "p1"
+      },
+      "map": {
+        "entityId": "first(where(Titles, 'holder', event.entityId)).heir"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "When the player's current ruler dies with an heir, player control switches to the primary heir before titles transfer."
+    },
+    {
+      "id": "succession-inherit",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Titles"
+        ],
+        "test": "count(where(Titles, 'holder', event.entityId)) > 0 and default(first(where(Titles, 'holder', event.entityId)).heir, '') != ''"
+      },
+      "send": "InheritTitles",
+      "map": {
+        "from": "event.entityId",
+        "to": "first(where(Titles, 'holder', event.entityId)).heir"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "All landed titles held by the deceased ruler pass to their primary heir."
+    },
+    {
+      "id": "succession-tally-heirs",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Tallies",
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'dynasty') and exists(Tallies['game']['dynastyHeirs'])"
+      },
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "dynastyHeirs",
+        "amount": -1
+      },
+      "copy": false,
+      "order": 3,
+      "line": "A dynasty member's death decrements the remaining dynastyHeirs tally; reaching 0 triggers game over."
+    },
+    {
+      "id": "battle-damage",
+      "on": "Hit",
+      "if": {
+        "reads": [
+          "WeaponDefs"
+        ],
+        "test": "exists(WeaponDefs[event.weaponId].damageEffect)"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "WeaponDefs[event.weaponId].damageEffect",
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Army combat hits apply the regiment weapon's damageEffect to the opposing army."
+    },
+    {
+      "id": "war-score-on-battle-kill",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Wars",
+          "EntityRegistry"
+        ],
+        "test": "count(Wars) > 0 and exists(EntityRegistry[event.entityId]) and default(EntityRegistry[event.entityId].owner, '') == first(Wars).defender"
+      },
+      "send": "AddWarScore",
+      "map": {
+        "warId": "first(Wars).warId"
+      },
+      "set": {
+        "amount": 50
+      },
+      "copy": false,
+      "order": 4,
+      "line": "Defeating a defender's army in battle awards war score toward the active war."
+    },
+    {
+      "id": "war-enforce-demands",
+      "on": "WarEnded",
+      "if": {
+        "reads": [],
+        "test": "event.outcome == 'attacker_win' and default(event.targetTitle, '') != ''"
+      },
+      "send": "GrantTitle",
+      "map": {
+        "titleId": "event.targetTitle",
+        "holder": "event.attacker"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Enforcing demands in a won war transfers the contested targetTitle to the winning attacker."
+    },
+    {
+      "id": "pause-clock",
+      "on": "PhaseChanged",
+      "if": {
+        "reads": [],
+        "test": "event.to == 'paused' or event.from == 'paused'"
+      },
+      "send": "SetTimeScale",
+      "set": {
+        "layer": "pause"
+      },
+      "expr": {
+        "scale": "if(event.to == 'paused', 0, 1)"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Pausing the map sets the clock pause scale to 0; unpausing restores 1."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Daily calendar clock, pause/unpause, and holding construction queue: pausing freezes game time for 5 real seconds; unpausing and waiting 1 second triggers dayTick, advances Calendar to day 2, advances the build queue to completion, constructs barracks via PlaceStructure (spending 100 gold), and pops the queue",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "King William",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "char_william"
+          }
+        ],
+        "MatchState": {
+          "phase": "playing",
+          "round": 1,
+          "mode": "continuous",
+          "startedAt": 0
+        },
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Calendar": {
+          "day": 1,
+          "season": "spring",
+          "timeOfDay": 6,
+          "asleep": false,
+          "sleepers": []
+        },
+        "Timers": [
+          {
+            "name": "dayTick",
+            "for": "",
+            "endsAt": 1,
+            "every": 1,
+            "clock": "game",
+            "paused": false
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "char_william",
+            "currency": "gold",
+            "amount": 150
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "barracks",
+            "cost": 100,
+            "currency": "gold",
+            "footprint": [
+              "0,0"
+            ]
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "char_william",
+            "queue": "build",
+            "items": [
+              "barracks"
+            ],
+            "limit": 3
+          }
+        ],
+        "QueueProgress": [
+          {
+            "holder": "char_william",
+            "queue": "build",
+            "progress": 1,
+            "cost": 2
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "AdvancePhase",
+          "fields": {
+            "to": "paused"
+          }
+        },
+        {
+          "wait": 5
+        },
+        {
+          "send": "AdvancePhase",
+          "fields": {
+            "to": "playing"
+          }
+        },
+        {
+          "wait": 1
+        }
+      ],
+      "expect": [
+        {
+          "send": "AdvancePhase",
+          "fields": {
+            "to": "paused"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "pause",
+            "scale": 0
+          }
+        },
+        {
+          "send": "AdvancePhase",
+          "fields": {
+            "to": "playing"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "pause",
+            "scale": 1
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 1440,
+            "reason": "dayTick"
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "char_william",
+            "queue": "build",
+            "amount": 1
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "char_william",
+            "structureId": "barracks"
+          }
+        },
+        {
+          "send": "PopQueue",
+          "fields": {
+            "holder": "char_william",
+            "queue": "build"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "PhaseChanged",
+          "payload": {
+            "from": "playing",
+            "to": "paused"
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "pause",
+            "scale": 0
+          }
+        },
+        {
+          "id": "PhaseChanged",
+          "payload": {
+            "from": "paused",
+            "to": "playing"
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "pause",
+            "scale": 1
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "dayTick"
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 2
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "char_william",
+            "queue": "build",
+            "defId": "barracks"
+          }
+        },
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "structureId": "barracks"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "char_william",
+            "currency": "gold",
+            "amount": 50,
+            "previous": 150
+          }
+        },
+        {
+          "id": "QueueChanged",
+          "payload": {
+            "holder": "char_william",
+            "queue": "build",
+            "items": []
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.now == 1",
+        "ClockState.realNow == 6",
+        "Calendar.day == 2",
+        "Wallets['char_william']['gold'].amount == 50",
+        "count(Structures) == 1",
+        "Structures['barracks#1'].structureId == 'barracks'",
+        "count(Queues['char_william']['build'].items) == 0"
+      ]
+    },
+    {
+      "name": "Narrative event dialogue, skill check, WorldFlag, and opinion: StartDialogue opens the feast toast; an unoffered choice is refused; choosing charm_duke sets a saved WorldFlag, advances narrative time by 120 minutes, rolls the red diplomacy check (passes 5 + 12 >= 14), and moves to feast_success whose content sends raise Duke's affinity; a repeat RollCheck on the passed red check is refused",
+      "random": 0.5,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "King William",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "char_william"
+          }
+        ],
+        "Calendar": {
+          "day": 5,
+          "season": "autumn",
+          "timeOfDay": 10,
+          "asleep": false,
+          "sleepers": []
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "diplomacy",
+            "min": 0,
+            "max": 100,
+            "default": 5
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "char_william",
+            "attribute": "diplomacy",
+            "base": 12,
+            "current": 12,
+            "max": 100
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "swayCheck",
+            "skill": "diplomacy",
+            "difficulty": 14,
+            "kind": "red",
+            "dice": 2,
+            "sides": 6
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "feast_toast",
+            "speaker": "char_duke",
+            "line": "Duke Robert raises his goblet.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "charm_duke",
+                "next": "feast_success",
+                "setsFlag": "feastToasted",
+                "value": true,
+                "checkId": "swayCheck",
+                "minutes": 120
+              }
+            ]
+          },
+          {
+            "nodeId": "feast_success",
+            "speaker": "char_duke",
+            "line": "The Duke applauds your toast.",
+            "priority": 1,
+            "sends": [
+              {
+                "send": "AdjustAffinity",
+                "set": {
+                  "a": "char_william",
+                  "b": "char_duke",
+                  "amount": 15,
+                  "reason": "feast"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "feast_toast"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "insult_duke"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "charm_duke"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "swayCheck",
+            "entityId": "char_william"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "feast_toast"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "insult_duke"
+          },
+          "refused": true
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "charm_duke"
+          },
+          "refused": false
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "feastToasted",
+            "value": true
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 120,
+            "reason": "dialogue"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "swayCheck"
+          }
+        },
+        {
+          "send": "AdjustAffinity",
+          "fields": {
+            "a": "char_william",
+            "b": "char_duke",
+            "amount": 15
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "swayCheck",
+            "entityId": "char_william"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "feast_toast"
+          }
+        },
+        {
+          "id": "LineChosen",
+          "payload": {
+            "playerId": "p1",
+            "choice": "charm_duke",
+            "flag": "feastToasted",
+            "checkId": "swayCheck",
+            "minutes": 120
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "feast_success"
+          }
+        },
+        {
+          "id": "WorldFlagChanged",
+          "payload": {
+            "flag": "feastToasted",
+            "value": true
+          }
+        },
+        {
+          "id": "TimeAdvanced",
+          "payload": {
+            "minutes": 120,
+            "timeOfDay": 12,
+            "day": 5
+          }
+        },
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "playerId": "p1",
+            "checkId": "swayCheck",
+            "passed": true
+          }
+        },
+        {
+          "id": "AffinityChanged",
+          "payload": {
+            "a": "char_william",
+            "b": "char_duke",
+            "value": 15
+          }
+        }
+      ],
+      "expectState": [
+        "WorldFlags['feastToasted'].value == true",
+        "Calendar.timeOfDay == 12",
+        "CheckState['p1']['swayCheck'].passed == true",
+        "first(where(where(Affinity, 'a', 'char_william'), 'b', 'char_duke')).value == 15"
+      ]
+    },
+    {
+      "name": "Hostile murder scheme queue and assassination: Enqueue adds murderScheme to the schemes queue; waiting 1 second triggers dayTick, DayStarted advances the scheme queue to completion, RollCheck passes intrigue check (5 + 15 >= 15), and murder-scheme-success kills the target in Flags.schemeTarget",
+      "random": 0.5,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "King William",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "char_william"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "char_william",
+            "defId": "ruler",
+            "owner": "p1"
+          },
+          {
+            "entityId": "char_rival",
+            "defId": "ruler",
+            "owner": "ai"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "char_william",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "char_rival",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "intrigue",
+            "min": 0,
+            "max": 100,
+            "default": 5
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "char_william",
+            "attribute": "intrigue",
+            "base": 15,
+            "current": 15,
+            "max": 100
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "murderScheme",
+            "skill": "intrigue",
+            "difficulty": 15,
+            "kind": "red",
+            "dice": 2,
+            "sides": 6
+          }
+        ],
+        "Flags": [
+          {
+            "key": "schemeTarget",
+            "value": "char_rival"
+          }
+        ],
+        "Calendar": {
+          "day": 10,
+          "season": "summer",
+          "timeOfDay": 6,
+          "asleep": false,
+          "sleepers": []
+        },
+        "Timers": [
+          {
+            "name": "dayTick",
+            "for": "",
+            "endsAt": 1,
+            "every": 1,
+            "clock": "game",
+            "paused": false
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "char_william",
+            "queue": "schemes",
+            "items": [],
+            "limit": 2
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "char_william",
+            "queue": "schemes",
+            "defId": "murderScheme",
+            "cost": 1,
+            "front": true
+          }
+        },
+        {
+          "wait": 1
+        }
+      ],
+      "expect": [
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "char_william",
+            "queue": "schemes",
+            "defId": "murderScheme",
+            "cost": 1,
+            "front": true
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 1440,
+            "reason": "dayTick"
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "char_william",
+            "queue": "schemes",
+            "amount": 1
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "murderScheme",
+            "entityId": "char_william"
+          }
+        },
+        {
+          "send": "PopQueue",
+          "fields": {
+            "holder": "char_william",
+            "queue": "schemes"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "char_rival",
+            "cause": "murder",
+            "by": "char_william"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "QueueChanged",
+          "payload": {
+            "holder": "char_william",
+            "queue": "schemes",
+            "items": [
+              "murderScheme"
+            ]
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 11
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "char_william",
+            "queue": "schemes",
+            "defId": "murderScheme"
+          }
+        },
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "playerId": "p1",
+            "checkId": "murderScheme",
+            "passed": true
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "char_rival",
+            "by": "char_william",
+            "cause": "murder"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['char_rival'].alive == false",
+        "CheckState['p1']['murderScheme'].passed == true",
+        "Calendar.day == 11",
+        "count(Queues['char_william']['schemes'].items) == 0"
+      ]
+    },
+    {
+      "name": "Casus Belli war, battle war score, and title conquest: self-war is refused; DeclareWar opens a claim war on k_england; an army Hit destroys the defender's army and adds 50 war score; ResolveWar(attacker_win) enforces demands and transfers k_england to the attacker",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "King William",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "char_william"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "char_william",
+            "defId": "ruler",
+            "owner": "p1"
+          },
+          {
+            "entityId": "char_harold",
+            "defId": "ruler",
+            "owner": "ai"
+          },
+          {
+            "entityId": "army_norman",
+            "defId": "army",
+            "owner": "char_william"
+          },
+          {
+            "entityId": "army_saxon",
+            "defId": "army",
+            "owner": "char_harold"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "army_saxon",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 10000,
+            "default": 100
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "army_saxon",
+            "attribute": "health",
+            "base": 500,
+            "current": 100,
+            "max": 10000
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "heavy_cavalry",
+            "ability": "charge",
+            "damageEffect": "cavalryCharge",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "cavalryCharge",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120
+          }
+        ],
+        "Titles": [
+          {
+            "titleId": "k_england",
+            "tier": "kingdom",
+            "holder": "char_harold",
+            "liege": "",
+            "heir": "char_edgar",
+            "law": "primogeniture"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "DeclareWar",
+          "fields": {
+            "attacker": "char_william",
+            "defender": "char_william",
+            "cb": "claim",
+            "targetTitle": "k_england"
+          }
+        },
+        {
+          "send": "DeclareWar",
+          "fields": {
+            "attacker": "char_william",
+            "defender": "char_harold",
+            "cb": "claim",
+            "targetTitle": "k_england"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "army_norman",
+            "target": "army_saxon",
+            "weaponId": "heavy_cavalry",
+            "abilityId": "charge"
+          }
+        },
+        {
+          "send": "ResolveWar",
+          "fields": {
+            "warId": "war#1",
+            "outcome": "attacker_win"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "DeclareWar",
+          "fields": {
+            "attacker": "char_william",
+            "defender": "char_william"
+          },
+          "refused": true
+        },
+        {
+          "send": "DeclareWar",
+          "fields": {
+            "attacker": "char_william",
+            "defender": "char_harold",
+            "cb": "claim",
+            "targetTitle": "k_england"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "cavalryCharge",
+            "target": "army_saxon",
+            "source": "army_norman"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "army_saxon",
+            "cause": "health",
+            "by": "army_norman"
+          }
+        },
+        {
+          "send": "AddWarScore",
+          "fields": {
+            "warId": "war#1",
+            "amount": 50
+          }
+        },
+        {
+          "send": "ResolveWar",
+          "fields": {
+            "warId": "war#1",
+            "outcome": "attacker_win"
+          }
+        },
+        {
+          "send": "GrantTitle",
+          "fields": {
+            "titleId": "k_england",
+            "holder": "char_william"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "WarDeclared",
+          "payload": {
+            "warId": "war#1",
+            "attacker": "char_william",
+            "defender": "char_harold",
+            "targetTitle": "k_england"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "army_saxon",
+            "attribute": "health",
+            "from": 100,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "army_saxon",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "WarScoreChanged",
+          "payload": {
+            "warId": "war#1",
+            "warScore": 50
+          }
+        },
+        {
+          "id": "WarEnded",
+          "payload": {
+            "warId": "war#1",
+            "outcome": "attacker_win",
+            "targetTitle": "k_england"
+          }
+        },
+        {
+          "id": "TitleChanged",
+          "payload": {
+            "titleId": "k_england",
+            "from": "char_harold",
+            "to": "char_william"
+          }
+        }
+      ],
+      "expectState": [
+        "Titles['k_england'].holder == 'char_william'",
+        "count(Wars) == 0",
+        "LifeState['army_saxon'].alive == false"
+      ]
+    },
+    {
+      "name": "Feudal succession and dynasty extinction loss: when King William dies with heir Robert, SwitchControl moves p1 to Robert, InheritTitles transfers k_england and d_normandy, and dynastyHeirs drops 2 -> 1; when Robert later dies with no heir, dynastyHeirs hits 0 and win-conditions declares defeat",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "King William",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "char_william"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "char_william",
+            "defId": "ruler",
+            "owner": "p1"
+          },
+          {
+            "entityId": "char_robert",
+            "defId": "ruler",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "char_william",
+            "tags": [
+              "ruler",
+              "dynasty"
+            ]
+          },
+          {
+            "entityId": "char_robert",
+            "tags": [
+              "ruler",
+              "dynasty"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "char_william",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "char_robert",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "Titles": [
+          {
+            "titleId": "k_england",
+            "tier": "kingdom",
+            "holder": "char_william",
+            "liege": "",
+            "heir": "char_robert",
+            "law": "primogeniture"
+          },
+          {
+            "titleId": "d_normandy",
+            "tier": "duchy",
+            "holder": "char_william",
+            "liege": "k_england",
+            "heir": "char_robert",
+            "law": "primogeniture"
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "dynastyHeirs",
+            "value": 2
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "char_william",
+            "cause": "natural",
+            "by": ""
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "char_robert",
+            "cause": "natural",
+            "by": ""
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "char_william",
+            "cause": "natural"
+          }
+        },
+        {
+          "send": "SwitchControl",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "char_robert"
+          }
+        },
+        {
+          "send": "InheritTitles",
+          "fields": {
+            "from": "char_william",
+            "to": "char_robert"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "dynastyHeirs",
+            "amount": -1
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "char_robert",
+            "cause": "natural"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "dynastyHeirs",
+            "amount": -1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "player",
+            "reason": "no dynastic heir"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "char_william",
+            "cause": "natural"
+          }
+        },
+        {
+          "id": "ControlSwitched",
+          "payload": {
+            "playerId": "p1",
+            "from": "char_william",
+            "to": "char_robert"
+          }
+        },
+        {
+          "id": "TitleChanged",
+          "payload": {
+            "titleId": "k_england",
+            "from": "char_william",
+            "to": "char_robert"
+          }
+        },
+        {
+          "id": "TitleChanged",
+          "payload": {
+            "titleId": "d_normandy",
+            "from": "char_william",
+            "to": "char_robert"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "dynastyHeirs",
+            "value": 1,
+            "previous": 2
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "char_robert",
+            "cause": "natural"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "dynastyHeirs",
+            "value": 0,
+            "previous": 1
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "player",
+            "reason": "no dynastic heir"
+          }
+        }
+      ],
+      "expectState": [
+        "Players['p1'].entityId == 'char_robert'",
+        "Titles['k_england'].holder == 'char_robert'",
+        "Titles['d_normandy'].holder == 'char_robert'",
+        "Tallies['game']['dynastyHeirs'].value == 0",
+        "Outcome.loser == 'player'",
+        "Outcome.reason == 'no dynastic heir'"
+      ]
+    },
+    {
+      "name": "End date 1453 campaign victory: waiting 1 second triggers dayTick, advancing Calendar.day to GameRules.tuning.endDay (141250), and win-conditions declares player victory",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Emperor Charles",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "char_charles"
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Calendar": {
+          "day": 141249,
+          "season": "winter",
+          "timeOfDay": 6,
+          "asleep": false,
+          "sleepers": []
+        },
+        "Timers": [
+          {
+            "name": "dayTick",
+            "for": "",
+            "endsAt": 1,
+            "every": 1,
+            "clock": "game",
+            "paused": false
+          }
+        ],
+        "GameRules": {
+          "seed": 0,
+          "tuning": {
+            "endDay": 141250
+          }
+        },
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "dynastyHeirs",
+            "value": 3
+          }
+        ]
+      },
+      "events": [
+        {
+          "wait": 1
+        }
+      ],
+      "expect": [
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 1440,
+            "reason": "dayTick"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "end date 1453 reached"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "dayTick"
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 141250
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "loser": "",
+            "reason": "end date 1453 reached"
+          }
+        }
+      ],
+      "expectState": [
+        "Calendar.day == 141250",
+        "Outcome.winner == 'player'",
+        "Outcome.reason == 'end date 1453 reached'"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: continuous; scopes: match. Phases: title, playing, paused, results. The campaign runs in one match scope saved via SaveWorld."
+    },
+    {
+      "table": "GameRules",
+      "rows": "seed, endDay (1453 AD end date in days from 1066 AD), baseDomainLimit, baseMenAtArmsLimit, and tuning for war score thresholds, stress breaks and truce lengths."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Characters (rulers, heirs, courtiers with startAttributes for diplomacy, martial, stewardship, intrigue, learning, prowess, health, stress; startTags [ruler, dynasty]) and Armies (levies, men-at-arms regiments with movementProfile army-march and startAttributes for troop strength)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health, stress, diplomacy, martial, stewardship, intrigue, learning, prowess, dread, troops (army strength)."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Personality and congenital traits (brave, deceitful, genius) with reverts: true and grantsTags; lifestyle modifiers; stress gain/loss; battle damage effects."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "ruler, dynasty, councillor, imprisoned, wounded, army, levy, menAtArms."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold (treasury), prestige, piety, renown (dynasty splendour)."
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "Holdings and buildings per barony slot: castle, city, temple, barracks, pastoral_lands, guild_halls, with gold cost and build time."
+    },
+    {
+      "table": "TechDefs",
+      "rows": "Cultural innovations by era (Tribal, Early Medieval, High Medieval, Late Medieval): motte, battlements, hereditary_rule, primogeniture, siege_engines."
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "Narrative event chains (feast, hunt, pilgrimage, council dispute, scheme climax) with conditional choices, WorldFlags, minutes elapsed and CheckDefs skill checks."
+    },
+    {
+      "table": "CheckDefs",
+      "rows": "Skill checks for events and schemes: murderScheme (intrigue), swayCheck (diplomacy), duelCheck (prowess), stewardshipAudit (stewardship)."
+    },
+    {
+      "table": "RelationshipDefs",
+      "rows": "Character opinion (-100 to +100), friendship, rivalry and marriage/alliance status."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Court and inventory artifacts (royal_crown, ancestral_sword, papal_relic) with passive triggers granting prestige and prowess."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "Map provinces/counties with terrain, supply limit, development and fort level properties."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Major Decisions: Restore the Roman Empire, Mend the Great Schism, Form Britannia, Consecrate Bloodline."
+    },
+    {
+      "table": "Titles (extension)",
+      "rows": "Landed titles (barony, county, duchy, kingdom, empire) with holder, liege, primary heir and succession law."
+    },
+    {
+      "table": "Wars (extension)",
+      "rows": "Active wars with attacker, defender, casus belli, contested targetTitle and warScore (-100 to 100)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Real-time pausable calendar clock",
+      "to": "clock (Timers dayTick, SetTimeScale pause/speed layers) + calendar (AdvanceTime, DayStarted)",
+      "how": "A repeating dayTick timer drives AdvanceTime (1440 minutes) to emit DayStarted; PhaseChanged to/from paused sets the pause time scale to 0 or 1."
+    },
+    {
+      "concept": "Characters, traits, stats and stress",
+      "to": "entities + attributes (AttributeState, EffectDefs with reverts and grantsTags) + vitals (LifeState)",
+      "how": "Each character is an entity with diplomacy/martial/stewardship/intrigue/learning/prowess/health/stress; traits are forever effects that modify attributes and grant tags."
+    },
+    {
+      "concept": "Feudal titles, realm hierarchy and succession",
+      "to": "titles (extension: Titles, GrantTitle, InheritTitles, TitleChanged) + players (SwitchControl) + win-conditions",
+      "how": "Titles tracks holder, liege and heir per titleId. On ruler Died, SwitchControl moves p1 to the heir and InheritTitles transfers all held titles; 0 dynastyHeirs triggers lose."
+    },
+    {
+      "concept": "Narrative events and skill checks",
+      "to": "dialogue (DialogueDefs, StartDialogue, ChooseLine, WorldFlags) + checks (CheckDefs, RollCheck)",
+      "how": "Events present DialogueDefs choices; choices with a checkId trigger RollCheck against the ruler's skill attribute, and LineChosen sets WorldFlags or sends commands."
+    },
+    {
+      "concept": "Schemes (Murder, Sway)",
+      "to": "queues (Enqueue/AdvanceQueue on DayStarted) + checks (RollCheck) + vitals (Kill) / relationships (AdjustAffinity)",
+      "how": "Schemes progress daily in the schemes queue; QueueItemDone triggers RollCheck, and a passed murderScheme kills the target stored in Flags."
+    },
+    {
+      "concept": "Holdings, buildings and construction queue",
+      "to": "queues (build queue) + building (StructureDefs, Structures, PlaceStructure, UpgradeStructure) + economy",
+      "how": "Queued buildings advance on DayStarted; QueueItemDone sends PlaceStructure to construct the holding improvement."
+    },
+    {
+      "concept": "Cultural innovations",
+      "to": "research (TechDefs, ResearchState, QueueResearch, FeedResearch, ResearchCompleted)",
+      "how": "Cultures queue innovations and feed monthly/daily fascination progress to unlock new succession laws and military units."
+    },
+    {
+      "concept": "Wars, Casus Belli and battles",
+      "to": "wars (extension: Wars, DeclareWar, AddWarScore, ResolveWar) + spawning + motion (move-steps) + combat",
+      "how": "DeclareWar opens a war over a targetTitle; raised armies march between ZoneDefs provinces via MoveEntity/move-steps, fight via Hit/ApplyEffect, add war score on kills, and ResolveWar grants the title."
+    },
+    {
+      "concept": "Dynasties, houses and alliances",
+      "to": "groups (Groups, CreateGroup, JoinGroup, SetGroupRank) + relationships (Affinity)",
+      "how": "Dynasties and houses are Groups with a dynasty head; character opinions and alliances live in Affinity."
+    },
+    {
+      "concept": "Artifacts",
+      "to": "inventory (ItemDefs, Inventories) + triggers",
+      "how": "Rulers hold artifacts in their inventory; item triggers grant stat/prestige bonuses while held."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "titles",
+      "name": "Feudal titles and succession",
+      "layer": "systems",
+      "pattern": "Ownership graph",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [
+        "Titles"
+      ],
+      "reads": [
+        "EntityRegistry",
+        "LifeState"
+      ],
+      "handles": [
+        "GrantTitle",
+        "InheritTitles"
+      ],
+      "listens": [],
+      "sends": [],
+      "emits": [
+        "TitleChanged"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Tracks landed titles (county, duchy, kingdom, empire), their current holder, liege, succession law and primary heir, and transfers titles on grant or inheritance.",
+      "why": "v1.2 has Groups for parties/guilds and Structures for buildings, but no hierarchical landed-title ownership graph or automatic succession transfer when a ruler dies."
+    },
+    {
+      "kind": "data",
+      "id": "Titles",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "key": [
+        "titleId"
+      ],
+      "fields": [
+        "titleId",
+        "tier",
+        "holder",
+        "liege",
+        "heir",
+        "law"
+      ],
+      "why": "Stores every landed title's tier, current holder entityId, liege titleId/entityId, designated heir entityId and succession law."
+    },
+    {
+      "kind": "command",
+      "id": "GrantTitle",
+      "payload": [
+        "titleId",
+        "holder",
+        "liege"
+      ],
+      "effect": [
+        {
+          "data": "Titles",
+          "op": "upsert",
+          "match": {
+            "titleId": "cmd.titleId"
+          },
+          "set": {
+            "holder": "cmd.holder",
+            "liege": "default(cmd.liege, default(old.liege, ''))"
+          },
+          "emits": [
+            {
+              "event": "TitleChanged",
+              "map": {
+                "titleId": "cmd.titleId",
+                "from": "default(old.holder, '')",
+                "to": "cmd.holder"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Transfers or grants a landed title to a new holder (from conquest, revocation or feudal grant)."
+    },
+    {
+      "kind": "command",
+      "id": "InheritTitles",
+      "payload": [
+        "from",
+        "to"
+      ],
+      "effect": [
+        {
+          "data": "Titles",
+          "op": "update",
+          "forEach": "where(Titles, 'holder', cmd.from)",
+          "match": {
+            "titleId": "item.titleId"
+          },
+          "set": {
+            "holder": "cmd.to"
+          },
+          "emits": [
+            {
+              "event": "TitleChanged",
+              "map": {
+                "titleId": "item.titleId",
+                "from": "cmd.from",
+                "to": "cmd.to"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Transfers all titles held by a deceased ruler to their heir on succession."
+    },
+    {
+      "kind": "event",
+      "id": "TitleChanged",
+      "payload": [
+        "titleId",
+        "from",
+        "to"
+      ],
+      "why": "Announces that a landed title changed hands so HUD, map borders and succession logic can react."
+    },
+    {
+      "kind": "system",
+      "id": "wars",
+      "name": "Casus Belli and wars",
+      "layer": "systems",
+      "pattern": "Conflict ledger",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [
+        "Wars"
+      ],
+      "reads": [
+        "Titles",
+        "EntityRegistry"
+      ],
+      "handles": [
+        "DeclareWar",
+        "AddWarScore",
+        "ResolveWar"
+      ],
+      "listens": [],
+      "sends": [],
+      "emits": [
+        "WarDeclared",
+        "WarScoreChanged",
+        "WarEnded"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Manages declared wars with Casus Belli, contested target titles, war score from battles/sieges, and peace treaty resolution.",
+      "why": "v1.2 has Teams and Combat for battles, but no formal war state with Casus Belli, contested title claims and war score (-100 to +100) gating peace demands."
+    },
+    {
+      "kind": "data",
+      "id": "Wars",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "key": [
+        "warId"
+      ],
+      "fields": [
+        "warId",
+        "attacker",
+        "defender",
+        "cb",
+        "targetTitle",
+        "warScore"
+      ],
+      "why": "Stores active wars, belligerents, Casus Belli, contested titleId and current war score."
+    },
+    {
+      "kind": "command",
+      "id": "DeclareWar",
+      "payload": [
+        "attacker",
+        "defender",
+        "cb",
+        "targetTitle"
+      ],
+      "refuse": "cmd.attacker == cmd.defender",
+      "effect": [
+        {
+          "data": "Wars",
+          "op": "insert",
+          "set": {
+            "warId": "nextId('war')",
+            "attacker": "cmd.attacker",
+            "defender": "cmd.defender",
+            "cb": "cmd.cb",
+            "targetTitle": "cmd.targetTitle",
+            "warScore": 0
+          },
+          "emits": [
+            {
+              "event": "WarDeclared",
+              "map": {
+                "warId": "row.warId",
+                "attacker": "cmd.attacker",
+                "defender": "cmd.defender",
+                "cb": "cmd.cb",
+                "targetTitle": "cmd.targetTitle"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Opens a war between two rulers over a specific Casus Belli and target title."
+    },
+    {
+      "kind": "command",
+      "id": "AddWarScore",
+      "payload": [
+        "warId",
+        "amount"
+      ],
+      "refuse": "not exists(Wars[cmd.warId])",
+      "effect": [
+        {
+          "data": "Wars",
+          "op": "update",
+          "match": {
+            "warId": "cmd.warId"
+          },
+          "set": {
+            "warScore": "clamp(old.warScore + cmd.amount, -100, 100)"
+          },
+          "emits": [
+            {
+              "event": "WarScoreChanged",
+              "map": {
+                "warId": "cmd.warId",
+                "warScore": "row.warScore"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Updates war score from battles and occupation, clamped between -100 and 100."
+    },
+    {
+      "kind": "command",
+      "id": "ResolveWar",
+      "payload": [
+        "warId",
+        "outcome"
+      ],
+      "refuse": "not exists(Wars[cmd.warId])",
+      "effect": [
+        {
+          "data": "Wars",
+          "op": "remove",
+          "match": {
+            "warId": "cmd.warId"
+          },
+          "emits": [
+            {
+              "event": "WarEnded",
+              "map": {
+                "warId": "cmd.warId",
+                "attacker": "old.attacker",
+                "defender": "old.defender",
+                "outcome": "cmd.outcome",
+                "targetTitle": "old.targetTitle"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Closes an active war with an outcome (attacker_win, white_peace, defender_win) so links can apply treaty effects."
+    },
+    {
+      "kind": "event",
+      "id": "WarDeclared",
+      "payload": [
+        "warId",
+        "attacker",
+        "defender",
+        "cb",
+        "targetTitle"
+      ],
+      "why": "Announces a new war declaration."
+    },
+    {
+      "kind": "event",
+      "id": "WarScoreChanged",
+      "payload": [
+        "warId",
+        "warScore"
+      ],
+      "why": "Announces war score updates."
+    },
+    {
+      "kind": "event",
+      "id": "WarEnded",
+      "payload": [
+        "warId",
+        "attacker",
+        "defender",
+        "outcome",
+        "targetTitle"
+      ],
+      "why": "Announces peace treaty resolution so title transfers or truces can trigger."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "flow, calendar, clock, links, titles, wars (rules authorities and match state)",
+      "home": "Plain C# CampaignDirector / SimulationManager MonoBehaviour (DontDestroyOnLoad) in a persistent map scene. The model's Unity homes map rules-authority and match-state to NetworkBehaviour, which is unnecessary overhead for a solo offline game."
+    },
+    {
+      "thing": "Characters and Armies (EntityRegistry, AttributeState, ActiveEffects, LifeState, Tags, Motion)",
+      "home": "ECS/DOTS Entity or lightweight C# CharacterRecord / ArmyEntity pool for thousands of historical characters and map armies, with custom stats dictionaries (Unity has no built-in GAS)."
+    },
+    {
+      "thing": "World Map, Provinces (ZoneDefs, Structures, Pathfinding)",
+      "home": "Custom GPU-instanced province mesh/texture map renderer with province adjacency graph for A* pathfinding and Cinemachine free-panning strategy camera."
+    },
+    {
+      "thing": "Content tables (EntityDefs, Trait/EffectDefs, DialogueDefs, CheckDefs, TechDefs, StructureDefs)",
+      "home": "ScriptableObject registries and JSON/text data tables loaded at startup via Addressables."
+    },
+    {
+      "thing": "Event popups, Outliner, Realm/Character/War windows (HUD, Menus)",
+      "home": "UI Toolkit documents and uGUI overlays reading hud/menu-tagged data (Titles, Wars, Calendar, Wallets, AttributeState)."
+    },
+    {
+      "thing": "Campaign Save (WorldSave, SaveSlots, Flags, Titles, Wars, Affinity)",
+      "home": "Serialized JSON / binary save file written to Application.persistentDataPath via the Save service."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 68,
+    "verdict": "fits with extensions",
+    "summary": "Crusader Kings III maps its real-time pausable calendar, holding/scheme queues, narrative events, skill checks, traits, and heir succession cleanly onto v1.2 modules. However, core grand-strategy pillars—hierarchical feudal landed titles, inheritance across generations, and Casus Belli wars with war score—are absent from the model and require 13 extension items across two extension systems (titles, wars).",
+    "strengths": [
+      "clock + calendar (SetTimeScale pause layer, AdvanceTime 1440 minutes, DayStarted) cleanly model a real-time pausable grand-strategy calendar without life-sim sleep loops.",
+      "v1.2 queues (Enqueue, AdvanceQueue, QueueItemDone, PopQueue) unify both holding construction (feeding PlaceStructure) and character schemes (feeding RollCheck).",
+      "dialogue (DialogueDefs.sends, WorldFlags, minutes) + checks (CheckDefs red/white RollCheck) + relationships (AdjustAffinity) express CK3 narrative event chains and character opinion shifts with zero extensions.",
+      "attributes (EffectDefs with reverts: true and grantsTags), vitals (Kill), players (SwitchControl), and win-conditions express character stats, personality traits, ruler death, heir takeover, and dynasty-extinction/end-date outcomes.",
+      "triggers + inventory handle artifacts granting passive prestige/prowess bonuses on DayStarted."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves pausing via PhaseChanged sets the clock pause scale to 0 (freezing game time for 5 real seconds), and unpausing fires dayTick, advances Calendar to day 2, completes the build queue, places a barracks for 100 gold, and pops the queue.",
+      "Scenario 2 proves StartDialogue and ChooseLine enforce offered choices, set saved WorldFlags, advance narrative time by 120 minutes, resolve a red diplomacy RollCheck, fire content sends to raise Affinity, and refuse repeat attempts on passed red checks.",
+      "Scenario 3 proves Enqueue + DayStarted + AdvanceQueue drive a murder scheme to completion, triggering an intrigue RollCheck that assassinates the target via Kill.",
+      "Scenario 4 proves the wars extension handles self-war refusal, DeclareWar, battle Hit/ApplyEffect/Kill awarding war score, and ResolveWar enforcing demands via GrantTitle.",
+      "Scenario 5 proves on ruler Died, SwitchControl transfers player control to the primary heir, InheritTitles transfers all held titles, and dynastyHeirs hitting 0 triggers win-conditions defeat.",
+      "Scenario 6 proves dayTick advancing Calendar.day to GameRules.tuning.endDay (141250) triggers win-conditions campaign victory."
+    ],
+    "gaps": [
+      "No hierarchical landed-title ownership graph or succession system: v1.2 Groups are flat parties/guilds with one leader, lacking barony-to-empire liege hierarchies, primary heirs, and inheritance transfer on Died (shown by the 5-item titles extension and Scenario 5).",
+      "No formal war or diplomacy state machine: v1.2 Teams and Combat handle tactical fights, but have no Casus Belli, contested targetTitle, -100..+100 war score ledger, or peace-treaty resolution (shown by the 8-item wars extension and Scenario 4).",
+      "Queues lack a target-entity field: Queues/QueueProgress only store (holder, queue, defId), forcing Scenario 3's murder scheme to stash its victim in Flags.schemeTarget, which breaks if multiple schemes run concurrently.",
+      "Calendar lacks year/month fields and grand-strategy time-scale integration: Calendar only tracks day, season, and timeOfDay (forcing endDay: 141250 in GameRules.tuning instead of year 1453 in Scenario 6), and its DayEnded reaction assumes life-sim sleep rather than a continuous strategy clock.",
+      "ZoneDefs and Pathfinding lack a province adjacency graph: CK3 armies march between discrete county provinces, whereas v1.2 Pathfinding requires a continuous navmesh and move-steps has no graph-edge traversal.",
+      "EntityDefs and Relationships lack character pedigree and lifecycle fields: there are no native parent/spouse/child links, age, or birth/death dates for multi-generational dynasty trees.",
+      "Unity engine-mapping issues: core.json homes map rules-authority and match-state to NetworkBehaviour/NetworkVariable (unnecessary multiplayer overhead for a solo offline game), capability ability-system is 'build' in Unity (no built-in GAS), and board maps to Tilemap rather than a custom province-map shader/mesh renderer."
+    ],
+    "recommendations": [
+      "Add a titles/domains module (or extend Groups with hierarchy, liege, heir, and succession rules) so landed-title ownership and inheritance on Died are first-class.",
+      "Add a diplomacy/wars module with WarState, DeclareWar, AddWarScore, and ResolveWar for Casus Belli conflicts and peace treaties.",
+      "Add an optional target field to Enqueue, Queues, and QueueItemDone so character-targeted schemes and actions do not need Flags workarounds.",
+      "Add year and month fields to Calendar and a pausable variable-speed strategy clock preset so grand-strategy games do not need custom dayTick links or raw day counts like 141250.",
+      "Support discrete province/node adjacency graphs in ZoneDefs and Pathfinding (without requiring navmesh) for strategy map movement.",
+      "Provide single-player Unity homes (plain C# / ScriptableObject / DOTS without NetworkBehaviour) when the online module is off."
+    ],
+    "extensions": 13,
+    "genrePattern": {
+      "genre": "Grand strategy dynasty simulation",
+      "signatureMechanics": [
+        "Real-time pausable calendar clock driving daily/monthly simulation ticks",
+        "Feudal title hierarchy with inheritance and player control transfer to the heir on ruler death",
+        "Character-driven narrative events with skill checks, traits, and opinion/relationship modifiers",
+        "Construction and covert/diplomatic scheme queues progressing over calendar days",
+        "Casus Belli wars contested over specific titles with battle/siege war score and peace treaties"
+      ],
+      "modulesThatMatter": [
+        "calendar",
+        "queues",
+        "dialogue",
+        "checks",
+        "relationships",
+        "attributes",
+        "vitals",
+        "combat",
+        "building",
+        "research",
+        "economy",
+        "inventory",
+        "triggers",
+        "groups",
+        "tallies",
+        "win"
+      ],
+      "questionsThatWouldPickThis": [
+        "Does time advance continuously on a calendar of days/years that the player can pause and speed up?",
+        "Do players control a dynasty or succession of characters where losing all heirs ends the game?",
+        "Are conflicts fought over specific territory/titles with war score and negotiated peace treaties?",
+        "Do narrative events resolve through branching choices, saved story flags, and skill checks?",
+        "Do buildings and schemes progress in daily queues rather than instant placement?",
+        "Do characters have persistent traits, stats, and pairwise opinion/relationship scores?"
+      ],
+      "missingSettings": [
+        "Real-time pausable variable-speed calendar time model (currently requires combining realtime and calendar)",
+        "Map topology (discrete province adjacency graph vs grid vs continuous 3D world)",
+        "AI simulation scale (thousands of autonomous off-screen characters/rulers in a solo game)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "continuous",
+        "scopes": [
+          "match"
+        ],
+        "phases": [
+          "title",
+          "playing",
+          "paused",
+          "results"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "seed": 1066,
+        "tuning": {
+          "endDay": 141250,
+          "baseDomainLimit": 5,
+          "baseMenAtArmsLimit": 3,
+          "warScoreBattleCap": 50,
+          "stressBreakThreshold": 100,
+          "truceDays": 1825
+        }
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "ruler",
+        "prefab": "CharacterRuler",
+        "startTags": [
+          "ruler",
+          "dynasty"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "stress": 0,
+          "diplomacy": 12,
+          "martial": 10,
+          "stewardship": 11,
+          "intrigue": 10,
+          "learning": 9,
+          "prowess": 12,
+          "dread": 10
+        },
+        "maxAttributes": {
+          "health": 100,
+          "stress": 300
+        },
+        "startAbilities": [
+          "murder_scheme_action",
+          "sway_scheme_action"
+        ],
+        "dataLifetime": "match",
+        "bounty": 0,
+        "tuning": {
+          "domainLimit": 5
+        }
+      },
+      {
+        "defId": "courtier",
+        "prefab": "CharacterCourtier",
+        "startTags": [
+          "dynasty"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "stress": 0,
+          "diplomacy": 8,
+          "martial": 8,
+          "stewardship": 8,
+          "intrigue": 8,
+          "learning": 8,
+          "prowess": 8,
+          "dread": 0
+        },
+        "maxAttributes": {
+          "health": 100,
+          "stress": 300
+        },
+        "dataLifetime": "match",
+        "bounty": 0
+      },
+      {
+        "defId": "levy_regiment",
+        "prefab": "ArmyLevy",
+        "startTags": [
+          "army",
+          "levy"
+        ],
+        "startAttributes": {
+          "health": 500,
+          "troops": 500
+        },
+        "maxAttributes": {
+          "health": 1000,
+          "troops": 1000
+        },
+        "startAbilities": [
+          "levy_skirmish"
+        ],
+        "movementProfile": "army_march",
+        "dataLifetime": "match",
+        "bounty": 10
+      },
+      {
+        "defId": "men_at_arms",
+        "prefab": "ArmyMenAtArms",
+        "startTags": [
+          "army",
+          "menAtArms"
+        ],
+        "startAttributes": {
+          "health": 500,
+          "troops": 500
+        },
+        "maxAttributes": {
+          "health": 2000,
+          "troops": 2000
+        },
+        "startAbilities": [
+          "cavalry_charge"
+        ],
+        "movementProfile": "army_march",
+        "dataLifetime": "match",
+        "bounty": 25
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "army_march",
+        "rule": "move-steps",
+        "speed": 3
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "murder_scheme_action",
+        "cooldown": 30,
+        "effects": []
+      },
+      {
+        "abilityId": "sway_scheme_action",
+        "cooldown": 10,
+        "effects": []
+      },
+      {
+        "abilityId": "levy_skirmish",
+        "cooldown": 1,
+        "effects": [
+          "levySkirmish"
+        ]
+      },
+      {
+        "abilityId": "cavalry_charge",
+        "cooldown": 1,
+        "effects": [
+          "cavalryCharge"
+        ]
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 10000,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "stress",
+        "min": 0,
+        "max": 300,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "diplomacy",
+        "min": 0,
+        "max": 100,
+        "default": 8,
+        "atZero": "none"
+      },
+      {
+        "attribute": "martial",
+        "min": 0,
+        "max": 100,
+        "default": 8,
+        "atZero": "none"
+      },
+      {
+        "attribute": "stewardship",
+        "min": 0,
+        "max": 100,
+        "default": 8,
+        "atZero": "none"
+      },
+      {
+        "attribute": "intrigue",
+        "min": 0,
+        "max": 100,
+        "default": 8,
+        "atZero": "none"
+      },
+      {
+        "attribute": "learning",
+        "min": 0,
+        "max": 100,
+        "default": 8,
+        "atZero": "none"
+      },
+      {
+        "attribute": "prowess",
+        "min": 0,
+        "max": 100,
+        "default": 8,
+        "atZero": "none"
+      },
+      {
+        "attribute": "dread",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "troops",
+        "min": 0,
+        "max": 10000,
+        "default": 100,
+        "atZero": "kill"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "trait_brave",
+        "duration": "forever",
+        "grantsTags": [
+          "brave"
+        ],
+        "attribute": "martial",
+        "attributeChange": "add",
+        "amount": 2,
+        "reverts": true
+      },
+      {
+        "effectId": "trait_deceitful",
+        "duration": "forever",
+        "grantsTags": [
+          "deceitful"
+        ],
+        "attribute": "intrigue",
+        "attributeChange": "add",
+        "amount": 4,
+        "reverts": true
+      },
+      {
+        "effectId": "trait_genius",
+        "duration": "forever",
+        "grantsTags": [
+          "genius"
+        ],
+        "attribute": "learning",
+        "attributeChange": "add",
+        "amount": 5,
+        "reverts": true
+      },
+      {
+        "effectId": "cavalryCharge",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 120
+      },
+      {
+        "effectId": "levySkirmish",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 40
+      },
+      {
+        "effectId": "stress_gain",
+        "duration": "instant",
+        "attribute": "stress",
+        "attributeChange": "add",
+        "amount": 25
+      },
+      {
+        "effectId": "stress_relief",
+        "duration": "instant",
+        "attribute": "stress",
+        "attributeChange": "subtract",
+        "amount": 30
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "ruler"
+      },
+      {
+        "tag": "dynasty"
+      },
+      {
+        "tag": "councillor"
+      },
+      {
+        "tag": "imprisoned"
+      },
+      {
+        "tag": "wounded"
+      },
+      {
+        "tag": "army"
+      },
+      {
+        "tag": "levy",
+        "parent": "army"
+      },
+      {
+        "tag": "menAtArms",
+        "parent": "army"
+      },
+      {
+        "tag": "brave"
+      },
+      {
+        "tag": "deceitful"
+      },
+      {
+        "tag": "genius"
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 150,
+        "max": 999999,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "prestige",
+        "start": 100,
+        "max": 999999,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "piety",
+        "start": 50,
+        "max": 999999,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "renown",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": "saved"
+      }
+    ],
+    "StructureDefs": [
+      {
+        "structureId": "castle",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 500,
+        "currency": "gold",
+        "upgradesTo": [
+          "castle_keep"
+        ],
+        "refund": 125,
+        "tuning": {
+          "buildDays": 1825,
+          "levies": 250,
+          "fortLevel": 3
+        }
+      },
+      {
+        "structureId": "city",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 400,
+        "currency": "gold",
+        "refund": 100,
+        "tuning": {
+          "buildDays": 1460,
+          "taxPerMonth": 0.5
+        }
+      },
+      {
+        "structureId": "temple",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 400,
+        "currency": "gold",
+        "refund": 100,
+        "tuning": {
+          "buildDays": 1460,
+          "taxPerMonth": 0.3,
+          "pietyPerMonth": 0.2
+        }
+      },
+      {
+        "structureId": "barracks",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 100,
+        "currency": "gold",
+        "upgradesTo": [
+          "barracks_2"
+        ],
+        "refund": 25,
+        "tuning": {
+          "buildDays": 2,
+          "heavyInfantryBonus": 2
+        }
+      },
+      {
+        "structureId": "pastoral_lands",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 150,
+        "currency": "gold",
+        "refund": 35,
+        "tuning": {
+          "buildDays": 730,
+          "taxPerMonth": 0.4
+        }
+      },
+      {
+        "structureId": "guild_halls",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 200,
+        "currency": "gold",
+        "refund": 50,
+        "tuning": {
+          "buildDays": 1095,
+          "taxPerMonth": 0.6,
+          "developmentGrowth": 0.1
+        }
+      }
+    ],
+    "TechDefs": [
+      {
+        "techId": "motte",
+        "requires": [],
+        "cost": 200,
+        "seconds": 3650,
+        "unlocks": [
+          "castle_keep"
+        ]
+      },
+      {
+        "techId": "battlements",
+        "requires": [
+          "motte"
+        ],
+        "cost": 350,
+        "seconds": 5475,
+        "unlocks": [
+          "fort_level_4"
+        ]
+      },
+      {
+        "techId": "hereditary_rule",
+        "requires": [],
+        "cost": 400,
+        "seconds": 5475,
+        "unlocks": [
+          "partition_law"
+        ]
+      },
+      {
+        "techId": "primogeniture",
+        "requires": [
+          "hereditary_rule"
+        ],
+        "cost": 800,
+        "seconds": 9125,
+        "unlocks": [
+          "primogeniture_law"
+        ]
+      },
+      {
+        "techId": "siege_engines",
+        "requires": [
+          "motte"
+        ],
+        "cost": 300,
+        "seconds": 3650,
+        "unlocks": [
+          "mangonel_regiment"
+        ]
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "feast_toast",
+        "speaker": "char_duke",
+        "line": "Duke Robert raises his goblet.",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "charm_duke",
+            "next": "feast_success",
+            "setsFlag": "feastToasted",
+            "value": true,
+            "checkId": "swayCheck",
+            "minutes": 120
+          }
+        ],
+        "minutes": 15
+      },
+      {
+        "nodeId": "feast_success",
+        "speaker": "char_duke",
+        "line": "The Duke applauds your toast.",
+        "priority": 1,
+        "sends": [
+          {
+            "send": "AdjustAffinity",
+            "set": {
+              "a": "char_william",
+              "b": "char_duke",
+              "amount": 15,
+              "reason": "feast"
+            }
+          }
+        ]
+      },
+      {
+        "nodeId": "council_dispute",
+        "speaker": "chancellor",
+        "line": "Your vassals demand lower feudal levies.",
+        "priority": 2,
+        "choices": [
+          {
+            "choiceId": "cite_charter",
+            "next": "dispute_resolved",
+            "checkId": "stewardshipAudit",
+            "minutes": 60
+          }
+        ],
+        "minutes": 30
+      }
+    ],
+    "CheckDefs": [
+      {
+        "checkId": "murderScheme",
+        "skill": "intrigue",
+        "difficulty": 15,
+        "kind": "red",
+        "dice": 2,
+        "sides": 6,
+        "critOn": {
+          "pass": 12,
+          "fail": 2
+        }
+      },
+      {
+        "checkId": "swayCheck",
+        "skill": "diplomacy",
+        "difficulty": 14,
+        "kind": "red",
+        "dice": 2,
+        "sides": 6,
+        "critOn": {
+          "pass": 12,
+          "fail": 2
+        }
+      },
+      {
+        "checkId": "duelCheck",
+        "skill": "prowess",
+        "difficulty": 16,
+        "kind": "red",
+        "dice": 2,
+        "sides": 6,
+        "critOn": {
+          "pass": 12,
+          "fail": 2
+        }
+      },
+      {
+        "checkId": "stewardshipAudit",
+        "skill": "stewardship",
+        "difficulty": 13,
+        "kind": "white",
+        "dice": 2,
+        "sides": 6,
+        "critOn": {
+          "pass": 12,
+          "fail": 2
+        }
+      }
+    ],
+    "RelationshipDefs": [
+      {
+        "with": "ruler",
+        "levels": [
+          {
+            "name": "nemesis",
+            "min": -100
+          },
+          {
+            "name": "rival",
+            "min": -50
+          },
+          {
+            "name": "neutral",
+            "min": 0
+          },
+          {
+            "name": "friend",
+            "min": 50
+          },
+          {
+            "name": "soulmate",
+            "min": 85
+          }
+        ],
+        "dailyLimit": 1,
+        "weeklyLimit": 3,
+        "decay": 1
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "royal_crown",
+        "stack": 1,
+        "price": 500,
+        "sellPrice": 250,
+        "consumedOnUse": false,
+        "triggers": [
+          {
+            "on": "DayStarted",
+            "send": "GrantCurrency",
+            "set": {
+              "currency": "prestige",
+              "amount": 1
+            },
+            "map": {
+              "playerId": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "ancestral_sword",
+        "stack": 1,
+        "price": 350,
+        "sellPrice": 175,
+        "consumedOnUse": false
+      },
+      {
+        "itemId": "papal_relic",
+        "stack": 1,
+        "price": 600,
+        "sellPrice": 300,
+        "consumedOnUse": false
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "c_middlesex",
+        "volume": "county_middlesex",
+        "properties": [
+          {
+            "property": "terrain",
+            "value": "farmlands"
+          },
+          {
+            "property": "supplyLimit",
+            "value": 5000
+          },
+          {
+            "property": "development",
+            "value": 15
+          },
+          {
+            "property": "fortLevel",
+            "value": 3
+          }
+        ]
+      },
+      {
+        "zoneId": "c_kent",
+        "volume": "county_kent",
+        "properties": [
+          {
+            "property": "terrain",
+            "value": "plains"
+          },
+          {
+            "property": "supplyLimit",
+            "value": 4000
+          },
+          {
+            "property": "development",
+            "value": 12
+          },
+          {
+            "property": "fortLevel",
+            "value": 2
+          }
+        ]
+      },
+      {
+        "zoneId": "c_normandy",
+        "volume": "county_normandy",
+        "properties": [
+          {
+            "property": "terrain",
+            "value": "farmlands"
+          },
+          {
+            "property": "supplyLimit",
+            "value": 4500
+          },
+          {
+            "property": "development",
+            "value": 14
+          },
+          {
+            "property": "fortLevel",
+            "value": 3
+          }
+        ]
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "restore_roman_empire",
+        "counts": {
+          "event": "TitleChanged",
+          "target": "e_roman_empire"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "reward": {
+          "currency": "prestige",
+          "amount": 2500
+        },
+        "lists": [
+          "major_decisions"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "mend_great_schism",
+        "counts": {
+          "event": "WorldFlagChanged",
+          "target": "schismMended"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "reward": {
+          "currency": "piety",
+          "amount": 2000
+        },
+        "lists": [
+          "major_decisions"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "form_britannia",
+        "counts": {
+          "event": "TitleChanged",
+          "target": "e_britannia"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "reward": {
+          "currency": "prestige",
+          "amount": 1500
+        },
+        "lists": [
+          "major_decisions"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "consecrate_bloodline",
+        "counts": {
+          "event": "WorldFlagChanged",
+          "target": "bloodlineConsecrated"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "reward": {
+          "currency": "renown",
+          "amount": 1000
+        },
+        "lists": [
+          "major_decisions"
+        ],
+        "total": false
+      }
+    ],
+    "Titles": [
+      {
+        "titleId": "k_england",
+        "tier": "kingdom",
+        "holder": "char_harold",
+        "liege": "",
+        "heir": "char_edgar",
+        "law": "primogeniture"
+      },
+      {
+        "titleId": "d_normandy",
+        "tier": "duchy",
+        "holder": "char_william",
+        "liege": "k_england",
+        "heir": "char_robert",
+        "law": "primogeniture"
+      },
+      {
+        "titleId": "c_middlesex",
+        "tier": "county",
+        "holder": "char_harold",
+        "liege": "k_england",
+        "heir": "char_edgar",
+        "law": "primogeniture"
+      }
+    ],
+    "Wars": [
+      {
+        "warId": "war_norman_conquest",
+        "attacker": "char_william",
+        "defender": "char_harold",
+        "cb": "claim",
+        "targetTitle": "k_england",
+        "warScore": 0
+      }
+    ]
+  },
+  "tuningNote": "Numbers are designed to fit Crusader Kings III's 1066-1453 campaign scale and match the scenario states; time units are in-game days (1440 narrative minutes per day tick) and simulation seconds, army speed is provinces per day, and costs are in gold/prestige/piety.",
+  "tuningGaps": [
+    "EntityDefs and AttributeDefs lack per-character age, birth/death dates, and lifestyle perk tree definitions.",
+    "StructureDefs lacks a holding-type slot limit per county/barony and monthly tax/levy income fields outside generic tuning.",
+    "ZoneDefs has no native province adjacency graph or terrain combat-width/supply-limit fields outside generic properties.",
+    "CheckDefs has no agent-contribution or scheme-secrecy/discovery-chance fields for multi-participant plots."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldFlagChanged (from Dialogue).",
+        "ids": [
+          "dialogue",
+          "WorldFlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to StructureRemoved (from Building).",
+        "ids": [
+          "building",
+          "StructureRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to QueueChanged (from Queues).",
+        "ids": [
+          "queues",
+          "QueueChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to GroupChanged (from Groups).",
+        "ids": [
+          "groups",
+          "GroupChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WarScoreChanged (from Casus Belli and wars).",
+        "ids": [
+          "wars",
+          "WarScoreChanged"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "teams",
+      "spawning",
+      "relationships",
+      "dialogue",
+      "space",
+      "zones",
+      "building",
+      "calendar",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "pathfinding",
+      "inventory",
+      "economy",
+      "triggers",
+      "objectives",
+      "tallies",
+      "win",
+      "research",
+      "checks",
+      "queues",
+      "groups"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "teams",
+      "spawning",
+      "dialogue",
+      "space",
+      "building",
+      "calendar",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "inventory",
+      "economy",
+      "objectives",
+      "win",
+      "motion",
+      "pathfinding",
+      "zones",
+      "triggers",
+      "relationships",
+      "tallies",
+      "research",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "checks",
+      "queues",
+      "groups",
+      "titles",
+      "wars"
+    ],
+    "capabilities": [
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 38,
+    "totalSystems": 81,
+    "usedPercent": 47,
+    "usedModules": 25,
+    "totalModules": 68,
+    "extensionCount": 13,
+    "extensionSystems": 2,
+    "scenarios": [
+      {
+        "name": "Daily calendar clock, pause/unpause, and holding construction queue: pausing freezes game time for 5 real seconds; unpausing and waiting 1 second triggers dayTick, advances Calendar to day 2, advances the build queue to completion, constructs barracks via PlaceStructure (spending 100 gold), and pops the queue",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "AdvancePhase",
+            "fields": {
+              "to": "paused"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "pause-clock",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "pause",
+              "scale": 0
+            },
+            "on": "PhaseChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "AdvancePhase",
+            "fields": {
+              "to": "playing"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "pause-clock",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "pause",
+              "scale": 1
+            },
+            "on": "PhaseChanged"
+          },
+          {
+            "link": "daily-tick-calendar",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1440,
+              "reason": "dayTick"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "daily-build-queue",
+            "send": "AdvanceQueue",
+            "fields": {
+              "amount": 1,
+              "holder": "char_william",
+              "queue": "build"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "complete-building",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "char_william",
+              "structureId": "barracks"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "char_william",
+              "queue": "build"
+            },
+            "on": "QueueItemDone"
+          }
+        ],
+        "events": [
+          "PhaseChanged",
+          "TimeScaled",
+          "PhaseChanged",
+          "TimeScaled",
+          "TimerExpired",
+          "TimeAdvanced",
+          "DayStarted",
+          "QueueItemDone",
+          "StructurePlaced",
+          "CurrencyChanged",
+          "QueueChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Narrative event dialogue, skill check, WorldFlag, and opinion: StartDialogue opens the feast toast; an unoffered choice is refused; choosing charm_duke sets a saved WorldFlag, advances narrative time by 120 minutes, rolls the red diplomacy check (passes 5 + 12 >= 14), and moves to feast_success whose content sends raise Duke's affinity; a repeat RollCheck on the passed red check is refused",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "feast_toast"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "insult_duke"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "charm_duke"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dialogue.set-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "feastToasted",
+              "value": true
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 120,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "checks.line-check",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "swayCheck"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "trigger:DialogueDefs.feast_success",
+            "send": "AdjustAffinity",
+            "fields": {
+              "a": "char_william",
+              "b": "char_duke",
+              "amount": 15,
+              "reason": "feast"
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "scenario",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "swayCheck",
+              "entityId": "char_william"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "DialogueLine",
+          "LineChosen",
+          "DialogueLine",
+          "WorldFlagChanged",
+          "TimeAdvanced",
+          "CheckRolled",
+          "AffinityChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Hostile murder scheme queue and assassination: Enqueue adds murderScheme to the schemes queue; waiting 1 second triggers dayTick, DayStarted advances the scheme queue to completion, RollCheck passes intrigue check (5 + 15 >= 15), and murder-scheme-success kills the target in Flags.schemeTarget",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "char_william",
+              "queue": "schemes",
+              "defId": "murderScheme",
+              "cost": 1,
+              "front": true
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "daily-tick-calendar",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1440,
+              "reason": "dayTick"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "daily-scheme-queue",
+            "send": "AdvanceQueue",
+            "fields": {
+              "amount": 1,
+              "holder": "char_william",
+              "queue": "schemes"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "resolve-scheme-check",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "murderScheme",
+              "entityId": "char_william"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "char_william",
+              "queue": "schemes"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "murder-scheme-success",
+            "send": "Kill",
+            "fields": {
+              "cause": "murder",
+              "entityId": "char_rival",
+              "by": "char_william"
+            },
+            "on": "CheckRolled"
+          }
+        ],
+        "events": [
+          "QueueChanged",
+          "TimerExpired",
+          "TimeAdvanced",
+          "DayStarted",
+          "QueueItemDone",
+          "CheckRolled",
+          "QueueChanged",
+          "Died"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Casus Belli war, battle war score, and title conquest: self-war is refused; DeclareWar opens a claim war on k_england; an army Hit destroys the defender's army and adds 50 war score; ResolveWar(attacker_win) enforces demands and transfers k_england to the attacker",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "DeclareWar",
+            "fields": {
+              "attacker": "char_william",
+              "defender": "char_william",
+              "cb": "claim",
+              "targetTitle": "k_england"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "DeclareWar",
+            "fields": {
+              "attacker": "char_william",
+              "defender": "char_harold",
+              "cb": "claim",
+              "targetTitle": "k_england"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "battle-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "cavalryCharge",
+              "target": "army_saxon",
+              "source": "army_norman"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "army_saxon",
+              "cause": "health",
+              "by": "army_norman"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "war-score-on-battle-kill",
+            "send": "AddWarScore",
+            "fields": {
+              "amount": 50,
+              "warId": "war#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "scenario",
+            "send": "ResolveWar",
+            "fields": {
+              "warId": "war#1",
+              "outcome": "attacker_win"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "war-enforce-demands",
+            "send": "GrantTitle",
+            "fields": {
+              "titleId": "k_england",
+              "holder": "char_william"
+            },
+            "on": "WarEnded"
+          }
+        ],
+        "events": [
+          "WarDeclared",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "WarScoreChanged",
+          "WarEnded",
+          "TitleChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Feudal succession and dynasty extinction loss: when King William dies with heir Robert, SwitchControl moves p1 to Robert, InheritTitles transfers k_england and d_normandy, and dynastyHeirs drops 2 -> 1; when Robert later dies with no heir, dynastyHeirs hits 0 and win-conditions declares defeat",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "char_william",
+              "cause": "natural",
+              "by": ""
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "succession-switch-player",
+            "send": "SwitchControl",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "char_robert"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "succession-inherit",
+            "send": "InheritTitles",
+            "fields": {
+              "from": "char_william",
+              "to": "char_robert"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "succession-tally-heirs",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "dynastyHeirs",
+              "amount": -1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "char_robert",
+              "cause": "natural",
+              "by": ""
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "succession-switch-player",
+            "send": "SwitchControl",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "char_robert"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "succession-inherit",
+            "send": "InheritTitles",
+            "fields": {
+              "from": "char_robert",
+              "to": "char_robert"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "succession-tally-heirs",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "dynastyHeirs",
+              "amount": -1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "player",
+              "reason": "no dynastic heir"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "Died",
+          "ControlSwitched",
+          "TitleChanged",
+          "TitleChanged",
+          "TallyChanged",
+          "Died",
+          "ControlSwitched",
+          "TitleChanged",
+          "TitleChanged",
+          "TallyChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "End date 1453 campaign victory: waiting 1 second triggers dayTick, advancing Calendar.day to GameRules.tuning.endDay (141250), and win-conditions declares player victory",
+        "sent": [
+          {
+            "link": "daily-tick-calendar",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1440,
+              "reason": "dayTick"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "loser": "",
+              "reason": "end date 1453 reached"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "TimeAdvanced",
+          "DayStarted",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,3303 @@
+{
+  "id": "candy-crush-saga",
+  "name": "Candy Crush Saga",
+  "type": "Match-3 puzzle: level-based tile swapping with boosters, lives and saga progression",
+  "preset": "puzzle_mystery",
+  "engine": "unity",
+  "players": "1",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Single-player free-to-play mobile match-3 puzzle across thousands of levels: swapping adjacent candies on a 2D board clears matches, spawns special candies, triggers gravity cascades, and advances level objectives within a move limit, with 1-to-3 star payouts, persistent boosters and Gold Bars, a 5-life pool that regenerates on the real-world clock, and an episode saga map.",
+  "settings": {
+    "view": "fixed-screen",
+    "camera": "fixed",
+    "platform": [
+      "mobile",
+      "pc",
+      "web"
+    ],
+    "input": [
+      "touch",
+      "mouse-keyboard"
+    ],
+    "session": "minutes",
+    "save": [
+      "checkpoint",
+      "server"
+    ],
+    "world": "save",
+    "time": [
+      "realtime",
+      "real-world"
+    ],
+    "players": "solo"
+  },
+  "modules": [
+    "grid",
+    "levels",
+    "objectives",
+    "scoring",
+    "tallies",
+    "vitals",
+    "win",
+    "inventory",
+    "economy",
+    "shop",
+    "progression",
+    "resets",
+    "triggers"
+  ],
+  "strategies": [
+    "grid-groups",
+    "points-formula",
+    "win-conditions",
+    "payout-table"
+  ],
+  "ruleSettings": {
+    "points-formula": {
+      "on": "CellsCleared",
+      "who": "'game'",
+      "let": {
+        "cascade": "default(Tallies['game']['cascade'].value, 1)",
+        "base": "event.count * default(GameRules.tuning.pointsPerCandy, 60)"
+      },
+      "points": "base * cascade",
+      "reads": [
+        "Tallies",
+        "GameRules"
+      ],
+      "if": "event.count > 0"
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "player",
+          "result": "win",
+          "reads": [
+            "ObjectiveState"
+          ],
+          "when": "count(ObjectiveState) > 0 and count(where(ObjectiveState, 'done', false)) == 0",
+          "reason": "objectives complete"
+        },
+        {
+          "side": "player",
+          "result": "lose",
+          "reads": [
+            "Tallies",
+            "ObjectiveState"
+          ],
+          "when": "exists(Tallies['game']['movesLeft']) and Tallies['game']['movesLeft'].value <= 0 and count(where(ObjectiveState, 'done', false)) > 0",
+          "reason": "out of moves"
+        }
+      ]
+    },
+    "payout-table": {
+      "reads": [
+        "Scores",
+        "LevelDefs",
+        "LevelState"
+      ],
+      "currency": "stars",
+      "grades": [
+        {
+          "grade": "3 stars",
+          "when": "event.winner == 'player' and default(Scores['game'].points, 0) >= default(LevelDefs[LevelState['main'].levelId].rulesOverride.star3, 3000)",
+          "payout": 3
+        },
+        {
+          "grade": "2 stars",
+          "when": "event.winner == 'player' and default(Scores['game'].points, 0) >= default(LevelDefs[LevelState['main'].levelId].rulesOverride.star2, 2000)",
+          "payout": 2
+        },
+        {
+          "grade": "1 star",
+          "when": "event.winner == 'player' and default(Scores['game'].points, 0) >= default(LevelDefs[LevelState['main'].levelId].rulesOverride.star1, 1000)",
+          "payout": 1
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Lives": "saved",
+    "Inventories": "saved",
+    "Wallets": "saved",
+    "Scores": "round",
+    "Tallies": "round",
+    "Outcome": "round"
+  },
+  "needs": [
+    "two-d",
+    "saved-per-player"
+  ],
+  "tags": {
+    "commands": {
+      "LoadLevel": [
+        "choice"
+      ],
+      "Purchase": [
+        "choice"
+      ],
+      "UseItem": [
+        "input"
+      ]
+    },
+    "events": {
+      "CellsCleared": [
+        "progress",
+        "cue"
+      ]
+    },
+    "data": {
+      "Lives": [
+        "hud"
+      ],
+      "ObjectiveState": [
+        "hud"
+      ],
+      "Wallets": [
+        "hud",
+        "menu"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "id": "level-setup",
+      "on": "ScopeStarted",
+      "order": 1,
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "event.scope == 'round' and exists(LevelDefs[event.id])"
+      },
+      "sends": [
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "movesLeft"
+          },
+          "map": {
+            "value": "LevelDefs[event.id].rulesOverride.moves"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "cascade",
+            "value": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "AssignObjectives",
+          "set": {
+            "playerId": "all"
+          },
+          "map": {
+            "listId": "event.id"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "spend-move",
+      "on": "CandiesSwapped",
+      "order": 1,
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "movesLeft",
+        "amount": -1
+      },
+      "copy": false
+    },
+    {
+      "id": "advance-color-objective",
+      "on": "CellsCleared",
+      "order": 1,
+      "forEach": "ObjectiveState",
+      "if": {
+        "reads": [
+          "ObjectiveDefs"
+        ],
+        "test": "not row.done and default(ObjectiveDefs[row.objectiveId].counts.event, '') == 'CellsCleared' and default(ObjectiveDefs[row.objectiveId].counts.target, '') == event.by"
+      },
+      "send": "AdvanceObjective",
+      "map": {
+        "playerId": "row.playerId",
+        "objectiveId": "row.objectiveId",
+        "amount": "event.count"
+      },
+      "copy": false
+    },
+    {
+      "id": "complete-count-objective",
+      "on": "ObjectiveUpdated",
+      "order": 1,
+      "if": {
+        "reads": [
+          "ObjectiveDefs",
+          "ObjectiveState"
+        ],
+        "test": "not default(ObjectiveState[event.playerId][event.objectiveId].done, false) and event.count >= default(ObjectiveDefs[event.objectiveId].required, 1)"
+      },
+      "send": "CompleteObjective",
+      "map": {
+        "playerId": "event.playerId",
+        "objectiveId": "event.objectiveId"
+      },
+      "copy": false
+    },
+    {
+      "id": "complete-score-objective",
+      "on": "ScoreChanged",
+      "order": 1,
+      "forEach": "ObjectiveState",
+      "if": {
+        "reads": [
+          "ObjectiveDefs"
+        ],
+        "test": "not row.done and default(ObjectiveDefs[row.objectiveId].counts.event, '') == 'ScoreChanged' and event.points >= default(ObjectiveDefs[row.objectiveId].required, 1000)"
+      },
+      "send": "CompleteObjective",
+      "map": {
+        "playerId": "row.playerId",
+        "objectiveId": "row.objectiveId"
+      },
+      "copy": false
+    },
+    {
+      "id": "booster-hammer",
+      "on": "ItemUsed",
+      "order": 1,
+      "if": {
+        "reads": [
+          "BoardCells"
+        ],
+        "test": "event.itemId == 'lollipopHammer' and exists(BoardCells[event.target])"
+      },
+      "send": "ResolveMatch",
+      "set": {
+        "cascade": 1
+      },
+      "map": {
+        "cells": "[event.target]",
+        "color": "BoardCells[event.target].color"
+      },
+      "copy": false
+    },
+    {
+      "id": "booster-extra-moves",
+      "on": "ItemUsed",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.itemId == 'extraMoves'"
+      },
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "movesLeft",
+        "amount": 5
+      },
+      "copy": false
+    },
+    {
+      "id": "level-win-complete",
+      "on": "OutcomeReached",
+      "order": 1,
+      "if": {
+        "reads": [
+          "LevelState"
+        ],
+        "test": "event.winner == 'player' and exists(LevelState['main'])"
+      },
+      "send": "CompleteLevel",
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "copy": false
+    },
+    {
+      "id": "level-win-unlock-next",
+      "on": "OutcomeReached",
+      "order": 1,
+      "if": {
+        "reads": [
+          "LevelState",
+          "LevelDefs"
+        ],
+        "test": "event.winner == 'player' and exists(LevelState['main']) and default(LevelDefs[LevelState['main'].levelId].next, '') != ''"
+      },
+      "send": "GrantUnlock",
+      "set": {
+        "playerId": "p1"
+      },
+      "map": {
+        "unlockId": "LevelDefs[LevelState['main'].levelId].next"
+      },
+      "copy": false
+    },
+    {
+      "id": "level-win-record-score",
+      "on": "OutcomeReached",
+      "order": 2,
+      "if": {
+        "reads": [
+          "Scores",
+          "LevelState"
+        ],
+        "test": "event.winner == 'player' and exists(LevelState['main'])"
+      },
+      "sends": [
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "p1",
+            "name": "levelScore"
+          },
+          "map": {
+            "key": "LevelState['main'].levelId",
+            "value": "default(Scores['game'].points, 0)"
+          },
+          "copy": false
+        },
+        {
+          "send": "RecordBest",
+          "set": {
+            "for": "p1",
+            "name": "levelScore"
+          },
+          "map": {
+            "key": "LevelState['main'].levelId"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "level-lose-life",
+      "on": "OutcomeReached",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.loser == 'player'"
+      },
+      "send": "LoseLife",
+      "set": {
+        "pool": "game",
+        "count": 1
+      },
+      "copy": false
+    },
+    {
+      "id": "level-lose-start-regen",
+      "on": "OutcomeReached",
+      "order": 2,
+      "if": {
+        "reads": [
+          "Lives",
+          "Timers",
+          "GameRules"
+        ],
+        "test": "event.loser == 'player' and default(Lives['game'].left, 0) < GameRules.tuning.maxLives and not exists(Timers['lifeRegen'])"
+      },
+      "send": "StartTimer",
+      "set": {
+        "name": "lifeRegen",
+        "clock": "real",
+        "scope": "match"
+      },
+      "expr": {
+        "seconds": "GameRules.tuning.lifeRegenSeconds",
+        "every": "GameRules.tuning.lifeRegenSeconds"
+      },
+      "copy": false
+    },
+    {
+      "id": "round-close",
+      "on": "OutcomeReached",
+      "order": 4,
+      "send": "EndScope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "reason": "event.reason"
+      },
+      "copy": false
+    },
+    {
+      "id": "life-regen-tick",
+      "on": "TimerExpired",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Lives",
+          "GameRules"
+        ],
+        "test": "event.name == 'lifeRegen' and default(Lives['game'].left, 0) < GameRules.tuning.maxLives"
+      },
+      "send": "SetLives",
+      "set": {
+        "pool": "game"
+      },
+      "expr": {
+        "left": "min(GameRules.tuning.maxLives, default(Lives['game'].left, 0) + 1)"
+      },
+      "copy": false
+    },
+    {
+      "id": "life-regen-stop",
+      "on": "TimerExpired",
+      "order": 2,
+      "if": {
+        "reads": [
+          "Lives",
+          "GameRules"
+        ],
+        "test": "event.name == 'lifeRegen' and default(Lives['game'].left, 0) >= GameRules.tuning.maxLives"
+      },
+      "send": "CancelTimer",
+      "set": {
+        "name": "lifeRegen"
+      },
+      "copy": false
+    },
+    {
+      "id": "offline-life-regen",
+      "on": "OfflineTimePassed",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Lives",
+          "GameRules"
+        ],
+        "test": "default(Lives['game'].left, 0) < GameRules.tuning.maxLives and event.seconds >= GameRules.tuning.lifeRegenSeconds"
+      },
+      "send": "SetLives",
+      "set": {
+        "pool": "game"
+      },
+      "expr": {
+        "left": "min(GameRules.tuning.maxLives, default(Lives['game'].left, 0) + floor(event.seconds / GameRules.tuning.lifeRegenSeconds))"
+      },
+      "copy": false
+    },
+    {
+      "id": "shop-refill-lives",
+      "on": "Purchased",
+      "order": 1,
+      "if": {
+        "reads": [
+          "ShopDefs",
+          "GameRules"
+        ],
+        "test": "ShopDefs[event.offerId].kind == 'currency' and ShopDefs[event.offerId].sells == 'lives'"
+      },
+      "send": "SetLives",
+      "set": {
+        "pool": "game"
+      },
+      "expr": {
+        "left": "GameRules.tuning.maxLives"
+      },
+      "copy": false
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Level play and win chain: LoadLevel opens the round, sets 10 moves and assigns the red-candy objective; two adjacent SwapCandies + ResolveMatch chains clear a jelly blocker, spawn a stripedH candy, score points with points-formula, complete the objective, declare the win, unlock level-2, record best score, pay 1 star via payout-table, and close the round",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player 1",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "GameRules": {
+          "tuning": {
+            "maxLives": 5,
+            "lifeRegenSeconds": 1800,
+            "pointsPerCandy": 60
+          }
+        },
+        "LevelDefs": [
+          {
+            "levelId": "level-1",
+            "map": "episode_1_1",
+            "next": "level-2",
+            "rewardPool": "",
+            "rulesOverride": {
+              "moves": 10,
+              "star1": 500,
+              "star2": 1000,
+              "star3": 1500
+            },
+            "encounter": "",
+            "tags": [
+              "saga"
+            ]
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "obj-red-1",
+            "counts": {
+              "event": "CellsCleared",
+              "target": "red"
+            },
+            "required": 10,
+            "perPlayer": true,
+            "reward": null,
+            "lists": [
+              "level-1"
+            ],
+            "total": false
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "goldBars",
+            "start": 0,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "stars",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ],
+        "BoardCells": [
+          {
+            "cell": "0,0",
+            "color": "red",
+            "special": "",
+            "blocker": "jelly",
+            "blockerHp": 1
+          },
+          {
+            "cell": "1,0",
+            "color": "red",
+            "special": "",
+            "blocker": "",
+            "blockerHp": 0
+          },
+          {
+            "cell": "2,0",
+            "color": "red",
+            "special": "",
+            "blocker": "",
+            "blockerHp": 0
+          },
+          {
+            "cell": "3,0",
+            "color": "red",
+            "special": "",
+            "blocker": "",
+            "blockerHp": 0
+          },
+          {
+            "cell": "0,1",
+            "color": "red",
+            "special": "",
+            "blocker": "",
+            "blockerHp": 0
+          },
+          {
+            "cell": "1,1",
+            "color": "red",
+            "special": "",
+            "blocker": "",
+            "blockerHp": 0
+          },
+          {
+            "cell": "2,1",
+            "color": "red",
+            "special": "",
+            "blocker": "",
+            "blockerHp": 0
+          },
+          {
+            "cell": "3,1",
+            "color": "red",
+            "special": "",
+            "blocker": "",
+            "blockerHp": 0
+          },
+          {
+            "cell": "4,1",
+            "color": "red",
+            "special": "",
+            "blocker": "",
+            "blockerHp": 0
+          },
+          {
+            "cell": "5,1",
+            "color": "red",
+            "special": "",
+            "blocker": "",
+            "blockerHp": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "level-1"
+          }
+        },
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "playerId": "p1",
+            "fromCell": "0,0",
+            "toCell": "1,0"
+          }
+        },
+        {
+          "send": "ResolveMatch",
+          "fields": {
+            "cells": [
+              "0,0",
+              "1,0",
+              "2,0",
+              "3,0"
+            ],
+            "specialCreated": "stripedH",
+            "spawnCell": "1,0",
+            "color": "red",
+            "cascade": 1
+          }
+        },
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "playerId": "p1",
+            "fromCell": "0,1",
+            "toCell": "1,1"
+          }
+        },
+        {
+          "send": "ResolveMatch",
+          "fields": {
+            "cells": [
+              "0,1",
+              "1,1",
+              "2,1",
+              "3,1",
+              "4,1",
+              "5,1"
+            ],
+            "specialCreated": "",
+            "spawnCell": "",
+            "color": "red",
+            "cascade": 1
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "level-1"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "level-1"
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "game",
+            "name": "movesLeft",
+            "value": 10
+          }
+        },
+        {
+          "send": "AssignObjectives",
+          "fields": {
+            "playerId": "all",
+            "listId": "level-1"
+          }
+        },
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "fromCell": "0,0",
+            "toCell": "1,0"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "movesLeft",
+            "amount": -1
+          }
+        },
+        {
+          "send": "ResolveMatch",
+          "fields": {
+            "specialCreated": "stripedH",
+            "spawnCell": "1,0"
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "objectiveId": "obj-red-1",
+            "amount": 4
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 240
+          }
+        },
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "fromCell": "0,1",
+            "toCell": "1,1"
+          },
+          "refused": false
+        },
+        {
+          "send": "ResolveMatch",
+          "fields": {
+            "color": "red"
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "objectiveId": "obj-red-1",
+            "amount": 6
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 360
+          }
+        },
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "obj-red-1"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "objectives complete"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "level-1"
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "level-2"
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "for": "p1",
+            "name": "levelScore",
+            "key": "level-1"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "objectives complete"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "stars",
+            "amount": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "level-1"
+          }
+        },
+        {
+          "id": "CandiesSwapped",
+          "payload": {
+            "fromCell": "0,0",
+            "toCell": "1,0"
+          }
+        },
+        {
+          "id": "CellsCleared",
+          "payload": {
+            "count": 4,
+            "by": "red"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 240,
+            "previous": 0
+          }
+        },
+        {
+          "id": "CellsCleared",
+          "payload": {
+            "count": 6,
+            "by": "red"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 600,
+            "previous": 240
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "obj-red-1",
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "reason": "objectives complete"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "level-1"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "level-2"
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "for": "p1",
+            "name": "levelScore",
+            "best": 600,
+            "key": "level-1"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "objectives complete"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "stars",
+            "amount": 1
+          }
+        }
+      ],
+      "expectState": [
+        "LevelState['main'].completed == true",
+        "has(Profile['p1'].unlocks, 'level-2')",
+        "TallyBests['p1']['levelScore']['level-1'].best == 600",
+        "Wallets['p1']['stars'].amount == 1",
+        "not exists(BoardCells)",
+        "not exists(Scores)",
+        "not exists(ObjectiveState)"
+      ]
+    },
+    {
+      "name": "Refused swaps, out-of-moves loss, and real-time life regeneration: non-adjacent and licorice-blocked swaps are refused; spending the last move with incomplete objectives loses the level, spends 1 life (5 -> 4), starts the 1800 s real-clock lifeRegen timer, and closes the round; a post-outcome swap is refused; 1800 s later lifeRegen ticks back to 5 and cancels itself",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player 1",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "GameRules": {
+          "tuning": {
+            "maxLives": 5,
+            "lifeRegenSeconds": 1800,
+            "pointsPerCandy": 60
+          }
+        },
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Lives": [
+          {
+            "pool": "game",
+            "left": 5
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "movesLeft",
+            "value": 1
+          },
+          {
+            "for": "game",
+            "name": "cascade",
+            "value": 1
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "obj-red-1",
+            "count": 2,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "BoardCells": [
+          {
+            "cell": "0,0",
+            "color": "red",
+            "special": "",
+            "blocker": "",
+            "blockerHp": 0
+          },
+          {
+            "cell": "1,0",
+            "color": "blue",
+            "special": "",
+            "blocker": "",
+            "blockerHp": 0
+          },
+          {
+            "cell": "2,0",
+            "color": "green",
+            "special": "",
+            "blocker": "licorice",
+            "blockerHp": 1
+          },
+          {
+            "cell": "2,1",
+            "color": "yellow",
+            "special": "",
+            "blocker": "",
+            "blockerHp": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "playerId": "p1",
+            "fromCell": "0,0",
+            "toCell": "2,0"
+          }
+        },
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "playerId": "p1",
+            "fromCell": "2,0",
+            "toCell": "2,1"
+          }
+        },
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "playerId": "p1",
+            "fromCell": "0,0",
+            "toCell": "1,0"
+          }
+        },
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "playerId": "p1",
+            "fromCell": "0,0",
+            "toCell": "1,0"
+          }
+        },
+        {
+          "wait": 1800
+        }
+      ],
+      "expect": [
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "fromCell": "0,0",
+            "toCell": "2,0"
+          },
+          "refused": true
+        },
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "fromCell": "2,0",
+            "toCell": "2,1"
+          },
+          "refused": true
+        },
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "fromCell": "0,0",
+            "toCell": "1,0"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "movesLeft",
+            "amount": -1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "player",
+            "reason": "out of moves"
+          }
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "game",
+            "count": 1
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "lifeRegen",
+            "clock": "real",
+            "scope": "match",
+            "seconds": 1800,
+            "every": 1800
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "out of moves"
+          }
+        },
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "fromCell": "0,0",
+            "toCell": "1,0"
+          },
+          "refused": true
+        },
+        {
+          "send": "SetLives",
+          "fields": {
+            "pool": "game",
+            "left": 5
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "lifeRegen"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CandiesSwapped",
+          "payload": {
+            "fromCell": "0,0",
+            "toCell": "1,0"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "movesLeft",
+            "value": 0,
+            "previous": 1
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "loser": "player",
+            "reason": "out of moves"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "out of moves"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "lifeRegen"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives['game'].left == 5",
+        "not exists(Timers['lifeRegen'])",
+        "ClockState.realNow == 1800",
+        "not exists(BoardCells)"
+      ]
+    },
+    {
+      "name": "Offline life regeneration on real-world clock: returning online after 5400 real seconds with 1 life emits OfflineTimePassed and grants 3 lives (1 -> 4); 1800 s later the active lifeRegen timer tops up to 5 and cancels itself",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player 1",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "GameRules": {
+          "tuning": {
+            "maxLives": 5,
+            "lifeRegenSeconds": 1800
+          }
+        },
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 5400
+        },
+        "Presence": [
+          {
+            "playerId": "p1",
+            "lastSeen": 0,
+            "online": false
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "game",
+            "left": 1
+          }
+        ],
+        "Timers": [
+          {
+            "name": "lifeRegen",
+            "for": "",
+            "endsAt": 7200,
+            "paused": false,
+            "data": "",
+            "clock": "real",
+            "every": 1800,
+            "scope": "match"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PlayerSeen",
+          "fields": {
+            "playerId": "p1",
+            "online": true
+          }
+        },
+        {
+          "wait": 1800
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlayerSeen",
+          "fields": {
+            "playerId": "p1",
+            "online": true
+          }
+        },
+        {
+          "send": "SetLives",
+          "fields": {
+            "pool": "game",
+            "left": 4
+          }
+        },
+        {
+          "send": "SetLives",
+          "fields": {
+            "pool": "game",
+            "left": 5
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "lifeRegen"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "OfflineTimePassed",
+          "payload": {
+            "playerId": "p1",
+            "seconds": 5400
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "lifeRegen"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives['game'].left == 5",
+        "Presence['p1'].online == true",
+        "not exists(Timers['lifeRegen'])",
+        "ClockState.realNow == 7200"
+      ]
+    },
+    {
+      "name": "Boosters via UseItem: lollipopHammer clears cell 1,1 with its jelly blocker and scores 60 points; extraMoves adds 5 to movesLeft (2 -> 7) and consumes the last item; a second extraMoves UseItem is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player 1",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "GameRules": {
+          "tuning": {
+            "pointsPerCandy": 60
+          }
+        },
+        "ItemDefs": [
+          {
+            "itemId": "lollipopHammer",
+            "stack": 99,
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "extraMoves",
+            "stack": 99,
+            "consumedOnUse": true
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "lollipopHammer",
+                "count": 2
+              },
+              {
+                "itemId": "extraMoves",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "BoardCells": [
+          {
+            "cell": "1,1",
+            "color": "blue",
+            "special": "",
+            "blocker": "jelly",
+            "blockerHp": 1
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "movesLeft",
+            "value": 2
+          },
+          {
+            "for": "game",
+            "name": "cascade",
+            "value": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "lollipopHammer",
+            "target": "1,1"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "extraMoves"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "extraMoves"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "UseItem",
+          "fields": {
+            "itemId": "lollipopHammer",
+            "target": "1,1"
+          },
+          "refused": false
+        },
+        {
+          "send": "ResolveMatch",
+          "fields": {
+            "cells": [
+              "1,1"
+            ],
+            "color": "blue",
+            "cascade": 1
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 60
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "itemId": "extraMoves"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "movesLeft",
+            "amount": 5
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "itemId": "extraMoves"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "lollipopHammer",
+            "target": "1,1",
+            "consumed": true
+          }
+        },
+        {
+          "id": "CellsCleared",
+          "payload": {
+            "count": 1,
+            "by": "blue"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 60,
+            "previous": 0
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "extraMoves",
+            "consumed": true
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "movesLeft",
+            "value": 7,
+            "previous": 2
+          }
+        }
+      ],
+      "expectState": [
+        "BoardCells['1,1'].color == ''",
+        "BoardCells['1,1'].blocker == ''",
+        "BoardCells['1,1'].blockerHp == 0",
+        "Scores['game'].points == 60",
+        "Tallies['game']['movesLeft'].value == 7",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'lollipopHammer').count) == 1",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'extraMoves').count) == 0"
+      ]
+    },
+    {
+      "name": "Gold Bar shop via Purchase: buying lollipop-hammer-pack spends 19 of 30 Gold Bars and delivers lollipopHammer to inventory; buying life-refill spends 10 Gold Bars and refills lives to 5; buying extra-moves-5 with 1 Gold Bar left is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player 1",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "GameRules": {
+          "tuning": {
+            "maxLives": 5
+          }
+        },
+        "CurrencyDefs": [
+          {
+            "currency": "goldBars",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "goldBars",
+            "amount": 30
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "game",
+            "left": 2
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": []
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "lollipop-hammer-pack",
+            "sells": "lollipopHammer",
+            "price": 19,
+            "currency": "goldBars",
+            "kind": "item",
+            "stock": 10,
+            "restocks": "never"
+          },
+          {
+            "offerId": "life-refill",
+            "sells": "lives",
+            "price": 10,
+            "currency": "goldBars",
+            "kind": "currency",
+            "stock": 10,
+            "restocks": "never"
+          },
+          {
+            "offerId": "extra-moves-5",
+            "sells": "extraMoves",
+            "price": 10,
+            "currency": "goldBars",
+            "kind": "item",
+            "stock": 10,
+            "restocks": "never"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "lollipop-hammer-pack"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "life-refill"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "extra-moves-5"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "offerId": "lollipop-hammer-pack"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "lollipopHammer",
+            "count": 1
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "offerId": "life-refill"
+          },
+          "refused": false
+        },
+        {
+          "send": "SetLives",
+          "fields": {
+            "pool": "game",
+            "left": 5
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "offerId": "extra-moves-5"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "goldBars",
+            "amount": 11,
+            "previous": 30
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "lollipop-hammer-pack"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "lollipopHammer",
+            "count": 1
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "goldBars",
+            "amount": 1,
+            "previous": 11
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "life-refill"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['goldBars'].amount == 1",
+        "Lives['game'].left == 5",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'lollipopHammer').count) == 1"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: runs; scopes: round. Each level attempt is one round opened by levels.open-scope on LevelLoaded and closed by round-close on OutcomeReached; saga map sits outside the round."
+    },
+    {
+      "table": "GameRules",
+      "rows": "maxLives 5, lifeRegenSeconds 1800 (30 min per life), pointsPerCandy 60, stripedBonus 120, wrappedBonus 200, colorBombBonus 200."
+    },
+    {
+      "table": "GridDefs",
+      "rows": "9x9 board (width 9, height 9); Candy Crush levels use masked cells and spawners inside the 9x9 grid."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Saga levels (level-1 through level-15+): each names next level unlock, rulesOverride with moves limit and 1/2/3 star score thresholds."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Per-level goals (lists = [levelId]): score targets (ScoreChanged), candy color collection (CellsCleared by color), jelly/blocker clearing, and ingredient drops."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "goldBars (keptAcross saved, premium currency) and stars (keptAcross saved, awarded 1-3 per completed level by payout-table)."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Boosters in saved inventory: lollipopHammer (clears target cell), freeSwitch (swaps any two adjacent candies without a match), extraMoves (+5 moves), colorBomb (pre-level or in-level)."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Gold Bar offers: life-refill (10 Gold Bars, refills to 5 lives), extra-moves-5 (10 Gold Bars), lollipop-hammer-pack (19 Gold Bars for 3), free-switch-pack (15 Gold Bars for 3)."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Saga level unlocks granted on completing the previous level."
+    },
+    {
+      "table": "ResetDefs",
+      "rows": "daily reset (86400 s) for Daily Booster Wheel and Sugar Track; real-world offline clock drives life regeneration."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "9x9 candy board, blockers and special candies",
+      "to": "BoardCells (extension data, round lifetime) + GridDefs",
+      "how": "Each cell holds color, special (none, stripedH, stripedV, wrapped, colorBomb) and blocker (jelly, licorice, frosting) with blockerHp; GridDefs defines the 9x9 dimensions."
+    },
+    {
+      "concept": "Swapping candies and move limit",
+      "to": "SwapCandies (extension command) -> CandiesSwapped -> spend-move link -> Tallies['game']['movesLeft']",
+      "how": "SwapCandies checks adjacency (distance == 1), non-empty movesLeft and no licorice lock, then emits CandiesSwapped; spend-move decrements movesLeft by 1."
+    },
+    {
+      "concept": "Match-3 clears, special combos and cascades",
+      "to": "ResolveMatch (extension command) -> CellsCleared -> points-formula",
+      "how": "match3 resolves matched/exploded cells and spawns 4/5/T/L specials, emitting CellsCleared with count and candy color; points-formula scores count * pointsPerCandy * cascade."
+    },
+    {
+      "concept": "Level goals (jelly, color orders, score)",
+      "to": "objectives (ObjectiveDefs, ObjectiveState) + advance-color-objective, complete-count-objective, complete-score-objective links",
+      "how": "level-setup assigns each level's objectives on ScopeStarted; CellsCleared and ScoreChanged links advance and complete them."
+    },
+    {
+      "concept": "Win/lose level and 1-3 star ratings",
+      "to": "win-conditions + payout-table + TallyBests",
+      "how": "win-conditions wins when all objectives are done (even on the final move's cascade) and loses when movesLeft reaches 0 with incomplete objectives; payout-table awards 1-3 stars and level-win-record-score saves the level's best score."
+    },
+    {
+      "concept": "5-life pool and 30-minute real-time regeneration",
+      "to": "vitals Lives (saved lifetime) + resets (OfflineTimePassed) + clock (real timer lifeRegen)",
+      "how": "Losing a level spends 1 life and starts a repeating 1800 s real-clock timer; TimerExpired adds 1 life until maxLives (5), and PlayerSeen emits OfflineTimePassed to grant lives earned while away."
+    },
+    {
+      "concept": "Boosters and Gold Bar shop",
+      "to": "inventory (saved Inventories, UseItem) + economy (goldBars) + shop (ShopDefs, Purchase)",
+      "how": "Purchase spends Gold Bars to deliver booster items or trigger shop-refill-lives; UseItem consumes a booster and links (booster-hammer, booster-extra-moves) apply its board or move effect."
+    },
+    {
+      "concept": "Saga map progression",
+      "to": "levels (LoadLevel, CompleteLevel) + progression (Profile, WorldUnlocks, GrantUnlock)",
+      "how": "Completing a level marks LevelState completed and grants the next level's UnlockDefs entry in Profile.unlocks."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "match3",
+      "name": "Match-3 Board",
+      "layer": "systems",
+      "pattern": "Board + cascade solver",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "simulation",
+      "ticks": false,
+      "owns": [
+        "BoardCells"
+      ],
+      "reads": [
+        "LevelDefs",
+        "Tallies",
+        "Outcome"
+      ],
+      "handles": [
+        "SwapCandies",
+        "ResolveMatch"
+      ],
+      "emits": [
+        "CandiesSwapped",
+        "CellsCleared"
+      ],
+      "listens": [],
+      "uses": [
+        "random"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Owns the match-3 board cells (candy color, special type, blockers), validates adjacent swaps, and resolves matched/exploded cells with gravity cascades.",
+      "why": "The model's grid module only models falling-piece grids (MoveOnGrid, SpawnPiece, LockPiece, fullLines) and has no swap, match-3 group detection, special candy creation, or top-down cascade refill."
+    },
+    {
+      "kind": "data",
+      "id": "BoardCells",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "key": [
+        "cell"
+      ],
+      "fields": [
+        "cell",
+        "color",
+        "special",
+        "blocker",
+        "blockerHp"
+      ],
+      "tags": [
+        "hud"
+      ],
+      "why": "GridState.cells is a flat list of occupied 'x,y' strings with no per-cell candy color, special type, or layered blocker state."
+    },
+    {
+      "kind": "command",
+      "id": "SwapCandies",
+      "payload": [
+        "playerId",
+        "fromCell",
+        "toCell",
+        "frame"
+      ],
+      "tags": [
+        "input"
+      ],
+      "refuse": "count(Outcome) > 0 or default(Tallies['game']['movesLeft'].value, 0) <= 0 or not exists(BoardCells[cmd.fromCell]) or not exists(BoardCells[cmd.toCell]) or distance(cmd.fromCell, cmd.toCell) != 1 or default(BoardCells[cmd.fromCell].blocker, '') == 'licorice' or default(BoardCells[cmd.toCell].blocker, '') == 'licorice'",
+      "effect": [
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "CandiesSwapped",
+              "map": {
+                "playerId": "cmd.playerId",
+                "fromCell": "cmd.fromCell",
+                "toCell": "cmd.toCell"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Grid's MoveOnGrid moves a single falling piece, whereas match-3 input swaps two adjacent board cells."
+    },
+    {
+      "kind": "command",
+      "id": "ResolveMatch",
+      "payload": [
+        "cells",
+        "specialCreated",
+        "spawnCell",
+        "color",
+        "cascade"
+      ],
+      "effect": [
+        {
+          "data": "BoardCells",
+          "op": "update",
+          "forEach": "default(cmd.cells, [])",
+          "match": {
+            "cell": "item"
+          },
+          "set": {
+            "color": "''",
+            "special": "''",
+            "blockerHp": "max(0, default(old.blockerHp, 0) - 1)",
+            "blocker": "if(max(0, default(old.blockerHp, 0) - 1) == 0, '', default(old.blocker, ''))"
+          }
+        },
+        {
+          "data": "BoardCells",
+          "op": "update",
+          "if": "default(cmd.specialCreated, '') != '' and default(cmd.spawnCell, '') != ''",
+          "match": {
+            "cell": "cmd.spawnCell"
+          },
+          "set": {
+            "color": "cmd.color",
+            "special": "cmd.specialCreated"
+          }
+        },
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "CellsCleared",
+              "map": {
+                "count": "count(default(cmd.cells, []))",
+                "lines": "[]",
+                "by": "default(cmd.color, 'match')"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "ClearCells only removes full horizontal rows for Tetris; match-3 clears arbitrary matched/exploded cells, decrements blocker HP, and spawns special candies."
+    },
+    {
+      "kind": "event",
+      "id": "CandiesSwapped",
+      "payload": [
+        "playerId",
+        "fromCell",
+        "toCell"
+      ],
+      "tags": [
+        "cue"
+      ],
+      "why": "Announces a valid player swap so movesLeft can be spent and swap animations/sounds can play."
+    },
+    {
+      "kind": "system",
+      "id": "boardView",
+      "name": "Board view",
+      "layer": "presentation",
+      "pattern": "View (observer)",
+      "instance": "player",
+      "role": "board",
+      "phase": "presentation",
+      "reads": [
+        "BoardCells",
+        "GridDefs"
+      ],
+      "listens": [
+        "CandiesSwapped",
+        "CellsCleared"
+      ],
+      "sends": [],
+      "emits": [],
+      "uses": [
+        "ui"
+      ],
+      "purpose": "Renders the 9x9 candy board, blockers, special candy animations, and cascade drops.",
+      "why": "The model still has no presentation system with the board role."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "match3, grid, BoardCells",
+      "home": "BoardController MonoBehaviour on the Level scene with a 9x9 SpriteRenderer/UI pool and BoardCells dictionary; touch swipe input mapped via Unity Input System."
+    },
+    {
+      "thing": "flow, levels, objectives, scoring, tallies, win, links",
+      "home": "GameManager persistent MonoBehaviour (DontDestroyOnLoad) with C# event channels; unity roles map rules-authority to NetworkBehaviour, which is unnecessary for an offline-capable solo mobile game."
+    },
+    {
+      "thing": "Lives, Inventories, Wallets, Profile, TallyBests",
+      "home": "SaveService serializing JSON to Application.persistentDataPath and syncing with King/Unity Cloud Save backend (persistent-backend)."
+    },
+    {
+      "thing": "resets, clock (lifeRegen real-clock timer)",
+      "home": "TimeService comparing DateTime.UtcNow against saved lastSeen timestamp on app resume to compute OfflineTimePassed and schedule life regeneration."
+    },
+    {
+      "thing": "LevelDefs, ObjectiveDefs, ItemDefs, ShopDefs, CurrencyDefs, GameRules",
+      "home": "Unity ScriptableObject assets and Addressable JSON level definitions."
+    },
+    {
+      "thing": "HUD, Menus, boardView",
+      "home": "uGUI Canvas screens: SagaMapCanvas, LevelIntroModal, InGameHudCanvas (movesLeft, objectives, score, star meter, booster bar), OutOfLivesModal, and ShopCanvas."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 65,
+    "verdict": "fits with extensions",
+    "summary": "v1.2 models Candy Crush Saga's entire free-to-play meta-loop—level scopes, move limits, per-level objectives, cascade-multiplied scoring, 1-to-3 star payouts, saved boosters, Gold Bar shop, and 30-minute real-world offline life regeneration—without extensions. However, the grid module is hardcoded around falling-piece Tetris mechanics, forcing 6 extensions (match3, BoardCells, SwapCandies, ResolveMatch, CandiesSwapped, boardView) to express tile swapping, match-3 group clearing, blocker HP, and board rendering.",
+    "strengths": [
+      "v1.2 resets (PlayerSeen -> OfflineTimePassed) and real-clock repeating timers (StartTimer with clock: 'real', every: 1800) model the 5-life pool and offline regeneration cleanly in Scenarios 2 and 3.",
+      "levels (LoadLevel, CompleteLevel, levels.open-scope) paired with objectives (AssignObjectives, AdvanceObjective, CompleteObjective) and win-conditions handle per-level goals and move-limit losses cleanly.",
+      "points-formula reading Tallies['game']['cascade'] and payout-table reading LevelDefs.rulesOverride star thresholds express Candy Crush's scoring and 1-3 star progression.",
+      "economy (CurrencyDefs with keptAcross: 'saved'), shop (Purchase), and inventory (UseItem) handle Gold Bar purchases and consumable boosters (lollipopHammer, extraMoves) out of the box."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves the full win chain: LoadLevel opens the round scope, level-setup sets 10 moves and assigns the red-candy objective, two SwapCandies + ResolveMatch chains clear a jelly blocker, spawn a stripedH candy, score 600 points via points-formula, complete the objective, declare the win, unlock level-2, record the best score in TallyBests, pay 1 star via payout-table, and close the round.",
+      "Scenario 2 proves refused swaps (non-adjacent and licorice-blocked) and the loss chain: spending the final move with incomplete objectives triggers out-of-moves loss, spends 1 life (5 -> 4), starts the 1800 s real-clock lifeRegen timer, refuses post-outcome swaps, and ticks lifeRegen back to 5.",
+      "Scenario 3 proves real-world offline life regeneration: PlayerSeen emits OfflineTimePassed after 5400 s away, restoring 3 lives (1 -> 4), and the active lifeRegen timer tops up to 5 and cancels itself.",
+      "Scenario 4 proves booster consumption via UseItem: lollipopHammer clears cell 1,1 with its jelly blocker and scores 60 points, extraMoves adds +5 to movesLeft, and using an empty slot is refused.",
+      "Scenario 5 proves Gold Bar shop purchases via Purchase: buying lollipop-hammer-pack spends 19 Gold Bars and adds the item, buying life-refill spends 10 Gold Bars and refills lives to 5, and an unaffordable purchase is refused."
+    ],
+    "gaps": [
+      "grid module is Tetris-specific (Board mechanic / Scenarios 1 & 4): GridState, MoveOnGrid, SpawnPiece, LockPiece, and ClearCells only model falling tetrominoes and full horizontal line clears. Even though grid-groups strategy exists, it has no links or reactions, and grid.next-after-clear fires SpawnPiece {} on every CellsCleared event emitted by match3, coupling falling-piece spawning into match-3 clears.",
+      "No board presentation system (boardView extension): core.json defines a 'board' role for engines, but provides no built-in presentation system with role 'board' (unlike hud, menus, camera, audio, feedback).",
+      "ShopDefs lacks a bundle quantity field (Scenario 5 / ShopDefs tuning): shop.deliver-item hardcodes count: '1', so buying a 3-pack of Lollipop Hammers can only deliver 1 item.",
+      "GridDefs and LevelDefs lack match-3 board layout fields (Board setup / tuningGaps): there are no fields for per-cell board masks (void cells, spawners, portals), initial blocker placements (jelly, licorice, frosting), candy color weights, or special candy combination rules (Striped + Wrapped, Color Bomb + Striped).",
+      "Unity engine-mapping assumes multiplayer for solo games (engineLayout): roles maps 'rules-authority' to 'Server-side GameManager (NetworkBehaviour)' and homes maps keyedBy 'game' to 'NetworkVariable on the match object', which is inappropriate for an offline-capable solo mobile game; Unity's 'partial' cloud-saves and 'build' persistent-backend capabilities also require custom adapter work for King/UGS sync."
+    ],
+    "recommendations": [
+      "Split grid into falling-piece ('grid-falling') and swap/match ('grid-match') or make grid.next-after-clear conditional on grid-lines so grid-groups does not trigger SpawnPiece {} on every CellsCleared.",
+      "Add a 'board' presentation system to core.json (layer: 'presentation', role: 'board', reads: ['GridState', 'GridDefs'], listens: ['CellsCleared', 'CellsChanged']) so 2D board games do not need a boardView extension.",
+      "Add an optional 'count' (default 1) field to ShopDefs and update shop.deliver-item to map count: 'default(ShopDefs[event.offerId].count, 1)' so item bundles work natively.",
+      "Add optional 'mask', 'initialCells', and 'comboRules' fields to GridDefs/LevelDefs for non-rectangular boards, pre-placed blockers, and special piece combinations.",
+      "Differentiate solo vs online Unity role/home mappings in core.json so offline/solo games map rules-authority and game state to plain MonoBehaviours/services rather than NetworkBehaviour and NetworkVariable."
+    ],
+    "extensions": 6,
+    "genrePattern": {
+      "genre": "Match-3 puzzle with F2P lives",
+      "signatureMechanics": [
+        "Adjacent tile swapping on a 2D grid with blocker constraints",
+        "Match-3+ group clearing, special piece creation, and gravity cascades",
+        "Per-level move limits and multi-type objectives (colors, blockers, score)",
+        "1-to-3 star level ratings and linear saga map unlocks",
+        "Time-gated life pool with real-world offline regeneration and IAP booster shop"
+      ],
+      "modulesThatMatter": [
+        "grid (grid-groups)",
+        "levels",
+        "objectives",
+        "scoring (points-formula)",
+        "tallies",
+        "vitals",
+        "win (win-conditions, payout-table)",
+        "inventory",
+        "economy",
+        "shop",
+        "progression",
+        "resets"
+      ],
+      "questionsThatWouldPickThis": [
+        "Is the game played on a fixed 2D board where you swap or match tiles?",
+        "Does each level have a move limit and specific goals like clearing colors, blockers, or reaching a target score?",
+        "Do players earn a 1-to-3 star rating and unlock the next level on a linear map?",
+        "Do players have a limited number of lives that refill over real-world time even while the app is closed?",
+        "Can players spend saved currency in a shop to buy extra moves, life refills, or consumable boosters?"
+      ],
+      "missingSettings": [
+        "Monetization / energy gate model (free-to-play with lives/IAP vs premium)",
+        "Screen orientation (portrait vs landscape for mobile touch play)",
+        "Offline-first save with periodic cloud sync (between local checkpoint and always-online server)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "runs",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "scoring",
+            "objectives",
+            "win",
+            "progression"
+          ]
+        },
+        "phases": [
+          "input",
+          "commands",
+          "simulation",
+          "triggers",
+          "rules",
+          "outcome",
+          "persistence",
+          "presentation"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 1000,
+        "lives": 5,
+        "teamCount": 1,
+        "seed": 1,
+        "tuning": {
+          "maxLives": 5,
+          "lifeRegenSeconds": 1800,
+          "pointsPerCandy": 60,
+          "stripedBonus": 120,
+          "wrappedBonus": 200,
+          "colorBombBonus": 200
+        }
+      }
+    ],
+    "GridDefs": [
+      {
+        "width": 9,
+        "height": 9,
+        "pieces": [
+          "red",
+          "blue",
+          "green",
+          "yellow",
+          "orange",
+          "purple"
+        ],
+        "sequence": "random"
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "level-1",
+        "map": "episode_1_1",
+        "next": "level-2",
+        "rewardPool": "",
+        "rulesOverride": {
+          "moves": 10,
+          "star1": 500,
+          "star2": 1000,
+          "star3": 1500
+        },
+        "encounter": "",
+        "tags": [
+          "saga",
+          "tutorial"
+        ]
+      },
+      {
+        "levelId": "level-2",
+        "map": "episode_1_2",
+        "next": "level-3",
+        "rewardPool": "",
+        "rulesOverride": {
+          "moves": 15,
+          "star1": 1000,
+          "star2": 2000,
+          "star3": 3500
+        },
+        "encounter": "",
+        "tags": [
+          "saga",
+          "score"
+        ]
+      },
+      {
+        "levelId": "level-3",
+        "map": "episode_1_3",
+        "next": "level-4",
+        "rewardPool": "",
+        "rulesOverride": {
+          "moves": 18,
+          "star1": 1500,
+          "star2": 3000,
+          "star3": 5000
+        },
+        "encounter": "",
+        "tags": [
+          "saga",
+          "orders"
+        ]
+      },
+      {
+        "levelId": "level-5",
+        "map": "episode_1_5",
+        "next": "level-6",
+        "rewardPool": "",
+        "rulesOverride": {
+          "moves": 22,
+          "star1": 3000,
+          "star2": 6000,
+          "star3": 10000
+        },
+        "encounter": "",
+        "tags": [
+          "saga",
+          "jelly"
+        ]
+      },
+      {
+        "levelId": "level-10",
+        "map": "episode_1_10",
+        "next": "level-11",
+        "rewardPool": "",
+        "rulesOverride": {
+          "moves": 25,
+          "star1": 5000,
+          "star2": 12000,
+          "star3": 20000
+        },
+        "encounter": "",
+        "tags": [
+          "saga",
+          "jelly",
+          "licorice"
+        ]
+      },
+      {
+        "levelId": "level-15",
+        "map": "episode_2_5",
+        "next": "level-16",
+        "rewardPool": "",
+        "rulesOverride": {
+          "moves": 30,
+          "star1": 10000,
+          "star2": 22000,
+          "star3": 35000
+        },
+        "encounter": "",
+        "tags": [
+          "saga",
+          "ingredients",
+          "boss"
+        ]
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "obj-red-1",
+        "counts": {
+          "event": "CellsCleared",
+          "target": "red"
+        },
+        "required": 10,
+        "perPlayer": true,
+        "reward": null,
+        "lists": [
+          "level-1"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "obj-score-2",
+        "counts": {
+          "event": "ScoreChanged",
+          "target": "game"
+        },
+        "required": 1000,
+        "perPlayer": true,
+        "reward": null,
+        "lists": [
+          "level-2"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "obj-blue-3",
+        "counts": {
+          "event": "CellsCleared",
+          "target": "blue"
+        },
+        "required": 20,
+        "perPlayer": true,
+        "reward": null,
+        "lists": [
+          "level-3"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "obj-jelly-5",
+        "counts": {
+          "event": "CellsCleared",
+          "target": "jelly"
+        },
+        "required": 18,
+        "perPlayer": true,
+        "reward": null,
+        "lists": [
+          "level-5"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "obj-green-10",
+        "counts": {
+          "event": "CellsCleared",
+          "target": "green"
+        },
+        "required": 35,
+        "perPlayer": true,
+        "reward": null,
+        "lists": [
+          "level-10"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "obj-score-15",
+        "counts": {
+          "event": "ScoreChanged",
+          "target": "game"
+        },
+        "required": 10000,
+        "perPlayer": true,
+        "reward": null,
+        "lists": [
+          "level-15"
+        ],
+        "total": false
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "goldBars",
+        "start": 0,
+        "max": 99999,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "stars",
+        "start": 0,
+        "max": 99999,
+        "keptAcross": "saved"
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "lollipopHammer",
+        "stack": 99,
+        "consumedOnUse": true,
+        "price": 19,
+        "sellPrice": 0,
+        "states": [
+          "ready"
+        ]
+      },
+      {
+        "itemId": "freeSwitch",
+        "stack": 99,
+        "consumedOnUse": true,
+        "price": 15,
+        "sellPrice": 0,
+        "states": [
+          "ready"
+        ]
+      },
+      {
+        "itemId": "extraMoves",
+        "stack": 99,
+        "consumedOnUse": true,
+        "price": 10,
+        "sellPrice": 0,
+        "states": [
+          "ready"
+        ]
+      },
+      {
+        "itemId": "colorBomb",
+        "stack": 99,
+        "consumedOnUse": true,
+        "price": 14,
+        "sellPrice": 0,
+        "states": [
+          "ready"
+        ]
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "life-refill",
+        "sells": "lives",
+        "price": 10,
+        "currency": "goldBars",
+        "kind": "currency",
+        "stock": 99,
+        "restocks": "never"
+      },
+      {
+        "offerId": "extra-moves-5",
+        "sells": "extraMoves",
+        "price": 10,
+        "currency": "goldBars",
+        "kind": "item",
+        "stock": 99,
+        "restocks": "never"
+      },
+      {
+        "offerId": "lollipop-hammer-pack",
+        "sells": "lollipopHammer",
+        "price": 19,
+        "currency": "goldBars",
+        "kind": "item",
+        "stock": 99,
+        "restocks": "never"
+      },
+      {
+        "offerId": "free-switch-pack",
+        "sells": "freeSwitch",
+        "price": 15,
+        "currency": "goldBars",
+        "kind": "item",
+        "stock": 99,
+        "restocks": "never"
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "level-2",
+        "requires": [
+          "level-1"
+        ],
+        "grants": [
+          "episode_1_2"
+        ]
+      },
+      {
+        "unlockId": "level-3",
+        "requires": [
+          "level-2"
+        ],
+        "grants": [
+          "episode_1_3"
+        ]
+      },
+      {
+        "unlockId": "level-5",
+        "requires": [
+          "level-4"
+        ],
+        "grants": [
+          "episode_1_5"
+        ]
+      },
+      {
+        "unlockId": "level-10",
+        "requires": [
+          "level-9"
+        ],
+        "grants": [
+          "episode_1_10"
+        ]
+      },
+      {
+        "unlockId": "level-15",
+        "requires": [
+          "level-14"
+        ],
+        "grants": [
+          "episode_2_5"
+        ]
+      }
+    ],
+    "ResetDefs": [
+      {
+        "resetId": "daily-wheel",
+        "scope": "daily",
+        "everySeconds": 86400
+      }
+    ]
+  },
+  "tuningNote": "Core economy and pacing values come from Candy Crush Saga (9x9 grid, 5 lives, 1800 s / 30 min life regeneration, 60 points per candy, 10 Gold Bars for life refill or +5 moves, 19 Gold Bars for Lollipop Hammer pack, 15 Gold Bars for Free Switch pack); early saga move limits and 1/2/3-star thresholds are representative values designed to fit the progression curve. Units are seconds, points, Gold Bars, stars, and grid cells.",
+  "tuningGaps": [
+    "Per-cell board layout masks (void/disabled cells, candy spawner cells, and portal/conveyor links) have no field in GridDefs or LevelDefs.",
+    "Special candy combination rules (e.g. Striped + Wrapped, Color Bomb + Striped) and cascade multiplier curves have no dedicated table or GridDefs fields.",
+    "Level-specific candy color weights and initial blocker placements (jelly layers, licorice locks, frosting HP) have no fields in LevelDefs.",
+    "ShopDefs has no quantity/count field for bundle offers (buying a 3-pack of Lollipop Hammers delivers 1 item because shop.deliver-item hardcodes count: 1)."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do saves kept online across devices (needed by the saving setting (On the server, all the time)). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CellsChanged (from Grid or board).",
+        "ids": [
+          "grid",
+          "CellsChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in persistent server world and database; Forge's adapter has to provide it (needed by Real-world resets).",
+        "ids": [
+          "persistent-backend"
+        ]
+      }
+    ],
+    "modules": [
+      "grid",
+      "levels",
+      "vitals",
+      "inventory",
+      "economy",
+      "shop",
+      "triggers",
+      "objectives",
+      "tallies",
+      "scoring",
+      "win",
+      "progression",
+      "resets"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "grid",
+      "levels",
+      "vitals",
+      "inventory",
+      "economy",
+      "shop",
+      "objectives",
+      "scoring",
+      "win",
+      "progression",
+      "triggers",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "resets",
+      "match3",
+      "boardView"
+    ],
+    "capabilities": [
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "persistent-backend",
+        "name": "Persistent server world and database",
+        "by": "Real-world resets",
+        "support": "build"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "the saving setting (On the server, all the time)",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 26,
+    "totalSystems": 81,
+    "usedPercent": 32,
+    "usedModules": 13,
+    "totalModules": 68,
+    "extensionCount": 6,
+    "extensionSystems": 2,
+    "scenarios": [
+      {
+        "name": "Level play and win chain: LoadLevel opens the round, sets 10 moves and assigns the red-candy objective; two adjacent SwapCandies + ResolveMatch chains clear a jelly blocker, spawn a stripedH candy, score points with points-formula, complete the objective, declare the win, unlock level-2, record best score, pay 1 star via payout-table, and close the round",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "level-1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "level-1"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "level-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "movesLeft",
+              "value": 10
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "level-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "cascade",
+              "value": 1
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "level-setup",
+            "send": "AssignObjectives",
+            "fields": {
+              "playerId": "all",
+              "listId": "level-1"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "SwapCandies",
+            "fields": {
+              "playerId": "p1",
+              "fromCell": "0,0",
+              "toCell": "1,0"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "spend-move",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "movesLeft",
+              "amount": -1
+            },
+            "on": "CandiesSwapped"
+          },
+          {
+            "link": "scenario",
+            "send": "ResolveMatch",
+            "fields": {
+              "cells": [
+                "0,0",
+                "1,0",
+                "2,0",
+                "3,0"
+              ],
+              "specialCreated": "stripedH",
+              "spawnCell": "1,0",
+              "color": "red",
+              "cascade": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "advance-color-objective",
+            "send": "AdvanceObjective",
+            "fields": {
+              "playerId": "p1",
+              "objectiveId": "obj-red-1",
+              "amount": 4
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 240
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "grid.next-after-clear",
+            "send": "SpawnPiece",
+            "fields": {},
+            "on": "CellsCleared"
+          },
+          {
+            "link": "scenario",
+            "send": "SwapCandies",
+            "fields": {
+              "playerId": "p1",
+              "fromCell": "0,1",
+              "toCell": "1,1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "spend-move",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "movesLeft",
+              "amount": -1
+            },
+            "on": "CandiesSwapped"
+          },
+          {
+            "link": "scenario",
+            "send": "ResolveMatch",
+            "fields": {
+              "cells": [
+                "0,1",
+                "1,1",
+                "2,1",
+                "3,1",
+                "4,1",
+                "5,1"
+              ],
+              "specialCreated": "",
+              "spawnCell": "",
+              "color": "red",
+              "cascade": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "advance-color-objective",
+            "send": "AdvanceObjective",
+            "fields": {
+              "playerId": "p1",
+              "objectiveId": "obj-red-1",
+              "amount": 6
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 360
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "grid.next-after-clear",
+            "send": "SpawnPiece",
+            "fields": {},
+            "on": "CellsCleared"
+          },
+          {
+            "link": "complete-count-objective",
+            "send": "CompleteObjective",
+            "fields": {
+              "playerId": "p1",
+              "objectiveId": "obj-red-1"
+            },
+            "on": "ObjectiveUpdated"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "loser": "",
+              "reason": "objectives complete"
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "level-win-complete",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "level-1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "level-win-unlock-next",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "level-2"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "level-win-record-score",
+            "send": "SetTally",
+            "fields": {
+              "for": "p1",
+              "name": "levelScore",
+              "key": "level-1",
+              "value": 600
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "level-win-record-score",
+            "send": "RecordBest",
+            "fields": {
+              "for": "p1",
+              "name": "levelScore",
+              "key": "level-1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "round-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "objectives complete"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stars",
+              "playerId": "p1",
+              "amount": 1
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "TallyChanged",
+          "TallyChanged",
+          "ObjectiveUpdated",
+          "CandiesSwapped",
+          "TallyChanged",
+          "CellsCleared",
+          "ObjectiveUpdated",
+          "ScoreChanged",
+          "CellsChanged",
+          "CandiesSwapped",
+          "TallyChanged",
+          "CellsCleared",
+          "ObjectiveUpdated",
+          "ScoreChanged",
+          "CellsChanged",
+          "ObjectiveCompleted",
+          "OutcomeReached",
+          "LevelCompleted",
+          "Unlocked",
+          "TallyChanged",
+          "NewBest",
+          "ScopeEnded",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Refused swaps, out-of-moves loss, and real-time life regeneration: non-adjacent and licorice-blocked swaps are refused; spending the last move with incomplete objectives loses the level, spends 1 life (5 -> 4), starts the 1800 s real-clock lifeRegen timer, and closes the round; a post-outcome swap is refused; 1800 s later lifeRegen ticks back to 5 and cancels itself",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SwapCandies",
+            "fields": {
+              "playerId": "p1",
+              "fromCell": "0,0",
+              "toCell": "2,0"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "SwapCandies",
+            "fields": {
+              "playerId": "p1",
+              "fromCell": "2,0",
+              "toCell": "2,1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "SwapCandies",
+            "fields": {
+              "playerId": "p1",
+              "fromCell": "0,0",
+              "toCell": "1,0"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "spend-move",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "movesLeft",
+              "amount": -1
+            },
+            "on": "CandiesSwapped"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "player",
+              "reason": "out of moves"
+            },
+            "on": "CandiesSwapped"
+          },
+          {
+            "link": "level-lose-life",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "game",
+              "count": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "level-lose-start-regen",
+            "send": "StartTimer",
+            "fields": {
+              "name": "lifeRegen",
+              "clock": "real",
+              "scope": "match",
+              "seconds": 1800,
+              "every": 1800
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "round-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "out of moves"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stars",
+              "playerId": "p1",
+              "amount": 0
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "scenario",
+            "send": "SwapCandies",
+            "fields": {
+              "playerId": "p1",
+              "fromCell": "0,0",
+              "toCell": "1,0"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "life-regen-tick",
+            "send": "SetLives",
+            "fields": {
+              "pool": "game",
+              "left": 5
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "life-regen-stop",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "lifeRegen"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "CandiesSwapped",
+          "TallyChanged",
+          "OutcomeReached",
+          "ScopeEnded",
+          "CurrencyChanged",
+          "TimerExpired"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Offline life regeneration on real-world clock: returning online after 5400 real seconds with 1 life emits OfflineTimePassed and grants 3 lives (1 -> 4); 1800 s later the active lifeRegen timer tops up to 5 and cancels itself",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlayerSeen",
+            "fields": {
+              "playerId": "p1",
+              "online": true
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "offline-life-regen",
+            "send": "SetLives",
+            "fields": {
+              "pool": "game",
+              "left": 4
+            },
+            "on": "OfflineTimePassed"
+          },
+          {
+            "link": "life-regen-tick",
+            "send": "SetLives",
+            "fields": {
+              "pool": "game",
+              "left": 5
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "life-regen-stop",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "lifeRegen"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "OfflineTimePassed",
+          "TimerExpired"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Boosters via UseItem: lollipopHammer clears cell 1,1 with its jelly blocker and scores 60 points; extraMoves adds 5 to movesLeft (2 -> 7) and consumes the last item; a second extraMoves UseItem is refused",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "lollipopHammer",
+              "target": "1,1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "booster-hammer",
+            "send": "ResolveMatch",
+            "fields": {
+              "cascade": 1,
+              "cells": [
+                "1,1"
+              ],
+              "color": "blue"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 60
+            },
+            "on": "CellsCleared"
+          },
+          {
+            "link": "grid.next-after-clear",
+            "send": "SpawnPiece",
+            "fields": {},
+            "on": "CellsCleared"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "extraMoves"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "booster-extra-moves",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "movesLeft",
+              "amount": 5
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "extraMoves"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "ItemUsed",
+          "CellsCleared",
+          "ScoreChanged",
+          "CellsChanged",
+          "ItemUsed",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Gold Bar shop via Purchase: buying lollipop-hammer-pack spends 19 of 30 Gold Bars and delivers lollipopHammer to inventory; buying life-refill spends 10 Gold Bars and refills lives to 5; buying extra-moves-5 with 1 Gold Bar left is refused",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "lollipop-hammer-pack"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "lollipopHammer",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "life-refill"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop-refill-lives",
+            "send": "SetLives",
+            "fields": {
+              "pool": "game",
+              "left": 5
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "extra-moves-5"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded",
+          "CurrencyChanged",
+          "Purchased"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,4204 @@
+{
+  "id": "beat-saber",
+  "name": "Beat Saber",
+  "type": "Rhythm: slice notes to the music in VR",
+  "preset": "party_minigames",
+  "engine": "unity",
+  "players": "1",
+  "round": "cheap-trial",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (cheap-model trial)"
+  },
+  "settings": {
+    "view": "vr",
+    "camera": "head",
+    "platform": "vr",
+    "input": "motion",
+    "session": "minutes",
+    "save": "scores",
+    "world": "match",
+    "time": "music",
+    "players": "solo"
+  },
+  "summary": "Single-player VR rhythm game on one chart: a song clock in beats (120 BPM, one second offset), notes that must be cut by the matching saber in the cut direction, bombs to avoid cutting, walls to dodge with the head, a combo that multiplies points, an energy bar that falls on misses, bombs and wall contact and ends the song when empty, and a 30-second song timer that decides the win by score.",
+  "modules": [
+    "timeline",
+    "space",
+    "vitals",
+    "scoring",
+    "tallies",
+    "win"
+  ],
+  "strategies": [
+    "points-direct",
+    "win-any",
+    "win-timer",
+    "win-lives-out"
+  ],
+  "ruleSettings": {
+    "win-timer": {
+      "timer": "song"
+    },
+    "win-any": {
+      "rules": [
+        "win-timer",
+        "win-lives-out"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "start-song",
+      "on": "RoundStarted",
+      "reads": [
+        "GameRules"
+      ],
+      "sends": [
+        {
+          "send": "SetLives",
+          "set": {
+            "pool": "energy"
+          },
+          "expr": {
+            "left": "GameRules.tuning.startEnergy"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "combo"
+          },
+          "expr": {
+            "value": "0"
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimeline",
+          "set": {
+            "chartId": "sample-1"
+          },
+          "expr": {
+            "sweepSeconds": "GameRules.tuning.sweepSeconds"
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "song"
+          },
+          "expr": {
+            "seconds": "GameRules.tuning.songSeconds"
+          },
+          "copy": false
+        }
+      ],
+      "line": "A new song sets energy to startEnergy, zeroes the combo, starts the chart's song clock (sweeping unplayed notes every sweepSeconds) and starts the song timer that ends the match."
+    },
+    {
+      "id": "award-points",
+      "on": "NoteJudged",
+      "order": 1,
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.points > 0"
+      },
+      "let": {
+        "combo": "default(Tallies['game']['combo'].value, 0)",
+        "mult": "if(combo >= GameRules.tuning.comboX8At, 8, if(combo >= GameRules.tuning.comboX4At, 4, if(combo >= GameRules.tuning.comboX2At, 2, 1)))",
+        "pts": "event.points * mult"
+      },
+      "reads": [
+        "Tallies",
+        "GameRules"
+      ],
+      "sends": [
+        {
+          "send": "AwardPoints",
+          "set": {
+            "who": "game",
+            "reason": "cut"
+          },
+          "expr": {
+            "points": "pts"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "points"
+          },
+          "expr": {
+            "amount": "pts"
+          },
+          "copy": false
+        }
+      ],
+      "line": "A graded cut pays its window's points times the combo multiplier, read from the combo before this cut (so the cut that makes a combo is paid at the old step). The same amount is kept as the points tally for the best-score record."
+    },
+    {
+      "id": "combo-up",
+      "on": "NoteJudged",
+      "order": 2,
+      "if": {
+        "reads": [],
+        "test": "event.grade in ['perfect', 'good', 'ok']"
+      },
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "combo"
+      },
+      "expr": {
+        "amount": "1"
+      },
+      "copy": false,
+      "line": "A cut that lands in any window adds one to the combo."
+    },
+    {
+      "id": "combo-reset",
+      "on": "NoteJudged",
+      "order": 2,
+      "if": {
+        "reads": [],
+        "test": "not (event.grade in ['perfect', 'good', 'ok'])"
+      },
+      "send": "SetTally",
+      "set": {
+        "for": "game",
+        "name": "combo"
+      },
+      "expr": {
+        "value": "0"
+      },
+      "copy": false,
+      "line": "A miss, a bad cut or a bomb resets the combo to zero."
+    },
+    {
+      "id": "bomb-cost",
+      "on": "NoteJudged",
+      "order": 3,
+      "if": {
+        "reads": [],
+        "test": "event.kind == 'bomb'"
+      },
+      "send": "LoseLife",
+      "set": {
+        "pool": "energy"
+      },
+      "expr": {
+        "count": "GameRules.tuning.bombEnergy"
+      },
+      "reads": [
+        "GameRules"
+      ],
+      "copy": false,
+      "line": "Cutting a bomb takes bombEnergy from the energy pool. It is graded bad, so the miss-cost link leaves bombs out."
+    },
+    {
+      "id": "miss-cost",
+      "on": "NoteJudged",
+      "order": 3,
+      "if": {
+        "reads": [],
+        "test": "(event.grade == 'miss' or event.grade == 'bad') and event.kind != 'bomb'"
+      },
+      "send": "LoseLife",
+      "set": {
+        "pool": "energy"
+      },
+      "expr": {
+        "count": "if(event.grade == 'miss', GameRules.tuning.missEnergy, GameRules.tuning.badEnergy)"
+      },
+      "reads": [
+        "GameRules"
+      ],
+      "copy": false,
+      "line": "An unplayed note costs missEnergy; a cut in the wrong direction or lane costs badEnergy."
+    },
+    {
+      "id": "wall-cost",
+      "on": "Collided",
+      "if": {
+        "reads": [],
+        "test": "startsWith(event.a, 'head')"
+      },
+      "send": "LoseLife",
+      "set": {
+        "pool": "energy"
+      },
+      "expr": {
+        "count": "GameRules.tuning.wallEnergy"
+      },
+      "reads": [
+        "GameRules"
+      ],
+      "copy": false,
+      "line": "The engine reports the head touching a wall (space's Collided); each report costs wallEnergy. The model cannot tell a new contact from a continuing one, so the engine must send one report per contact."
+    },
+    {
+      "id": "save-best",
+      "on": "OutcomeReached",
+      "send": "RecordBest",
+      "set": {
+        "for": "game",
+        "name": "points"
+      },
+      "copy": false,
+      "line": "When the song ends, the points tally is kept as the best score (saved between sessions)."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "A perfect cut on the first note scores 115 at x1 and makes the combo one; energy is untouched",
+      "state": {
+        "ChartDefs": [
+          {
+            "chartId": "sample-1",
+            "songId": "song-1",
+            "bpm": 120,
+            "offset": 1,
+            "difficulty": "Expert",
+            "notes": [
+              {
+                "noteId": "n1",
+                "beat": 2,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n2",
+                "beat": 3,
+                "lane": "blue-2-2",
+                "kind": "note",
+                "dir": "up"
+              },
+              {
+                "noteId": "n3",
+                "beat": 4,
+                "lane": "red-0-1",
+                "kind": "note",
+                "dir": "left"
+              },
+              {
+                "noteId": "n4",
+                "beat": 5,
+                "lane": "blue-3-1",
+                "kind": "note",
+                "dir": "right"
+              },
+              {
+                "noteId": "n5",
+                "beat": 6,
+                "lane": "red-1-0",
+                "kind": "note",
+                "dir": "up-left"
+              },
+              {
+                "noteId": "n6",
+                "beat": 7,
+                "lane": "blue-2-1",
+                "kind": "note",
+                "dir": "down-right"
+              },
+              {
+                "noteId": "n7",
+                "beat": 8,
+                "lane": "red-2-2",
+                "kind": "note",
+                "dir": "any"
+              },
+              {
+                "noteId": "n8",
+                "beat": 9,
+                "lane": "blue-1-1",
+                "kind": "bomb",
+                "dir": "any"
+              },
+              {
+                "noteId": "n9",
+                "beat": 10,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n10",
+                "beat": 11,
+                "lane": "blue-2-0",
+                "kind": "note",
+                "dir": "up-right"
+              },
+              {
+                "noteId": "w1",
+                "beat": 12,
+                "lane": "red-wall-left",
+                "kind": "wall",
+                "length": 2
+              }
+            ],
+            "windows": [
+              {
+                "grade": "perfect",
+                "within": 0.035
+              },
+              {
+                "grade": "good",
+                "within": 0.07
+              },
+              {
+                "grade": "ok",
+                "within": 0.1
+              }
+            ],
+            "points": {
+              "perfect": 115,
+              "good": 100,
+              "ok": 50,
+              "bad": 0,
+              "miss": 0
+            }
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "none",
+            "defaultRole": "",
+            "tuning": {
+              "startEnergy": 50,
+              "missEnergy": 10,
+              "badEnergy": 10,
+              "bombEnergy": 15,
+              "wallEnergy": 15,
+              "songSeconds": 30,
+              "sweepSeconds": 0.25,
+              "comboX2At": 2,
+              "comboX4At": 6,
+              "comboX8At": 14
+            }
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n1",
+            "time": 2,
+            "dir": "down",
+            "lane": "red-1-2",
+            "hand": "red"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimelineStarted"
+        },
+        {
+          "id": "NoteJudged",
+          "payload": {
+            "noteId": "n1",
+            "grade": "perfect",
+            "points": 115
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['game']['combo'].value == 1",
+        "top(Scores, 'points').points == 115",
+        "Lives['energy'].left == 50"
+      ],
+      "chain": true
+    },
+    {
+      "name": "Unplayed notes are swept as misses once their window has passed: two misses cost 20 energy, the combo stays at zero, and the third note is still open",
+      "state": {
+        "ChartDefs": [
+          {
+            "chartId": "sample-1",
+            "songId": "song-1",
+            "bpm": 120,
+            "offset": 1,
+            "difficulty": "Expert",
+            "notes": [
+              {
+                "noteId": "n1",
+                "beat": 2,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n2",
+                "beat": 3,
+                "lane": "blue-2-2",
+                "kind": "note",
+                "dir": "up"
+              },
+              {
+                "noteId": "n3",
+                "beat": 4,
+                "lane": "red-0-1",
+                "kind": "note",
+                "dir": "left"
+              },
+              {
+                "noteId": "n4",
+                "beat": 5,
+                "lane": "blue-3-1",
+                "kind": "note",
+                "dir": "right"
+              },
+              {
+                "noteId": "n5",
+                "beat": 6,
+                "lane": "red-1-0",
+                "kind": "note",
+                "dir": "up-left"
+              },
+              {
+                "noteId": "n6",
+                "beat": 7,
+                "lane": "blue-2-1",
+                "kind": "note",
+                "dir": "down-right"
+              },
+              {
+                "noteId": "n7",
+                "beat": 8,
+                "lane": "red-2-2",
+                "kind": "note",
+                "dir": "any"
+              },
+              {
+                "noteId": "n8",
+                "beat": 9,
+                "lane": "blue-1-1",
+                "kind": "bomb",
+                "dir": "any"
+              },
+              {
+                "noteId": "n9",
+                "beat": 10,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n10",
+                "beat": 11,
+                "lane": "blue-2-0",
+                "kind": "note",
+                "dir": "up-right"
+              },
+              {
+                "noteId": "w1",
+                "beat": 12,
+                "lane": "red-wall-left",
+                "kind": "wall",
+                "length": 2
+              }
+            ],
+            "windows": [
+              {
+                "grade": "perfect",
+                "within": 0.035
+              },
+              {
+                "grade": "good",
+                "within": 0.07
+              },
+              {
+                "grade": "ok",
+                "within": 0.1
+              }
+            ],
+            "points": {
+              "perfect": 115,
+              "good": 100,
+              "ok": 50,
+              "bad": 0,
+              "miss": 0
+            }
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "none",
+            "defaultRole": "",
+            "tuning": {
+              "startEnergy": 50,
+              "missEnergy": 10,
+              "badEnergy": 10,
+              "bombEnergy": 15,
+              "wallEnergy": 15,
+              "songSeconds": 30,
+              "sweepSeconds": 0.25,
+              "comboX2At": 2,
+              "comboX4At": 6,
+              "comboX8At": 14
+            }
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "wait": 3
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "NoteJudged",
+          "payload": {
+            "noteId": "n1",
+            "grade": "miss"
+          }
+        },
+        {
+          "id": "NoteJudged",
+          "payload": {
+            "noteId": "n2",
+            "grade": "miss"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives['energy'].left == 30",
+        "Tallies['game']['combo'].value == 0",
+        "count(where(NoteState, 'grade', 'miss')) == 2"
+      ],
+      "chain": true
+    },
+    {
+      "name": "Cutting a bomb is graded bad, costs 15 energy once (not twice as a miss), and resets the combo",
+      "state": {
+        "ChartDefs": [
+          {
+            "chartId": "sample-1",
+            "songId": "song-1",
+            "bpm": 120,
+            "offset": 1,
+            "difficulty": "Expert",
+            "notes": [
+              {
+                "noteId": "n1",
+                "beat": 2,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n2",
+                "beat": 3,
+                "lane": "blue-2-2",
+                "kind": "note",
+                "dir": "up"
+              },
+              {
+                "noteId": "n3",
+                "beat": 4,
+                "lane": "red-0-1",
+                "kind": "note",
+                "dir": "left"
+              },
+              {
+                "noteId": "n4",
+                "beat": 5,
+                "lane": "blue-3-1",
+                "kind": "note",
+                "dir": "right"
+              },
+              {
+                "noteId": "n5",
+                "beat": 6,
+                "lane": "red-1-0",
+                "kind": "note",
+                "dir": "up-left"
+              },
+              {
+                "noteId": "n6",
+                "beat": 7,
+                "lane": "blue-2-1",
+                "kind": "note",
+                "dir": "down-right"
+              },
+              {
+                "noteId": "n7",
+                "beat": 8,
+                "lane": "red-2-2",
+                "kind": "note",
+                "dir": "any"
+              },
+              {
+                "noteId": "n8",
+                "beat": 9,
+                "lane": "blue-1-1",
+                "kind": "bomb",
+                "dir": "any"
+              },
+              {
+                "noteId": "n9",
+                "beat": 10,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n10",
+                "beat": 11,
+                "lane": "blue-2-0",
+                "kind": "note",
+                "dir": "up-right"
+              },
+              {
+                "noteId": "w1",
+                "beat": 12,
+                "lane": "red-wall-left",
+                "kind": "wall",
+                "length": 2
+              }
+            ],
+            "windows": [
+              {
+                "grade": "perfect",
+                "within": 0.035
+              },
+              {
+                "grade": "good",
+                "within": 0.07
+              },
+              {
+                "grade": "ok",
+                "within": 0.1
+              }
+            ],
+            "points": {
+              "perfect": 115,
+              "good": 100,
+              "ok": 50,
+              "bad": 0,
+              "miss": 0
+            }
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "none",
+            "defaultRole": "",
+            "tuning": {
+              "startEnergy": 50,
+              "missEnergy": 10,
+              "badEnergy": 10,
+              "bombEnergy": 15,
+              "wallEnergy": 15,
+              "songSeconds": 30,
+              "sweepSeconds": 0.25,
+              "comboX2At": 2,
+              "comboX4At": 6,
+              "comboX8At": 14
+            }
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n8",
+            "time": 5.5,
+            "dir": "down",
+            "lane": "blue-1-1",
+            "hand": "blue"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "NoteJudged",
+          "payload": {
+            "noteId": "n8",
+            "grade": "bad",
+            "kind": "bomb"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives['energy'].left == 35",
+        "Tallies['game']['combo'].value == 0"
+      ],
+      "chain": true
+    },
+    {
+      "name": "A cut in the wrong direction is graded bad: no points, the combo that the good cut built is lost, and 10 energy goes",
+      "state": {
+        "ChartDefs": [
+          {
+            "chartId": "sample-1",
+            "songId": "song-1",
+            "bpm": 120,
+            "offset": 1,
+            "difficulty": "Expert",
+            "notes": [
+              {
+                "noteId": "n1",
+                "beat": 2,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n2",
+                "beat": 3,
+                "lane": "blue-2-2",
+                "kind": "note",
+                "dir": "up"
+              },
+              {
+                "noteId": "n3",
+                "beat": 4,
+                "lane": "red-0-1",
+                "kind": "note",
+                "dir": "left"
+              },
+              {
+                "noteId": "n4",
+                "beat": 5,
+                "lane": "blue-3-1",
+                "kind": "note",
+                "dir": "right"
+              },
+              {
+                "noteId": "n5",
+                "beat": 6,
+                "lane": "red-1-0",
+                "kind": "note",
+                "dir": "up-left"
+              },
+              {
+                "noteId": "n6",
+                "beat": 7,
+                "lane": "blue-2-1",
+                "kind": "note",
+                "dir": "down-right"
+              },
+              {
+                "noteId": "n7",
+                "beat": 8,
+                "lane": "red-2-2",
+                "kind": "note",
+                "dir": "any"
+              },
+              {
+                "noteId": "n8",
+                "beat": 9,
+                "lane": "blue-1-1",
+                "kind": "bomb",
+                "dir": "any"
+              },
+              {
+                "noteId": "n9",
+                "beat": 10,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n10",
+                "beat": 11,
+                "lane": "blue-2-0",
+                "kind": "note",
+                "dir": "up-right"
+              },
+              {
+                "noteId": "w1",
+                "beat": 12,
+                "lane": "red-wall-left",
+                "kind": "wall",
+                "length": 2
+              }
+            ],
+            "windows": [
+              {
+                "grade": "perfect",
+                "within": 0.035
+              },
+              {
+                "grade": "good",
+                "within": 0.07
+              },
+              {
+                "grade": "ok",
+                "within": 0.1
+              }
+            ],
+            "points": {
+              "perfect": 115,
+              "good": 100,
+              "ok": 50,
+              "bad": 0,
+              "miss": 0
+            }
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "none",
+            "defaultRole": "",
+            "tuning": {
+              "startEnergy": 50,
+              "missEnergy": 10,
+              "badEnergy": 10,
+              "bombEnergy": 15,
+              "wallEnergy": 15,
+              "songSeconds": 30,
+              "sweepSeconds": 0.25,
+              "comboX2At": 2,
+              "comboX4At": 6,
+              "comboX8At": 14
+            }
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n1",
+            "time": 2,
+            "dir": "down",
+            "lane": "red-1-2",
+            "hand": "red"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n2",
+            "time": 2.5,
+            "dir": "down",
+            "lane": "blue-2-2",
+            "hand": "blue"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "NoteJudged",
+          "payload": {
+            "noteId": "n2",
+            "grade": "bad"
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['game']['combo'].value == 0",
+        "top(Scores, 'points').points == 115",
+        "Lives['energy'].left == 40"
+      ],
+      "chain": true
+    },
+    {
+      "name": "Energy runs out in the middle of a song: a bomb and three wall touches take 50 energy to zero, and the win rule ends the song as a loss",
+      "state": {
+        "ChartDefs": [
+          {
+            "chartId": "sample-1",
+            "songId": "song-1",
+            "bpm": 120,
+            "offset": 1,
+            "difficulty": "Expert",
+            "notes": [
+              {
+                "noteId": "n1",
+                "beat": 2,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n2",
+                "beat": 3,
+                "lane": "blue-2-2",
+                "kind": "note",
+                "dir": "up"
+              },
+              {
+                "noteId": "n3",
+                "beat": 4,
+                "lane": "red-0-1",
+                "kind": "note",
+                "dir": "left"
+              },
+              {
+                "noteId": "n4",
+                "beat": 5,
+                "lane": "blue-3-1",
+                "kind": "note",
+                "dir": "right"
+              },
+              {
+                "noteId": "n5",
+                "beat": 6,
+                "lane": "red-1-0",
+                "kind": "note",
+                "dir": "up-left"
+              },
+              {
+                "noteId": "n6",
+                "beat": 7,
+                "lane": "blue-2-1",
+                "kind": "note",
+                "dir": "down-right"
+              },
+              {
+                "noteId": "n7",
+                "beat": 8,
+                "lane": "red-2-2",
+                "kind": "note",
+                "dir": "any"
+              },
+              {
+                "noteId": "n8",
+                "beat": 9,
+                "lane": "blue-1-1",
+                "kind": "bomb",
+                "dir": "any"
+              },
+              {
+                "noteId": "n9",
+                "beat": 10,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n10",
+                "beat": 11,
+                "lane": "blue-2-0",
+                "kind": "note",
+                "dir": "up-right"
+              },
+              {
+                "noteId": "w1",
+                "beat": 12,
+                "lane": "red-wall-left",
+                "kind": "wall",
+                "length": 2
+              }
+            ],
+            "windows": [
+              {
+                "grade": "perfect",
+                "within": 0.035
+              },
+              {
+                "grade": "good",
+                "within": 0.07
+              },
+              {
+                "grade": "ok",
+                "within": 0.1
+              }
+            ],
+            "points": {
+              "perfect": 115,
+              "good": 100,
+              "ok": 50,
+              "bad": 0,
+              "miss": 0
+            }
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "none",
+            "defaultRole": "",
+            "tuning": {
+              "startEnergy": 50,
+              "missEnergy": 10,
+              "badEnergy": 10,
+              "bombEnergy": 15,
+              "wallEnergy": 15,
+              "songSeconds": 30,
+              "sweepSeconds": 0.25,
+              "comboX2At": 2,
+              "comboX4At": 6,
+              "comboX8At": 14
+            }
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n8",
+            "time": 5.5,
+            "dir": "down",
+            "lane": "blue-1-1",
+            "hand": "blue"
+          }
+        },
+        {
+          "id": "Collided",
+          "payload": {
+            "a": "head-p1",
+            "b": "wall-w1",
+            "impulse": 1
+          }
+        },
+        {
+          "id": "Collided",
+          "payload": {
+            "a": "head-p1",
+            "b": "wall-w1",
+            "impulse": 1
+          }
+        },
+        {
+          "id": "Collided",
+          "payload": {
+            "a": "head-p1",
+            "b": "wall-w1",
+            "impulse": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LivesOut",
+          "payload": {
+            "pool": "energy"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "loser": "players",
+            "reason": "out of lives"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives['energy'].left == 0",
+        "Outcome.reason == 'out of lives'"
+      ],
+      "chain": true
+    },
+    {
+      "name": "A full song played perfectly: the combo multiplier pays 2530 points (x1, x2, x4 by the combo before each cut), the song timer ends it and the top score wins",
+      "state": {
+        "ChartDefs": [
+          {
+            "chartId": "sample-1",
+            "songId": "song-1",
+            "bpm": 120,
+            "offset": 1,
+            "difficulty": "Expert",
+            "notes": [
+              {
+                "noteId": "n1",
+                "beat": 2,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n2",
+                "beat": 3,
+                "lane": "blue-2-2",
+                "kind": "note",
+                "dir": "up"
+              },
+              {
+                "noteId": "n3",
+                "beat": 4,
+                "lane": "red-0-1",
+                "kind": "note",
+                "dir": "left"
+              },
+              {
+                "noteId": "n4",
+                "beat": 5,
+                "lane": "blue-3-1",
+                "kind": "note",
+                "dir": "right"
+              },
+              {
+                "noteId": "n5",
+                "beat": 6,
+                "lane": "red-1-0",
+                "kind": "note",
+                "dir": "up-left"
+              },
+              {
+                "noteId": "n6",
+                "beat": 7,
+                "lane": "blue-2-1",
+                "kind": "note",
+                "dir": "down-right"
+              },
+              {
+                "noteId": "n7",
+                "beat": 8,
+                "lane": "red-2-2",
+                "kind": "note",
+                "dir": "any"
+              },
+              {
+                "noteId": "n8",
+                "beat": 9,
+                "lane": "blue-1-1",
+                "kind": "bomb",
+                "dir": "any"
+              },
+              {
+                "noteId": "n9",
+                "beat": 10,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n10",
+                "beat": 11,
+                "lane": "blue-2-0",
+                "kind": "note",
+                "dir": "up-right"
+              },
+              {
+                "noteId": "w1",
+                "beat": 12,
+                "lane": "red-wall-left",
+                "kind": "wall",
+                "length": 2
+              }
+            ],
+            "windows": [
+              {
+                "grade": "perfect",
+                "within": 0.035
+              },
+              {
+                "grade": "good",
+                "within": 0.07
+              },
+              {
+                "grade": "ok",
+                "within": 0.1
+              }
+            ],
+            "points": {
+              "perfect": 115,
+              "good": 100,
+              "ok": 50,
+              "bad": 0,
+              "miss": 0
+            }
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "none",
+            "defaultRole": "",
+            "tuning": {
+              "startEnergy": 50,
+              "missEnergy": 10,
+              "badEnergy": 10,
+              "bombEnergy": 15,
+              "wallEnergy": 15,
+              "songSeconds": 30,
+              "sweepSeconds": 0.25,
+              "comboX2At": 2,
+              "comboX4At": 6,
+              "comboX8At": 14
+            }
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n1",
+            "time": 2,
+            "dir": "down",
+            "lane": "red-1-2",
+            "hand": "red"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n2",
+            "time": 2.5,
+            "dir": "up",
+            "lane": "blue-2-2",
+            "hand": "blue"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n3",
+            "time": 3,
+            "dir": "left",
+            "lane": "red-0-1",
+            "hand": "red"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n4",
+            "time": 3.5,
+            "dir": "right",
+            "lane": "blue-3-1",
+            "hand": "blue"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n5",
+            "time": 4,
+            "dir": "up-left",
+            "lane": "red-1-0",
+            "hand": "red"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n6",
+            "time": 4.5,
+            "dir": "down-right",
+            "lane": "blue-2-1",
+            "hand": "blue"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n7",
+            "time": 5,
+            "dir": "any",
+            "lane": "red-2-2",
+            "hand": "red"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n9",
+            "time": 6,
+            "dir": "down",
+            "lane": "red-1-2",
+            "hand": "red"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n10",
+            "time": 6.5,
+            "dir": "up-right",
+            "lane": "blue-2-0",
+            "hand": "blue"
+          }
+        },
+        {
+          "wait": 31
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "game",
+            "reason": "time"
+          }
+        }
+      ],
+      "expectState": [
+        "top(Scores, 'points').points == 2530",
+        "Tallies['game']['points'].value == 2530",
+        "Outcome.winner == 'game'",
+        "Lives['energy'].left == 50"
+      ],
+      "maxEvents": 1000,
+      "chain": true
+    },
+    {
+      "name": "Refuse: a note already judged cannot be cut again (the second JudgeHit is refused and scores nothing)",
+      "state": {
+        "ChartDefs": [
+          {
+            "chartId": "sample-1",
+            "songId": "song-1",
+            "bpm": 120,
+            "offset": 1,
+            "difficulty": "Expert",
+            "notes": [
+              {
+                "noteId": "n1",
+                "beat": 2,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n2",
+                "beat": 3,
+                "lane": "blue-2-2",
+                "kind": "note",
+                "dir": "up"
+              },
+              {
+                "noteId": "n3",
+                "beat": 4,
+                "lane": "red-0-1",
+                "kind": "note",
+                "dir": "left"
+              },
+              {
+                "noteId": "n4",
+                "beat": 5,
+                "lane": "blue-3-1",
+                "kind": "note",
+                "dir": "right"
+              },
+              {
+                "noteId": "n5",
+                "beat": 6,
+                "lane": "red-1-0",
+                "kind": "note",
+                "dir": "up-left"
+              },
+              {
+                "noteId": "n6",
+                "beat": 7,
+                "lane": "blue-2-1",
+                "kind": "note",
+                "dir": "down-right"
+              },
+              {
+                "noteId": "n7",
+                "beat": 8,
+                "lane": "red-2-2",
+                "kind": "note",
+                "dir": "any"
+              },
+              {
+                "noteId": "n8",
+                "beat": 9,
+                "lane": "blue-1-1",
+                "kind": "bomb",
+                "dir": "any"
+              },
+              {
+                "noteId": "n9",
+                "beat": 10,
+                "lane": "red-1-2",
+                "kind": "note",
+                "dir": "down"
+              },
+              {
+                "noteId": "n10",
+                "beat": 11,
+                "lane": "blue-2-0",
+                "kind": "note",
+                "dir": "up-right"
+              },
+              {
+                "noteId": "w1",
+                "beat": 12,
+                "lane": "red-wall-left",
+                "kind": "wall",
+                "length": 2
+              }
+            ],
+            "windows": [
+              {
+                "grade": "perfect",
+                "within": 0.035
+              },
+              {
+                "grade": "good",
+                "within": 0.07
+              },
+              {
+                "grade": "ok",
+                "within": 0.1
+              }
+            ],
+            "points": {
+              "perfect": 115,
+              "good": 100,
+              "ok": 50,
+              "bad": 0,
+              "miss": 0
+            }
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "scoreToWin": 0,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "none",
+            "defaultRole": "",
+            "tuning": {
+              "startEnergy": 50,
+              "missEnergy": 10,
+              "badEnergy": 10,
+              "bombEnergy": 15,
+              "wallEnergy": 15,
+              "songSeconds": 30,
+              "sweepSeconds": 0.25,
+              "comboX2At": 2,
+              "comboX4At": 6,
+              "comboX8At": 14
+            }
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n1",
+            "time": 2,
+            "dir": "down",
+            "lane": "red-1-2",
+            "hand": "red"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n1",
+            "time": 2,
+            "dir": "down",
+            "lane": "red-1-2",
+            "hand": "red"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "noteId": "n1"
+          },
+          "refused": true
+        }
+      ],
+      "expectState": [
+        "top(Scores, 'points').points == 115",
+        "Tallies['game']['combo'].value == 1"
+      ],
+      "chain": true
+    }
+  ],
+  "content": [
+    {
+      "table": "ChartDefs",
+      "rows": "One sample chart (120 BPM, one second before beat 0): ten notes in red and blue, cut directions from up to any (dots), one bomb and one wall. Three timing windows (perfect, good, ok) and the points per grade."
+    },
+    {
+      "table": "GameRules",
+      "rows": "One row: no round timer, solo, one life pool, and tuning: energy start, costs of a miss, a bad cut, a bomb and a wall, the song length, the sweep interval and the combo steps for x2, x4 and x8."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Song clock and beat",
+      "to": "TimelineState and ClockState (timeline)",
+      "how": "StartTimeline stamps startedAt; a hit's time minus startedAt is compared with each note's beat time"
+    },
+    {
+      "concept": "Note hit (saber cut)",
+      "to": "JudgeHit, graded by ChartDefs.windows (timeline)",
+      "how": "The engine sends JudgeHit with the saber's cut direction and lane; the grade is the window the time falls in"
+    },
+    {
+      "concept": "Missed note",
+      "to": "SweepNotes, NoteJudged grade miss (timeline)",
+      "how": "Each sweep judges an unplayed note as a miss once its widest window has passed"
+    },
+    {
+      "concept": "Bomb",
+      "to": "NoteJudged kind bomb, bomb-cost link (timeline, vitals)",
+      "how": "Cutting a bomb is graded bad and costs bombEnergy from the energy pool"
+    },
+    {
+      "concept": "Wall",
+      "to": "Collided from the physical world, wall-cost link (space, vitals)",
+      "how": "Head contact with a wall costs wallEnergy; the chart's wall timing is not used by the model"
+    },
+    {
+      "concept": "Energy bar that ends the song",
+      "to": "Lives['energy'] and win-lives-out (vitals, win)",
+      "how": "Each cost is a LoseLife on the energy pool; empty sends LivesOut and then DeclareOutcome"
+    },
+    {
+      "concept": "Combo and multiplier",
+      "to": "Tallies combo, award-points link (tallies, scoring)",
+      "how": "Combo rises on any window, resets otherwise; the points multiply by the step read from the combo before the cut"
+    },
+    {
+      "concept": "Score",
+      "to": "Scores via AwardPoints (scoring, points-direct)",
+      "how": "Only the award link scores"
+    },
+    {
+      "concept": "Song end and win",
+      "to": "Timer song and win-timer (win)",
+      "how": "The song timer's end decides by top score, with a draw on a tie"
+    },
+    {
+      "concept": "Saved best score",
+      "to": "TallyBests via RecordBest (tallies)",
+      "how": "OutcomeReached records the points tally"
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Song clock, chart and notes (timeline)",
+      "home": "A conductor MonoBehaviour that reads the AudioSource's DSP time for the song clock, with ChartDefs as ScriptableObjects"
+    },
+    {
+      "thing": "Saber hits (JudgeHit)",
+      "home": "Saber MonoBehaviours with a trigger collider on each note prefab, calling the match command with the cut direction and the lane"
+    },
+    {
+      "thing": "Energy, combo and score",
+      "home": "Match-state NetworkBehaviour-free plain C# service (single player), kept in a MonoBehaviour that persists for the song"
+    },
+    {
+      "thing": "Wall contact (Collided)",
+      "home": "A head collider in the XR rig that raises a Collided event on each wall contact start"
+    },
+    {
+      "thing": "Best score save",
+      "home": "Serialized JSON save file (TallyBests)"
+    },
+    {
+      "thing": "Hit cues and HUD",
+      "home": "Cue listeners for the hit sound and haptics; a uGUI or UI Toolkit canvas for energy and combo, placed in world space"
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 60,
+    "verdict": "strains",
+    "summary": "The core loop of a rhythm game fits v1.2 with no extensions: the song clock and chart (timeline), timing-window grading, a combo that multiplies points (tallies, scoring), an energy pool that ends the song (vitals, win-lives-out) and the song timer that decides the win all run through the chain, and seven scenarios pass. It strains where the genre's scoring is about how a cut is made rather than when: JudgeHit has no accuracy or swing input, and it records the hand but never checks it against the note colour. Walls are only a Collided report from the engine, so the chart's wall timing is unused.",
+    "extensions": 0,
+    "strengths": [
+      "The song clock is the model's own: StartTimeline and JudgeHit grade a hit against beat times (scenario 1, perfect at 115 points).",
+      "Misses come from the model, not the engine: SweepNotes judges unplayed notes once their widest window has passed (scenario 2).",
+      "Combo, multiplier and points are plain links over tallies and rules; the x4 multiplier on the seventh cut is checked by the total of 2530 (scenario 6).",
+      "Energy as a Lives pool gives the fail state for free: bombs, bad cuts, misses and wall touches all lower it, and LivesOut drives win-lives-out (scenario 5).",
+      "Refuse works for a note judged twice (scenario 7), and the timing window is judged once per note.",
+      "The VR, motion, music and solo settings check against Unity (vr-tracking, motion-input and audio-sync are all yes)."
+    ],
+    "scenariosProve": [
+      "S1: a perfect cut pays 115 and starts the combo, energy untouched.",
+      "S2: sweeps judge the first two notes as misses and take 20 energy; a note whose window is still open is left alone.",
+      "S3: a bomb is graded bad once, charges bombEnergy once, and resets the combo.",
+      "S4: a wrong-direction cut is bad, scores nothing and resets the combo; the lane encoding of the note colour is what makes the cut bad.",
+      "S5: a bomb and three wall reports empty the pool; LivesOut ends the song as a loss.",
+      "S6: a full song of nine perfect cuts totals 2530 with the combo multiplier, and the song timer ends it with the top score as winner.",
+      "S7: the second JudgeHit on a note is refused."
+    ],
+    "gaps": [
+      "Cut accuracy and swing (scenarios 1 and 6): JudgeHit has no accuracy input and ChartDefs.points is per timing grade only. A perfect-timed cut with a poor swing scores the full 115, and the game's own scoring is split between timing, accuracy and swing.",
+      "Note colour (scenario 4): JudgeHit carries hand but no rule checks it against the note's colour. The file works around it by sending the colour inside the lane string, so a wrong-hand cut is graded bad only through the lane match.",
+      "Walls (scenario 5): ChartDefs gives a wall its beat and length, but no rule reads them. Head contact is judged only by Collided, which has no contact start or end and no wall kind; a contact that lasts two frames would charge wallEnergy twice unless the engine debounces it.",
+      "Engine homes (review of unity): Lives and Scores are keyedBy game with authority replicated, so the homes suggest a NetworkVariable on a match object and a server-side rules authority. In a single-player VR game neither is needed, and settings.players solo does not change the homes.",
+      "Hit-to-note matching depends on lane strings (the file encodes colour and cell as \"red-1-2\"); the model has no note id per saber, so a cut that could match two notes at once is resolved by the engine, not the model."
+    ],
+    "recommendations": [
+      "JudgeHit: add an accuracy input (a number from the swing) and let ChartDefs.points or a scoring rule read it; this closes the first gap and makes the points match the game.",
+      "JudgeHit: compare hand with a note field (a colour or hand), in the same wrong expression as dir and lane. Scenario 4 then does not need the lane workaround.",
+      "Chart: a wall (or obstacle) timing kind in ChartDefs, with a window the model can judge like a note, and a contact event with begin and end so one touch is one charge.",
+      "Homes and roles: when settings.players is solo (or the game has no server), let the homes read the settings, so the single-player layout is a plain service rather than NetworkVariables.",
+      "Multiplier steps as a tuning table rather than links; the link is simple now but will grow with more steps per song."
+    ],
+    "genrePattern": {
+      "genre": "Rhythm: timed cutting to music, in VR",
+      "signatureMechanics": [
+        "A song clock in beats with notes that must be hit on time",
+        "A directional cut that must match the note direction (and hand)",
+        "Timing-window grading with a combo that multiplies the points",
+        "Bombs to avoid cutting and walls to dodge",
+        "An energy bar that ends the song when empty"
+      ],
+      "modulesThatMatter": [
+        "timeline (song clock, ChartDefs, JudgeHit, SweepNotes)",
+        "tallies (combo and the points tally)",
+        "scoring with points-direct (only the award link scores)",
+        "vitals (energy as a Lives pool) with win-lives-out",
+        "space (head contact as Collided, for walls)",
+        "win with win-any over win-timer and win-lives-out"
+      ],
+      "questionsThatWouldPickThis": [
+        "Does the game follow a piece of music, so that what the player does has to land on the beat?",
+        "Do you score for hitting on time, with bonuses for streaks of good hits?",
+        "Do you lose when your energy bar runs out, which falls with mistakes?",
+        "Do you have to avoid some objects, such as bombs or walls, rather than hit them?",
+        "Is the game played in VR or with motion controllers?",
+        "Does the song end the game, and does the highest score win when it does?",
+        "Do you have to cut each note in a particular direction, and with a particular hand?"
+      ],
+      "missingSettings": [
+        "Hand per note: which controller must cut a note. The input setting describes the device, not what each note asks for.",
+        "Hit quality: how precise a cut must be to count as good (accuracy and swing). Nothing in gameSettings describes what counts as a good hit.",
+        "Song or chart choice: which piece of music and chart a session plays. Session length covers how long, but not what is played."
+      ]
+    }
+  },
+  "tuning": {
+    "ChartDefs": [
+      {
+        "chartId": "sample-1",
+        "songId": "song-1",
+        "bpm": 120,
+        "offset": 1,
+        "difficulty": "Expert",
+        "notes": [
+          {
+            "noteId": "n1",
+            "beat": 2,
+            "lane": "red-1-2",
+            "kind": "note",
+            "dir": "down"
+          },
+          {
+            "noteId": "n2",
+            "beat": 3,
+            "lane": "blue-2-2",
+            "kind": "note",
+            "dir": "up"
+          },
+          {
+            "noteId": "n3",
+            "beat": 4,
+            "lane": "red-0-1",
+            "kind": "note",
+            "dir": "left"
+          },
+          {
+            "noteId": "n4",
+            "beat": 5,
+            "lane": "blue-3-1",
+            "kind": "note",
+            "dir": "right"
+          },
+          {
+            "noteId": "n5",
+            "beat": 6,
+            "lane": "red-1-0",
+            "kind": "note",
+            "dir": "up-left"
+          },
+          {
+            "noteId": "n6",
+            "beat": 7,
+            "lane": "blue-2-1",
+            "kind": "note",
+            "dir": "down-right"
+          },
+          {
+            "noteId": "n7",
+            "beat": 8,
+            "lane": "red-2-2",
+            "kind": "note",
+            "dir": "any"
+          },
+          {
+            "noteId": "n8",
+            "beat": 9,
+            "lane": "blue-1-1",
+            "kind": "bomb",
+            "dir": "any"
+          },
+          {
+            "noteId": "n9",
+            "beat": 10,
+            "lane": "red-1-2",
+            "kind": "note",
+            "dir": "down"
+          },
+          {
+            "noteId": "n10",
+            "beat": 11,
+            "lane": "blue-2-0",
+            "kind": "note",
+            "dir": "up-right"
+          },
+          {
+            "noteId": "w1",
+            "beat": 12,
+            "lane": "red-wall-left",
+            "kind": "wall",
+            "length": 2
+          }
+        ],
+        "windows": [
+          {
+            "grade": "perfect",
+            "within": 0.035
+          },
+          {
+            "grade": "good",
+            "within": 0.07
+          },
+          {
+            "grade": "ok",
+            "within": 0.1
+          }
+        ],
+        "points": {
+          "perfect": 115,
+          "good": 100,
+          "ok": 50,
+          "bad": 0,
+          "miss": 0
+        }
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 1,
+        "teamCount": 1,
+        "seed": 0,
+        "respawnSeconds": 0,
+        "vote": "none",
+        "defaultRole": "",
+        "tuning": {
+          "startEnergy": 50,
+          "missEnergy": 10,
+          "badEnergy": 10,
+          "bombEnergy": 15,
+          "wallEnergy": 15,
+          "songSeconds": 30,
+          "sweepSeconds": 0.25,
+          "comboX2At": 2,
+          "comboX4At": 6,
+          "comboX8At": 14
+        }
+      }
+    ]
+  },
+  "tuningNote": "Designed for this plan, not the game's published values: 120 BPM with a one second offset, a sample chart of ten notes, windows of 35, 70 and 100 ms, points per grade of 115, 100 and 50, combo steps at 2, 6 and 14 for x2, x4 and x8 (the x2 and x4 steps are close to what players report, not checked), energy starting at 50 with costs of 10, 10, 15 and 15. Times are seconds, energy is a percentage of the bar.",
+  "tuningGaps": [
+    "Cut accuracy (the swing angle, pre-swing and post-swing scores): JudgeHit carries no accuracy field, so a perfect timing with a poor cut scores the full 115.",
+    "Wall timing from the chart: ChartDefs has the wall's beat and length, but no rule reads them; the head contact is judged only by the engine's Collided report.",
+    "Note colour: JudgeHit has a hand field that no rule checks against the note's colour; the file encodes the colour in the lane string as a workaround."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimelineStarted (from Music timeline).",
+        "ids": [
+          "timeline",
+          "TimelineStarted"
+        ]
+      }
+    ],
+    "modules": [
+      "space",
+      "vitals",
+      "tallies",
+      "scoring",
+      "win",
+      "timeline"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "space",
+      "vitals",
+      "scoring",
+      "win",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "timeline"
+    ],
+    "capabilities": [
+      {
+        "id": "audio-sync",
+        "name": "Gameplay locked to the music clock",
+        "by": "Music timeline",
+        "support": "yes"
+      },
+      {
+        "id": "vr-tracking",
+        "name": "VR headset and tracked hands",
+        "by": "the view setting (In VR)",
+        "support": "yes"
+      },
+      {
+        "id": "motion-input",
+        "name": "Motion controllers and gestures",
+        "by": "the input setting (Motion controllers)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 19,
+    "totalSystems": 81,
+    "usedPercent": 23,
+    "usedModules": 6,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "A perfect cut on the first note scores 115 at x1 and makes the combo one; energy is untouched",
+        "sent": [
+          {
+            "link": "start-song",
+            "send": "SetLives",
+            "fields": {
+              "pool": "energy",
+              "left": 50
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimeline",
+            "fields": {
+              "chartId": "sample-1",
+              "sweepSeconds": 0.25
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimer",
+            "fields": {
+              "name": "song",
+              "seconds": 30
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n1",
+              "time": 2,
+              "dir": "down",
+              "lane": "red-1-2",
+              "hand": "red"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "award-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "cut",
+              "points": 115
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "award-points",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "points",
+              "amount": 115
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "combo-up",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TimelineStarted",
+          "NoteJudged",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Unplayed notes are swept as misses once their window has passed: two misses cost 20 energy, the combo stays at zero, and the third note is still open",
+        "sent": [
+          {
+            "link": "start-song",
+            "send": "SetLives",
+            "fields": {
+              "pool": "energy",
+              "left": 50
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimeline",
+            "fields": {
+              "chartId": "sample-1",
+              "sweepSeconds": 0.25
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimer",
+            "fields": {
+              "name": "song",
+              "seconds": 30
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "combo-reset",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "miss-cost",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "energy",
+              "count": 10
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "combo-reset",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "miss-cost",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "energy",
+              "count": 10
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TimelineStarted",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TimerExpired"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Cutting a bomb is graded bad, costs 15 energy once (not twice as a miss), and resets the combo",
+        "sent": [
+          {
+            "link": "start-song",
+            "send": "SetLives",
+            "fields": {
+              "pool": "energy",
+              "left": 50
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimeline",
+            "fields": {
+              "chartId": "sample-1",
+              "sweepSeconds": 0.25
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimer",
+            "fields": {
+              "name": "song",
+              "seconds": 30
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n8",
+              "time": 5.5,
+              "dir": "down",
+              "lane": "blue-1-1",
+              "hand": "blue"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "combo-reset",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "bomb-cost",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "energy",
+              "count": 15
+            },
+            "on": "NoteJudged"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TimelineStarted",
+          "NoteJudged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A cut in the wrong direction is graded bad: no points, the combo that the good cut built is lost, and 10 energy goes",
+        "sent": [
+          {
+            "link": "start-song",
+            "send": "SetLives",
+            "fields": {
+              "pool": "energy",
+              "left": 50
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimeline",
+            "fields": {
+              "chartId": "sample-1",
+              "sweepSeconds": 0.25
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimer",
+            "fields": {
+              "name": "song",
+              "seconds": 30
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n1",
+              "time": 2,
+              "dir": "down",
+              "lane": "red-1-2",
+              "hand": "red"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "award-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "cut",
+              "points": 115
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "award-points",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "points",
+              "amount": 115
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "combo-up",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n2",
+              "time": 2.5,
+              "dir": "down",
+              "lane": "blue-2-2",
+              "hand": "blue"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "combo-reset",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "miss-cost",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "energy",
+              "count": 10
+            },
+            "on": "NoteJudged"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TimelineStarted",
+          "NoteJudged",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "NoteJudged",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Energy runs out in the middle of a song: a bomb and three wall touches take 50 energy to zero, and the win rule ends the song as a loss",
+        "sent": [
+          {
+            "link": "start-song",
+            "send": "SetLives",
+            "fields": {
+              "pool": "energy",
+              "left": 50
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimeline",
+            "fields": {
+              "chartId": "sample-1",
+              "sweepSeconds": 0.25
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimer",
+            "fields": {
+              "name": "song",
+              "seconds": 30
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n8",
+              "time": 5.5,
+              "dir": "down",
+              "lane": "blue-1-1",
+              "hand": "blue"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "combo-reset",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "bomb-cost",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "energy",
+              "count": 15
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "wall-cost",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "energy",
+              "count": 15
+            },
+            "on": "Collided"
+          },
+          {
+            "link": "wall-cost",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "energy",
+              "count": 15
+            },
+            "on": "Collided"
+          },
+          {
+            "link": "wall-cost",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "energy",
+              "count": 15
+            },
+            "on": "Collided"
+          },
+          {
+            "link": "rule:win-lives-out",
+            "send": "DeclareOutcome",
+            "fields": {
+              "loser": "players",
+              "reason": "out of lives"
+            },
+            "on": "LivesOut"
+          },
+          {
+            "link": "save-best",
+            "send": "RecordBest",
+            "fields": {
+              "for": "game",
+              "name": "points"
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TimelineStarted",
+          "NoteJudged",
+          "Collided",
+          "Collided",
+          "Collided",
+          "LivesOut",
+          "OutcomeReached",
+          "NewBest"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A full song played perfectly: the combo multiplier pays 2530 points (x1, x2, x4 by the combo before each cut), the song timer ends it and the top score wins",
+        "sent": [
+          {
+            "link": "start-song",
+            "send": "SetLives",
+            "fields": {
+              "pool": "energy",
+              "left": 50
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimeline",
+            "fields": {
+              "chartId": "sample-1",
+              "sweepSeconds": 0.25
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimer",
+            "fields": {
+              "name": "song",
+              "seconds": 30
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n1",
+              "time": 2,
+              "dir": "down",
+              "lane": "red-1-2",
+              "hand": "red"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "award-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "cut",
+              "points": 115
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "award-points",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "points",
+              "amount": 115
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "combo-up",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n2",
+              "time": 2.5,
+              "dir": "up",
+              "lane": "blue-2-2",
+              "hand": "blue"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "award-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "cut",
+              "points": 115
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "award-points",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "points",
+              "amount": 115
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "combo-up",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n3",
+              "time": 3,
+              "dir": "left",
+              "lane": "red-0-1",
+              "hand": "red"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "award-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "cut",
+              "points": 230
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "award-points",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "points",
+              "amount": 230
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "combo-up",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n4",
+              "time": 3.5,
+              "dir": "right",
+              "lane": "blue-3-1",
+              "hand": "blue"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "award-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "cut",
+              "points": 230
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "award-points",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "points",
+              "amount": 230
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "combo-up",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n5",
+              "time": 4,
+              "dir": "up-left",
+              "lane": "red-1-0",
+              "hand": "red"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "award-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "cut",
+              "points": 230
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "award-points",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "points",
+              "amount": 230
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "combo-up",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n6",
+              "time": 4.5,
+              "dir": "down-right",
+              "lane": "blue-2-1",
+              "hand": "blue"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "award-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "cut",
+              "points": 230
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "award-points",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "points",
+              "amount": 230
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "combo-up",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n7",
+              "time": 5,
+              "dir": "any",
+              "lane": "red-2-2",
+              "hand": "red"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "award-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "cut",
+              "points": 460
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "award-points",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "points",
+              "amount": 460
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "combo-up",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n9",
+              "time": 6,
+              "dir": "down",
+              "lane": "red-1-2",
+              "hand": "red"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "award-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "cut",
+              "points": 460
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "award-points",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "points",
+              "amount": 460
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "combo-up",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n10",
+              "time": 6.5,
+              "dir": "up-right",
+              "lane": "blue-2-0",
+              "hand": "blue"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "award-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "cut",
+              "points": 460
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "award-points",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "points",
+              "amount": 460
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "combo-up",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:win-timer#1",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "time",
+              "winner": "game"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "save-best",
+            "send": "RecordBest",
+            "fields": {
+              "for": "game",
+              "name": "points"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TimelineStarted",
+          "NoteJudged",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "NoteJudged",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "NoteJudged",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "NoteJudged",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "NoteJudged",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "NoteJudged",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "NoteJudged",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "NoteJudged",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "NoteJudged",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "OutcomeReached",
+          "NewBest",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Refuse: a note already judged cannot be cut again (the second JudgeHit is refused and scores nothing)",
+        "sent": [
+          {
+            "link": "start-song",
+            "send": "SetLives",
+            "fields": {
+              "pool": "energy",
+              "left": 50
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimeline",
+            "fields": {
+              "chartId": "sample-1",
+              "sweepSeconds": 0.25
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "start-song",
+            "send": "StartTimer",
+            "fields": {
+              "name": "song",
+              "seconds": 30
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n1",
+              "time": 2,
+              "dir": "down",
+              "lane": "red-1-2",
+              "hand": "red"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "award-points",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "cut",
+              "points": 115
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "award-points",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "points",
+              "amount": 115
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "combo-up",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n1",
+              "time": 2,
+              "dir": "down",
+              "lane": "red-1-2",
+              "hand": "red"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TimelineStarted",
+          "NoteJudged",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

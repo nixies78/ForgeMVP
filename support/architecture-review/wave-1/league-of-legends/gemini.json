@@ -1,0 +1,4949 @@
+{
+  "id": "league-of-legends",
+  "name": "League of Legends",
+  "type": "5v5 online MOBA: lane pushing, champion combat, item builds, jungle & neutral objectives",
+  "preset": "combat",
+  "engine": "unity",
+  "players": "10 (5v5)",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Two teams of five champions battle across three lanes and a jungle on Summoner's Rift, farming minion waves and jungle camps for gold and XP, buying items from the base shop, contesting neutral objectives (Dragon, Baron Nashor), and destroying enemy turrets to shatter the enemy Nexus.",
+  "settings": {
+    "view": "isometric",
+    "camera": [
+      "follow",
+      "free"
+    ],
+    "platform": "pc",
+    "input": "mouse-keyboard",
+    "session": "match",
+    "save": "scores",
+    "world": "match",
+    "time": "realtime",
+    "players": "online-small"
+  },
+  "modules": [
+    "online",
+    "teams",
+    "space",
+    "spawning",
+    "motion",
+    "vision",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "ai",
+    "pathfinding",
+    "lanes",
+    "waves",
+    "squads",
+    "zones",
+    "inventory",
+    "economy",
+    "shop",
+    "triggers",
+    "tallies",
+    "objectives",
+    "win",
+    "progression",
+    "communication",
+    "voting"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "teams-chosen",
+    "spawn-fixed",
+    "move-character",
+    "calc-damage-types",
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "calc-damage-types": {
+      "types": "physical:armor, magic:magicResist, true:none"
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "red",
+          "result": "win",
+          "reads": [
+            "LifeState"
+          ],
+          "when": "exists(LifeState['nexus-blue']) and LifeState['nexus-blue'].alive == false",
+          "reason": "Blue Nexus destroyed"
+        },
+        {
+          "side": "blue",
+          "result": "win",
+          "reads": [
+            "LifeState"
+          ],
+          "when": "exists(LifeState['nexus-red']) and LifeState['nexus-red'].alive == false",
+          "reason": "Red Nexus destroyed"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "AttributeState": {
+      "default": "entity",
+      "player": "match"
+    },
+    "ActiveEffects": {
+      "default": "entity",
+      "player": "match"
+    },
+    "GrantedAbilities": {
+      "default": "entity",
+      "player": "match"
+    },
+    "LifeState": {
+      "default": "entity",
+      "player": "match"
+    },
+    "Tags": {
+      "default": "entity",
+      "player": "match"
+    },
+    "Motion": {
+      "default": "entity",
+      "player": "match"
+    },
+    "Inventories": {
+      "default": "entity",
+      "player": "match"
+    },
+    "EntityRegistry": {
+      "default": "round",
+      "player": "match"
+    },
+    "Timers": "match",
+    "Outcome": "match",
+    "Votes": "match",
+    "ObjectiveState": "match",
+    "Tallies": "match",
+    "Visibility": "match",
+    "ZoneOccupancy": "match",
+    "ZoneState": "match",
+    "Squads": "match",
+    "WaveState": "match"
+  },
+  "needs": [
+    "world-pointer"
+  ],
+  "tags": {
+    "commands": {
+      "ActivateAbility": [
+        "choice"
+      ],
+      "UseItem": [
+        "choice"
+      ]
+    },
+    "events": {
+      "Hit": [
+        "trigger"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "economy.bounty",
+      "if": {
+        "reads": [
+          "Players",
+          "EntityDefs"
+        ],
+        "test": "exists(event.by) and count(where(Players, 'entityId', event.by)) > 0 and default(EntityDefs[event.defId].bounty, 0) > 0"
+      },
+      "set": {
+        "currency": "gold"
+      },
+      "map": {
+        "playerId": "first(where(Players, 'entityId', event.by)).playerId",
+        "amount": "EntityDefs[event.defId].bounty"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "basic-attack-damage",
+      "on": "Hit",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "WeaponDefs"
+        ],
+        "test": "exists(WeaponDefs[event.weaponId].damageEffect)"
+      },
+      "map": {
+        "effectId": "WeaponDefs[event.weaponId].damageEffect",
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "minion-follow-lane",
+      "on": "EntitySpawned",
+      "send": "FollowLane",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'minion')"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "set": {
+        "pathId": "mid-lane"
+      },
+      "copy": false
+    },
+    {
+      "id": "cs-tally",
+      "on": "Died",
+      "send": "AddTally",
+      "if": {
+        "reads": [
+          "Tags",
+          "Players"
+        ],
+        "test": "hasTag(event.entityId, 'minion') and count(where(Players, 'entityId', event.by)) > 0"
+      },
+      "set": {
+        "name": "cs",
+        "amount": 1
+      },
+      "map": {
+        "for": "first(where(Players, 'entityId', event.by)).playerId"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "xp-on-kill",
+      "on": "Died",
+      "send": "AddTally",
+      "if": {
+        "reads": [
+          "Tags",
+          "Players"
+        ],
+        "test": "(hasTag(event.entityId, 'minion') or hasTag(event.entityId, 'champion')) and count(where(Players, 'entityId', event.by)) > 0"
+      },
+      "set": {
+        "name": "xp"
+      },
+      "map": {
+        "for": "first(where(Players, 'entityId', event.by)).playerId"
+      },
+      "expr": {
+        "amount": "if(hasTag(event.entityId, 'champion'), 150, 60)"
+      },
+      "copy": false,
+      "order": 3
+    },
+    {
+      "id": "champ-level-up",
+      "on": "TallyChanged",
+      "send": "AddTally",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'xp' and floor(event.value / 280) > floor(default(event.previous, 0) / 280)"
+      },
+      "set": {
+        "name": "level",
+        "amount": 1
+      },
+      "map": {
+        "for": "event.for"
+      },
+      "copy": false
+    },
+    {
+      "id": "kda-kill",
+      "on": "Died",
+      "send": "AddTally",
+      "if": {
+        "reads": [
+          "Tags",
+          "Players"
+        ],
+        "test": "hasTag(event.entityId, 'champion') and count(where(Players, 'entityId', event.by)) > 0"
+      },
+      "set": {
+        "name": "kills",
+        "amount": 1
+      },
+      "map": {
+        "for": "first(where(Players, 'entityId', event.by)).playerId"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "kda-death",
+      "on": "Died",
+      "send": "AddTally",
+      "if": {
+        "reads": [
+          "Tags",
+          "Players"
+        ],
+        "test": "hasTag(event.entityId, 'champion') and count(where(Players, 'entityId', event.entityId)) > 0"
+      },
+      "set": {
+        "name": "deaths",
+        "amount": 1
+      },
+      "map": {
+        "for": "first(where(Players, 'entityId', event.entityId)).playerId"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "champion-respawn-timer",
+      "on": "Died",
+      "send": "StartTimer",
+      "if": {
+        "reads": [
+          "Tags",
+          "Outcome"
+        ],
+        "test": "hasTag(event.entityId, 'champion') and not exists(Outcome)"
+      },
+      "set": {
+        "name": "respawn"
+      },
+      "map": {
+        "for": "event.entityId"
+      },
+      "expr": {
+        "seconds": "default(GameRules.respawnSeconds, 15)"
+      },
+      "copy": false,
+      "order": 4
+    },
+    {
+      "id": "champion-respawn",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [
+          "LifeState"
+        ],
+        "test": "event.name == 'respawn' and exists(LifeState[event.for]) and LifeState[event.for].alive == false"
+      },
+      "sends": [
+        {
+          "send": "Revive",
+          "map": {
+            "entityId": "event.for"
+          },
+          "set": {
+            "health": "max"
+          },
+          "copy": false
+        },
+        {
+          "send": "Teleport",
+          "map": {
+            "entityId": "event.for"
+          },
+          "set": {
+            "at": "fountain",
+            "resetVelocity": true
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "dragon-slain-buff",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Players",
+          "Teams"
+        ],
+        "test": "event.defId == 'dragon' and count(where(Players, 'entityId', event.by)) > 0"
+      },
+      "forEach": "where(Teams, 'teamId', Teams[first(where(Players, 'entityId', event.by)).playerId].teamId)",
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "dragonSlayer",
+        "source": "dragon"
+      },
+      "map": {
+        "target": "Players[item.playerId].entityId"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "dragon-slain-objective",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "event.defId == 'dragon' and count(where(Players, 'entityId', event.by)) > 0"
+      },
+      "sends": [
+        {
+          "send": "AdvanceObjective",
+          "set": {
+            "objectiveId": "slay-dragon",
+            "amount": 1
+          },
+          "map": {
+            "playerId": "first(where(Players, 'entityId', event.by)).playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "dragons",
+            "amount": 1
+          },
+          "map": {
+            "for": "Teams[first(where(Players, 'entityId', event.by)).playerId].teamId"
+          },
+          "copy": false
+        }
+      ],
+      "order": 3
+    },
+    {
+      "id": "turret-destroyed",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Tags",
+          "Players"
+        ],
+        "test": "hasTag(event.entityId, 'turret') and count(where(Players, 'entityId', event.by)) > 0"
+      },
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "turrets",
+            "amount": 1
+          },
+          "map": {
+            "for": "Teams[first(where(Players, 'entityId', event.by)).playerId].teamId"
+          },
+          "copy": false
+        },
+        {
+          "send": "AdvanceObjective",
+          "set": {
+            "objectiveId": "destroy-turret",
+            "amount": 1
+          },
+          "map": {
+            "playerId": "first(where(Players, 'entityId', event.by)).playerId"
+          },
+          "copy": false
+        }
+      ],
+      "order": 2
+    },
+    {
+      "use": "zones.enter-effect",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "default(ZoneDefs[event.zoneId].enterEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "ZoneDefs[event.zoneId].enterEffect",
+        "target": "event.entityId"
+      },
+      "set": {
+        "source": "zone"
+      },
+      "copy": false
+    },
+    {
+      "use": "zones.leave-effect",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "default(ZoneDefs[event.zoneId].leaveEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "ZoneDefs[event.zoneId].leaveEffect",
+        "target": "event.entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "surrender-outcome",
+      "on": "VoteResolved",
+      "send": "DeclareOutcome",
+      "if": {
+        "reads": [],
+        "test": "not event.tied and not event.skipped and (event.result == 'blue_ff' or event.result == 'red_ff')"
+      },
+      "expr": {
+        "winner": "if(event.result == 'blue_ff', 'red', 'blue')",
+        "loser": "if(event.result == 'blue_ff', 'blue', 'red')",
+        "reason": "'surrender'"
+      },
+      "copy": false
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Laning: minion wave spawn, ability cast with cooldown & mana cost, CS, gold bounty, XP and level-up",
+      "state": {
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "BlueADC",
+            "ready": true,
+            "connected": true,
+            "location": "rift",
+            "entityId": "jinx"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "jinx",
+            "defId": "jinx",
+            "owner": "p1"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "melee-minion",
+            "startTags": [
+              "minion"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "bounty": 21
+          },
+          {
+            "defId": "caster-minion",
+            "startTags": [
+              "minion"
+            ],
+            "startAttributes": {
+              "health": 30
+            },
+            "bounty": 14
+          }
+        ],
+        "WaveDefs": [
+          {
+            "wave": 1,
+            "groups": [
+              {
+                "defId": "melee-minion",
+                "count": 2
+              },
+              {
+                "defId": "caster-minion",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 5000,
+            "default": 0,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "mana",
+            "min": 0,
+            "max": 2000,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "armor",
+            "min": 0,
+            "max": 500,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "jinx",
+            "attribute": "health",
+            "base": 600,
+            "current": 600,
+            "max": 600
+          },
+          {
+            "entityId": "jinx",
+            "attribute": "mana",
+            "base": 100,
+            "current": 100,
+            "max": 300
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "zap",
+            "cost": 50,
+            "costAttribute": "mana",
+            "cooldown": 8,
+            "blockedBy": [
+              "Stunned",
+              "Silenced"
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "jinx",
+            "abilityId": "zap",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "pow-pow",
+            "ability": "attack",
+            "damageEffect": "basicAttackHit",
+            "range": "ranged"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "basicAttackHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 55,
+            "damageType": "physical",
+            "resistedBy": "armor"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 500
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "cs",
+            "value": 0
+          },
+          {
+            "for": "p1",
+            "name": "xp",
+            "value": 240
+          },
+          {
+            "for": "p1",
+            "name": "level",
+            "value": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "StartWave",
+          "fields": {
+            "wave": 1
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "jinx",
+            "abilityId": "zap",
+            "target": "melee-minion#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "jinx",
+            "abilityId": "zap",
+            "target": "melee-minion#1"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "jinx",
+            "target": "melee-minion#1",
+            "weaponId": "pow-pow",
+            "abilityId": "attack"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartWave",
+          "fields": {
+            "wave": 1
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "melee-minion",
+            "owner": "wave#1"
+          }
+        },
+        {
+          "send": "FollowLane",
+          "fields": {
+            "entityId": "melee-minion#1",
+            "pathId": "mid-lane"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "jinx",
+            "abilityId": "zap"
+          },
+          "refused": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "jinx",
+            "attribute": "mana",
+            "by": -50
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "jinx",
+            "abilityId": "zap"
+          },
+          "refused": true
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "basicAttackHit",
+            "target": "melee-minion#1",
+            "source": "jinx"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "melee-minion#1",
+            "cause": "health",
+            "by": "jinx"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 21
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "cs",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "xp",
+            "amount": 60
+          }
+        },
+        {
+          "send": "ReduceWave",
+          "fields": {
+            "entityId": "melee-minion#1"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "level",
+            "amount": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "WaveStarted",
+          "payload": {
+            "wave": 1
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "melee-minion#1",
+            "defId": "melee-minion"
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "jinx",
+            "abilityId": "zap",
+            "cost": 50
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "jinx",
+            "attribute": "mana",
+            "from": 100,
+            "to": 50
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "melee-minion#1",
+            "attribute": "health",
+            "from": 50,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "melee-minion#1",
+            "by": "jinx"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 521,
+            "previous": 500
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "cs",
+            "value": 1,
+            "previous": 0
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "xp",
+            "value": 300,
+            "previous": 240
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "level",
+            "value": 2,
+            "previous": 1
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 521",
+        "Tallies['p1']['cs'].value == 1",
+        "Tallies['p1']['xp'].value == 300",
+        "Tallies['p1']['level'].value == 2",
+        "WaveState.alive == 2",
+        "LaneProgress['melee-minion#1'].pathId == 'mid-lane'",
+        "AttributeState['jinx']['mana'].current == 50",
+        "GrantedAbilities['jinx']['zap'].cooldownEndsAt == 8"
+      ]
+    },
+    {
+      "name": "Item shop, consumable Health Potion, armor mitigation and Doran's Blade lifesteal trigger",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "BlueADC",
+            "ready": true,
+            "connected": true,
+            "location": "rift",
+            "entityId": "jinx"
+          },
+          {
+            "playerId": "p2",
+            "name": "RedTop",
+            "ready": true,
+            "connected": true,
+            "location": "rift",
+            "entityId": "garen"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "jinx",
+            "defId": "jinx",
+            "owner": "p1"
+          },
+          {
+            "entityId": "garen",
+            "defId": "garen",
+            "owner": "p2"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 550
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "dorans-blade",
+            "sells": "dorans-blade",
+            "price": 450,
+            "currency": "gold",
+            "kind": "item",
+            "stock": 1,
+            "restocks": "never"
+          },
+          {
+            "offerId": "health-potion",
+            "sells": "health-potion",
+            "price": 50,
+            "currency": "gold",
+            "kind": "item",
+            "stock": 5,
+            "restocks": "never"
+          },
+          {
+            "offerId": "bf-sword",
+            "sells": "bf-sword",
+            "price": 1300,
+            "currency": "gold",
+            "kind": "item",
+            "stock": 1,
+            "restocks": "never"
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": []
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "health-potion",
+            "stack": 5,
+            "consumedOnUse": true,
+            "useEffect": "potionHeal"
+          },
+          {
+            "itemId": "dorans-blade",
+            "stack": 1,
+            "consumedOnUse": false,
+            "triggers": [
+              {
+                "on": "Hit",
+                "match": "event.source == Players[holder].entityId",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "lifeStealHeal",
+                  "source": "dorans-blade"
+                },
+                "map": {
+                  "target": "event.source"
+                }
+              }
+            ]
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "pow-pow",
+            "ability": "attack",
+            "damageEffect": "basicAttackHit",
+            "range": "ranged"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 5000,
+            "default": 0,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "armor",
+            "min": 0,
+            "max": 500,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "jinx",
+            "attribute": "health",
+            "base": 600,
+            "current": 200,
+            "max": 600
+          },
+          {
+            "entityId": "garen",
+            "attribute": "health",
+            "base": 800,
+            "current": 800,
+            "max": 800
+          },
+          {
+            "entityId": "garen",
+            "attribute": "armor",
+            "base": 40,
+            "current": 40,
+            "max": 500
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "potionHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 150
+          },
+          {
+            "effectId": "lifeStealHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 15
+          },
+          {
+            "effectId": "basicAttackHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical",
+            "resistedBy": "armor"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "dorans-blade"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "health-potion"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "bf-sword"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "health-potion"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "health-potion"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "jinx",
+            "target": "garen",
+            "weaponId": "pow-pow",
+            "abilityId": "attack"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "dorans-blade"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "dorans-blade",
+            "count": 1
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "health-potion"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "health-potion",
+            "count": 1
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "bf-sword"
+          },
+          "refused": true
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "health-potion"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "potionHeal",
+            "target": "jinx"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "health-potion"
+          },
+          "refused": true
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "basicAttackHit",
+            "target": "garen",
+            "source": "jinx"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "lifeStealHeal",
+            "target": "jinx",
+            "source": "dorans-blade"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "dorans-blade"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 50,
+            "previous": 100
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "health-potion"
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "health-potion",
+            "consumed": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "jinx",
+            "attribute": "health",
+            "from": 200,
+            "to": 350
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "garen",
+            "attribute": "health",
+            "from": 800,
+            "to": 740
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "jinx",
+            "attribute": "health",
+            "from": 350,
+            "to": 365
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 50",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'dorans-blade').count) == 1",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'health-potion').count) == 0",
+        "AttributeState['garen']['health'].current == 740",
+        "AttributeState['jinx']['health'].current == 365"
+      ]
+    },
+    {
+      "name": "Champion death, KDA, gold bounty, XP, respawn timer and fountain revive/teleport",
+      "state": {
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0
+        },
+        "GameRules": {
+          "respawnSeconds": 15
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "BlueADC",
+            "ready": true,
+            "connected": true,
+            "location": "rift",
+            "entityId": "jinx"
+          },
+          {
+            "playerId": "p2",
+            "name": "RedMid",
+            "ready": true,
+            "connected": true,
+            "location": "rift",
+            "entityId": "lux"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "jinx",
+            "defId": "jinx",
+            "owner": "p1"
+          },
+          {
+            "entityId": "lux",
+            "defId": "lux",
+            "owner": "p2"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "jinx",
+            "bounty": 300
+          },
+          {
+            "defId": "lux",
+            "bounty": 300
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "jinx",
+            "tags": [
+              "champion"
+            ]
+          },
+          {
+            "entityId": "lux",
+            "tags": [
+              "champion"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "jinx",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "lux",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 5000,
+            "default": 0,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "magicResist",
+            "min": 0,
+            "max": 500,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "jinx",
+            "attribute": "health",
+            "base": 600,
+            "current": 40,
+            "max": 600
+          },
+          {
+            "entityId": "jinx",
+            "attribute": "magicResist",
+            "base": 25,
+            "current": 25,
+            "max": 500
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "magicBolt",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 80,
+            "damageType": "magic",
+            "resistedBy": "magicResist"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p2",
+            "currency": "gold",
+            "amount": 500
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p2",
+            "name": "kills",
+            "value": 0
+          },
+          {
+            "for": "p1",
+            "name": "deaths",
+            "value": 0
+          },
+          {
+            "for": "p2",
+            "name": "xp",
+            "value": 0
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "jinx",
+            "position": "mid-lane",
+            "velocity": [
+              1,
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "magicBolt",
+            "target": "jinx",
+            "source": "lux"
+          }
+        },
+        {
+          "wait": 15
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "magicBolt",
+            "target": "jinx",
+            "source": "lux"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "jinx",
+            "cause": "health",
+            "by": "lux"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p2",
+            "currency": "gold",
+            "amount": 300
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p2",
+            "name": "kills",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "deaths",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p2",
+            "name": "xp",
+            "amount": 150
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "respawn",
+            "for": "jinx",
+            "seconds": 15
+          }
+        },
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "jinx",
+            "health": "max"
+          }
+        },
+        {
+          "send": "Teleport",
+          "fields": {
+            "entityId": "jinx",
+            "at": "fountain",
+            "resetVelocity": true
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "jinx",
+            "attribute": "health",
+            "to": 600,
+            "source": "revive"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "jinx",
+            "attribute": "health",
+            "from": 40,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "jinx",
+            "by": "lux",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p2",
+            "currency": "gold",
+            "amount": 800,
+            "previous": 500
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "respawn",
+            "for": "jinx"
+          }
+        },
+        {
+          "id": "Revived",
+          "payload": {
+            "entityId": "jinx",
+            "health": "max"
+          }
+        },
+        {
+          "id": "Teleported",
+          "payload": {
+            "entityId": "jinx",
+            "at": "fountain"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "jinx",
+            "attribute": "health",
+            "from": 0,
+            "to": 600,
+            "source": "revive"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p2']['gold'].amount == 800",
+        "Tallies['p2']['kills'].value == 1",
+        "Tallies['p1']['deaths'].value == 1",
+        "Tallies['p2']['xp'].value == 150",
+        "LifeState['jinx'].alive == true",
+        "AttributeState['jinx']['health'].current == 600",
+        "Motion['jinx'].position == 'fountain'",
+        "ClockState.now == 15",
+        "not exists(Timers['respawn'])"
+      ]
+    },
+    {
+      "name": "Brush stealth (zones + grantsTags), jungle squad respawn, and Dragon team buff + objective",
+      "state": {
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "BlueADC",
+            "ready": true,
+            "connected": true,
+            "location": "rift",
+            "entityId": "jinx"
+          },
+          {
+            "playerId": "p3",
+            "name": "BlueTop",
+            "ready": true,
+            "connected": true,
+            "location": "rift",
+            "entityId": "garen"
+          },
+          {
+            "playerId": "p2",
+            "name": "RedMid",
+            "ready": true,
+            "connected": true,
+            "location": "rift",
+            "entityId": "lux"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p3",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "red"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "jinx",
+            "defId": "jinx",
+            "owner": "p1"
+          },
+          {
+            "entityId": "garen",
+            "defId": "garen",
+            "owner": "p3"
+          },
+          {
+            "entityId": "lux",
+            "defId": "lux",
+            "owner": "p2"
+          },
+          {
+            "entityId": "blue-sentinel#1",
+            "defId": "blue-sentinel",
+            "owner": "blue-camp#1"
+          },
+          {
+            "entityId": "dragon#1",
+            "defId": "dragon",
+            "owner": ""
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "blue-sentinel",
+            "startTags": [
+              "monster"
+            ],
+            "startAttributes": {
+              "health": 100
+            },
+            "bounty": 90
+          },
+          {
+            "defId": "dragon",
+            "startTags": [
+              "monster"
+            ],
+            "startAttributes": {
+              "health": 100
+            },
+            "bounty": 25
+          }
+        ],
+        "ZoneDefs": [
+          {
+            "zoneId": "brush-mid",
+            "enterEffect": "brushStealth",
+            "leaveEffect": "brushStealth"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "brushStealth",
+            "duration": "forever",
+            "grantsTags": [
+              "Stealthed"
+            ]
+          },
+          {
+            "effectId": "dragonSlayer",
+            "duration": "forever",
+            "grantsTags": [
+              "dragonBuff"
+            ]
+          },
+          {
+            "effectId": "smiteHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 150
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 5000,
+            "default": 0,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "blue-sentinel#1",
+            "attribute": "health",
+            "base": 100,
+            "current": 100,
+            "max": 100
+          },
+          {
+            "entityId": "dragon#1",
+            "attribute": "health",
+            "base": 100,
+            "current": 100,
+            "max": 100
+          }
+        ],
+        "SquadDefs": [
+          {
+            "squadDef": "blue-sentinel-camp",
+            "member": "blue-sentinel",
+            "size": 1,
+            "respawnSeconds": 300
+          }
+        ],
+        "Squads": [
+          {
+            "squadId": "blue-camp#1",
+            "owner": "jungle",
+            "members": [
+              "blue-sentinel#1"
+            ],
+            "rallyPoint": "blue-buff",
+            "squadDef": "blue-sentinel-camp"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 0
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "slay-dragon",
+            "count": 0,
+            "done": false
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "blue",
+            "name": "dragons",
+            "value": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "brush-mid",
+            "entityId": "jinx"
+          }
+        },
+        {
+          "id": "ZoneLeft",
+          "payload": {
+            "zoneId": "brush-mid",
+            "entityId": "jinx"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "smiteHit",
+            "target": "blue-sentinel#1",
+            "source": "jinx"
+          }
+        },
+        {
+          "wait": 300
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "smiteHit",
+            "target": "dragon#1",
+            "source": "jinx"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "brushStealth",
+            "target": "jinx",
+            "source": "zone"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "jinx",
+            "tag": "Stealthed"
+          }
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "brushStealth",
+            "target": "jinx"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "jinx",
+            "tag": "Stealthed"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "blue-sentinel#1",
+            "cause": "health",
+            "by": "jinx"
+          }
+        },
+        {
+          "send": "LeaveSquad",
+          "fields": {
+            "squadId": "blue-camp#1",
+            "entityId": "blue-sentinel#1"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "blue-sentinel",
+            "owner": "blue-camp#1"
+          }
+        },
+        {
+          "send": "JoinSquad",
+          "fields": {
+            "squadId": "blue-camp#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "dragon#1",
+            "cause": "health",
+            "by": "jinx"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "dragonSlayer",
+            "target": "jinx",
+            "source": "dragon"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "dragonSlayer",
+            "target": "garen",
+            "source": "dragon"
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "objectiveId": "slay-dragon",
+            "amount": 1,
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "blue",
+            "name": "dragons",
+            "amount": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "brushStealth",
+            "target": "jinx"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "jinx",
+            "tag": "Stealthed",
+            "added": true
+          }
+        },
+        {
+          "id": "EffectRemoved",
+          "payload": {
+            "effectId": "brushStealth",
+            "target": "jinx"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "jinx",
+            "tag": "Stealthed",
+            "added": false
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "blue-sentinel#1",
+            "by": "jinx"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "respawn",
+            "for": "blue-camp#1"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "blue-sentinel",
+            "owner": "blue-camp#1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "dragon#1",
+            "by": "jinx"
+          }
+        },
+        {
+          "id": "ObjectiveUpdated",
+          "payload": {
+            "playerId": "p1",
+            "objectiveId": "slay-dragon",
+            "count": 1
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "blue",
+            "name": "dragons",
+            "value": 1
+          }
+        }
+      ],
+      "expectState": [
+        "not has(Tags['jinx'].tags, 'Stealthed')",
+        "count(Squads['blue-camp#1'].members) == 1",
+        "has(Tags['jinx'].tags, 'dragonBuff')",
+        "has(Tags['garen'].tags, 'dragonBuff')",
+        "not has(Tags['lux'].tags, 'dragonBuff')",
+        "Tallies['blue']['dragons'].value == 1",
+        "ObjectiveState['p1']['slay-dragon'].count == 1",
+        "Wallets['p1']['gold'].amount == 115"
+      ]
+    },
+    {
+      "name": "Surrender vote: CallVote, duplicate CallVote refused, CastVote, ResolveVote and surrender OutcomeReached",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "BlueADC",
+            "ready": true,
+            "connected": true,
+            "location": "rift",
+            "entityId": "jinx"
+          },
+          {
+            "playerId": "p3",
+            "name": "BlueTop",
+            "ready": true,
+            "connected": true,
+            "location": "rift",
+            "entityId": "garen"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "jinx",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "garen",
+            "alive": true,
+            "downed": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CallVote",
+          "fields": {
+            "playerId": "p1",
+            "topic": "surrender"
+          }
+        },
+        {
+          "send": "CallVote",
+          "fields": {
+            "playerId": "p3",
+            "topic": "surrender"
+          }
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p1",
+            "option": "blue_ff"
+          }
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p3",
+            "option": "blue_ff"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CallVote",
+          "fields": {
+            "playerId": "p1",
+            "topic": "surrender"
+          },
+          "refused": false
+        },
+        {
+          "send": "CallVote",
+          "fields": {
+            "playerId": "p3",
+            "topic": "surrender"
+          },
+          "refused": true
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p1",
+            "option": "blue_ff"
+          },
+          "refused": false
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p3",
+            "option": "blue_ff"
+          },
+          "refused": false
+        },
+        {
+          "send": "ResolveVote",
+          "fields": {
+            "voteId": "vote#1"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "red",
+            "loser": "blue",
+            "reason": "surrender"
+          },
+          "refused": false
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "VoteStarted",
+          "payload": {
+            "voteId": "vote#1",
+            "topic": "surrender"
+          }
+        },
+        {
+          "id": "VoteCast",
+          "payload": {
+            "voteId": "vote#1",
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "VoteCast",
+          "payload": {
+            "voteId": "vote#1",
+            "playerId": "p3"
+          }
+        },
+        {
+          "id": "VoteResolved",
+          "payload": {
+            "voteId": "vote#1",
+            "result": "blue_ff",
+            "tied": false,
+            "skipped": false
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "red",
+            "loser": "blue",
+            "reason": "surrender"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Votes) == 0",
+        "Outcome.winner == 'red'",
+        "Outcome.loser == 'blue'",
+        "Outcome.reason == 'surrender'"
+      ]
+    },
+    {
+      "name": "Turret destruction and Nexus destruction win condition (plus refused second DeclareOutcome)",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "BlueADC",
+            "ready": true,
+            "connected": true,
+            "location": "rift",
+            "entityId": "jinx"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "jinx",
+            "defId": "jinx",
+            "owner": "p1"
+          },
+          {
+            "entityId": "outer-turret#1",
+            "defId": "outer-turret",
+            "owner": "red"
+          },
+          {
+            "entityId": "nexus-red",
+            "defId": "nexus-red",
+            "owner": "red"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "outer-turret",
+            "bounty": 250
+          },
+          {
+            "defId": "nexus-red",
+            "bounty": 50
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "outer-turret#1",
+            "tags": [
+              "turret",
+              "structure"
+            ]
+          },
+          {
+            "entityId": "nexus-red",
+            "tags": [
+              "structure"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "outer-turret#1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "nexus-red",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 10000,
+            "default": 0,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "outer-turret#1",
+            "attribute": "health",
+            "base": 5000,
+            "current": 40,
+            "max": 5000
+          },
+          {
+            "entityId": "nexus-red",
+            "attribute": "health",
+            "base": 5500,
+            "current": 50,
+            "max": 5500
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "siegeHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 1000
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "blue",
+            "name": "turrets",
+            "value": 0
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "destroy-turret",
+            "count": 0,
+            "done": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "siegeHit",
+            "target": "outer-turret#1",
+            "source": "jinx"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "siegeHit",
+            "target": "nexus-red",
+            "source": "jinx"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "red",
+            "loser": "blue",
+            "reason": "late"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "siegeHit",
+            "target": "outer-turret#1",
+            "source": "jinx"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "outer-turret#1",
+            "cause": "health",
+            "by": "jinx"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 250
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "blue",
+            "name": "turrets",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "objectiveId": "destroy-turret",
+            "amount": 1,
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "siegeHit",
+            "target": "nexus-red",
+            "source": "jinx"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "nexus-red",
+            "cause": "health",
+            "by": "jinx"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "blue",
+            "reason": "Red Nexus destroyed"
+          },
+          "refused": false
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "red",
+            "loser": "blue",
+            "reason": "late"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "outer-turret#1",
+            "by": "jinx"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "blue",
+            "name": "turrets",
+            "value": 1
+          }
+        },
+        {
+          "id": "ObjectiveUpdated",
+          "payload": {
+            "playerId": "p1",
+            "objectiveId": "destroy-turret",
+            "count": 1
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "nexus-red",
+            "by": "jinx"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "blue",
+            "reason": "Red Nexus destroyed"
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['blue']['turrets'].value == 1",
+        "ObjectiveState['p1']['destroy-turret'].count == 1",
+        "Wallets['p1']['gold'].amount == 1300",
+        "LifeState['nexus-red'].alive == false",
+        "Outcome.winner == 'blue'",
+        "Outcome.reason == 'Red Nexus destroyed'"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: continuous; scopes: match. Lobby/Champion Select -> Loading -> Playing -> Results; match data persists for the whole match while entities/minions/monsters use entity lifetime."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold (start 500, keptAcross none — match-only currency for items); blueEssence (start 0, keptAcross saved — persistent account currency for unlocking champions)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Playable champions (jinx, lux, garen, lee-sin, thresh) with health, mana, armor, magicResist, startAbilities, movementProfile, bounty 300; lane minions (melee-minion, caster-minion, siege-minion) with bounty; jungle monsters (blue-sentinel, red-brambleback, dragon, baron-nashor); structures (outer-turret, inhibitor, nexus-blue, nexus-red)."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "champion-standard (move-character, speed 3.25-3.45 units/s); minion-march (move-character, speed 3.25); monster-leashed (move-character, speed 3.3); static-structure (speed 0)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (atZero: kill), mana, armor (0-500), magicResist (0-500)."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Champion Q/W/E/R abilities (e.g. super-mega-death-rocket, light-binding, final-spark) with mana costAttribute, cooldown, blockedBy Stunned/Silenced; turret-shot."
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "Champion basic-attack weapon profiles (pow-pow, light-wand, broadsword) pointing to physical damageEffect."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Damage effects (rocketBlast, basicAttackHit, magicBolt) using resistedBy armor or magicResist; healing (potionHeal, lifeStealHeal); buffs (dragonSlayer, baronBuff, brushStealth with grantsTags Stealthed)."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "champion, minion, monster, turret, structure, Stealthed, Stunned, Silenced, dragonBuff."
+    },
+    {
+      "table": "CueDefs",
+      "rows": "rocketExplosion, healChime, turretShot, dragonRoar."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "health-potion (consumedOnUse, useEffect potionHeal), dorans-blade (content trigger on Hit for lifeStealHeal), bf-sword, infinity-edge, stealth-ward."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Base item shop offers priced in gold, unlimited stock (restocks never / or high stock): health-potion (50g), dorans-blade (450g), bf-sword (1300g), infinity-edge (3400g)."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "brush-top, brush-mid, brush-bot (enterEffect/leaveEffect brushStealth), fountain-blue, fountain-red, dragon-pit, baron-pit."
+    },
+    {
+      "table": "WaveDefs",
+      "rows": "Periodic 30-second minion waves (melee-minion x3, caster-minion x3)."
+    },
+    {
+      "table": "PathDefs",
+      "rows": "top-lane, mid-lane, bot-lane fixed waypoint paths from Blue Nexus to Red Nexus."
+    },
+    {
+      "table": "SquadDefs",
+      "rows": "blue-sentinel-camp (respawnSeconds 300), red-brambleback-camp (respawnSeconds 300), wolves-camp (respawnSeconds 135)."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "slay-dragon, destroy-turret, slay-baron."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Champion unlocks (unlock-jinx, unlock-lux, unlock-thresh) granted via progression."
+    },
+    {
+      "table": "GameRules",
+      "rows": "teamCount 2, respawnSeconds 15, vote rules (skip false, tie none), tuning (xpPerLevel 280, minionWaveInterval 30, passiveGoldPerSec 2.04)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "5v5 Teams & Server Authority",
+      "to": "teams (teams-chosen) + online (net-authoritative)",
+      "how": "Players join Blue or Red team (5 per side); server runs all simulation and broadcasts replicated state."
+    },
+    {
+      "concept": "Champions, Abilities & Mana",
+      "to": "EntityDefs + abilities + attributes (AttributeDefs: health, mana, armor, magicResist)",
+      "how": "Each player controls one champion entity; ActivateAbility checks cooldowns, Stunned/Silenced tags, and spends mana via attributes.ability-cost."
+    },
+    {
+      "concept": "Basic Attacks & Damage Types",
+      "to": "combat (WeaponDefs, Hit) + attributes (calc-damage-types)",
+      "how": "Basic attacks emit Hit with weaponId; basic-attack-damage applies WeaponDefs.damageEffect, reduced by armor or magicResist."
+    },
+    {
+      "concept": "Death, Bounties & Respawn",
+      "to": "vitals (Kill, Revive) + economy.bounty + Clock timers",
+      "how": "Health <= 0 triggers Kill -> Died; killer receives EntityDefs.bounty gold; champion-respawn-timer starts a respawn timer that Revives and Teleports the champion to fountain."
+    },
+    {
+      "concept": "Minion Waves & Lanes",
+      "to": "waves (WaveDefs) + lanes (PathDefs, FollowLane)",
+      "how": "WaveStarted spawns lane minions; minion-follow-lane sends FollowLane along the lane path."
+    },
+    {
+      "concept": "CS & Champion Leveling",
+      "to": "tallies (cs, xp, level) + links cs-tally, xp-on-kill, champ-level-up",
+      "how": "Killing minions/champions adds cs and xp tallies; crossing 280 XP increments the champion's match level tally."
+    },
+    {
+      "concept": "Item Shop, Potions & Passives",
+      "to": "shop (Purchase) + inventory (UseItem) + triggers (ItemDefs.triggers)",
+      "how": "Purchase spends gold and adds items; UseItem consumes potions to heal; held items like Doran's Blade trigger lifeStealHeal on Hit."
+    },
+    {
+      "concept": "Jungle Camps & Respawns",
+      "to": "squads (SquadDefs, Squads) + ai",
+      "how": "Jungle monsters belong to a Squad; when killed, squads.member-died starts the camp's respawnSeconds timer and respawns them."
+    },
+    {
+      "concept": "Dragon, Turrets & Team Buffs",
+      "to": "objectives + triggers/links (dragon-slain-buff, turret-destroyed)",
+      "how": "Slaying Dragon applies dragonSlayer buff to every teammate on the killer's team and advances the slay-dragon objective."
+    },
+    {
+      "concept": "Brush Stealth & Fog of War",
+      "to": "zones (ZoneEntered/ZoneLeft) + tags (Stealthed) + vision",
+      "how": "Entering brush applies brushStealth (grantsTags: Stealthed); leaving removes it. Visibility tracks per-player sight."
+    },
+    {
+      "concept": "Nexus Destruction & Surrender Vote",
+      "to": "win (win-conditions) + voting (CallVote, CastVote, surrender-outcome)",
+      "how": "Either Nexus reaching 0 health triggers win-conditions -> DeclareOutcome; a passed surrender vote sends DeclareOutcome via surrender-outcome."
+    },
+    {
+      "concept": "Pings & Team Chat",
+      "to": "communication (SendPing, SendChat)",
+      "how": "Players send map pings and team/all chat messages through the communication service."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Server-authoritative Match & Bus (director, bus, flow, clock, links, win)",
+      "home": "Server-only GameManager NetworkBehaviour (Unity Netcode for GameObjects) + C# ScriptableObject EventBus draining queued events per fixed tick."
+    },
+    {
+      "thing": "Champions & Entities (EntityRegistry, AttributeState, Tags, GrantedAbilities, Motion)",
+      "home": "GameObject prefabs with NetworkObject, custom ChampionStats/AbilitySystem MonoBehaviours (Unity has no built-in GAS), and NavMeshAgent / CharacterController."
+    },
+    {
+      "thing": "Content Tables (EntityDefs, AbilityDefs, ItemDefs, ShopDefs, EffectDefs, WaveDefs)",
+      "home": "ScriptableObject assets loaded via Addressables / Resources."
+    },
+    {
+      "thing": "Fog of War & Vision (vision, Visibility)",
+      "home": "Custom server-side visibility grid / raycast service filtering NetworkObject relevancy per team (extended from model's per-player Visibility)."
+    },
+    {
+      "thing": "HUD & Shop / Scoreboard Menus (hud, menus)",
+      "home": "UI Toolkit / uGUI Canvas listening to replicated NetworkVariables (health, mana, gold, KDA, CS, item slots) and sending ServerRPCs."
+    },
+    {
+      "thing": "Isometric Camera (camera)",
+      "home": "Cinemachine Virtual Camera with toggleable follow-target lock and edge-pan free-camera controller."
+    },
+    {
+      "thing": "Account Progression & Profile (save, progression, Profile)",
+      "home": "Dedicated persistent backend service (REST/cloud DB) synced on match end rather than local PlayerPrefs."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 72,
+    "verdict": "fits with extensions",
+    "summary": "Forge v1.2 expresses League of Legends' core 5v5 MOBA loop with zero extensions: 26 of 68 modules carry team play, abilities with mana/cooldowns, armor/MR damage mitigation, shop purchases, item triggers, minion waves on lane paths, jungle squad respawns, brush stealth zones, surrender voting, and Nexus destruction. All six scenarios pass end-to-end. However, production MOBA mechanics—stat-scaling abilities, passive item stats, per-level champion stat growth, automatic wave timers, and team-shared fog of war—hit real limits in v1.2's scalar content tables and per-player vision model.",
+    "strengths": [
+      "Core combat loop (abilities with costAttribute/blockedBy, WeaponDefs, calc-damage-types with armor/magicResist, and ItemDefs.triggers with match expressions) models champion spells, basic attacks, and on-hit lifesteal cleanly.",
+      "Economy, shop, and inventory (economy.bounty, Purchase refuse checks, consumedOnUse potions) handle gold-only match economies alongside keptAcross: saved account currency (blueEssence).",
+      "Lanes, waves, and squads cover both periodic lane minion marches (FollowLane) and jungle camp respawns (SquadDefs.respawnSeconds).",
+      "Zones with EffectDefs.grantsTags and reverts: true model brush stealth cleanly, while voting (CallVote/CastVote/ResolveVote) and win-conditions handle surrender and Nexus destruction."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves WaveDefs spawning -> FollowLane, ActivateAbility mana spend & cooldown refusal, Hit -> basicAttackHit -> Kill -> gold bounty, CS/XP tallies, and champion level-up.",
+      "Scenario 2 proves ShopDefs Purchase (and refusal when short on gold), consumedOnUse Health Potion healing, armor mitigation, and Doran's Blade ItemDefs.triggers lifesteal on Hit.",
+      "Scenario 3 proves champion Died -> KDA tallies, gold bounty, XP grant, StartTimer respawn, and TimerExpired -> Revive (health: max) + Teleport to fountain.",
+      "Scenario 4 proves ZoneEntered/ZoneLeft brush stealth tag toggling, Squads jungle camp respawn timer, and Dragon team-wide dragonSlayer buff + slay-dragon objective.",
+      "Scenario 5 proves CallVote, duplicate CallVote refusal, CastVote, automatic ResolveVote, and surrender OutcomeReached.",
+      "Scenario 6 proves turret destruction tally/objective, Nexus destruction win-conditions -> DeclareOutcome, and refusal of a second DeclareOutcome."
+    ],
+    "gaps": [
+      "Ability scaling & rank progression (Scenario 1 & 2): AbilityDefs has scalar cost/cooldown and EffectDefs has flat amount/amountMax; there is no way for damage or cooldowns to scale with caster attributes (AP/AD) or GrantedAbilities.level.",
+      "Passive item stats & combine-cost crafting (Scenario 2): ItemDefs has no passive attribute modifier map for stats granted while held in Inventories, and ShopDefs.materials consumes components without subtracting owned component gold prices.",
+      "Champion level-up stat growth (Scenario 1): Crossing XP thresholds increments a level tally, but EntityDefs has no per-level attribute growth between startAttributes and maxAttributes.",
+      "Automatic periodic wave spawning (Scenario 1): WaveDefs has a delay field (30s), but the waves system has no timer reaction to spawn subsequent waves automatically.",
+      "Team-shared fog of war (Scenario 4 / vision): Visibility is keyedBy player with owner authority, whereas MOBA vision is shared per team across allies, minions, turrets, and wards.",
+      "Combat Hit generation (Scenario 1 & 2): combat only handles EquipWeapon and does not resolve projectile/skillshot hits or auto-emit Hit from basic attacks, requiring injected Hit events in scenarios and a custom link to apply WeaponDefs.damageEffect.",
+      "Unity engine-mapping gaps: Unity has 'build' for ability-system (no built-in GAS, requiring custom MonoBehaviours/ScriptableObjects) and 'partial' for per-player-vision and voice-chat (triggering 2 checker warnings); Unity Netcode for GameObjects NetworkVariables also lack built-in per-team fog-of-war relevancy filtering without custom NetworkObject visibility callbacks."
+    ],
+    "recommendations": [
+      "attributes / abilities: Allow EffectDefs.amount and AbilityDefs.cooldown/cost to accept expressions over caster AttributeState and GrantedAbilities.level.",
+      "inventory / shop: Add ItemDefs.passiveEffects (applied while in Inventories) and an optional ShopDefs.discountOwnedComponents flag so crafting subtracts owned material prices.",
+      "waves: Add a repeating wave timer reaction in the waves system driven by WaveDefs.delay.",
+      "vision: Support team-scoped Visibility (authority: group, keyedBy team) alongside per-player vision for team-based games.",
+      "combat: Add a default reaction or command effect linking basic-attack AbilityActivated to Hit/ApplyEffect so scenarios do not have to inject Hit."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "5v5 online MOBA",
+      "signatureMechanics": [
+        "Two 5-player teams with server-authoritative real-time combat and abilities",
+        "Lane minion waves marching along fixed paths and respawning jungle camps",
+        "In-match gold economy, item shop builds, and on-hit/passive item triggers",
+        "XP/leveling, neutral team objectives, and turret-to-Nexus base siege",
+        "Team-based vision/brush stealth and early surrender voting"
+      ],
+      "modulesThatMatter": [
+        "teams (teams-chosen)",
+        "online (net-authoritative)",
+        "abilities",
+        "attributes (calc-damage-types)",
+        "combat",
+        "waves",
+        "lanes",
+        "squads",
+        "ai",
+        "economy",
+        "shop",
+        "inventory",
+        "triggers",
+        "tallies",
+        "objectives",
+        "zones",
+        "vision",
+        "voting",
+        "win (win-conditions)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do two equal teams of players compete in a 15-45 minute match that resets the map and items each game?",
+        "Does each player control one hero with mana-costing abilities, cooldowns, and basic attacks?",
+        "Do players earn gold during the match to buy items from a shop that grant passive or on-hit effects?",
+        "Do AI-controlled minion waves march down fixed lanes while neutral monster camps respawn in the jungle?",
+        "Are parts of the map hidden by fog of war and stealth brush until a player's vision reveals them?",
+        "Can a losing team call a vote to surrender early, or does destroying the enemy base win?"
+      ],
+      "missingSettings": [
+        "Team size & role/lane queue structure (e.g. 5v5 symmetrical teams)",
+        "Surrender vote policy (enabled/disabled and minimum match time)",
+        "Network authority model (server-authoritative vs predicted/lockstep)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "continuous",
+        "scopes": [
+          "match"
+        ],
+        "phases": [
+          "lobby",
+          "loading",
+          "playing",
+          "results"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 500,
+        "max": 99999,
+        "keptAcross": "none"
+      },
+      {
+        "currency": "blueEssence",
+        "start": 0,
+        "max": 9999999,
+        "keptAcross": "saved"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 10000,
+        "default": 600,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "mana",
+        "min": 0,
+        "max": 3000,
+        "default": 300,
+        "atZero": "none"
+      },
+      {
+        "attribute": "armor",
+        "min": 0,
+        "max": 500,
+        "default": 25,
+        "atZero": "none"
+      },
+      {
+        "attribute": "magicResist",
+        "min": 0,
+        "max": 500,
+        "default": 30,
+        "atZero": "none"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "champion-standard",
+        "rule": "move-character",
+        "speed": 3.35,
+        "accel": 20
+      },
+      {
+        "profileId": "champion-fast",
+        "rule": "move-character",
+        "speed": 3.45,
+        "accel": 20
+      },
+      {
+        "profileId": "champion-slow",
+        "rule": "move-character",
+        "speed": 3.25,
+        "accel": 20
+      },
+      {
+        "profileId": "minion-march",
+        "rule": "move-character",
+        "speed": 3.25,
+        "accel": 20
+      },
+      {
+        "profileId": "monster-leashed",
+        "rule": "move-character",
+        "speed": 3.3,
+        "accel": 20
+      },
+      {
+        "profileId": "static-structure",
+        "rule": "move-character",
+        "speed": 0,
+        "accel": 0
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "champion"
+      },
+      {
+        "tag": "minion"
+      },
+      {
+        "tag": "monster"
+      },
+      {
+        "tag": "turret",
+        "parent": "structure"
+      },
+      {
+        "tag": "structure"
+      },
+      {
+        "tag": "Stealthed"
+      },
+      {
+        "tag": "Stunned",
+        "blocks": [
+          "ActivateAbility",
+          "MoveAction"
+        ]
+      },
+      {
+        "tag": "Silenced",
+        "blocks": [
+          "ActivateAbility"
+        ]
+      },
+      {
+        "tag": "dragonBuff"
+      }
+    ],
+    "CueDefs": [
+      {
+        "cue": "rocketExplosion",
+        "sound": "sfx_jinx_r_explode",
+        "visual": "vfx_rocket_blast"
+      },
+      {
+        "cue": "healChime",
+        "sound": "sfx_potion_heal",
+        "visual": "vfx_green_sparkles"
+      },
+      {
+        "cue": "turretShot",
+        "sound": "sfx_turret_fire",
+        "visual": "vfx_turret_bolt"
+      },
+      {
+        "cue": "dragonRoar",
+        "sound": "sfx_dragon_roar",
+        "visual": "vfx_dragon_buff_aura"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "basicAttackHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 55,
+        "damageType": "physical",
+        "resistedBy": "armor"
+      },
+      {
+        "effectId": "magicBolt",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 80,
+        "damageType": "magic",
+        "resistedBy": "magicResist"
+      },
+      {
+        "effectId": "rocketBlast",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 250,
+        "amountMax": 350,
+        "damageType": "physical",
+        "resistedBy": "armor",
+        "radius": 4,
+        "cue": "rocketExplosion"
+      },
+      {
+        "effectId": "siegeHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 100,
+        "damageType": "physical",
+        "resistedBy": "armor"
+      },
+      {
+        "effectId": "smiteHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 600,
+        "damageType": "true"
+      },
+      {
+        "effectId": "potionHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 150,
+        "cue": "healChime"
+      },
+      {
+        "effectId": "lifeStealHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 15
+      },
+      {
+        "effectId": "brushStealth",
+        "duration": "forever",
+        "grantsTags": [
+          "Stealthed"
+        ],
+        "reverts": true
+      },
+      {
+        "effectId": "dragonSlayer",
+        "duration": "forever",
+        "grantsTags": [
+          "dragonBuff"
+        ],
+        "cue": "dragonRoar"
+      },
+      {
+        "effectId": "baronBuff",
+        "duration": "seconds",
+        "seconds": 180,
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 100,
+        "reverts": true
+      },
+      {
+        "effectId": "fountainHeal",
+        "duration": "seconds",
+        "seconds": 1,
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 120
+      },
+      {
+        "effectId": "turretBolt",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 180,
+        "damageType": "physical",
+        "resistedBy": "armor",
+        "cue": "turretShot"
+      },
+      {
+        "effectId": "stunEffect",
+        "duration": "seconds",
+        "seconds": 2,
+        "grantsTags": [
+          "Stunned"
+        ],
+        "reverts": true
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "zap",
+        "cost": 50,
+        "costAttribute": "mana",
+        "cooldown": 8,
+        "blockedBy": [
+          "Stunned",
+          "Silenced"
+        ],
+        "effects": [
+          "basicAttackHit"
+        ],
+        "targets": "enemy"
+      },
+      {
+        "abilityId": "super-mega-death-rocket",
+        "cost": 100,
+        "costAttribute": "mana",
+        "cooldown": 90,
+        "blockedBy": [
+          "Stunned",
+          "Silenced"
+        ],
+        "effects": [
+          "rocketBlast"
+        ],
+        "targets": "enemy"
+      },
+      {
+        "abilityId": "light-binding",
+        "cost": 50,
+        "costAttribute": "mana",
+        "cooldown": 11,
+        "blockedBy": [
+          "Stunned",
+          "Silenced"
+        ],
+        "effects": [
+          "magicBolt",
+          "stunEffect"
+        ],
+        "targets": "enemy"
+      },
+      {
+        "abilityId": "final-spark",
+        "cost": 100,
+        "costAttribute": "mana",
+        "cooldown": 60,
+        "blockedBy": [
+          "Stunned",
+          "Silenced"
+        ],
+        "effects": [
+          "magicBolt"
+        ],
+        "targets": "enemy"
+      },
+      {
+        "abilityId": "decisive-strike",
+        "cost": 0,
+        "cooldown": 8,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "basicAttackHit"
+        ],
+        "targets": "enemy"
+      },
+      {
+        "abilityId": "sonic-wave",
+        "cost": 0,
+        "cooldown": 10,
+        "blockedBy": [
+          "Stunned",
+          "Silenced"
+        ],
+        "effects": [
+          "basicAttackHit"
+        ],
+        "targets": "enemy"
+      },
+      {
+        "abilityId": "death-sentence",
+        "cost": 70,
+        "costAttribute": "mana",
+        "cooldown": 19,
+        "blockedBy": [
+          "Stunned",
+          "Silenced"
+        ],
+        "effects": [
+          "magicBolt",
+          "stunEffect"
+        ],
+        "targets": "enemy"
+      },
+      {
+        "abilityId": "turret-shot",
+        "cost": 0,
+        "cooldown": 1.2,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "turretBolt"
+        ],
+        "targets": "enemy"
+      },
+      {
+        "abilityId": "attack",
+        "cost": 0,
+        "cooldown": 1,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "basicAttackHit"
+        ],
+        "targets": "enemy"
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "pow-pow",
+        "ability": "attack",
+        "damageEffect": "basicAttackHit",
+        "range": 5.25
+      },
+      {
+        "weaponId": "light-wand",
+        "ability": "attack",
+        "damageEffect": "magicBolt",
+        "range": 5.5
+      },
+      {
+        "weaponId": "broadsword",
+        "ability": "attack",
+        "damageEffect": "basicAttackHit",
+        "range": 1.75
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "jinx",
+        "prefab": "Champions/Jinx",
+        "startTags": [
+          "champion"
+        ],
+        "startAttributes": {
+          "health": 630,
+          "mana": 260,
+          "armor": 26,
+          "magicResist": 30
+        },
+        "maxAttributes": {
+          "health": 2400,
+          "mana": 1200
+        },
+        "startAbilities": [
+          "zap",
+          "super-mega-death-rocket"
+        ],
+        "movementProfile": "champion-slow",
+        "bounty": 300,
+        "dataLifetime": "match"
+      },
+      {
+        "defId": "lux",
+        "prefab": "Champions/Lux",
+        "startTags": [
+          "champion"
+        ],
+        "startAttributes": {
+          "health": 580,
+          "mana": 480,
+          "armor": 21,
+          "magicResist": 30
+        },
+        "maxAttributes": {
+          "health": 2200,
+          "mana": 1400
+        },
+        "startAbilities": [
+          "light-binding",
+          "final-spark"
+        ],
+        "movementProfile": "champion-standard",
+        "bounty": 300,
+        "dataLifetime": "match"
+      },
+      {
+        "defId": "garen",
+        "prefab": "Champions/Garen",
+        "startTags": [
+          "champion"
+        ],
+        "startAttributes": {
+          "health": 690,
+          "mana": 0,
+          "armor": 38,
+          "magicResist": 32
+        },
+        "maxAttributes": {
+          "health": 2800,
+          "mana": 0
+        },
+        "startAbilities": [
+          "decisive-strike"
+        ],
+        "movementProfile": "champion-standard",
+        "bounty": 300,
+        "dataLifetime": "match"
+      },
+      {
+        "defId": "lee-sin",
+        "prefab": "Champions/LeeSin",
+        "startTags": [
+          "champion"
+        ],
+        "startAttributes": {
+          "health": 645,
+          "mana": 0,
+          "armor": 36,
+          "magicResist": 32
+        },
+        "maxAttributes": {
+          "health": 2600,
+          "mana": 0
+        },
+        "startAbilities": [
+          "sonic-wave"
+        ],
+        "movementProfile": "champion-fast",
+        "bounty": 300,
+        "dataLifetime": "match"
+      },
+      {
+        "defId": "thresh",
+        "prefab": "Champions/Thresh",
+        "startTags": [
+          "champion"
+        ],
+        "startAttributes": {
+          "health": 600,
+          "mana": 274,
+          "armor": 31,
+          "magicResist": 30
+        },
+        "maxAttributes": {
+          "health": 2500,
+          "mana": 1100
+        },
+        "startAbilities": [
+          "death-sentence"
+        ],
+        "movementProfile": "champion-standard",
+        "bounty": 300,
+        "dataLifetime": "match"
+      },
+      {
+        "defId": "melee-minion",
+        "prefab": "Minions/MeleeMinion",
+        "startTags": [
+          "minion"
+        ],
+        "startAttributes": {
+          "health": 477,
+          "armor": 0,
+          "magicResist": 0
+        },
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "minion-march",
+        "bounty": 21,
+        "poolSize": 60,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "caster-minion",
+        "prefab": "Minions/CasterMinion",
+        "startTags": [
+          "minion"
+        ],
+        "startAttributes": {
+          "health": 296,
+          "armor": 0,
+          "magicResist": 0
+        },
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "minion-march",
+        "bounty": 14,
+        "poolSize": 60,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "siege-minion",
+        "prefab": "Minions/SiegeMinion",
+        "startTags": [
+          "minion"
+        ],
+        "startAttributes": {
+          "health": 912,
+          "armor": 0,
+          "magicResist": 0
+        },
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "minion-march",
+        "bounty": 60,
+        "poolSize": 12,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "blue-sentinel",
+        "prefab": "Monsters/BlueSentinel",
+        "startTags": [
+          "monster"
+        ],
+        "startAttributes": {
+          "health": 2300,
+          "armor": 20,
+          "magicResist": 20
+        },
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "monster-leashed",
+        "bounty": 90,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "red-brambleback",
+        "prefab": "Monsters/RedBrambleback",
+        "startTags": [
+          "monster"
+        ],
+        "startAttributes": {
+          "health": 2300,
+          "armor": 20,
+          "magicResist": 20
+        },
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "monster-leashed",
+        "bounty": 90,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "dragon",
+        "prefab": "Monsters/Dragon",
+        "startTags": [
+          "monster"
+        ],
+        "startAttributes": {
+          "health": 5730,
+          "armor": 21,
+          "magicResist": 30
+        },
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "monster-leashed",
+        "bounty": 25,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "baron-nashor",
+        "prefab": "Monsters/BaronNashor",
+        "startTags": [
+          "monster"
+        ],
+        "startAttributes": {
+          "health": 11400,
+          "armor": 120,
+          "magicResist": 70
+        },
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "static-structure",
+        "bounty": 300,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "outer-turret",
+        "prefab": "Structures/OuterTurret",
+        "startTags": [
+          "turret",
+          "structure"
+        ],
+        "startAttributes": {
+          "health": 5000,
+          "armor": 40,
+          "magicResist": 40
+        },
+        "startAbilities": [
+          "turret-shot"
+        ],
+        "movementProfile": "static-structure",
+        "bounty": 250,
+        "dataLifetime": "match"
+      },
+      {
+        "defId": "inhibitor",
+        "prefab": "Structures/Inhibitor",
+        "startTags": [
+          "structure"
+        ],
+        "startAttributes": {
+          "health": 4000,
+          "armor": 20,
+          "magicResist": 0
+        },
+        "movementProfile": "static-structure",
+        "bounty": 50,
+        "dataLifetime": "match"
+      },
+      {
+        "defId": "nexus-blue",
+        "prefab": "Structures/NexusBlue",
+        "startTags": [
+          "structure"
+        ],
+        "startAttributes": {
+          "health": 5500,
+          "armor": 0,
+          "magicResist": 0
+        },
+        "movementProfile": "static-structure",
+        "bounty": 50,
+        "dataLifetime": "match"
+      },
+      {
+        "defId": "nexus-red",
+        "prefab": "Structures/NexusRed",
+        "startTags": [
+          "structure"
+        ],
+        "startAttributes": {
+          "health": 5500,
+          "armor": 0,
+          "magicResist": 0
+        },
+        "movementProfile": "static-structure",
+        "bounty": 50,
+        "dataLifetime": "match"
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "health-potion",
+        "stack": 5,
+        "useEffect": "potionHeal",
+        "price": 50,
+        "consumedOnUse": true,
+        "sellPrice": 20
+      },
+      {
+        "itemId": "dorans-blade",
+        "stack": 1,
+        "price": 450,
+        "consumedOnUse": false,
+        "sellPrice": 180,
+        "triggers": [
+          {
+            "on": "Hit",
+            "match": "event.source == Players[holder].entityId",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "lifeStealHeal",
+              "source": "dorans-blade"
+            },
+            "map": {
+              "target": "event.source"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "bf-sword",
+        "stack": 1,
+        "price": 1300,
+        "consumedOnUse": false,
+        "sellPrice": 910
+      },
+      {
+        "itemId": "infinity-edge",
+        "stack": 1,
+        "price": 3400,
+        "consumedOnUse": false,
+        "sellPrice": 2380
+      },
+      {
+        "itemId": "stealth-ward",
+        "stack": 2,
+        "price": 0,
+        "consumedOnUse": true,
+        "sellPrice": 0
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "health-potion",
+        "sells": "health-potion",
+        "price": 50,
+        "currency": "gold",
+        "kind": "item",
+        "stock": 5,
+        "restocks": "never"
+      },
+      {
+        "offerId": "dorans-blade",
+        "sells": "dorans-blade",
+        "price": 450,
+        "currency": "gold",
+        "kind": "item",
+        "stock": 1,
+        "restocks": "never"
+      },
+      {
+        "offerId": "bf-sword",
+        "sells": "bf-sword",
+        "price": 1300,
+        "currency": "gold",
+        "kind": "item",
+        "stock": 1,
+        "restocks": "never"
+      },
+      {
+        "offerId": "infinity-edge",
+        "sells": "infinity-edge",
+        "price": 3400,
+        "currency": "gold",
+        "kind": "item",
+        "stock": 1,
+        "restocks": "never",
+        "materials": [
+          {
+            "itemId": "bf-sword",
+            "count": 1
+          }
+        ]
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "brush-top",
+        "volume": "box_brush_top",
+        "properties": [
+          "stealth"
+        ],
+        "enterEffect": "brushStealth",
+        "leaveEffect": "brushStealth"
+      },
+      {
+        "zoneId": "brush-mid",
+        "volume": "box_brush_mid",
+        "properties": [
+          "stealth"
+        ],
+        "enterEffect": "brushStealth",
+        "leaveEffect": "brushStealth"
+      },
+      {
+        "zoneId": "brush-bot",
+        "volume": "box_brush_bot",
+        "properties": [
+          "stealth"
+        ],
+        "enterEffect": "brushStealth",
+        "leaveEffect": "brushStealth"
+      },
+      {
+        "zoneId": "fountain-blue",
+        "volume": "sphere_fountain_blue",
+        "properties": [
+          "safe",
+          "heal"
+        ],
+        "enterEffect": "fountainHeal"
+      },
+      {
+        "zoneId": "fountain-red",
+        "volume": "sphere_fountain_red",
+        "properties": [
+          "safe",
+          "heal"
+        ],
+        "enterEffect": "fountainHeal"
+      },
+      {
+        "zoneId": "dragon-pit",
+        "volume": "circle_dragon_pit",
+        "properties": [
+          "objective"
+        ]
+      },
+      {
+        "zoneId": "baron-pit",
+        "volume": "circle_baron_pit",
+        "properties": [
+          "objective"
+        ]
+      }
+    ],
+    "WaveDefs": [
+      {
+        "wave": 1,
+        "groups": [
+          {
+            "defId": "melee-minion",
+            "count": 3,
+            "path": "mid-lane"
+          },
+          {
+            "defId": "caster-minion",
+            "count": 3,
+            "path": "mid-lane"
+          }
+        ],
+        "delay": 30
+      },
+      {
+        "wave": 2,
+        "groups": [
+          {
+            "defId": "melee-minion",
+            "count": 3,
+            "path": "mid-lane"
+          },
+          {
+            "defId": "caster-minion",
+            "count": 3,
+            "path": "mid-lane"
+          }
+        ],
+        "delay": 30
+      },
+      {
+        "wave": 3,
+        "groups": [
+          {
+            "defId": "melee-minion",
+            "count": 3,
+            "path": "mid-lane"
+          },
+          {
+            "defId": "siege-minion",
+            "count": 1,
+            "path": "mid-lane"
+          },
+          {
+            "defId": "caster-minion",
+            "count": 3,
+            "path": "mid-lane"
+          }
+        ],
+        "delay": 30
+      }
+    ],
+    "PathDefs": [
+      {
+        "pathId": "top-lane",
+        "points": [
+          "10,10",
+          "10,75",
+          "10,140",
+          "75,140",
+          "140,140"
+        ],
+        "speedScale": 1
+      },
+      {
+        "pathId": "mid-lane",
+        "points": [
+          "10,10",
+          "45,45",
+          "75,75",
+          "105,105",
+          "140,140"
+        ],
+        "speedScale": 1
+      },
+      {
+        "pathId": "bot-lane",
+        "points": [
+          "10,10",
+          "75,10",
+          "140,10",
+          "140,75",
+          "140,140"
+        ],
+        "speedScale": 1
+      }
+    ],
+    "SquadDefs": [
+      {
+        "squadDef": "blue-sentinel-camp",
+        "member": "blue-sentinel",
+        "size": 1,
+        "respawnSeconds": 300,
+        "rallyRange": 6
+      },
+      {
+        "squadDef": "red-brambleback-camp",
+        "member": "red-brambleback",
+        "size": 1,
+        "respawnSeconds": 300,
+        "rallyRange": 6
+      },
+      {
+        "squadDef": "dragon-pit-camp",
+        "member": "dragon",
+        "size": 1,
+        "respawnSeconds": 300,
+        "rallyRange": 8
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "slay-dragon",
+        "counts": {
+          "event": "Died",
+          "target": "dragon"
+        },
+        "required": 4,
+        "perPlayer": false,
+        "total": true
+      },
+      {
+        "objectiveId": "destroy-turret",
+        "counts": {
+          "event": "Died",
+          "target": "outer-turret"
+        },
+        "required": 1,
+        "perPlayer": false,
+        "total": true
+      },
+      {
+        "objectiveId": "slay-baron",
+        "counts": {
+          "event": "Died",
+          "target": "baron-nashor"
+        },
+        "required": 1,
+        "perPlayer": false,
+        "total": true
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "unlock-jinx",
+        "requires": [],
+        "grants": {
+          "champion": "jinx"
+        }
+      },
+      {
+        "unlockId": "unlock-lux",
+        "requires": [],
+        "grants": {
+          "champion": "lux"
+        }
+      },
+      {
+        "unlockId": "unlock-thresh",
+        "requires": [],
+        "grants": {
+          "champion": "thresh"
+        }
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "teamCount": 2,
+        "respawnSeconds": 15,
+        "vote": {
+          "skip": false,
+          "tie": "none",
+          "anonymous": false
+        },
+        "tuning": {
+          "xpPerLevel": 280,
+          "minionWaveInterval": 30,
+          "passiveGoldPerSec": 2.04
+        }
+      }
+    ]
+  },
+  "tuningNote": "Champion base health/mana/armor/MR, minion/jungle bounties, and item gold prices follow League of Legends Summoner's Rift values; ability damage/cooldowns and movement speeds (in 100-unit-scaled m/s, e.g. 3.35 = 335 MS) are designed to fit the model's scalar fields, with times in seconds and currency in gold.",
+  "tuningGaps": [
+    "Ability scaling ratios (e.g. +0.8 AP or +1.1 AD) and per-rank cooldown/mana/damage arrays (AbilityDefs has scalar cost and cooldown, and EffectDefs has flat amount/amountMax).",
+    "Passive stat bonuses on held items (ItemDefs has no stats/modifiers map for +40 Attack Damage or +80 Health while carried in inventory).",
+    "Champion level-up stat growth per level (EntityDefs has startAttributes and maxAttributes, with no per-level attribute growth table).",
+    "Dynamic item crafting combine-cost discount (ShopDefs.materials consumes components on purchase, but does not subtract owned component prices from the total gold price).",
+    "Automatic periodic wave spawning (WaveDefs has delay, but the waves system has no timer reaction to spawn the next wave every 30s)."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do voice and proximity chat you control (needed by Chat and pings). Check the limits before building.",
+        "ids": [
+          "voice-chat"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do different view of the world per player (fog of war) (needed by Line of sight). Check the limits before building.",
+        "ids": [
+          "per-player-vision"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CellsRevealed (from Line of sight).",
+        "ids": [
+          "vision",
+          "CellsRevealed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "voting",
+      "communication",
+      "space",
+      "zones",
+      "lanes",
+      "motion",
+      "vision",
+      "attributes",
+      "abilities",
+      "vitals",
+      "squads",
+      "combat",
+      "ai",
+      "pathfinding",
+      "inventory",
+      "economy",
+      "shop",
+      "triggers",
+      "objectives",
+      "tallies",
+      "win",
+      "waves",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "voting",
+      "communication",
+      "space",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "inventory",
+      "economy",
+      "shop",
+      "objectives",
+      "win",
+      "waves",
+      "progression",
+      "motion",
+      "vision",
+      "pathfinding",
+      "lanes",
+      "zones",
+      "triggers",
+      "tallies",
+      "squads",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "voice-chat",
+        "name": "Voice and proximity chat you control",
+        "by": "Chat and pings",
+        "support": "partial"
+      },
+      {
+        "id": "text-input",
+        "name": "Typing free text",
+        "by": "Chat and pings",
+        "support": "yes"
+      },
+      {
+        "id": "per-player-vision",
+        "name": "Different view of the world per player (fog of war)",
+        "by": "Line of sight",
+        "support": "partial"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Waves",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "ChatLog (seen by a group only)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 39,
+    "totalSystems": 81,
+    "usedPercent": 48,
+    "usedModules": 26,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Laning: minion wave spawn, ability cast with cooldown & mana cost, CS, gold bounty, XP and level-up",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "StartWave",
+            "fields": {
+              "wave": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "melee-minion",
+              "owner": "wave#1"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "melee-minion",
+              "owner": "wave#1"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "caster-minion",
+              "owner": "wave#1"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "minion-follow-lane",
+            "send": "FollowLane",
+            "fields": {
+              "pathId": "mid-lane",
+              "entityId": "melee-minion#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "minion-follow-lane",
+            "send": "FollowLane",
+            "fields": {
+              "pathId": "mid-lane",
+              "entityId": "melee-minion#2"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "minion-follow-lane",
+            "send": "FollowLane",
+            "fields": {
+              "pathId": "mid-lane",
+              "entityId": "caster-minion#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "jinx",
+              "abilityId": "zap",
+              "target": "melee-minion#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "jinx",
+              "attribute": "mana",
+              "by": -50,
+              "source": "zap"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "jinx",
+              "abilityId": "zap",
+              "target": "melee-minion#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "basic-attack-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "basicAttackHit",
+              "target": "melee-minion#1",
+              "source": "jinx"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "melee-minion#1",
+              "cause": "health",
+              "by": "jinx"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "economy.bounty",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 21
+            },
+            "on": "Died"
+          },
+          {
+            "link": "cs-tally",
+            "send": "AddTally",
+            "fields": {
+              "name": "cs",
+              "amount": 1,
+              "for": "p1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "xp-on-kill",
+            "send": "AddTally",
+            "fields": {
+              "name": "xp",
+              "for": "p1",
+              "amount": 60
+            },
+            "on": "Died"
+          },
+          {
+            "link": "waves.down",
+            "send": "ReduceWave",
+            "fields": {
+              "entityId": "melee-minion#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "champ-level-up",
+            "send": "AddTally",
+            "fields": {
+              "name": "level",
+              "amount": 1,
+              "for": "p1"
+            },
+            "on": "TallyChanged"
+          }
+        ],
+        "events": [
+          "WaveStarted",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "AbilityActivated",
+          "AttributeChanged",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "CurrencyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Item shop, consumable Health Potion, armor mitigation and Doran's Blade lifesteal trigger",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "dorans-blade"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "dorans-blade",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "health-potion"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "health-potion",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "bf-sword"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "health-potion"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.use-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "potionHeal",
+              "target": "jinx",
+              "source": "health-potion"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "health-potion"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "basic-attack-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "basicAttackHit",
+              "target": "garen",
+              "source": "jinx"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "trigger:ItemDefs.dorans-blade",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "lifeStealHeal",
+              "source": "dorans-blade",
+              "target": "jinx"
+            },
+            "on": "Hit"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded",
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded",
+          "ItemUsed",
+          "AttributeChanged",
+          "EffectApplied",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Champion death, KDA, gold bounty, XP, respawn timer and fountain revive/teleport",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "magicBolt",
+              "target": "jinx",
+              "source": "lux"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "jinx",
+              "cause": "health",
+              "by": "lux"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "economy.bounty",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p2",
+              "amount": 300
+            },
+            "on": "Died"
+          },
+          {
+            "link": "kda-kill",
+            "send": "AddTally",
+            "fields": {
+              "name": "kills",
+              "amount": 1,
+              "for": "p2"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "kda-death",
+            "send": "AddTally",
+            "fields": {
+              "name": "deaths",
+              "amount": 1,
+              "for": "p1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "xp-on-kill",
+            "send": "AddTally",
+            "fields": {
+              "name": "xp",
+              "for": "p2",
+              "amount": 150
+            },
+            "on": "Died"
+          },
+          {
+            "link": "champion-respawn-timer",
+            "send": "StartTimer",
+            "fields": {
+              "name": "respawn",
+              "for": "jinx",
+              "seconds": 15
+            },
+            "on": "Died"
+          },
+          {
+            "link": "champion-respawn",
+            "send": "Revive",
+            "fields": {
+              "health": "max",
+              "entityId": "jinx"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "champion-respawn",
+            "send": "Teleport",
+            "fields": {
+              "at": "fountain",
+              "resetVelocity": true,
+              "entityId": "jinx"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "attributes.revive-health",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "jinx",
+              "attribute": "health",
+              "to": 600,
+              "source": "revive"
+            },
+            "on": "Revived"
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "CurrencyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "Revived",
+          "Teleported",
+          "AttributeChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Brush stealth (zones + grantsTags), jungle squad respawn, and Dragon team buff + objective",
+        "sent": [
+          {
+            "link": "zones.enter-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "source": "zone",
+              "effectId": "brushStealth",
+              "target": "jinx"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "jinx",
+              "tag": "Stealthed"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "zones.leave-effect",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "brushStealth",
+              "target": "jinx"
+            },
+            "on": "ZoneLeft"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "jinx",
+              "tag": "Stealthed"
+            },
+            "on": "EffectRemoved"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "smiteHit",
+              "target": "blue-sentinel#1",
+              "source": "jinx"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "blue-sentinel#1",
+              "cause": "health",
+              "by": "jinx"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "economy.bounty",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 90
+            },
+            "on": "Died"
+          },
+          {
+            "link": "squads.member-died",
+            "send": "LeaveSquad",
+            "fields": {
+              "squadId": "blue-camp#1",
+              "entityId": "blue-sentinel#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "squads.respawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "blue-sentinel",
+              "owner": "blue-camp#1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "squads.join",
+            "send": "JoinSquad",
+            "fields": {
+              "squadId": "blue-camp#1",
+              "entityId": "blue-sentinel#2"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "smiteHit",
+              "target": "dragon#1",
+              "source": "jinx"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "dragon#1",
+              "cause": "health",
+              "by": "jinx"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "economy.bounty",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 25
+            },
+            "on": "Died"
+          },
+          {
+            "link": "dragon-slain-buff",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "dragonSlayer",
+              "source": "dragon",
+              "target": "jinx"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "dragon-slain-buff",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "dragonSlayer",
+              "source": "dragon",
+              "target": "garen"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "dragon-slain-objective",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "slay-dragon",
+              "amount": 1,
+              "playerId": "p1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "dragon-slain-objective",
+            "send": "AddTally",
+            "fields": {
+              "name": "dragons",
+              "amount": 1,
+              "for": "blue"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "jinx",
+              "tag": "dragonBuff"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "garen",
+              "tag": "dragonBuff"
+            },
+            "on": "EffectApplied"
+          }
+        ],
+        "events": [
+          "ZoneEntered",
+          "EffectApplied",
+          "TagChanged",
+          "ZoneLeft",
+          "EffectRemoved",
+          "TagChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "CurrencyChanged",
+          "SquadChanged",
+          "TimerExpired",
+          "EntitySpawned",
+          "SquadChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "CurrencyChanged",
+          "EffectApplied",
+          "EffectApplied",
+          "ObjectiveUpdated",
+          "TallyChanged",
+          "TagChanged",
+          "TagChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Surrender vote: CallVote, duplicate CallVote refused, CastVote, ResolveVote and surrender OutcomeReached",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CallVote",
+            "fields": {
+              "playerId": "p1",
+              "topic": "surrender"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "CallVote",
+            "fields": {
+              "playerId": "p3",
+              "topic": "surrender"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "CastVote",
+            "fields": {
+              "playerId": "p1",
+              "option": "blue_ff"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "CastVote",
+            "fields": {
+              "playerId": "p3",
+              "option": "blue_ff"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "voting.all-voted",
+            "send": "ResolveVote",
+            "fields": {
+              "voteId": "vote#1"
+            },
+            "on": "VoteCast"
+          },
+          {
+            "link": "surrender-outcome",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "red",
+              "loser": "blue",
+              "reason": "surrender"
+            },
+            "on": "VoteResolved"
+          }
+        ],
+        "events": [
+          "VoteStarted",
+          "VoteCast",
+          "VoteCast",
+          "VoteResolved",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Turret destruction and Nexus destruction win condition (plus refused second DeclareOutcome)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "siegeHit",
+              "target": "outer-turret#1",
+              "source": "jinx"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "outer-turret#1",
+              "cause": "health",
+              "by": "jinx"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "economy.bounty",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 250
+            },
+            "on": "Died"
+          },
+          {
+            "link": "turret-destroyed",
+            "send": "AddTally",
+            "fields": {
+              "name": "turrets",
+              "amount": 1,
+              "for": "blue"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "turret-destroyed",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "destroy-turret",
+              "amount": 1,
+              "playerId": "p1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "siegeHit",
+              "target": "nexus-red",
+              "source": "jinx"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "nexus-red",
+              "cause": "health",
+              "by": "jinx"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "economy.bounty",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 50
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "blue",
+              "loser": "",
+              "reason": "Red Nexus destroyed"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "red",
+              "loser": "blue",
+              "reason": "late"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "CurrencyChanged",
+          "TallyChanged",
+          "ObjectiveUpdated",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "CurrencyChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

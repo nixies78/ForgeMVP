@@ -1,0 +1,3663 @@
+{
+  "id": "cities-skylines",
+  "name": "Cities: Skylines",
+  "type": "City-building simulation: zoning, utilities, traffic, city budget and milestone progression",
+  "preset": "sim_tycoon",
+  "engine": "unity",
+  "players": "1",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Single-player 3D city-building simulation on a persistent tilemap and road/utility network: the player zones RCI land, builds roads, power, water and civic services, sets district policies and tax rates, watches citizens and service vehicles navigate the city in real time, and unlocks milestones by population while avoiding bankruptcy.",
+  "settings": {
+    "view": "isometric",
+    "camera": "free",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": "realtime",
+    "players": "solo"
+  },
+  "modules": [
+    "building",
+    "tilemap",
+    "economy",
+    "inventory",
+    "production",
+    "bulk",
+    "zones",
+    "space",
+    "motion",
+    "ai",
+    "pathfinding",
+    "lanes",
+    "vehicles",
+    "progression",
+    "tallies",
+    "objectives",
+    "calendar",
+    "weather",
+    "win"
+  ],
+  "strategies": [
+    "move-physics",
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "player",
+          "result": "lose",
+          "reads": [
+            "Wallets"
+          ],
+          "when": "exists(Wallets['p1']['money']) and Wallets['p1']['money'].amount <= -10000",
+          "reason": "bankruptcy"
+        },
+        {
+          "side": "player",
+          "result": "win",
+          "reads": [
+            "Tallies",
+            "GameRules"
+          ],
+          "when": "default(Tallies['game']['population'].value, 0) >= GameRules.tuning.targetPopulation",
+          "reason": "megalopolis milestone"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Wallets": "saved",
+    "Structures": "saved",
+    "Tiles": "saved",
+    "Networks": "saved",
+    "Calendar": "saved",
+    "Tallies": "saved",
+    "ObjectiveState": "saved",
+    "Flags": "saved"
+  },
+  "needs": [
+    "procedural-geometry",
+    "custom-ui"
+  ],
+  "tags": {
+    "commands": {
+      "PlaceStructure": [
+        "choice"
+      ],
+      "UpgradeStructure": [
+        "choice"
+      ],
+      "SellStructure": [
+        "choice"
+      ],
+      "SetTile": [
+        "choice"
+      ],
+      "ApplyArea": [
+        "choice"
+      ],
+      "SetZoneProperty": [
+        "choice"
+      ],
+      "SetTaxRate": [
+        "choice"
+      ]
+    },
+    "events": {
+      "StructurePlaced": [
+        "cue"
+      ],
+      "ZoneDeveloped": [
+        "cue",
+        "progress"
+      ],
+      "Unlocked": [
+        "hud",
+        "cue"
+      ]
+    },
+    "data": {
+      "CityStats": [
+        "hud"
+      ],
+      "Networks": [
+        "hud"
+      ],
+      "Calendar": [
+        "hud"
+      ],
+      "Tallies": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "city-setup",
+      "on": "RoundStarted",
+      "sends": [
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "population",
+            "value": 0
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "jobs",
+            "value": 0
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "demandR",
+            "value": 50
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "demandC",
+            "value": 20
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "demandI",
+            "value": 20
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "city-tick",
+            "seconds": 10,
+            "every": 10
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "budget-tick",
+            "seconds": 30,
+            "every": 30
+          },
+          "copy": false
+        }
+      ],
+      "line": "Initialises city tallies (population, jobs, RCI demand) and starts the repeating city-tick and budget-tick timers."
+    },
+    {
+      "use": "bulk.connect-placed",
+      "if": {
+        "reads": [
+          "StructureDefs"
+        ],
+        "test": "default(StructureDefs[event.structureId].tuning.networkKind, '') != ''"
+      },
+      "set": {},
+      "map": {
+        "entityId": "event.entityId",
+        "networkId": "StructureDefs[event.structureId].tuning.networkKind"
+      },
+      "line": "Placed power plants, water pumps and pipes join their utility network."
+    },
+    {
+      "id": "disconnect-sold",
+      "on": "StructureSold",
+      "send": "DisconnectNetwork",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "line": "Bulldozed structures leave any utility network they belonged to."
+    },
+    {
+      "id": "disconnect-removed",
+      "on": "StructureRemoved",
+      "send": "DisconnectNetwork",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "line": "Removed structures leave any utility network they belonged to."
+    },
+    {
+      "id": "city-tick",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'city-tick'"
+      },
+      "sends": [
+        {
+          "send": "StepCitySimulation",
+          "set": {
+            "hours": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "AdvanceTime",
+          "set": {
+            "minutes": 60,
+            "reason": "simulation"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Each city-tick advances the simulation and moves the calendar forward by 1 hour."
+    },
+    {
+      "id": "budget-tick",
+      "on": "TimerExpired",
+      "reads": [
+        "Tallies",
+        "CityStats",
+        "Structures",
+        "GameRules"
+      ],
+      "if": {
+        "reads": [
+          "Tallies",
+          "CityStats",
+          "Structures",
+          "GameRules"
+        ],
+        "test": "event.name == 'budget-tick'"
+      },
+      "let": {
+        "income": "floor(default(Tallies['game']['population'].value, 0) * default(CityStats.taxRateR, 9) * 0.1)",
+        "upkeep": "count(Structures) * default(GameRules.tuning.upkeepPerStructure, 20)",
+        "net": "income - upkeep"
+      },
+      "send": "GrantCurrency",
+      "set": {
+        "playerId": "p1",
+        "currency": "money"
+      },
+      "expr": {
+        "amount": "net"
+      },
+      "copy": false,
+      "line": "Settles the city budget each period: tax income from population minus structure upkeep, allowing debt toward bankruptcy."
+    },
+    {
+      "id": "zone-developed-apply",
+      "on": "ZoneDeveloped",
+      "order": 1,
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "population"
+          },
+          "expr": {
+            "amount": "default(event.residents, 0)"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "jobs"
+          },
+          "expr": {
+            "amount": "default(event.jobs, 0)"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTileState",
+          "map": {
+            "map": "event.map",
+            "cell": "event.cell"
+          },
+          "set": {
+            "layer": "zone",
+            "state": "developed"
+          },
+          "copy": false
+        }
+      ],
+      "line": "When a zoned cell develops, updates population and jobs tallies and marks the tile developed."
+    },
+    {
+      "id": "milestone-unlock",
+      "on": "TallyChanged",
+      "if": {
+        "reads": [
+          "UnlockDefs"
+        ],
+        "test": "event.for == 'game' and event.name == 'population'"
+      },
+      "forEach": "whereAtMost(UnlockDefs, 'requires', event.value)",
+      "send": "GrantUnlock",
+      "set": {
+        "playerId": "p1",
+        "for": "game"
+      },
+      "map": {
+        "unlockId": "row.unlockId"
+      },
+      "copy": false,
+      "line": "Checks population against milestone thresholds and unlocks any newly reached city tiers."
+    },
+    {
+      "id": "milestone-bonus",
+      "on": "Unlocked",
+      "if": {
+        "reads": [
+          "UnlockDefs"
+        ],
+        "test": "exists(UnlockDefs[event.unlockId]) and default(UnlockDefs[event.unlockId].grants, 0) > 0"
+      },
+      "send": "GrantCurrency",
+      "set": {
+        "playerId": "p1",
+        "currency": "money"
+      },
+      "map": {
+        "amount": "UnlockDefs[event.unlockId].grants"
+      },
+      "copy": false,
+      "line": "Pays the milestone cash grant when a new city tier is unlocked."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "City founding, road & utility placement, and network connection: RoundStarted initializes tallies and starts city-tick and budget-tick timers; placing a road, wind turbine and water tower deducts money, spawns their entities, and connects utilities to power and pipe networks; placing on an occupied cell is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Mayor",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "money",
+            "amount": 70000
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "twoLaneRoad",
+            "footprint": [
+              "0,0"
+            ],
+            "cost": 500,
+            "currency": "money",
+            "entityDef": "roadSegment",
+            "refund": 250,
+            "tuning": {}
+          },
+          {
+            "structureId": "windTurbine",
+            "footprint": [
+              "0,0"
+            ],
+            "cost": 6000,
+            "currency": "money",
+            "entityDef": "windTurbineBody",
+            "refund": 3000,
+            "tuning": {
+              "networkKind": "power"
+            }
+          },
+          {
+            "structureId": "waterTower",
+            "footprint": [
+              "0,0"
+            ],
+            "cost": 3500,
+            "currency": "money",
+            "entityDef": "waterTowerBody",
+            "refund": 1750,
+            "tuning": {
+              "networkKind": "pipe"
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "roadSegment",
+            "startTags": [
+              "road"
+            ],
+            "dataLifetime": "entity"
+          },
+          {
+            "defId": "windTurbineBody",
+            "startTags": [
+              "utility",
+              "power"
+            ],
+            "dataLifetime": "entity"
+          },
+          {
+            "defId": "waterTowerBody",
+            "startTags": [
+              "utility",
+              "water"
+            ],
+            "dataLifetime": "entity"
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "twoLaneRoad",
+            "at": "1,1",
+            "facing": "N"
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "windTurbine",
+            "at": "2,2",
+            "facing": "N"
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "waterTower",
+            "at": "3,3",
+            "facing": "N"
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "windTurbine",
+            "at": "2,2",
+            "facing": "N"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "game",
+            "name": "population",
+            "value": 0
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "city-tick",
+            "seconds": 10,
+            "every": 10
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "budget-tick",
+            "seconds": 30,
+            "every": 30
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "twoLaneRoad",
+            "at": "1,1"
+          },
+          "refused": false
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "windTurbine",
+            "at": "2,2"
+          },
+          "refused": false
+        },
+        {
+          "send": "ConnectNetwork",
+          "fields": {
+            "networkId": "power"
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "waterTower",
+            "at": "3,3"
+          },
+          "refused": false
+        },
+        {
+          "send": "ConnectNetwork",
+          "fields": {
+            "networkId": "pipe"
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "windTurbine",
+            "at": "2,2"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "RoundStarted"
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "demandR",
+            "value": 50
+          }
+        },
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "structureId": "twoLaneRoad"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "money",
+            "amount": 69500,
+            "previous": 70000
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "roadSegment",
+            "owner": "p1"
+          }
+        },
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "structureId": "windTurbine"
+          }
+        },
+        {
+          "id": "NetworkChanged",
+          "payload": {
+            "networkId": "power"
+          }
+        },
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "structureId": "waterTower"
+          }
+        },
+        {
+          "id": "NetworkChanged",
+          "payload": {
+            "networkId": "pipe"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['money'].amount == 60000",
+        "count(Structures) == 3",
+        "count(EntityRegistry) == 3",
+        "count(Networks['power'].members) == 1",
+        "count(Networks['pipe'].members) == 1",
+        "Tallies['game']['demandR'].value == 50",
+        "Timers['city-tick'].every == 10",
+        "Timers['budget-tick'].every == 30"
+      ]
+    },
+    {
+      "name": "RCI zoning, simulation tick, population growth, and milestone unlock: player zones residential-low at 4,4 with ApplyArea; 10 seconds later city-tick steps the simulation and advances the calendar 1 hour; happiness rises to 82, ZoneDeveloped adds 16 residents (384 -> 400) and marks 4,4 developed, and crossing 400 unlocks Little Hamlet and pays the 20000 cash grant",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Mayor",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "money",
+            "amount": 50000
+          }
+        ],
+        "Networks": [
+          {
+            "networkId": "power",
+            "kind": "power",
+            "members": [
+              "windTurbine#1"
+            ],
+            "satisfaction": 1
+          },
+          {
+            "networkId": "pipe",
+            "kind": "pipe",
+            "members": [
+              "waterTower#1"
+            ],
+            "satisfaction": 1
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "population",
+            "value": 384
+          },
+          {
+            "for": "game",
+            "name": "jobs",
+            "value": 0
+          },
+          {
+            "for": "game",
+            "name": "demandR",
+            "value": 50
+          }
+        ],
+        "UnlockDefs": [
+          {
+            "unlockId": "little-hamlet",
+            "requires": 400,
+            "grants": 20000
+          }
+        ],
+        "CityStats": {
+          "taxRateR": 9,
+          "taxRateC": 9,
+          "taxRateI": 9,
+          "happiness": 80
+        },
+        "Calendar": {
+          "day": 1,
+          "season": "spring",
+          "timeOfDay": 8
+        },
+        "Timers": [
+          {
+            "name": "city-tick",
+            "for": "",
+            "endsAt": 10,
+            "every": 10,
+            "clock": "game",
+            "paused": false
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "SetTile",
+          "fields": {
+            "map": "city",
+            "cell": "4,4",
+            "tileId": "residential-low",
+            "layer": "zone"
+          }
+        },
+        {
+          "send": "ApplyArea",
+          "fields": {
+            "map": "city",
+            "center": "4,4",
+            "shape": [
+              "4,4"
+            ],
+            "state": "zoned"
+          }
+        },
+        {
+          "wait": 10
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetTile",
+          "fields": {
+            "map": "city",
+            "cell": "4,4",
+            "tileId": "residential-low",
+            "layer": "zone"
+          }
+        },
+        {
+          "send": "ApplyArea",
+          "fields": {
+            "map": "city",
+            "center": "4,4",
+            "state": "zoned"
+          }
+        },
+        {
+          "send": "StepCitySimulation",
+          "fields": {
+            "hours": 1
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 60,
+            "reason": "simulation"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "population",
+            "amount": 16
+          }
+        },
+        {
+          "send": "SetTileState",
+          "fields": {
+            "map": "city",
+            "cell": "4,4",
+            "layer": "zone",
+            "state": "developed"
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "for": "game",
+            "unlockId": "little-hamlet"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "money",
+            "amount": 20000
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TileChanged",
+          "payload": {
+            "map": "city",
+            "cell": "4,4",
+            "tileId": "residential-low"
+          }
+        },
+        {
+          "id": "TileChanged",
+          "payload": {
+            "map": "city",
+            "cell": "4,4",
+            "state": "zoned"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "city-tick"
+          }
+        },
+        {
+          "id": "ZoneDeveloped",
+          "payload": {
+            "map": "city",
+            "cell": "4,4",
+            "tileId": "residential-low",
+            "residents": 16,
+            "jobs": 0
+          }
+        },
+        {
+          "id": "TimeAdvanced",
+          "payload": {
+            "minutes": 60,
+            "timeOfDay": 9,
+            "day": 1
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "population",
+            "value": 400,
+            "previous": 384
+          }
+        },
+        {
+          "id": "TileChanged",
+          "payload": {
+            "map": "city",
+            "cell": "4,4",
+            "state": "developed"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "game",
+            "unlockId": "little-hamlet"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "money",
+            "amount": 70000,
+            "previous": 50000
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.now == 10",
+        "Calendar.timeOfDay == 9",
+        "CityStats.happiness == 82",
+        "Tallies['game']['population'].value == 400",
+        "first(Tiles).state == 'developed'",
+        "has(WorldUnlocks['game'].unlocks, 'little-hamlet')",
+        "Wallets['p1']['money'].amount == 70000"
+      ]
+    },
+    {
+      "name": "Tax rate adjustment, budget tick, and bankruptcy loss: setting residential tax to 35% is refused (max 29%), setting it to 10% succeeds; 30 seconds later budget-tick settles 10 tax income minus 120 upkeep (-110 net), dropping money from -9900 to -10010 and triggering bankruptcy loss through win-conditions",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Mayor",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "money",
+            "amount": -9900
+          }
+        ],
+        "CityStats": {
+          "taxRateR": 9,
+          "taxRateC": 9,
+          "taxRateI": 9,
+          "happiness": 80
+        },
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "population",
+            "value": 10
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "s1",
+            "structureId": "twoLaneRoad"
+          },
+          {
+            "entityId": "s2",
+            "structureId": "twoLaneRoad"
+          },
+          {
+            "entityId": "s3",
+            "structureId": "twoLaneRoad"
+          },
+          {
+            "entityId": "s4",
+            "structureId": "twoLaneRoad"
+          },
+          {
+            "entityId": "s5",
+            "structureId": "windTurbine"
+          },
+          {
+            "entityId": "s6",
+            "structureId": "waterTower"
+          }
+        ],
+        "GameRules": {
+          "tuning": {
+            "upkeepPerStructure": 20,
+            "targetPopulation": 75000
+          }
+        },
+        "Timers": [
+          {
+            "name": "budget-tick",
+            "for": "",
+            "endsAt": 30,
+            "every": 30,
+            "clock": "game",
+            "paused": false
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "SetTaxRate",
+          "fields": {
+            "zone": "residential",
+            "rate": 35
+          }
+        },
+        {
+          "send": "SetTaxRate",
+          "fields": {
+            "zone": "residential",
+            "rate": 10
+          }
+        },
+        {
+          "wait": 30
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetTaxRate",
+          "fields": {
+            "zone": "residential",
+            "rate": 35
+          },
+          "refused": true
+        },
+        {
+          "send": "SetTaxRate",
+          "fields": {
+            "zone": "residential",
+            "rate": 10
+          },
+          "refused": false
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "money",
+            "amount": -110
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "player",
+            "reason": "bankruptcy"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "budget-tick"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "money",
+            "amount": -10010,
+            "previous": -9900
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "player",
+            "reason": "bankruptcy"
+          }
+        }
+      ],
+      "expectState": [
+        "CityStats.taxRateR == 10",
+        "Wallets['p1']['money'].amount == -10010",
+        "Outcome.loser == 'player'",
+        "Outcome.reason == 'bankruptcy'"
+      ]
+    },
+    {
+      "name": "Upgrading and bulldozing structures: upgrading a two-lane road to highway is refused (off upgradesTo), upgrading it to fourLaneRoad spends 1000 money, and selling the coal power plant refunds 9500, removes the structure, despawns its entity, and disconnects it from the power network",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Mayor",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "money",
+            "amount": 20000
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "twoLaneRoad",
+            "cost": 500,
+            "currency": "money",
+            "refund": 250,
+            "upgradesTo": [
+              "fourLaneRoad"
+            ]
+          },
+          {
+            "structureId": "fourLaneRoad",
+            "cost": 1000,
+            "currency": "money",
+            "refund": 500,
+            "upgradesTo": []
+          },
+          {
+            "structureId": "coalPowerPlant",
+            "cost": 19000,
+            "currency": "money",
+            "refund": 9500,
+            "entityDef": "coalPlantBody",
+            "tuning": {
+              "networkKind": "power"
+            }
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "road#1",
+            "structureId": "twoLaneRoad",
+            "owner": "p1",
+            "at": "0,0",
+            "facing": "N",
+            "skillRanks": [],
+            "cells": [
+              "0,0"
+            ]
+          },
+          {
+            "entityId": "plant#1",
+            "structureId": "coalPowerPlant",
+            "owner": "p1",
+            "at": "5,5",
+            "facing": "N",
+            "skillRanks": [],
+            "cells": [
+              "5,5"
+            ]
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "plant#1",
+            "defId": "coalPlantBody",
+            "owner": "p1",
+            "location": "5,5"
+          }
+        ],
+        "Networks": [
+          {
+            "networkId": "power",
+            "kind": "power",
+            "members": [
+              "plant#1"
+            ],
+            "satisfaction": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "UpgradeStructure",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "road#1",
+            "to": "highway"
+          }
+        },
+        {
+          "send": "UpgradeStructure",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "road#1",
+            "to": "fourLaneRoad"
+          }
+        },
+        {
+          "send": "SellStructure",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "plant#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "UpgradeStructure",
+          "fields": {
+            "entityId": "road#1",
+            "to": "highway"
+          },
+          "refused": true
+        },
+        {
+          "send": "UpgradeStructure",
+          "fields": {
+            "entityId": "road#1",
+            "to": "fourLaneRoad"
+          },
+          "refused": false
+        },
+        {
+          "send": "SellStructure",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "plant#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "DisconnectNetwork",
+          "fields": {
+            "entityId": "plant#1"
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "plant#1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "money",
+            "amount": 19000,
+            "previous": 20000
+          }
+        },
+        {
+          "id": "StructureUpgraded",
+          "payload": {
+            "entityId": "road#1",
+            "to": "fourLaneRoad"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "money",
+            "amount": 28500,
+            "previous": 19000
+          }
+        },
+        {
+          "id": "StructureSold",
+          "payload": {
+            "entityId": "plant#1",
+            "refund": 9500
+          }
+        },
+        {
+          "id": "NetworkChanged",
+          "payload": {
+            "networkId": "power"
+          }
+        },
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "plant#1"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['money'].amount == 28500",
+        "Structures['road#1'].structureId == 'fourLaneRoad'",
+        "not exists(Structures['plant#1'])",
+        "not exists(EntityRegistry['plant#1'])",
+        "count(Networks['power'].members) == 0"
+      ]
+    },
+    {
+      "name": "District policies, calendar day rollover with weather, and Megalopolis victory: player sets heavyTrafficBan on downtown district; 10 seconds later city-tick develops residential-high (74990 -> 75006) while AdvanceTime rolls day 1 hour 23 to day 2 hour 0, rolling rain weather and triggering the megalopolis milestone win",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Mayor",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "Networks": [
+          {
+            "networkId": "power",
+            "kind": "power",
+            "members": [
+              "t1"
+            ],
+            "satisfaction": 1
+          },
+          {
+            "networkId": "pipe",
+            "kind": "pipe",
+            "members": [
+              "w1"
+            ],
+            "satisfaction": 1
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "city",
+            "cell": "8,8",
+            "layer": "zone",
+            "tileId": "residential-high",
+            "state": "zoned"
+          }
+        ],
+        "ZoneDefs": [
+          {
+            "zoneId": "downtown",
+            "properties": []
+          }
+        ],
+        "WeatherDefs": [
+          {
+            "season": "spring",
+            "kinds": [
+              {
+                "kind": "rain",
+                "weight": 1
+              }
+            ]
+          }
+        ],
+        "Calendar": {
+          "day": 1,
+          "season": "spring",
+          "timeOfDay": 23
+        },
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "population",
+            "value": 74990
+          },
+          {
+            "for": "game",
+            "name": "demandR",
+            "value": 50
+          }
+        ],
+        "GameRules": {
+          "tuning": {
+            "targetPopulation": 75000,
+            "upkeepPerStructure": 20
+          }
+        },
+        "Timers": [
+          {
+            "name": "city-tick",
+            "for": "",
+            "endsAt": 10,
+            "every": 10,
+            "clock": "game",
+            "paused": false
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "SetZoneProperty",
+          "fields": {
+            "zoneId": "downtown",
+            "property": "heavyTrafficBan",
+            "value": true
+          }
+        },
+        {
+          "wait": 10
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetZoneProperty",
+          "fields": {
+            "zoneId": "downtown",
+            "property": "heavyTrafficBan",
+            "value": true
+          }
+        },
+        {
+          "send": "StepCitySimulation",
+          "fields": {
+            "hours": 1
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 60,
+            "reason": "simulation"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "population",
+            "amount": 16
+          }
+        },
+        {
+          "send": "SetWeather",
+          "fields": {
+            "kind": "rain",
+            "day": 2
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "megalopolis milestone"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ZoneChanged",
+          "payload": {
+            "zoneId": "downtown",
+            "property": "heavyTrafficBan",
+            "value": true
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "city-tick"
+          }
+        },
+        {
+          "id": "ZoneDeveloped",
+          "payload": {
+            "map": "city",
+            "cell": "8,8",
+            "residents": 16
+          }
+        },
+        {
+          "id": "TimeAdvanced",
+          "payload": {
+            "minutes": 60,
+            "timeOfDay": 0,
+            "day": 2
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 2
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "population",
+            "value": 75006,
+            "previous": 74990
+          }
+        },
+        {
+          "id": "WeatherChanged",
+          "payload": {
+            "today": "rain"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "loser": "",
+            "reason": "megalopolis milestone"
+          }
+        }
+      ],
+      "expectState": [
+        "first(where(ZoneState['downtown'].properties, 'property', 'heavyTrafficBan')).value == true",
+        "Calendar.day == 2",
+        "Calendar.timeOfDay == 0",
+        "Weather.today == 'rain'",
+        "Tallies['game']['population'].value == 75006",
+        "Outcome.winner == 'player'",
+        "Outcome.reason == 'megalopolis milestone'"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: continuous; scopes: round. One city save is a continuous simulation with no round-end reset."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "money (city treasury, start 70000, keptAcross saved). Debt is allowed down to -10000 before bankruptcy."
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "Roads (twoLaneRoad, fourLaneRoad, highway), power plants (windTurbine, coalPowerPlant), water (waterTower, waterDrainPipe), civic services (medicalClinic, elementarySchool, fireHouse, policeStation, landfillSite), and landmarks."
+    },
+    {
+      "table": "TileDefs",
+      "rows": "Zoning tiles on layer 'zone' (residential-low, residential-high, commercial-low, industrial, office) with states zoned/developed/abandoned; ground/resource tiles (fertile, ore, oil, forest)."
+    },
+    {
+      "table": "NetworkDefs",
+      "rows": "power (electricity grid), pipe (water and sewage network), road (traffic network capacity and speed)."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "City districts painted by the player with district policies (heavyTrafficBan, smokingBan, freePublicTransport) and tax overrides."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Population milestones from Little Hamlet (400) through Worthy Village (900), Tiny Town (1400), Boom Town (2400) up to Megalopolis (75000), unlocking services, policies and paying cash grants."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Scenario goals and milestone targets (reach population, maintain traffic flow, build monuments)."
+    },
+    {
+      "table": "VehicleDefs",
+      "rows": "Citizen sedan, delivery van, cargo truck, bus, metro train, fire truck, police cruiser, ambulance, garbage truck, hearse."
+    },
+    {
+      "table": "PathDefs",
+      "rows": "Public transit lines (bus routes, metro lines, train lines) with stops and branches."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "move-physics profiles for passenger cars, heavy trucks, buses and trains."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Citizen agents, service vehicles and spawned utility/civic building bodies."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Commuter daily schedule (home -> work/school -> commercial -> home) and emergency service dispatch."
+    },
+    {
+      "table": "RecipeDefs",
+      "rows": "Power plant fuel-to-megawatts and specialized industry raw-material-to-goods conversion."
+    },
+    {
+      "table": "WeatherDefs",
+      "rows": "Temperate/European/Boreal seasonal weather weights (sunny, rain, fog, snow)."
+    },
+    {
+      "table": "GameRules",
+      "rows": "seed, tuning: targetPopulation (75000), bankruptcyThreshold (-10000), upkeepPerStructure (20), defaultTaxRate (9), and demand weights."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "City treasury, taxes and upkeep",
+      "to": "economy (Wallets, GrantCurrency) + CityStats + budget-tick link",
+      "how": "The player starts with 70000 money; PlaceStructure and UpgradeStructure deduct costs; SellStructure refunds; budget-tick settles tax income minus structure upkeep."
+    },
+    {
+      "concept": "Roads, utilities and civic buildings",
+      "to": "building (PlaceStructure, UpgradeStructure, SellStructure) + StructureDefs",
+      "how": "Structures check footprint and cost, deduct money from Wallets, and connect to Networks via bulk.connect-placed."
+    },
+    {
+      "concept": "RCI zoning and tile development",
+      "to": "tilemap (Tiles, ApplyArea, SetTileState) + citySim (StepCitySimulation) + ZoneDeveloped",
+      "how": "Player paints zoned cells with ApplyArea; StepCitySimulation checks power/pipe networks and RCI demand and emits ZoneDeveloped, raising population and marking tiles developed."
+    },
+    {
+      "concept": "Power and water networks",
+      "to": "bulk (Networks, ConnectNetwork, DisconnectNetwork) + NetworkDefs",
+      "how": "Power plants and water towers join 'power' and 'pipe' networks when placed and leave when bulldozed."
+    },
+    {
+      "concept": "Districts and city policies",
+      "to": "zones (ZoneDefs, ZoneState, SetZoneProperty)",
+      "how": "Painted districts hold policy properties (e.g. heavyTrafficBan) and per-district tax modifiers."
+    },
+    {
+      "concept": "Traffic, citizens and transit lines",
+      "to": "ai + pathfinding + lanes + vehicles + motion",
+      "how": "Citizen and service vehicles use VehicleDefs and move-physics along navmesh paths or transit PathDefs."
+    },
+    {
+      "concept": "Milestones and unlocks",
+      "to": "progression (UnlockDefs, WorldUnlocks, GrantUnlock) + tallies (population) + milestone-unlock/bonus links",
+      "how": "When population crosses UnlockDefs.requires, GrantUnlock unlocks the milestone and Unlocked pays the cash grant."
+    },
+    {
+      "concept": "Bankruptcy and scenario win/lose",
+      "to": "win (win-conditions) + Outcome",
+      "how": "Dropping to -10000 money triggers bankruptcy loss; reaching targetPopulation triggers megalopolis win."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "citySim",
+      "name": "City simulation",
+      "layer": "systems",
+      "pattern": "Simulation",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "simulation",
+      "ticks": true,
+      "owns": [
+        "CityStats"
+      ],
+      "reads": [
+        "Structures",
+        "StructureDefs",
+        "Tiles",
+        "Networks",
+        "Tallies",
+        "Wallets",
+        "GameRules"
+      ],
+      "handles": [
+        "SetTaxRate",
+        "StepCitySimulation"
+      ],
+      "listens": [
+        "TimerExpired"
+      ],
+      "sends": [],
+      "emits": [
+        "ZoneDeveloped"
+      ],
+      "uses": [
+        "clock"
+      ],
+      "implements": [
+        "serializable",
+        "resettable"
+      ],
+      "purpose": "Holds mutable city-wide tax rates and stats, steps RCI zone development when utilities and demand are met, and updates city happiness.",
+      "why": "GameRules is read-only content so players cannot change tax rates at runtime, and tilemap only has GrowCrops rather than demand- and utility-driven urban zoning."
+    },
+    {
+      "kind": "data",
+      "id": "CityStats",
+      "lifetime": "saved",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "taxRateR",
+        "taxRateC",
+        "taxRateI",
+        "landValueAvg",
+        "trafficFlow",
+        "happiness"
+      ],
+      "why": "Runtime city-wide rates and aggregate metrics that change during play and must be saved with the city."
+    },
+    {
+      "kind": "command",
+      "id": "SetTaxRate",
+      "payload": [
+        "zone",
+        "rate"
+      ],
+      "refuse": "cmd.rate < 1 or cmd.rate > 29",
+      "effect": [
+        {
+          "data": "CityStats",
+          "op": "upsert",
+          "match": {},
+          "set": {
+            "taxRateR": "if(cmd.zone == 'residential', cmd.rate, default(old.taxRateR, 9))",
+            "taxRateC": "if(cmd.zone == 'commercial', cmd.rate, default(old.taxRateC, 9))",
+            "taxRateI": "if(cmd.zone == 'industrial', cmd.rate, default(old.taxRateI, 9))"
+          }
+        }
+      ],
+      "why": "Lets the player adjust R/C/I tax rates (1-29%) in the economy panel."
+    },
+    {
+      "kind": "command",
+      "id": "StepCitySimulation",
+      "payload": [
+        "hours"
+      ],
+      "effect": [
+        {
+          "data": "CityStats",
+          "op": "upsert",
+          "match": {},
+          "set": {
+            "happiness": "clamp(default(old.happiness, 80) + if(count(default(Networks['power'].members, [])) > 0 and count(default(Networks['pipe'].members, [])) > 0, 2, -5), 0, 100)"
+          }
+        },
+        {
+          "op": "none",
+          "let": {
+            "zoned": "first(where(where(default(Tiles, []), 'layer', 'zone'), 'state', 'zoned'))"
+          },
+          "if": "exists(zoned) and count(default(Networks['power'].members, [])) > 0 and count(default(Networks['pipe'].members, [])) > 0 and default(Tallies['game']['demandR'].value, 0) > 0",
+          "emits": [
+            {
+              "event": "ZoneDeveloped",
+              "map": {
+                "map": "zoned.map",
+                "cell": "zoned.cell",
+                "tileId": "zoned.tileId",
+                "residents": "if(startsWith(zoned.tileId, 'residential'), 16, 0)",
+                "jobs": "if(startsWith(zoned.tileId, 'residential'), 0, 12)"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Advances city happiness and develops zoned tiles when power, water and RCI demand are present."
+    },
+    {
+      "kind": "event",
+      "id": "ZoneDeveloped",
+      "payload": [
+        "map",
+        "cell",
+        "tileId",
+        "residents",
+        "jobs"
+      ],
+      "why": "Announces that a zoned cell developed into an active building with residents or jobs."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "director, bus, flow, clock, citySim, win, progression",
+      "home": "Plain C# services / persistent GameManager MonoBehaviour (DontDestroyOnLoad) with C# event channels; single-player does not need NetworkBehaviour or Server RPCs."
+    },
+    {
+      "thing": "Tilemap (Tiles) and Zoning Grid",
+      "home": "Terrain/Grid manager holding flat NativeArrays or chunked arrays for zoning, natural resources, pollution and land value, rendered via custom terrain shaders."
+    },
+    {
+      "thing": "Building (Structures) and Networks (bulk)",
+      "home": "Road spline graph + Building GameObject/DOTS Entity instances; power and water propagation stepped in bulk via Unity Job System / Burst."
+    },
+    {
+      "thing": "Citizens, Vehicles, Pathfinding, Lanes",
+      "home": "DOTS Entities with IComponentData for agent state, NavMesh / custom road-graph A* pathfinding, and Entities Graphics (GPU instancing) for tens of thousands of commuters."
+    },
+    {
+      "thing": "Content tables (StructureDefs, TileDefs, UnlockDefs, VehicleDefs, GameRules)",
+      "home": "ScriptableObject assets loaded via Addressables."
+    },
+    {
+      "thing": "Saved city (Wallets, Structures, Tiles, Networks, CityStats, Calendar, Tallies, ObjectiveState, Flags)",
+      "home": "Serialized JSON / binary city save file written via Save system to persistentDataPath or Cloud Save."
+    },
+    {
+      "thing": "Strategy camera, HUD and info-view menus",
+      "home": "Cinemachine free-roam RTS camera with zoom/tilt/pan; UI Toolkit documents for RCI bars, budget/tax panels, milestone popups, Chirper and info-view overlays."
+    },
+    {
+      "thing": "Audio and VFX",
+      "home": "AudioSource + Audio Mixer for city ambience and construction cues; VFX Graph / Particle System for smoke, water and construction dust."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 72,
+    "verdict": "fits with extensions",
+    "summary": "Cities: Skylines fits v1.2's building, economy, bulk utility networks, tilemap, zones, progression, calendar, weather, and win-conditions modules well for city founding, road/utility placement, district policies, and milestone progression. However, the core city-builder loop—mutable tax rates, RCI demand-driven zone development, spline road geometry, and continuous per-tile pollution/land-value fields—cannot be expressed without the five citySim extensions or abstracting splines onto grid cells.",
+    "strengths": [
+      "building (PlaceStructure, UpgradeStructure, SellStructure) plus bulk.connect-placed and DisconnectNetwork cleanly express building placement, road upgrades, bulldoze refunds, and power/water network membership.",
+      "tilemap (SetTile, ApplyArea, SetTileState) combined with zones (SetZoneProperty) models RCI zone painting and district policies without custom spatial systems.",
+      "progression (UnlockDefs, WorldUnlocks, GrantUnlock) and tallies handle population milestones and cash grants cleanly via links.",
+      "Repeating Timers in clock plus calendar (AdvanceTime, DayStarted) and weather (WeatherDefs, SetWeather) drive hourly simulation ticks, budget settlement, and day/weather rollovers.",
+      "win-conditions expresses both the -10000 bankruptcy loss and the 75000 Megalopolis victory as declarative expressions."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves RoundStarted initializes RCI/population tallies and repeating city-tick/budget-tick timers, PlaceStructure deducts money and connects windTurbine/waterTower to power and pipe networks, and placing on an occupied cell is refused.",
+      "Scenario 2 proves ApplyArea zones a residential-low tile, city-tick advances Calendar by 1 hour and emits ZoneDeveloped, raising population from 384 to 400, marking the tile developed, unlocking little-hamlet, and paying the 20000 grant.",
+      "Scenario 3 proves SetTaxRate refuses out-of-range rates (35%), accepts 10%, and budget-tick settles net income (-110) to push Wallets below -10000 and trigger bankruptcy via win-conditions.",
+      "Scenario 4 proves UpgradeStructure refuses an invalid upgrade target (highway), upgrades twoLaneRoad to fourLaneRoad for 1000 money, and SellStructure refunds 9500, removes the coal plant, despawns its entity, and disconnects it from the power network.",
+      "Scenario 5 proves SetZoneProperty toggles district policies (heavyTrafficBan), city-tick pushes population past 75000 while AdvanceTime rolls day 1 hour 23 to day 2 hour 0, rolling rain weather and declaring the megalopolis victory."
+    ],
+    "gaps": [
+      "No demand- or utility-driven urban zoning in tilemap (Scenarios 2 and 5): tilemap only has GrowCrops for agricultural day ticks, requiring the citySim system, StepCitySimulation command, and ZoneDeveloped event extensions.",
+      "Read-only GameRules cannot store mutable city policies (Scenario 3): tax rates and service budgets change at runtime and must be saved, requiring the CityStats data extension and SetTaxRate command.",
+      "Grid-only StructureDefs.footprint cannot represent spline road geometry (Scenarios 1 and 4): Cities: Skylines roads are continuous 3D splines with curve radii, slopes, and intersections rather than discrete 1x1 grid cells.",
+      "No continuous numeric tile layers in TileDefs/Tiles (Scenario 2): ground/noise/water pollution, land value, and finite ore/oil/fertile reserves cannot be stored as numeric fields alongside zone state.",
+      "Bulk citizen/vehicle simulation vs per-entity message bus (mapping): tens of thousands of commuters and service vehicles cannot be stepped via individual MoveEntity/FindPath events without exceeding frame limits; additionally, vehicles requires vehicle-physics (triggering a Unity partial-support warning) even though city-builder traffic follows spline lanes.",
+      "Continuous-mode GameRules.roundSeconds requirement: tuning.mjs flags GameRules row 1 if roundSeconds is omitted, even when FlowDef.mode is continuous and settings.session is open.",
+      "Unity engine-mapping mismatches: roles.rules-authority, roles.match-state, and homes for game-keyed data assume NetworkBehaviour/NetworkVariable/Server RPCs even for solo single-player games; roles.board assumes 2D Tilemap/canvas rather than 3D terrain and spline meshes; and entity-keyed homes default to GameObject components instead of DOTS IComponentData needed for 50k+ commuters."
+    ],
+    "recommendations": [
+      "v1.3: Add a generic urban/territory development command or rule hook in tilemap (beyond GrowCrops) and optional numeric layer fields on Tiles for pollution, land value, and resource density.",
+      "v1.3: Support spline/graph footprints or edge-based connections in StructureDefs and building so roads, pipes, and transit tracks are not forced into grid cells.",
+      "v1.3: Allow vehicles or lanes to opt out of vehicle-physics when entities move deterministically along PathDefs/road graphs.",
+      "v1.3: Make GameRules.roundSeconds optional in tuning validation when FlowDef.mode is continuous.",
+      "v1.3: Separate single-player from networked Unity engine-mapping roles/homes (plain C# / DOTS IComponentData vs NetworkBehaviour) and add 3D terrain/spline support to roles.board."
+    ],
+    "extensions": 5,
+    "genrePattern": {
+      "genre": "City-building simulation",
+      "signatureMechanics": [
+        "RCI zoning and demand-driven urban development",
+        "Road, power, water and civic service network placement",
+        "City treasury, adjustable tax rates, upkeep and bankruptcy",
+        "Population milestone unlocks and cash grants",
+        "District policies and real-time citizen/service traffic"
+      ],
+      "modulesThatMatter": [
+        "building",
+        "tilemap",
+        "bulk",
+        "economy",
+        "zones",
+        "progression",
+        "tallies",
+        "calendar",
+        "weather",
+        "ai",
+        "pathfinding",
+        "lanes",
+        "vehicles",
+        "win"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players place buildings, roads or utilities that cost money and connect to power or water networks?",
+        "Do players paint zones on a persistent map that develop over time based on demand and services?",
+        "Does the game track a city treasury with recurring tax income, upkeep costs and a bankruptcy lose condition?",
+        "Do population or growth milestones unlock new buildings, policies and cash rewards?",
+        "Can players paint named districts with local rules or policies?",
+        "Do citizens or vehicles travel along roads and transit routes on a daily schedule?"
+      ],
+      "missingSettings": [
+        "Simulation speed controls (pause, 1x, 2x, 3x fast-forward)",
+        "Spatial placement mode (grid cells vs free-form splines)",
+        "Simulation scale / agent budget (individual entities vs bulk statistical simulation)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "continuous",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "citySim",
+            "economy",
+            "progression"
+          ]
+        },
+        "phases": [
+          "play"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "money",
+        "start": 70000,
+        "max": 2000000000,
+        "keptAcross": "saved"
+      }
+    ],
+    "StructureDefs": [
+      {
+        "structureId": "twoLaneRoad",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 500,
+        "currency": "money",
+        "entityDef": "roadSegment",
+        "upgradesTo": [
+          "fourLaneRoad"
+        ],
+        "refund": 250,
+        "tuning": {
+          "lanes": 2,
+          "speedLimitMps": 11.1,
+          "upkeep": 10
+        }
+      },
+      {
+        "structureId": "fourLaneRoad",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 1000,
+        "currency": "money",
+        "entityDef": "fourLaneRoadSegment",
+        "upgradesTo": [
+          "highway"
+        ],
+        "refund": 500,
+        "tuning": {
+          "lanes": 4,
+          "speedLimitMps": 13.9,
+          "upkeep": 20
+        }
+      },
+      {
+        "structureId": "highway",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 2000,
+        "currency": "money",
+        "entityDef": "highwaySegment",
+        "upgradesTo": [],
+        "refund": 1000,
+        "tuning": {
+          "lanes": 6,
+          "speedLimitMps": 27.8,
+          "upkeep": 40
+        }
+      },
+      {
+        "structureId": "windTurbine",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 6000,
+        "currency": "money",
+        "entityDef": "windTurbineBody",
+        "upgradesTo": [],
+        "refund": 3000,
+        "tuning": {
+          "networkKind": "power",
+          "powerOutputMW": 8,
+          "upkeep": 80,
+          "noise": 15
+        }
+      },
+      {
+        "structureId": "coalPowerPlant",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 19000,
+        "currency": "money",
+        "entityDef": "coalPlantBody",
+        "upgradesTo": [],
+        "refund": 9500,
+        "tuning": {
+          "networkKind": "power",
+          "powerOutputMW": 40,
+          "upkeep": 560,
+          "pollution": 35
+        }
+      },
+      {
+        "structureId": "waterTower",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 3500,
+        "currency": "money",
+        "entityDef": "waterTowerBody",
+        "upgradesTo": [],
+        "refund": 1750,
+        "tuning": {
+          "networkKind": "pipe",
+          "waterOutputM3": 60000,
+          "upkeep": 240
+        }
+      },
+      {
+        "structureId": "waterDrainPipe",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 2500,
+        "currency": "money",
+        "entityDef": "waterDrainBody",
+        "upgradesTo": [],
+        "refund": 1250,
+        "tuning": {
+          "networkKind": "pipe",
+          "sewageCapacityM3": 120000,
+          "upkeep": 160
+        }
+      },
+      {
+        "structureId": "medicalClinic",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 10000,
+        "currency": "money",
+        "entityDef": "civicBuildingBody",
+        "upgradesTo": [],
+        "refund": 5000,
+        "tuning": {
+          "service": "healthcare",
+          "patientCapacity": 100,
+          "ambulances": 5,
+          "upkeep": 400
+        }
+      },
+      {
+        "structureId": "elementarySchool",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 10000,
+        "currency": "money",
+        "entityDef": "civicBuildingBody",
+        "upgradesTo": [],
+        "refund": 5000,
+        "tuning": {
+          "service": "education",
+          "studentCapacity": 300,
+          "upkeep": 480
+        }
+      },
+      {
+        "structureId": "fireHouse",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 8000,
+        "currency": "money",
+        "entityDef": "civicBuildingBody",
+        "upgradesTo": [],
+        "refund": 4000,
+        "tuning": {
+          "service": "fire",
+          "fireTrucks": 4,
+          "upkeep": 320
+        }
+      },
+      {
+        "structureId": "policeStation",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 12000,
+        "currency": "money",
+        "entityDef": "civicBuildingBody",
+        "upgradesTo": [],
+        "refund": 6000,
+        "tuning": {
+          "service": "police",
+          "patrolCars": 5,
+          "jailCapacity": 20,
+          "upkeep": 360
+        }
+      },
+      {
+        "structureId": "landfillSite",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 4000,
+        "currency": "money",
+        "entityDef": "civicBuildingBody",
+        "upgradesTo": [],
+        "refund": 2000,
+        "tuning": {
+          "service": "garbage",
+          "garbageCapacity": 8000000,
+          "garbageTrucks": 15,
+          "upkeep": 160,
+          "pollution": 30
+        }
+      }
+    ],
+    "TileDefs": [
+      {
+        "tileId": "residential-low",
+        "layer": "zone",
+        "walkable": true,
+        "states": [
+          "zoned",
+          "developed",
+          "abandoned"
+        ],
+        "needsWater": false
+      },
+      {
+        "tileId": "residential-high",
+        "layer": "zone",
+        "walkable": true,
+        "states": [
+          "zoned",
+          "developed",
+          "abandoned"
+        ],
+        "needsWater": false
+      },
+      {
+        "tileId": "commercial-low",
+        "layer": "zone",
+        "walkable": true,
+        "states": [
+          "zoned",
+          "developed",
+          "abandoned"
+        ],
+        "needsWater": false
+      },
+      {
+        "tileId": "industrial",
+        "layer": "zone",
+        "walkable": true,
+        "states": [
+          "zoned",
+          "developed",
+          "abandoned"
+        ],
+        "needsWater": false
+      },
+      {
+        "tileId": "office",
+        "layer": "zone",
+        "walkable": true,
+        "states": [
+          "zoned",
+          "developed",
+          "abandoned"
+        ],
+        "needsWater": false
+      },
+      {
+        "tileId": "fertile",
+        "layer": "ground",
+        "walkable": true,
+        "states": [
+          "rich",
+          "depleted"
+        ],
+        "needsWater": false
+      },
+      {
+        "tileId": "ore",
+        "layer": "ground",
+        "walkable": true,
+        "states": [
+          "rich",
+          "depleted"
+        ],
+        "needsWater": false
+      },
+      {
+        "tileId": "oil",
+        "layer": "ground",
+        "walkable": true,
+        "states": [
+          "rich",
+          "depleted"
+        ],
+        "needsWater": false
+      },
+      {
+        "tileId": "forest",
+        "layer": "ground",
+        "walkable": true,
+        "states": [
+          "dense",
+          "cleared"
+        ],
+        "needsWater": false
+      }
+    ],
+    "NetworkDefs": [
+      {
+        "kind": "power",
+        "capacity": 10000,
+        "speed": 100
+      },
+      {
+        "kind": "pipe",
+        "capacity": 500000,
+        "speed": 50
+      },
+      {
+        "kind": "road",
+        "capacity": 2000,
+        "speed": 13.9
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "downtown",
+        "properties": [
+          {
+            "property": "heavyTrafficBan",
+            "value": false
+          },
+          {
+            "property": "smokingBan",
+            "value": false
+          },
+          {
+            "property": "freePublicTransport",
+            "value": false
+          }
+        ]
+      },
+      {
+        "zoneId": "industrial-park",
+        "properties": [
+          {
+            "property": "heavyTrafficBan",
+            "value": false
+          },
+          {
+            "property": "industrialSpacePlanning",
+            "value": true
+          }
+        ]
+      },
+      {
+        "zoneId": "suburbs",
+        "properties": [
+          {
+            "property": "petsBan",
+            "value": false
+          },
+          {
+            "property": "powerUsage",
+            "value": true
+          }
+        ]
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "little-hamlet",
+        "requires": 400,
+        "grants": 20000
+      },
+      {
+        "unlockId": "worthy-village",
+        "requires": 900,
+        "grants": 30000
+      },
+      {
+        "unlockId": "tiny-town",
+        "requires": 1400,
+        "grants": 40000
+      },
+      {
+        "unlockId": "boom-town",
+        "requires": 2400,
+        "grants": 60000
+      },
+      {
+        "unlockId": "busy-town",
+        "requires": 4600,
+        "grants": 70000
+      },
+      {
+        "unlockId": "big-town",
+        "requires": 7000,
+        "grants": 80000
+      },
+      {
+        "unlockId": "small-city",
+        "requires": 10000,
+        "grants": 90000
+      },
+      {
+        "unlockId": "big-city",
+        "requires": 16000,
+        "grants": 100000
+      },
+      {
+        "unlockId": "grand-city",
+        "requires": 20000,
+        "grants": 110000
+      },
+      {
+        "unlockId": "capital-city",
+        "requires": 32000,
+        "grants": 120000
+      },
+      {
+        "unlockId": "colossal-city",
+        "requires": 44000,
+        "grants": 130000
+      },
+      {
+        "unlockId": "metropolis",
+        "requires": 60000,
+        "grants": 140000
+      },
+      {
+        "unlockId": "megalopolis",
+        "requires": 75000,
+        "grants": 150000
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "reach-little-hamlet",
+        "counts": {
+          "event": "TallyChanged",
+          "target": "population"
+        },
+        "required": 400,
+        "perPlayer": false,
+        "reward": 20000,
+        "lists": [
+          "milestones"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "reach-megalopolis",
+        "counts": {
+          "event": "TallyChanged",
+          "target": "population"
+        },
+        "required": 75000,
+        "perPlayer": false,
+        "reward": 150000,
+        "lists": [
+          "milestones"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "build-first-power",
+        "counts": {
+          "event": "StructurePlaced",
+          "target": "windTurbine"
+        },
+        "required": 1,
+        "perPlayer": false,
+        "reward": 1000,
+        "lists": [
+          "tutorial"
+        ],
+        "total": true
+      }
+    ],
+    "VehicleDefs": [
+      {
+        "vehicleId": "sedan",
+        "seats": 4,
+        "handling": {
+          "maxSpeed": 18,
+          "accel": 4.5,
+          "brake": 8
+        }
+      },
+      {
+        "vehicleId": "deliveryVan",
+        "seats": 2,
+        "handling": {
+          "maxSpeed": 15,
+          "accel": 3.5,
+          "brake": 7
+        }
+      },
+      {
+        "vehicleId": "cargoTruck",
+        "seats": 2,
+        "handling": {
+          "maxSpeed": 13,
+          "accel": 2.2,
+          "brake": 5.5
+        }
+      },
+      {
+        "vehicleId": "bus",
+        "seats": 30,
+        "handling": {
+          "maxSpeed": 14,
+          "accel": 2.5,
+          "brake": 6
+        }
+      },
+      {
+        "vehicleId": "metroTrain",
+        "seats": 180,
+        "handling": {
+          "maxSpeed": 25,
+          "accel": 3,
+          "brake": 4.5
+        }
+      },
+      {
+        "vehicleId": "fireTruck",
+        "seats": 4,
+        "handling": {
+          "maxSpeed": 19,
+          "accel": 3.8,
+          "brake": 7
+        }
+      },
+      {
+        "vehicleId": "policeCruiser",
+        "seats": 2,
+        "handling": {
+          "maxSpeed": 22,
+          "accel": 5.5,
+          "brake": 9
+        }
+      },
+      {
+        "vehicleId": "ambulance",
+        "seats": 3,
+        "handling": {
+          "maxSpeed": 20,
+          "accel": 4.2,
+          "brake": 8
+        }
+      },
+      {
+        "vehicleId": "garbageTruck",
+        "seats": 2,
+        "handling": {
+          "maxSpeed": 12,
+          "accel": 2,
+          "brake": 5
+        }
+      },
+      {
+        "vehicleId": "hearse",
+        "seats": 2,
+        "handling": {
+          "maxSpeed": 15,
+          "accel": 3.5,
+          "brake": 7
+        }
+      }
+    ],
+    "PathDefs": [
+      {
+        "pathId": "bus-route-1",
+        "points": [
+          "1,1",
+          "4,1",
+          "4,4",
+          "1,4"
+        ],
+        "branches": [],
+        "speedScale": 1,
+        "levelId": "main"
+      },
+      {
+        "pathId": "metro-line-a",
+        "points": [
+          "0,0",
+          "8,0",
+          "8,8"
+        ],
+        "branches": [],
+        "speedScale": 1.5,
+        "levelId": "main"
+      },
+      {
+        "pathId": "cargo-rail-1",
+        "points": [
+          "0,10",
+          "10,10",
+          "20,10"
+        ],
+        "branches": [],
+        "speedScale": 1.2,
+        "levelId": "main"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "passenger-car",
+        "rule": "move-physics",
+        "speed": 18,
+        "accel": 4.5,
+        "tuning": {
+          "turnRadius": 4.5
+        }
+      },
+      {
+        "profileId": "heavy-truck",
+        "rule": "move-physics",
+        "speed": 13,
+        "accel": 2.2,
+        "tuning": {
+          "turnRadius": 7.5
+        }
+      },
+      {
+        "profileId": "city-bus",
+        "rule": "move-physics",
+        "speed": 14,
+        "accel": 2.5,
+        "tuning": {
+          "stopDwellSeconds": 6
+        }
+      },
+      {
+        "profileId": "metro-train",
+        "rule": "move-physics",
+        "speed": 25,
+        "accel": 3,
+        "tuning": {
+          "stopDwellSeconds": 8
+        }
+      },
+      {
+        "profileId": "pedestrian",
+        "rule": "move-physics",
+        "speed": 1.4,
+        "accel": 3,
+        "tuning": {}
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "roadSegment",
+        "prefab": "Road2Lane",
+        "startTags": [
+          "road"
+        ],
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "fourLaneRoadSegment",
+        "prefab": "Road4Lane",
+        "startTags": [
+          "road"
+        ],
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "highwaySegment",
+        "prefab": "Highway",
+        "startTags": [
+          "road",
+          "highway"
+        ],
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "windTurbineBody",
+        "prefab": "WindTurbine",
+        "startTags": [
+          "utility",
+          "power"
+        ],
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "coalPlantBody",
+        "prefab": "CoalPowerPlant",
+        "startTags": [
+          "utility",
+          "power"
+        ],
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "waterTowerBody",
+        "prefab": "WaterTower",
+        "startTags": [
+          "utility",
+          "water"
+        ],
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "waterDrainBody",
+        "prefab": "WaterDrainPipe",
+        "startTags": [
+          "utility",
+          "sewage"
+        ],
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "civicBuildingBody",
+        "prefab": "CivicBuilding",
+        "startTags": [
+          "civic"
+        ],
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "citizenAgent",
+        "prefab": "Citizen",
+        "startTags": [
+          "citizen"
+        ],
+        "poolSize": 2048,
+        "dataLifetime": "entity",
+        "movementProfile": "pedestrian"
+      },
+      {
+        "defId": "sedanEntity",
+        "prefab": "Sedan",
+        "startTags": [
+          "vehicle"
+        ],
+        "poolSize": 1024,
+        "dataLifetime": "entity",
+        "movementProfile": "passenger-car"
+      },
+      {
+        "defId": "cargoTruckEntity",
+        "prefab": "CargoTruck",
+        "startTags": [
+          "vehicle",
+          "heavy"
+        ],
+        "poolSize": 256,
+        "dataLifetime": "entity",
+        "movementProfile": "heavy-truck"
+      },
+      {
+        "defId": "busEntity",
+        "prefab": "CityBus",
+        "startTags": [
+          "vehicle",
+          "transit"
+        ],
+        "poolSize": 128,
+        "dataLifetime": "entity",
+        "movementProfile": "city-bus"
+      },
+      {
+        "defId": "metroTrainEntity",
+        "prefab": "MetroTrain",
+        "startTags": [
+          "vehicle",
+          "transit"
+        ],
+        "poolSize": 64,
+        "dataLifetime": "entity",
+        "movementProfile": "metro-train"
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "commuter",
+        "behaviour": "daily-schedule",
+        "senses": [
+          "road-graph",
+          "transit-stops"
+        ],
+        "abilities": [],
+        "schedule": [
+          {
+            "timeOfDay": 7,
+            "action": "commute-work-or-school"
+          },
+          {
+            "timeOfDay": 17,
+            "action": "visit-commercial"
+          },
+          {
+            "timeOfDay": 20,
+            "action": "return-home"
+          }
+        ]
+      },
+      {
+        "aiId": "emergency-dispatch",
+        "behaviour": "service-response",
+        "senses": [
+          "fire-alerts",
+          "crime-alerts",
+          "health-alerts"
+        ],
+        "abilities": [],
+        "schedule": [
+          {
+            "timeOfDay": 0,
+            "action": "standby-at-station"
+          }
+        ]
+      }
+    ],
+    "RecipeDefs": [
+      {
+        "recipeId": "coal-power-gen",
+        "inputs": [
+          {
+            "itemId": "coal",
+            "count": 4
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "electricity-mw",
+            "count": 40
+          }
+        ],
+        "seconds": 10,
+        "where": "station",
+        "requires": []
+      },
+      {
+        "recipeId": "forestry-lumber",
+        "inputs": [
+          {
+            "itemId": "raw-timber",
+            "count": 2
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "goods",
+            "count": 2
+          }
+        ],
+        "seconds": 10,
+        "where": "station",
+        "requires": []
+      }
+    ],
+    "WeatherDefs": [
+      {
+        "season": "spring",
+        "kinds": [
+          {
+            "kind": "sunny",
+            "weight": 60
+          },
+          {
+            "kind": "rain",
+            "weight": 30
+          },
+          {
+            "kind": "fog",
+            "weight": 10
+          }
+        ],
+        "forcedDays": []
+      },
+      {
+        "season": "summer",
+        "kinds": [
+          {
+            "kind": "sunny",
+            "weight": 80
+          },
+          {
+            "kind": "rain",
+            "weight": 20
+          }
+        ],
+        "forcedDays": []
+      },
+      {
+        "season": "autumn",
+        "kinds": [
+          {
+            "kind": "sunny",
+            "weight": 40
+          },
+          {
+            "kind": "rain",
+            "weight": 40
+          },
+          {
+            "kind": "fog",
+            "weight": 20
+          }
+        ],
+        "forcedDays": []
+      },
+      {
+        "season": "winter",
+        "kinds": [
+          {
+            "kind": "sunny",
+            "weight": 30
+          },
+          {
+            "kind": "snow",
+            "weight": 50
+          },
+          {
+            "kind": "fog",
+            "weight": 20
+          }
+        ],
+        "forcedDays": []
+      }
+    ],
+    "GameRules": [
+      {
+        "seed": 12345,
+        "roundSeconds": 0,
+        "tuning": {
+          "targetPopulation": 75000,
+          "bankruptcyThreshold": -10000,
+          "upkeepPerStructure": 20,
+          "defaultTaxRate": 9,
+          "demandWeightR": 1,
+          "demandWeightC": 0.5,
+          "demandWeightI": 0.5
+        }
+      }
+    ]
+  },
+  "tuningNote": "Starting treasury (70,000), tax range (1-29%, default 9%), milestone population thresholds/grants, and road/utility/civic costs and capacities are based on Cities: Skylines' standard rules; simulation tick intervals (10s/30s), vehicle acceleration/speeds, and weather weights are designed to fit the model. Units are city money (credits), seconds, metres per second, megawatts (MW), and cubic metres per week (m3).",
+  "tuningGaps": [
+    "Per-density RCI tax rates, service budget sliders (50%-150% day/night), and city loans (principal, interest rate, weekly payment) have no dedicated fields in CurrencyDefs or GameRules.",
+    "Road spline geometry (curve radius, elevation/slope, lane count, speed limit, noise output) cannot be expressed in StructureDefs.footprint, which only accepts grid cells.",
+    "Zone building level-up thresholds (land value, service coverage, education requirements across levels 1-5) and household/worker capacities have no fields in TileDefs or StructureDefs.",
+    "Citizen demographics (age group, education level, wealth) and dynamic trip-chaining schedules have no dedicated fields in EntityDefs or AiDefs.",
+    "Per-tile continuous environmental fields (ground/noise/water pollution, land value, finite natural resource reserves) have no numeric layer fields in TileDefs."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do drivable vehicle physics (needed by Vehicles). Check the limits before building.",
+        "ids": [
+          "vehicle-physics"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for TimerExpired and not all have an order, so they run in file order.",
+        "ids": [
+          "TimerExpired"
+        ]
+      }
+    ],
+    "modules": [
+      "space",
+      "zones",
+      "tilemap",
+      "lanes",
+      "building",
+      "vehicles",
+      "weather",
+      "calendar",
+      "motion",
+      "ai",
+      "pathfinding",
+      "inventory",
+      "economy",
+      "production",
+      "bulk",
+      "objectives",
+      "tallies",
+      "win",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "space",
+      "building",
+      "vehicles",
+      "calendar",
+      "ai",
+      "inventory",
+      "economy",
+      "production",
+      "objectives",
+      "win",
+      "progression",
+      "motion",
+      "pathfinding",
+      "lanes",
+      "bulk",
+      "zones",
+      "tilemap",
+      "tallies",
+      "weather",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "citySim"
+    ],
+    "capabilities": [
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "vehicle-physics",
+        "name": "Drivable vehicle physics",
+        "by": "Vehicles",
+        "support": "partial"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "many-entities",
+        "name": "Tens of thousands of simulated things",
+        "by": "Bulk simulation",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "procedural-geometry",
+        "name": "Building levels from code",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 32,
+    "totalSystems": 81,
+    "usedPercent": 40,
+    "usedModules": 19,
+    "totalModules": 68,
+    "extensionCount": 5,
+    "extensionSystems": 1,
+    "scenarios": [
+      {
+        "name": "City founding, road & utility placement, and network connection: RoundStarted initializes tallies and starts city-tick and budget-tick timers; placing a road, wind turbine and water tower deducts money, spawns their entities, and connects utilities to power and pipe networks; placing on an occupied cell is refused",
+        "sent": [
+          {
+            "link": "city-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "population",
+              "value": 0
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "city-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "jobs",
+              "value": 0
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "city-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "demandR",
+              "value": 50
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "city-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "demandC",
+              "value": 20
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "city-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "demandI",
+              "value": 20
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "city-setup",
+            "send": "StartTimer",
+            "fields": {
+              "name": "city-tick",
+              "seconds": 10,
+              "every": 10
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "city-setup",
+            "send": "StartTimer",
+            "fields": {
+              "name": "budget-tick",
+              "seconds": 30,
+              "every": 30
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "twoLaneRoad",
+              "at": "1,1",
+              "facing": "N"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "building.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "roadSegment",
+              "entityId": "twoLaneRoad#1",
+              "owner": "p1",
+              "at": "1,1"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "windTurbine",
+              "at": "2,2",
+              "facing": "N"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "bulk.connect-placed",
+            "send": "ConnectNetwork",
+            "fields": {
+              "entityId": "windTurbine#1",
+              "networkId": "power"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "building.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "windTurbineBody",
+              "entityId": "windTurbine#1",
+              "owner": "p1",
+              "at": "2,2"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "waterTower",
+              "at": "3,3",
+              "facing": "N"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "bulk.connect-placed",
+            "send": "ConnectNetwork",
+            "fields": {
+              "entityId": "waterTower#1",
+              "networkId": "pipe"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "building.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "waterTowerBody",
+              "entityId": "waterTower#1",
+              "owner": "p1",
+              "at": "3,3"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "windTurbine",
+              "at": "2,2",
+              "facing": "N"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "StructurePlaced",
+          "CurrencyChanged",
+          "EntitySpawned",
+          "StructurePlaced",
+          "CurrencyChanged",
+          "NetworkChanged",
+          "EntitySpawned",
+          "StructurePlaced",
+          "CurrencyChanged",
+          "NetworkChanged",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "RCI zoning, simulation tick, population growth, and milestone unlock: player zones residential-low at 4,4 with ApplyArea; 10 seconds later city-tick steps the simulation and advances the calendar 1 hour; happiness rises to 82, ZoneDeveloped adds 16 residents (384 -> 400) and marks 4,4 developed, and crossing 400 unlocks Little Hamlet and pays the 20000 cash grant",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SetTile",
+            "fields": {
+              "map": "city",
+              "cell": "4,4",
+              "tileId": "residential-low",
+              "layer": "zone"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyArea",
+            "fields": {
+              "map": "city",
+              "center": "4,4",
+              "shape": [
+                "4,4"
+              ],
+              "state": "zoned"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "city-tick",
+            "send": "StepCitySimulation",
+            "fields": {
+              "hours": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "city-tick",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 60,
+              "reason": "simulation"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "zone-developed-apply",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "population",
+              "amount": 16
+            },
+            "on": "ZoneDeveloped"
+          },
+          {
+            "link": "zone-developed-apply",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "jobs",
+              "amount": 0
+            },
+            "on": "ZoneDeveloped"
+          },
+          {
+            "link": "zone-developed-apply",
+            "send": "SetTileState",
+            "fields": {
+              "layer": "zone",
+              "state": "developed",
+              "map": "city",
+              "cell": "4,4"
+            },
+            "on": "ZoneDeveloped"
+          },
+          {
+            "link": "milestone-unlock",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "for": "game",
+              "unlockId": "little-hamlet"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "milestone-bonus",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "money",
+              "amount": 20000
+            },
+            "on": "Unlocked"
+          }
+        ],
+        "events": [
+          "TileChanged",
+          "TileChanged",
+          "TimerExpired",
+          "ZoneDeveloped",
+          "TimeAdvanced",
+          "TallyChanged",
+          "TallyChanged",
+          "TileChanged",
+          "Unlocked",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Tax rate adjustment, budget tick, and bankruptcy loss: setting residential tax to 35% is refused (max 29%), setting it to 10% succeeds; 30 seconds later budget-tick settles 10 tax income minus 120 upkeep (-110 net), dropping money from -9900 to -10010 and triggering bankruptcy loss through win-conditions",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SetTaxRate",
+            "fields": {
+              "zone": "residential",
+              "rate": 35
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "SetTaxRate",
+            "fields": {
+              "zone": "residential",
+              "rate": 10
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "budget-tick",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "money",
+              "amount": -110
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "player",
+              "reason": "bankruptcy"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "CurrencyChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Upgrading and bulldozing structures: upgrading a two-lane road to highway is refused (off upgradesTo), upgrading it to fourLaneRoad spends 1000 money, and selling the coal power plant refunds 9500, removes the structure, despawns its entity, and disconnects it from the power network",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "UpgradeStructure",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "road#1",
+              "to": "highway"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "UpgradeStructure",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "road#1",
+              "to": "fourLaneRoad"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SellStructure",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "plant#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "disconnect-sold",
+            "send": "DisconnectNetwork",
+            "fields": {
+              "entityId": "plant#1"
+            },
+            "on": "StructureSold"
+          },
+          {
+            "link": "building.sold",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "plant#1"
+            },
+            "on": "StructureSold"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "StructureUpgraded",
+          "CurrencyChanged",
+          "StructureSold",
+          "NetworkChanged",
+          "EntityDespawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "District policies, calendar day rollover with weather, and Megalopolis victory: player sets heavyTrafficBan on downtown district; 10 seconds later city-tick develops residential-high (74990 -> 75006) while AdvanceTime rolls day 1 hour 23 to day 2 hour 0, rolling rain weather and triggering the megalopolis milestone win",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SetZoneProperty",
+            "fields": {
+              "zoneId": "downtown",
+              "property": "heavyTrafficBan",
+              "value": true
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "city-tick",
+            "send": "StepCitySimulation",
+            "fields": {
+              "hours": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "city-tick",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 60,
+              "reason": "simulation"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "zone-developed-apply",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "population",
+              "amount": 16
+            },
+            "on": "ZoneDeveloped"
+          },
+          {
+            "link": "zone-developed-apply",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "jobs",
+              "amount": 0
+            },
+            "on": "ZoneDeveloped"
+          },
+          {
+            "link": "zone-developed-apply",
+            "send": "SetTileState",
+            "fields": {
+              "layer": "zone",
+              "state": "developed",
+              "map": "city",
+              "cell": "8,8"
+            },
+            "on": "ZoneDeveloped"
+          },
+          {
+            "link": "weather.roll",
+            "send": "SetWeather",
+            "fields": {
+              "kind": "rain",
+              "day": 2
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "loser": "",
+              "reason": "megalopolis milestone"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "ZoneChanged",
+          "TimerExpired",
+          "ZoneDeveloped",
+          "TimeAdvanced",
+          "DayStarted",
+          "TallyChanged",
+          "TallyChanged",
+          "TileChanged",
+          "WeatherChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

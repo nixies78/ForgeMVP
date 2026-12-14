@@ -1,0 +1,2992 @@
+{
+  "id": "counter-strike-2",
+  "name": "Counter-Strike 2",
+  "type": "Tactical shooter: rounds, economy, bomb objective",
+  "preset": "combat",
+  "engine": "ue",
+  "players": "5v5",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 2)"
+  },
+  "summary": "A 5v5 online round-based tactical shooter: each round one life a side, a buy phase with money earned by kills and round results, a bomb that the terrorists plant on one of two sites and either explodes or is defused, and the first team to 13 round wins takes the match.",
+  "settings": {
+    "view": "first-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "match",
+    "save": "scores",
+    "world": "match",
+    "time": "realtime",
+    "players": "online-small"
+  },
+  "modules": [
+    "online",
+    "teams",
+    "spawning",
+    "space",
+    "motion",
+    "interaction",
+    "abilities",
+    "attributes",
+    "vitals",
+    "combat",
+    "inventory",
+    "economy",
+    "shop",
+    "tallies",
+    "win"
+  ],
+  "strategies": [
+    "move-character",
+    "teams-balanced",
+    "spawn-fixed",
+    "win-any",
+    "win-last-team",
+    "win-tally-target",
+    "net-authoritative",
+    "calc-add-multiply",
+    "payout-formula"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-last-team",
+        "win-tally-target"
+      ]
+    },
+    "win-tally-target": {
+      "tally": "rounds",
+      "target": 13
+    },
+    "payout-formula": {
+      "reads": [
+        "Teams",
+        "Tallies",
+        "GameRules"
+      ],
+      "currency": "money",
+      "let": {
+        "team": "first(where(Teams, 'playerId', row.playerId)).teamId"
+      },
+      "amount": "if(team == event.winner, GameRules.tuning.winReward, min(GameRules.tuning.lossBase + GameRules.tuning.lossStep * max(default(first(where(where(Tallies, 'name', 'loseStreak'), 'for', team)).value, 1) - 1, 0), GameRules.tuning.lossMax))"
+    }
+  },
+  "lifetimes": {
+    "Outcome": "round"
+  },
+  "needs": [],
+  "links": [
+    {
+      "id": "round-clock",
+      "on": "RoundStarted",
+      "reads": [
+        "GameRules"
+      ],
+      "sends": [
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "roundtime",
+            "for": "game"
+          },
+          "map": {
+            "seconds": "GameRules.roundSeconds"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "freeze",
+            "for": "game"
+          },
+          "map": {
+            "seconds": "GameRules.tuning.freezeSeconds"
+          }
+        }
+      ],
+      "line": "A round starts the round clock (115 s, round scope) and a buy freeze (GameRules.tuning.freezeSeconds)."
+    },
+    {
+      "id": "freeze-on",
+      "on": "RoundStarted",
+      "order": 1,
+      "forEach": "player",
+      "reads": [
+        "Players"
+      ],
+      "sends": [
+        {
+          "send": "AddTag",
+          "set": {
+            "tag": "Frozen"
+          },
+          "expr": {
+            "entityId": "row.entityId"
+          }
+        }
+      ],
+      "line": "Every player is tagged Frozen at the start of the round, once per player."
+    },
+    {
+      "id": "freeze-end",
+      "on": "TimerExpired",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "event.name == 'freeze'"
+      },
+      "forEach": "player",
+      "sends": [
+        {
+          "send": "RemoveTag",
+          "set": {
+            "tag": "Frozen"
+          },
+          "expr": {
+            "entityId": "row.entityId"
+          }
+        }
+      ],
+      "line": "When the buy freeze ends, the Frozen tag comes off every player."
+    },
+    {
+      "id": "kill-reward",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "event.by != ''"
+      },
+      "reads": [
+        "GameRules",
+        "Players"
+      ],
+      "sends": [
+        {
+          "send": "GrantCurrency",
+          "expr": {
+            "playerId": "first(where(Players, 'entityId', event.by)).playerId",
+            "currency": "'money'",
+            "amount": "GameRules.tuning.killReward"
+          }
+        },
+        {
+          "send": "AddTally",
+          "expr": {
+            "for": "first(where(Players, 'entityId', event.by)).playerId"
+          },
+          "set": {
+            "name": "kills",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "expr": {
+            "for": "first(where(Players, 'entityId', event.entityId)).playerId"
+          },
+          "set": {
+            "name": "deaths",
+            "amount": 1
+          }
+        }
+      ],
+      "line": "A kill pays the killer the kill reward in money and adds a kill to their tally; the victim gets a death."
+    },
+    {
+      "id": "plant",
+      "on": "InteractionCompleted",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "startsWith(event.defId, 'bomb-site')"
+      },
+      "reads": [
+        "GameRules"
+      ],
+      "sends": [
+        {
+          "send": "SpawnEntity",
+          "set": {
+            "defId": "planted-bomb"
+          },
+          "expr": {
+            "entityId": "nextId('bomb')"
+          }
+        },
+        {
+          "send": "SetFixture",
+          "map": {
+            "entityId": "event.entityId",
+            "by": "event.playerId"
+          },
+          "set": {
+            "state": "planted"
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "roundtime",
+            "for": "game"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "bomb",
+            "for": "game"
+          },
+          "map": {
+            "seconds": "GameRules.tuning.bombSeconds"
+          }
+        }
+      ],
+      "line": "A completed plant at a site spawns the planted bomb, stops the round clock and starts the bomb timer (40 s)."
+    },
+    {
+      "id": "explode",
+      "on": "TimerExpired",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.name == 'bomb'"
+      },
+      "sends": [
+        {
+          "send": "DeclareOutcome",
+          "set": {
+            "winner": "T",
+            "loser": "CT",
+            "reason": "bomb exploded"
+          }
+        }
+      ],
+      "line": "The bomb timer running out gives the round to the terrorists."
+    },
+    {
+      "id": "defuse",
+      "on": "InteractionCompleted",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'planted-bomb'"
+      },
+      "sends": [
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "bomb",
+            "for": "game"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "set": {
+            "winner": "CT",
+            "loser": "T",
+            "reason": "bomb defused"
+          }
+        }
+      ],
+      "line": "A completed defuse of the planted bomb cancels the bomb timer and gives the round to the counter-terrorists."
+    },
+    {
+      "id": "time-out",
+      "on": "TimerExpired",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.name == 'roundtime'"
+      },
+      "sends": [
+        {
+          "send": "DeclareOutcome",
+          "set": {
+            "winner": "CT",
+            "loser": "T",
+            "reason": "time ran out"
+          }
+        }
+      ],
+      "line": "If the round clock runs out with no bomb planted, the counter-terrorists win the round."
+    },
+    {
+      "id": "round-tally",
+      "on": "OutcomeReached",
+      "sends": [
+        {
+          "send": "AddTally",
+          "map": {
+            "for": "event.winner"
+          },
+          "set": {
+            "name": "rounds",
+            "amount": 1
+          }
+        }
+      ],
+      "line": "Each round win is a point on the winning team's rounds tally, which win-tally-target reads."
+    },
+    {
+      "id": "loss-streak-reset",
+      "on": "OutcomeReached",
+      "order": 9,
+      "sends": [
+        {
+          "send": "SetTally",
+          "map": {
+            "for": "event.winner"
+          },
+          "set": {
+            "name": "loseStreak",
+            "value": 0
+          }
+        }
+      ],
+      "line": "A winning team's loss streak restarts at zero. Runs last (order 9); the payout reads the losing streak counting this loss, so the first loss pays the base."
+    },
+    {
+      "id": "loss-streak-up",
+      "on": "OutcomeReached",
+      "order": 9,
+      "sends": [
+        {
+          "send": "AddTally",
+          "expr": {
+            "for": "if(event.winner == 'T', 'CT', 'T')"
+          },
+          "set": {
+            "name": "loseStreak",
+            "amount": 1
+          }
+        }
+      ],
+      "line": "A losing team's loss streak rises by one; the loss bonus grows with it."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Buy phase: a terrorist with $3000 buys an AK-47 for $2700 and keeps $300; a kevlar at $650 is then refused for lack of money",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 115,
+            "scoreToWin": 13,
+            "lives": 1,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "",
+            "tuning": {
+              "freezeSeconds": 20,
+              "bombSeconds": 40,
+              "killReward": 300,
+              "winReward": 3250,
+              "lossBase": 1400,
+              "lossStep": 500,
+              "lossMax": 3400
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "money",
+            "start": 800,
+            "max": 16000,
+            "keptAcross": "run"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "ak47",
+            "stack": 1,
+            "price": 2700
+          },
+          {
+            "itemId": "kevlar",
+            "stack": 1,
+            "useEffect": "kevlar-up",
+            "price": 650
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "ak47",
+            "sells": "ak47",
+            "price": {
+              "amount": 2700,
+              "currency": "money"
+            },
+            "stock": 99,
+            "restocks": "round",
+            "kind": "item"
+          },
+          {
+            "offerId": "kevlar",
+            "sells": "kevlar",
+            "price": {
+              "amount": 650,
+              "currency": "money"
+            },
+            "stock": 99,
+            "restocks": "round",
+            "kind": "item"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p-t1",
+            "name": "T1",
+            "ready": true,
+            "connected": true,
+            "location": "",
+            "entityId": "e-t1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p-t1",
+            "teamId": "T"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p-t1",
+            "currency": "money",
+            "amount": 3000
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p-t1",
+            "slots": [],
+            "selected": "",
+            "filter": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p-t1",
+            "offerId": "ak47"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p-t1",
+            "offerId": "kevlar"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p-t1",
+            "offerId": "ak47"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p-t1",
+            "offerId": "kevlar"
+          },
+          "refused": true
+        }
+      ],
+      "expectState": [
+        "first(where(Wallets, 'playerId', 'p-t1')).amount == 300"
+      ]
+    },
+    {
+      "name": "Kill ends a round: a counter-terrorist kills the last terrorist; the killer is paid $300, the round goes to CT, the CT rounds tally reads 1, and the terrorists get the $1400 base loss payout",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 115,
+            "scoreToWin": 13,
+            "lives": 1,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "",
+            "tuning": {
+              "freezeSeconds": 20,
+              "bombSeconds": 40,
+              "killReward": 300,
+              "winReward": 3250,
+              "lossBase": 1400,
+              "lossStep": 500,
+              "lossMax": 3400
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "money",
+            "start": 800,
+            "max": 16000,
+            "keptAcross": "run"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p-t1",
+            "name": "T1",
+            "ready": true,
+            "connected": true,
+            "location": "",
+            "entityId": "e-t1"
+          },
+          {
+            "playerId": "p-ct1",
+            "name": "CT1",
+            "ready": true,
+            "connected": true,
+            "location": "",
+            "entityId": "e-ct1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p-t1",
+            "teamId": "T"
+          },
+          {
+            "playerId": "p-ct1",
+            "teamId": "CT"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "e-t1",
+            "alive": true,
+            "downed": false,
+            "lives": 1
+          },
+          {
+            "entityId": "e-ct1",
+            "alive": true,
+            "downed": false,
+            "lives": 1
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "e-t1",
+            "defId": "t-player",
+            "owner": "p-t1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": ""
+          },
+          {
+            "entityId": "e-ct1",
+            "defId": "ct-player",
+            "owner": "p-ct1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": ""
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p-t1",
+            "currency": "money",
+            "amount": 800
+          },
+          {
+            "playerId": "p-ct1",
+            "currency": "money",
+            "amount": 800
+          }
+        ],
+        "Tallies": []
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "e-t1",
+            "cause": "rifle",
+            "by": "e-ct1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "roundtime",
+            "for": "game"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p-ct1",
+            "currency": "money",
+            "amount": 300
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p-ct1",
+            "name": "kills",
+            "amount": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "CT",
+            "reason": "last team standing"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p-t1",
+            "currency": "money",
+            "amount": 1400
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p-ct1",
+            "currency": "money",
+            "amount": 3250
+          }
+        }
+      ],
+      "expectState": [
+        "first(where(where(Tallies, 'name', 'rounds'), 'for', 'CT')).value == 1",
+        "first(where(where(Tallies, 'name', 'loseStreak'), 'for', 'T')).value == 1"
+      ]
+    },
+    {
+      "name": "Plant then explosion: a terrorist completes the plant at site A, the planted bomb spawns, the round clock stops, the 40 s bomb timer runs out and the round goes to T",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 115,
+            "scoreToWin": 13,
+            "lives": 1,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "",
+            "tuning": {
+              "freezeSeconds": 20,
+              "bombSeconds": 40,
+              "killReward": 300,
+              "winReward": 3250,
+              "lossBase": 1400,
+              "lossStep": 500,
+              "lossMax": 3400
+            }
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "bomb-site-a",
+            "holdSeconds": 3.2,
+            "players": 1,
+            "range": 1,
+            "result": ""
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p-t1",
+            "name": "T1",
+            "ready": true,
+            "connected": true,
+            "location": "",
+            "entityId": "e-t1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p-t1",
+            "teamId": "T"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "e-t1",
+            "defId": "t-player",
+            "owner": "p-t1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": ""
+          },
+          {
+            "entityId": "e-site-a",
+            "defId": "bomb-site-a",
+            "owner": "",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": ""
+          }
+        ],
+        "Tallies": []
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "CompleteInteraction",
+          "fields": {
+            "playerId": "p-t1",
+            "entityId": "e-site-a"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "bomb",
+            "for": "game",
+            "data": ""
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "roundtime",
+            "for": "game"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "planted-bomb"
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "roundtime",
+            "for": "game"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "bomb",
+            "for": "game",
+            "seconds": 40
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "T",
+            "loser": "CT",
+            "reason": "bomb exploded"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Defuse: after the plant, a counter-terrorist completes the defuse of the planted bomb; the bomb timer is cancelled and the round goes to CT",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 115,
+            "scoreToWin": 13,
+            "lives": 1,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "",
+            "tuning": {
+              "freezeSeconds": 20,
+              "bombSeconds": 40,
+              "killReward": 300,
+              "winReward": 3250,
+              "lossBase": 1400,
+              "lossStep": 500,
+              "lossMax": 3400
+            }
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "bomb-site-a",
+            "holdSeconds": 3.2,
+            "players": 1,
+            "range": 1,
+            "result": ""
+          },
+          {
+            "defId": "planted-bomb",
+            "holdSeconds": 10,
+            "players": 1,
+            "range": 1,
+            "result": ""
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p-t1",
+            "name": "T1",
+            "ready": true,
+            "connected": true,
+            "location": "",
+            "entityId": "e-t1"
+          },
+          {
+            "playerId": "p-ct1",
+            "name": "CT1",
+            "ready": true,
+            "connected": true,
+            "location": "",
+            "entityId": "e-ct1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p-t1",
+            "teamId": "T"
+          },
+          {
+            "playerId": "p-ct1",
+            "teamId": "CT"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "e-t1",
+            "defId": "t-player",
+            "owner": "p-t1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": ""
+          },
+          {
+            "entityId": "e-ct1",
+            "defId": "ct-player",
+            "owner": "p-ct1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": ""
+          },
+          {
+            "entityId": "e-site-a",
+            "defId": "bomb-site-a",
+            "owner": "",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": ""
+          }
+        ],
+        "Tallies": []
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "CompleteInteraction",
+          "fields": {
+            "playerId": "p-t1",
+            "entityId": "e-site-a"
+          }
+        },
+        {
+          "send": "CompleteInteraction",
+          "fields": {
+            "playerId": "p-ct1",
+            "entityId": "bomb#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "planted-bomb"
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "bomb",
+            "for": "game"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "CT",
+            "loser": "T",
+            "reason": "bomb defused"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Time out: with no bomb planted the round clock runs out and CT wins; the freeze ends first and the Frozen tag comes off; the terrorists' loss streak of 1 pays $1900 and rises to 2",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 115,
+            "scoreToWin": 13,
+            "lives": 1,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "",
+            "tuning": {
+              "freezeSeconds": 20,
+              "bombSeconds": 40,
+              "killReward": 300,
+              "winReward": 3250,
+              "lossBase": 1400,
+              "lossStep": 500,
+              "lossMax": 3400
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "money",
+            "start": 800,
+            "max": 16000,
+            "keptAcross": "run"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p-t1",
+            "name": "T1",
+            "ready": true,
+            "connected": true,
+            "location": "",
+            "entityId": "e-t1"
+          },
+          {
+            "playerId": "p-ct1",
+            "name": "CT1",
+            "ready": true,
+            "connected": true,
+            "location": "",
+            "entityId": "e-ct1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p-t1",
+            "teamId": "T"
+          },
+          {
+            "playerId": "p-ct1",
+            "teamId": "CT"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "e-t1",
+            "defId": "t-player",
+            "owner": "p-t1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": ""
+          },
+          {
+            "entityId": "e-ct1",
+            "defId": "ct-player",
+            "owner": "p-ct1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": ""
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "T",
+            "name": "loseStreak",
+            "value": 1,
+            "previous": 0,
+            "timerStartedAt": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 2,
+            "epoch": 0
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "freeze",
+            "for": "game",
+            "data": ""
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "roundtime",
+            "for": "game",
+            "data": ""
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "e-t1",
+            "tag": "Frozen"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "e-t1",
+            "tag": "Frozen"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "CT",
+            "loser": "T",
+            "reason": "time ran out"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p-t1",
+            "currency": "money",
+            "amount": 1900
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p-ct1",
+            "currency": "money",
+            "amount": 3250
+          }
+        }
+      ],
+      "expectState": [
+        "first(where(where(Tallies, 'name', 'loseStreak'), 'for', 'T')).value == 2",
+        "first(where(where(Tallies, 'name', 'rounds'), 'for', 'CT')).value == 1"
+      ]
+    },
+    {
+      "name": "Match point: CT has 12 round wins; a kill takes its round, the rounds tally reaches 13, and the match-level tally win is refused because the round's outcome is already decided",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 115,
+            "scoreToWin": 13,
+            "lives": 1,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "",
+            "tuning": {
+              "freezeSeconds": 20,
+              "bombSeconds": 40,
+              "killReward": 300,
+              "winReward": 3250,
+              "lossBase": 1400,
+              "lossStep": 500,
+              "lossMax": 3400
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "money",
+            "start": 800,
+            "max": 16000,
+            "keptAcross": "run"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p-t1",
+            "name": "T1",
+            "ready": true,
+            "connected": true,
+            "location": "",
+            "entityId": "e-t1"
+          },
+          {
+            "playerId": "p-ct1",
+            "name": "CT1",
+            "ready": true,
+            "connected": true,
+            "location": "",
+            "entityId": "e-ct1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p-t1",
+            "teamId": "T"
+          },
+          {
+            "playerId": "p-ct1",
+            "teamId": "CT"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "e-t1",
+            "alive": true,
+            "downed": false,
+            "lives": 1
+          },
+          {
+            "entityId": "e-ct1",
+            "alive": true,
+            "downed": false,
+            "lives": 1
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "e-t1",
+            "defId": "t-player",
+            "owner": "p-t1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": ""
+          },
+          {
+            "entityId": "e-ct1",
+            "defId": "ct-player",
+            "owner": "p-ct1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": ""
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "CT",
+            "name": "rounds",
+            "value": 12,
+            "previous": 11,
+            "timerStartedAt": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 25,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "e-t1",
+            "cause": "rifle",
+            "by": "e-ct1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "CT",
+            "reason": "last team standing"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "CT",
+            "name": "rounds",
+            "amount": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "CT",
+            "reason": "tally target"
+          },
+          "refused": true
+        }
+      ],
+      "expectState": [
+        "first(where(where(Tallies, 'name', 'rounds'), 'for', 'CT')).value == 13"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "One row: 115 s round clock, one life a side, two teams, a 0 s respawn (the round is the life), and the tuned freeze, bomb, kill and loss numbers"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "money: starts at $800, capped at $16000, kept across the match (keptAcross run)"
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health 0-100 (killed at zero); armor 0-100 (no death at zero)"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "One walk profile for both sides, with run speed and a short jump"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "The terrorist and counter-terrorist bodies, two bomb sites (A and B), and the planted bomb"
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Pistol fire, rifle fire, and knife slash, each with its fire rate"
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Body damage for pistol, rifle and knife (armor soaks first); kevlar sets armor to 100"
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "USP-S, AK-47 and knife, each with its ability, damage effect and range"
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "The weapons, kevlar, defuse kit and bomb, with their shop prices"
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Buy offers: AK-47 ($2700), kevlar ($650), defuse kit ($400), each restocked every round"
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "Plant at site A and B (3.2 s hold), and the defuse of the planted bomb (10 s hold)"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Round: one life a side, 115 s",
+      "to": "GameRules.roundSeconds; timer roundtime (round scope); round-clock link",
+      "how": "RoundStarted starts the round clock; the round ends on a DeclareOutcome, so the next RoundStarted begins the next round"
+    },
+    {
+      "concept": "Buy freeze",
+      "to": "timer freeze; AddTag / RemoveTag Frozen (round-clock, freeze-end)",
+      "how": "Every player is tagged Frozen at the start; the tag comes off when the freeze timer ends"
+    },
+    {
+      "concept": "Buying weapons and armour",
+      "to": "shop: Purchase, ShopDefs, CurrencyDefs, Wallets (money)",
+      "how": "Purchase charges the offer's price in money and refuses when the wallet is short"
+    },
+    {
+      "concept": "Gun fire and body hits",
+      "to": "combat: WeaponDefs, AbilityDefs (pistol-fire, rifle-fire), EffectDefs (body damage)",
+      "how": "A shot is an ability with a fire rate; the hit is an effect that subtracts health, soaked by armor first"
+    },
+    {
+      "concept": "Death and one life",
+      "to": "vitals (LifeState, Died); AttributeDefs.health atZero kill",
+      "how": "Health at zero kills; a kill is Died with the killer in by"
+    },
+    {
+      "concept": "Last team standing",
+      "to": "win-any: win-last-team",
+      "how": "After a Died, the round goes to the only side with anyone alive"
+    },
+    {
+      "concept": "Kill reward and K/D",
+      "to": "kill-reward link; Tallies (kills, deaths)",
+      "how": "The killer's wallet is paid the kill reward; kills and deaths are per-player tallies"
+    },
+    {
+      "concept": "Bomb plant at a site",
+      "to": "interaction: InteractionDefs bomb-site-a/b; plant link (SpawnEntity planted-bomb, bomb timer)",
+      "how": "A completed hold at the site spawns the planted bomb, stops the round clock and starts the 40 s bomb timer"
+    },
+    {
+      "concept": "Bomb explodes",
+      "to": "explode link (TimerExpired bomb, DeclareOutcome T)",
+      "how": "The bomb timer running out gives the round to T"
+    },
+    {
+      "concept": "Bomb defused",
+      "to": "interaction: InteractionDefs planted-bomb; defuse link (CancelTimer bomb, DeclareOutcome CT)",
+      "how": "A completed 10 s hold on the planted bomb gives the round to CT"
+    },
+    {
+      "concept": "Round clock runs out",
+      "to": "time-out link (TimerExpired roundtime, DeclareOutcome CT)",
+      "how": "With no bomb planted, the round goes to CT when the clock runs out"
+    },
+    {
+      "concept": "Round wins and first to 13",
+      "to": "round-tally link (Tallies rounds per team); win-tally-target 13",
+      "how": "Each round outcome adds one to the winning team's rounds tally; reaching 13 is a match win"
+    },
+    {
+      "concept": "Loss bonus",
+      "to": "payout-formula (OutcomeReached, per player); loss-streak links (Tallies loseStreak)",
+      "how": "Winners get $3250; losers get $1400 plus $500 per round of their loss streak, capped at $3400"
+    },
+    {
+      "concept": "Sides",
+      "to": "teams: teams-balanced; Teams rows",
+      "how": "Players are split between T and CT; no side swap at half time (see gaps)"
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Round rules, timers and outcome (round clock, freeze, bomb timer, DeclareOutcome)",
+      "home": "AGameModeBase on the server; FTimerHandle for each timer; round state reset on RoundStarted"
+    },
+    {
+      "thing": "Per-player record (team, money, kills, deaths, loss streak)",
+      "home": "APlayerState (replicated) for team and money; the rounds, streak and kill tallies on AGameStateBase so every client shows the score"
+    },
+    {
+      "thing": "Health, armor and damage",
+      "home": "Gameplay Ability System AttributeSet (Health, Armor); weapon fire as Gameplay Abilities with cooldowns; damage as a GameplayEffect with armor soaking first"
+    },
+    {
+      "thing": "Weapons and the hit",
+      "home": "Hitscan line trace on the server from the ability; weapon data as UDataAsset rows (WeaponDefs, ItemDefs)"
+    },
+    {
+      "thing": "Bomb sites and the planted bomb",
+      "home": "Interactable Actors per site (plant hold) and a replicated bomb Actor (defuse hold, 10 s)"
+    },
+    {
+      "thing": "Shop and buy menu",
+      "home": "UMG widget on the client that sends Purchase to the server GameMode; ShopDefs as a UDataTable"
+    },
+    {
+      "thing": "Team and map setup",
+      "home": "Spawn points as PlayerStart actors tagged per team; teams assigned in the GameMode on join"
+    }
+  ],
+  "review": {
+    "score": 5,
+    "fitPercent": 45,
+    "verdict": "strains",
+    "summary": "The model carries the round frame well: a round clock, a buy freeze, money and a shop, one life a side with win-last-team, a bomb that is planted at a site and either explodes or is defused, and a first-to-13 tally across rounds. The strain is the gunplay, which the model has no vocabulary for: a hit carries no body part and no range or spread, so the headshot multiplier, the armour rule and the aim-dependent result sit outside it. The round-versus-match outcome split is the one real fault the scenarios exposed.",
+    "strengths": [
+      "Round frame: RoundStarted, timers on the round scope, and DeclareOutcome per round give a clean round loop with no extensions.",
+      "Economy: Wallets, the shop's Purchase and the payout-formula rule cover the buy phase and the per-round loss bonus, which the loss streak tally feeds.",
+      "Bomb as timed interaction: InteractionDefs holds, a spawned planted entity and two timer outcomes (explode and defuse) express the objective without an extension.",
+      "Round and match wins are both expressible as tallies and links, and the scenarios show the team tally reaching 13."
+    ],
+    "scenariosProve": "Buy phase (a purchase is charged and a short purchase is refused), a kill that ends a round with last team standing and pays the killer and the losers, a plant that spawns the bomb and explodes, a defuse that cancels the bomb timer, a round clock that ends with CT winning and the loss bonus rising, and the thirteenth round win being recorded on the team tally.",
+    "gaps": [
+      "Match point: the match-level tally win is refused in scenario 'Match point' because the round's DeclareOutcome already decided the Outcome row (lifetime round). The model has one Outcome per scope, so a round result and a match result cannot both be decided in one frame. Recommendation: an outcome per scope, or a match-level outcome row.",
+      "Headshots: Hit carries source, target, weaponId and abilityId but no body part, so a head hit cannot pick the larger effect; no scenario sends a head hit, and the rifle is body damage only.",
+      "Armour: absorbedBy soaks the whole change first, so armor takes the full hit until gone. Counter-Strike armour cuts health damage by a fraction and does not absorb the whole hit; no field gives the share, and no scenario tests armour.",
+      "Gunplay: no hitscan with spread, recoil or per-weapon aim; no lag compensation (rewinding hit boxes) in net-authoritative. Nothing in the scenarios covers aim, and the hit is decided by the link, not by the model.",
+      "Half-time side swap: teams-balanced only assigns sides at the start; no command swaps Teams between rounds, so the second half cannot be modelled (no scenario).",
+      "Defuse kit: InteractionDefs is keyed by the entity's defId, so the 10 s and 5 s defuse cannot both be on one planted bomb; the kit is in the shop but no link reads it (see 'Defuse').",
+      "Bomb site rules: InteractionDefs has a range but no check that the planter carries the bomb or stands inside a site zone; the plant link trusts the completed interaction.",
+      "Freeze: the Frozen tag is added and removed, but no scenario tries a move while frozen, so the MoveAction refusal is untested here.",
+      "Dropped weapons and bomb on death: nothing in these links sends DropItem when a carrier dies; pickups is not on.",
+      "Bots, voice and spectating are not in the model's game settings for this game; the communication and ai modules are not on.",
+      "Engine: Counter-Strike 2 is built on Source 2, not Unreal. The ue layout is a test mapping, and the Gameplay Ability System row is a build, not a built-in, for CS-style movement."
+    ],
+    "recommendations": [
+      "Outcome per scope: let DeclareOutcome name its scope (round or match) so a round win and a match win can both be decided in one frame (win-tally-target on a match scope).",
+      "Hit location on Hit (part: head, body, limb) and an EffectDefs choice by part, so headshots and armour can be modelled without a new effect each.",
+      "An armour share field on absorbedBy (a fraction of the change soaked, not all of it).",
+      "A SwapTeams (or team-side) command that a rule can send at a set round, with the Teams rows rewritten.",
+      "InteractionDefs requirements: an item held, a zone entered and a defuse-speed variant keyed by the carried item.",
+      "A hitscan or projectile step in combat with range, spread and a lag-compensation window in the netmodel."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Round-based team tactical shooter with an economy and a bomb objective",
+      "signatureMechanics": [
+        "Round economy: a buy phase, money earned by kills and round results, and a loss bonus that grows with losing streaks",
+        "One life a side per round; the round ends when one team is left standing",
+        "Bomb objective: plant at one of two sites, a timer, and a defuse that ends the round",
+        "First team to 13 round wins takes the match, with sides chosen at the start",
+        "Gunplay with armour and headshots decided by where the shot lands"
+      ],
+      "modulesThatMatter": [
+        "teams (teams-balanced) and spawning (spawn-fixed): sides and round spawns",
+        "economy and shop: Wallets, the buy offers and the payout-formula rule",
+        "interaction (bomb-site holds, planted-bomb defuse) and the round timers",
+        "win (win-last-team, win-tally-target) and tallies (rounds, loseStreak, kills, deaths)",
+        "vitals and combat (AttributeDefs health and armor, weapon abilities and body effects)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do you have two teams of five who each get one life per round?",
+        "Does the round restart with everyone at the start, and do you buy weapons before it begins?",
+        "Do you earn money for kills and for winning or losing a round, with more for a losing streak?",
+        "Is there a bomb or objective that one team plants and the other must stop, on a timer?",
+        "Does the first team to a set number of round wins take the match?",
+        "Do the sides swap partway through the match?",
+        "Does shooting depend on aim, recoil or where a shot lands on the body?"
+      ],
+      "missingSettings": [
+        "A rounds setting for the match: round-based sessions with a win target and a side swap at half time (session only says match or minutes).",
+        "A team economy setting: money per round, loss bonus and buy phase (economy is a module, but no game setting names the round structure).",
+        "An aim and gunplay setting: hitscan, spread, recoil and hit location (view and input describe the camera and controls, not the shot).",
+        "A one-life round setting: a respawn rule that is off for the round (respawnSeconds only says how long a respawn takes)."
+      ]
+    }
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 115,
+        "scoreToWin": 13,
+        "lives": 1,
+        "teamCount": 2,
+        "seed": 0,
+        "respawnSeconds": 0,
+        "vote": "",
+        "defaultRole": "",
+        "cardCost": "",
+        "tuning": {
+          "freezeSeconds": 20,
+          "bombSeconds": 40,
+          "killReward": 300,
+          "winReward": 3250,
+          "lossBase": 1400,
+          "lossStep": 500,
+          "lossMax": 3400
+        }
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "money",
+        "start": 800,
+        "max": 16000,
+        "keptAcross": "run"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "armor",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "cs-walk",
+        "rule": "move-character",
+        "speed": 6.5,
+        "accel": 40,
+        "jump": 1.5,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "t-player",
+        "prefab": "t-body",
+        "startTags": "",
+        "startAttributes": {
+          "health": 100,
+          "armor": 0
+        },
+        "startAbilities": [
+          "pistol-fire",
+          "knife-slash"
+        ],
+        "startLoadout": [
+          "usp-s",
+          "knife"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "round",
+        "movementProfile": "cs-walk",
+        "bounty": 0,
+        "livesCost": 0,
+        "lifespan": 0,
+        "maxAttributes": {}
+      },
+      {
+        "defId": "ct-player",
+        "prefab": "ct-body",
+        "startTags": "",
+        "startAttributes": {
+          "health": 100,
+          "armor": 0
+        },
+        "startAbilities": [
+          "pistol-fire",
+          "knife-slash"
+        ],
+        "startLoadout": [
+          "usp-s",
+          "knife"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "round",
+        "movementProfile": "cs-walk",
+        "bounty": 0,
+        "livesCost": 0,
+        "lifespan": 0,
+        "maxAttributes": {}
+      },
+      {
+        "defId": "bomb-site-a",
+        "prefab": "bomb-site",
+        "startTags": "",
+        "startAttributes": {},
+        "startAbilities": [],
+        "startLoadout": [],
+        "poolSize": 0,
+        "dataLifetime": "round",
+        "bounty": 0,
+        "livesCost": 0,
+        "lifespan": 0,
+        "maxAttributes": {}
+      },
+      {
+        "defId": "bomb-site-b",
+        "prefab": "bomb-site",
+        "startTags": "",
+        "startAttributes": {},
+        "startAbilities": [],
+        "startLoadout": [],
+        "poolSize": 0,
+        "dataLifetime": "round",
+        "bounty": 0,
+        "livesCost": 0,
+        "lifespan": 0,
+        "maxAttributes": {}
+      },
+      {
+        "defId": "planted-bomb",
+        "prefab": "c4",
+        "startTags": "",
+        "startAttributes": {},
+        "startAbilities": [],
+        "startLoadout": [],
+        "poolSize": 0,
+        "dataLifetime": "round",
+        "bounty": 0,
+        "livesCost": 0,
+        "lifespan": 0,
+        "maxAttributes": {}
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "pistol-fire",
+        "cost": 0,
+        "cooldown": 0.15,
+        "blockedBy": "",
+        "effects": [
+          "pistol-body"
+        ],
+        "tags": "",
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "rifle-fire",
+        "cost": 0,
+        "cooldown": 0.1,
+        "blockedBy": "",
+        "effects": [
+          "rifle-body"
+        ],
+        "tags": "",
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "knife-slash",
+        "cost": 0,
+        "cooldown": 0.8,
+        "blockedBy": "",
+        "effects": [
+          "knife-body"
+        ],
+        "tags": "",
+        "costAttribute": ""
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "pistol-body",
+        "duration": "instant",
+        "damageType": "bullet",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 35,
+        "absorbedBy": "armor"
+      },
+      {
+        "effectId": "rifle-body",
+        "duration": "instant",
+        "damageType": "bullet",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 36,
+        "absorbedBy": "armor"
+      },
+      {
+        "effectId": "knife-body",
+        "duration": "instant",
+        "damageType": "slash",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 40,
+        "absorbedBy": "armor"
+      },
+      {
+        "effectId": "kevlar-up",
+        "duration": "instant",
+        "attribute": "armor",
+        "attributeChange": "set",
+        "amount": 100
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "usp-s",
+        "ability": "pistol-fire",
+        "damageEffect": "pistol-body",
+        "range": 40
+      },
+      {
+        "weaponId": "ak47",
+        "ability": "rifle-fire",
+        "damageEffect": "rifle-body",
+        "range": 50
+      },
+      {
+        "weaponId": "knife",
+        "ability": "knife-slash",
+        "damageEffect": "knife-body",
+        "range": 1.5
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "usp-s",
+        "stack": 1,
+        "useEffect": "",
+        "price": 0,
+        "consumedOnUse": false,
+        "sellPrice": 0,
+        "worldEntity": ""
+      },
+      {
+        "itemId": "ak47",
+        "stack": 1,
+        "useEffect": "",
+        "price": 2700,
+        "consumedOnUse": false,
+        "sellPrice": 1350,
+        "worldEntity": ""
+      },
+      {
+        "itemId": "knife",
+        "stack": 1,
+        "useEffect": "",
+        "price": 0,
+        "consumedOnUse": false,
+        "sellPrice": 0,
+        "worldEntity": ""
+      },
+      {
+        "itemId": "kevlar",
+        "stack": 1,
+        "useEffect": "kevlar-up",
+        "price": 650,
+        "consumedOnUse": true,
+        "sellPrice": 325,
+        "worldEntity": ""
+      },
+      {
+        "itemId": "defuse-kit",
+        "stack": 1,
+        "useEffect": "",
+        "price": 400,
+        "consumedOnUse": false,
+        "sellPrice": 200,
+        "worldEntity": ""
+      },
+      {
+        "itemId": "bomb",
+        "stack": 1,
+        "useEffect": "",
+        "price": 0,
+        "consumedOnUse": false,
+        "sellPrice": 0,
+        "worldEntity": "planted-bomb"
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "ak47",
+        "sells": "ak47",
+        "price": {
+          "amount": 2700,
+          "currency": "money"
+        },
+        "stock": 99,
+        "restocks": "round",
+        "currency": "money",
+        "kind": "item",
+        "materials": "",
+        "requires": ""
+      },
+      {
+        "offerId": "kevlar",
+        "sells": "kevlar",
+        "price": {
+          "amount": 650,
+          "currency": "money"
+        },
+        "stock": 99,
+        "restocks": "round",
+        "currency": "money",
+        "kind": "item",
+        "materials": "",
+        "requires": ""
+      },
+      {
+        "offerId": "defuse-kit",
+        "sells": "defuse-kit",
+        "price": {
+          "amount": 400,
+          "currency": "money"
+        },
+        "stock": 99,
+        "restocks": "round",
+        "currency": "money",
+        "kind": "item",
+        "materials": "",
+        "requires": ""
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "bomb-site-a",
+        "holdSeconds": 3.2,
+        "players": 1,
+        "range": 1,
+        "result": ""
+      },
+      {
+        "defId": "bomb-site-b",
+        "holdSeconds": 3.2,
+        "players": 1,
+        "range": 1,
+        "result": ""
+      },
+      {
+        "defId": "planted-bomb",
+        "holdSeconds": 10,
+        "players": 1,
+        "range": 1,
+        "result": ""
+      }
+    ]
+  },
+  "tuningNote": "The round clock, freeze and bomb timer (115 s, 20 s, 40 s), the 3.2 s plant hold and the 10 s defuse hold follow the Counter-Strike rules as I recall them; the money figures (start $800, kill reward $300, round win $3250, loss $1400 plus $500 per streak step, capped at $3400, AK-47 $2700, kevlar $650, defuse kit $400) and the AK-47 (36 body) and USP-S (35 body) damage are also from memory of the public game, not checked against the live game. The fire rates, knife, walk speed (about 250 units per second, 6.5 m/s) and jump are designed to fit, not published values. Armour is a plain 'soak first' in the model, so the numbers are not a claim about how armour works.",
+  "tuningGaps": [
+    "Armour that cuts health damage by a share (about half in the game) rather than soaking the whole hit: absorbedBy has no share field.",
+    "Headshot damage (a larger effect for a hit to the head): Hit has no body part, so no field can choose it.",
+    "Defuse with a kit (5 s) against without (10 s): InteractionDefs is keyed by the entity's defId only, so one planted bomb has one hold time.",
+    "Plant only while holding the bomb and inside a site zone: InteractionDefs has no item or zone requirement.",
+    "Side swap at half time and the 15-round overtime rule: no field for a team side swap or a rounds schedule."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemsTransferred (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemsTransferred"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemDropped (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemDropped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Sold (from Shop).",
+        "ids": [
+          "shop",
+          "Sold"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for RoundStarted and not all have an order, so they run in file order.",
+        "ids": [
+          "RoundStarted"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "3 links wait for OutcomeReached and not all have an order, so they run in file order.",
+        "ids": [
+          "OutcomeReached"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "inventory",
+      "economy",
+      "shop",
+      "tallies",
+      "win"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "inventory",
+      "economy",
+      "shop",
+      "win",
+      "motion",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 28,
+    "totalSystems": 81,
+    "usedPercent": 35,
+    "usedModules": 15,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Buy phase: a terrorist with $3000 buys an AK-47 for $2700 and keeps $300; a kevlar at $650 is then refused for lack of money",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p-t1",
+              "offerId": "ak47"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p-t1",
+              "itemId": "ak47",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p-t1",
+              "offerId": "kevlar"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Kill ends a round: a counter-terrorist kills the last terrorist; the killer is paid $300, the round goes to CT, the CT rounds tally reads 1, and the terrorists get the $1400 base loss payout",
+        "sent": [
+          {
+            "link": "freeze-on",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Frozen",
+              "entityId": "e-t1"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "freeze-on",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Frozen",
+              "entityId": "e-ct1"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "roundtime",
+              "for": "game",
+              "seconds": 115
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "freeze",
+              "for": "game",
+              "seconds": 20
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "e-t1",
+              "cause": "rifle",
+              "by": "e-ct1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "kill-reward",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p-ct1",
+              "currency": "money",
+              "amount": 300
+            },
+            "on": "Died"
+          },
+          {
+            "link": "kill-reward",
+            "send": "AddTally",
+            "fields": {
+              "name": "kills",
+              "amount": 1,
+              "for": "p-ct1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "kill-reward",
+            "send": "AddTally",
+            "fields": {
+              "name": "deaths",
+              "amount": 1,
+              "for": "p-t1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-last-team",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "last team standing",
+              "winner": "CT"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "loss-streak-reset",
+            "send": "SetTally",
+            "fields": {
+              "name": "loseStreak",
+              "value": 0,
+              "for": "CT"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "loss-streak-up",
+            "send": "AddTally",
+            "fields": {
+              "name": "loseStreak",
+              "amount": 1,
+              "for": "T"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "round-tally",
+            "send": "AddTally",
+            "fields": {
+              "name": "rounds",
+              "amount": 1,
+              "for": "CT"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "money",
+              "playerId": "p-t1",
+              "amount": 1400
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "money",
+              "playerId": "p-ct1",
+              "amount": 3250
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TagChanged",
+          "TagChanged",
+          "Died",
+          "CurrencyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "OutcomeReached",
+          "TallyChanged",
+          "TallyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Plant then explosion: a terrorist completes the plant at site A, the planted bomb spawns, the round clock stops, the 40 s bomb timer runs out and the round goes to T",
+        "sent": [
+          {
+            "link": "freeze-on",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Frozen",
+              "entityId": "e-t1"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "roundtime",
+              "for": "game",
+              "seconds": 115
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "freeze",
+              "for": "game",
+              "seconds": 20
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p-t1",
+              "entityId": "e-site-a"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "plant",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "planted-bomb",
+              "entityId": "bomb#1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "plant",
+            "send": "SetFixture",
+            "fields": {
+              "state": "planted",
+              "entityId": "e-site-a",
+              "by": "p-t1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "plant",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "roundtime",
+              "for": "game"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "plant",
+            "send": "StartTimer",
+            "fields": {
+              "name": "bomb",
+              "for": "game",
+              "seconds": 40
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "explode",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "T",
+              "loser": "CT",
+              "reason": "bomb exploded"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "loss-streak-reset",
+            "send": "SetTally",
+            "fields": {
+              "name": "loseStreak",
+              "value": 0,
+              "for": "T"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "loss-streak-up",
+            "send": "AddTally",
+            "fields": {
+              "name": "loseStreak",
+              "amount": 1,
+              "for": "CT"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "round-tally",
+            "send": "AddTally",
+            "fields": {
+              "name": "rounds",
+              "amount": 1,
+              "for": "T"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "money",
+              "playerId": "p-t1",
+              "amount": 3250
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TagChanged",
+          "InteractionCompleted",
+          "EntitySpawned",
+          "FixtureChanged",
+          "TimerExpired",
+          "OutcomeReached",
+          "TallyChanged",
+          "TallyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Defuse: after the plant, a counter-terrorist completes the defuse of the planted bomb; the bomb timer is cancelled and the round goes to CT",
+        "sent": [
+          {
+            "link": "freeze-on",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Frozen",
+              "entityId": "e-t1"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "freeze-on",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Frozen",
+              "entityId": "e-ct1"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "roundtime",
+              "for": "game",
+              "seconds": 115
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "freeze",
+              "for": "game",
+              "seconds": 20
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p-t1",
+              "entityId": "e-site-a"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "plant",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "planted-bomb",
+              "entityId": "bomb#1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "plant",
+            "send": "SetFixture",
+            "fields": {
+              "state": "planted",
+              "entityId": "e-site-a",
+              "by": "p-t1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "plant",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "roundtime",
+              "for": "game"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "plant",
+            "send": "StartTimer",
+            "fields": {
+              "name": "bomb",
+              "for": "game",
+              "seconds": 40
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p-ct1",
+              "entityId": "bomb#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "defuse",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "bomb",
+              "for": "game"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "defuse",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "CT",
+              "loser": "T",
+              "reason": "bomb defused"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "loss-streak-reset",
+            "send": "SetTally",
+            "fields": {
+              "name": "loseStreak",
+              "value": 0,
+              "for": "CT"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "loss-streak-up",
+            "send": "AddTally",
+            "fields": {
+              "name": "loseStreak",
+              "amount": 1,
+              "for": "T"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "round-tally",
+            "send": "AddTally",
+            "fields": {
+              "name": "rounds",
+              "amount": 1,
+              "for": "CT"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "money",
+              "playerId": "p-t1",
+              "amount": 1400
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "money",
+              "playerId": "p-ct1",
+              "amount": 3250
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TagChanged",
+          "TagChanged",
+          "InteractionCompleted",
+          "EntitySpawned",
+          "FixtureChanged",
+          "InteractionCompleted",
+          "OutcomeReached",
+          "TallyChanged",
+          "TallyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Time out: with no bomb planted the round clock runs out and CT wins; the freeze ends first and the Frozen tag comes off; the terrorists' loss streak of 1 pays $1900 and rises to 2",
+        "sent": [
+          {
+            "link": "freeze-on",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Frozen",
+              "entityId": "e-t1"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "freeze-on",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Frozen",
+              "entityId": "e-ct1"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "roundtime",
+              "for": "game",
+              "seconds": 115
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "freeze",
+              "for": "game",
+              "seconds": 20
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "freeze-end",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "Frozen",
+              "entityId": "e-t1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "freeze-end",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "Frozen",
+              "entityId": "e-ct1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "time-out",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "CT",
+              "loser": "T",
+              "reason": "time ran out"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "loss-streak-reset",
+            "send": "SetTally",
+            "fields": {
+              "name": "loseStreak",
+              "value": 0,
+              "for": "CT"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "loss-streak-up",
+            "send": "AddTally",
+            "fields": {
+              "name": "loseStreak",
+              "amount": 1,
+              "for": "T"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "round-tally",
+            "send": "AddTally",
+            "fields": {
+              "name": "rounds",
+              "amount": 1,
+              "for": "CT"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "money",
+              "playerId": "p-t1",
+              "amount": 1900
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "money",
+              "playerId": "p-ct1",
+              "amount": 3250
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TagChanged",
+          "TagChanged",
+          "TimerExpired",
+          "TagChanged",
+          "TagChanged",
+          "TimerExpired",
+          "OutcomeReached",
+          "TallyChanged",
+          "TallyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Match point: CT has 12 round wins; a kill takes its round, the rounds tally reaches 13, and the match-level tally win is refused because the round's outcome is already decided",
+        "sent": [
+          {
+            "link": "freeze-on",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Frozen",
+              "entityId": "e-t1"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "freeze-on",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Frozen",
+              "entityId": "e-ct1"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "roundtime",
+              "for": "game",
+              "seconds": 115
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "freeze",
+              "for": "game",
+              "seconds": 20
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "e-t1",
+              "cause": "rifle",
+              "by": "e-ct1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "kill-reward",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p-ct1",
+              "currency": "money",
+              "amount": 300
+            },
+            "on": "Died"
+          },
+          {
+            "link": "kill-reward",
+            "send": "AddTally",
+            "fields": {
+              "name": "kills",
+              "amount": 1,
+              "for": "p-ct1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "kill-reward",
+            "send": "AddTally",
+            "fields": {
+              "name": "deaths",
+              "amount": 1,
+              "for": "p-t1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-last-team",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "last team standing",
+              "winner": "CT"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "loss-streak-reset",
+            "send": "SetTally",
+            "fields": {
+              "name": "loseStreak",
+              "value": 0,
+              "for": "CT"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "loss-streak-up",
+            "send": "AddTally",
+            "fields": {
+              "name": "loseStreak",
+              "amount": 1,
+              "for": "T"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "round-tally",
+            "send": "AddTally",
+            "fields": {
+              "name": "rounds",
+              "amount": 1,
+              "for": "CT"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "money",
+              "playerId": "p-t1",
+              "amount": 1400
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "money",
+              "playerId": "p-ct1",
+              "amount": 3250
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:win-tally-target",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "CT",
+              "reason": "tally target"
+            },
+            "on": "TallyChanged",
+            "refused": true
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TagChanged",
+          "TagChanged",
+          "Died",
+          "CurrencyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "OutcomeReached",
+          "TallyChanged",
+          "TallyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

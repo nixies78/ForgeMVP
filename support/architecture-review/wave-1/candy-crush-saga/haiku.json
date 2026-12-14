@@ -1,0 +1,1687 @@
+{
+  "id": "candy-crush-saga",
+  "name": "Candy Crush Saga",
+  "type": "Puzzle: match-3 swap board with levels, moves and objectives",
+  "preset": "puzzle_mystery",
+  "engine": "unity",
+  "players": "1",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 1)"
+  },
+  "summary": "A 9x9 candy board; the player swaps two neighbouring candies, a run of three or more clears, candies fall and refill, and each level is won by an objective within a fixed number of moves, with stars for score.",
+  "settings": {
+    "view": "fixed-screen",
+    "camera": "fixed",
+    "platform": [
+      "mobile",
+      "pc",
+      "web"
+    ],
+    "input": [
+      "touch",
+      "mouse-keyboard"
+    ],
+    "session": "minutes",
+    "save": "checkpoint",
+    "world": "save",
+    "time": "realtime",
+    "players": "solo"
+  },
+  "modules": [
+    "tilemap",
+    "levels",
+    "objectives",
+    "scoring",
+    "win",
+    "economy",
+    "inventory",
+    "vitals",
+    "shop"
+  ],
+  "strategies": [
+    "points-formula",
+    "win-any",
+    "win-objectives",
+    "win-lives-out",
+    "payout-table"
+  ],
+  "ruleSettings": {
+    "points-formula": {
+      "on": "CandiesCleared",
+      "who": "'game'",
+      "points": "event.count * GameRules.tuning.pointsPerCandy * event.cascade",
+      "if": "event.count > 0",
+      "reads": [
+        "GameRules"
+      ],
+      "let": {}
+    },
+    "win-any": {
+      "rules": [
+        "win-objectives",
+        "win-lives-out"
+      ]
+    },
+    "win-objectives": {
+      "side": "players"
+    },
+    "win-lives-out": {
+      "side": "players",
+      "winner": ""
+    },
+    "payout-table": {
+      "reads": [
+        "Scores",
+        "Outcome"
+      ],
+      "currency": "stars",
+      "grades": [
+        {
+          "grade": "3 stars",
+          "when": "default(Outcome.loser, '') == '' and default(top(Scores, 'points').points, 0) >= GameRules.tuning.star3",
+          "payout": 3
+        },
+        {
+          "grade": "2 stars",
+          "when": "default(Outcome.loser, '') == '' and default(top(Scores, 'points').points, 0) >= GameRules.tuning.star2",
+          "payout": 2
+        },
+        {
+          "grade": "1 star",
+          "when": "default(Outcome.loser, '') == '' and default(top(Scores, 'points').points, 0) >= GameRules.tuning.star1",
+          "payout": 1
+        },
+        {
+          "grade": "no stars",
+          "when": "true",
+          "payout": 0
+        }
+      ]
+    }
+  },
+  "needs": [
+    "two-d"
+  ],
+  "tags": {
+    "events": {
+      "CandiesCleared": [
+        "cue"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "start-level",
+      "on": "LevelLoaded",
+      "reads": [
+        "GameRules"
+      ],
+      "sends": [
+        {
+          "send": "SetLives",
+          "set": {
+            "pool": "moves"
+          },
+          "map": {
+            "left": "GameRules.tuning.movesPerLevel"
+          }
+        },
+        {
+          "send": "AssignObjectives",
+          "set": {
+            "playerId": "all",
+            "listId": "common"
+          }
+        }
+      ],
+      "line": "Loading a level gives the player its moves (the moves pool) and deals the common objectives."
+    },
+    {
+      "id": "swap-costs-move",
+      "on": "CandiesSwapped",
+      "send": "LoseLife",
+      "set": {
+        "pool": "moves",
+        "count": 1
+      },
+      "copy": false,
+      "line": "Every accepted swap spends one move from the moves pool; the pool running out sends LivesOut."
+    },
+    {
+      "id": "objective-progress",
+      "on": "CandiesCleared",
+      "forEach": "whereHas(ObjectiveDefs, 'counts', 'CandiesCleared').objectiveId",
+      "send": "AdvanceObjective",
+      "map": {
+        "objectiveId": "item",
+        "amount": "event.count",
+        "playerId": "''"
+      },
+      "copy": false,
+      "line": "Each cleared candy counts toward every objective that counts CandiesCleared."
+    },
+    {
+      "id": "objective-done",
+      "on": "ObjectiveUpdated",
+      "if": {
+        "reads": [
+          "ObjectiveDefs"
+        ],
+        "test": "event.count >= ObjectiveDefs[event.objectiveId].required"
+      },
+      "send": "CompleteObjective",
+      "map": {
+        "objectiveId": "event.objectiveId",
+        "playerId": "''"
+      },
+      "copy": false,
+      "line": "An objective reaching its required count is completed."
+    },
+    {
+      "id": "hammer-clear",
+      "on": "ItemUsed",
+      "if": {
+        "reads": [],
+        "test": "event.itemId == 'hammer'"
+      },
+      "send": "ClearMatch",
+      "map": {
+        "cells": "[event.target]",
+        "map": "'board'",
+        "colour": "''",
+        "cascade": "1"
+      },
+      "copy": false,
+      "line": "The hammer booster clears the one candy it is used on."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "A swap between two candies that are not next to each other is refused, and costs no move",
+      "state": {
+        "GameRules": [
+          {
+            "seed": 0,
+            "tuning": {
+              "pointsPerCandy": 60,
+              "movesPerLevel": 25,
+              "star1": 1200,
+              "star2": 2000,
+              "star3": 3000
+            }
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "board",
+            "layer": "candy",
+            "cell": "0,0",
+            "tileId": "red"
+          },
+          {
+            "map": "board",
+            "layer": "candy",
+            "cell": "1,1",
+            "tileId": "blue"
+          },
+          {
+            "map": "board",
+            "layer": "candy",
+            "cell": "2,2",
+            "tileId": "green"
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "moves",
+            "left": 5
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "playerId": "p1",
+            "map": "board",
+            "from": "0,0",
+            "to": "2,2",
+            "fromTile": "red",
+            "toTile": "green"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SwapCandies",
+          "refused": true
+        }
+      ],
+      "expectEvents": [],
+      "expectState": [
+        "Lives['moves'].left == 5",
+        "first(where(where(Tiles, 'cell', '0,0'), 'layer', 'candy')).tileId == 'red'"
+      ]
+    },
+    {
+      "name": "A valid swap exchanges the two candies and spends one move (CandiesSwapped, then LoseLife)",
+      "state": {
+        "GameRules": [
+          {
+            "seed": 0,
+            "tuning": {
+              "pointsPerCandy": 60,
+              "movesPerLevel": 25,
+              "star1": 1200,
+              "star2": 2000,
+              "star3": 3000
+            }
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "board",
+            "layer": "candy",
+            "cell": "1,1",
+            "tileId": "red"
+          },
+          {
+            "map": "board",
+            "layer": "candy",
+            "cell": "1,2",
+            "tileId": "blue"
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "moves",
+            "left": 5
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "playerId": "p1",
+            "map": "board",
+            "from": "1,1",
+            "to": "1,2",
+            "fromTile": "red",
+            "toTile": "blue"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SwapCandies"
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "moves",
+            "count": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CandiesSwapped",
+          "payload": {
+            "from": "1,1",
+            "to": "1,2"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives['moves'].left == 4",
+        "first(where(where(Tiles, 'cell', '1,1'), 'layer', 'candy')).tileId == 'blue'",
+        "first(where(where(Tiles, 'cell', '1,2'), 'layer', 'candy')).tileId == 'red'"
+      ]
+    },
+    {
+      "name": "A cleared run of three scores 3 x 60 and counts 3 toward the candy objective",
+      "state": {
+        "GameRules": [
+          {
+            "seed": 0,
+            "tuning": {
+              "pointsPerCandy": 60,
+              "movesPerLevel": 25,
+              "star1": 1200,
+              "star2": 2000,
+              "star3": 3000
+            }
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "clear-candies",
+            "counts": "CandiesCleared",
+            "required": 30,
+            "lists": [
+              "common"
+            ]
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "",
+            "objectiveId": "clear-candies",
+            "count": 0,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "board",
+            "layer": "candy",
+            "cell": "1,1",
+            "tileId": "red"
+          },
+          {
+            "map": "board",
+            "layer": "candy",
+            "cell": "1,2",
+            "tileId": "red"
+          },
+          {
+            "map": "board",
+            "layer": "candy",
+            "cell": "1,3",
+            "tileId": "red"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ClearMatch",
+          "fields": {
+            "map": "board",
+            "cells": [
+              "1,1",
+              "1,2",
+              "1,3"
+            ],
+            "colour": "red",
+            "cascade": 1
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ClearMatch"
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "playerId": "",
+            "objectiveId": "clear-candies",
+            "amount": 3
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 180
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CandiesCleared",
+          "payload": {
+            "count": 3,
+            "colour": "red",
+            "cascade": 1
+          }
+        },
+        {
+          "id": "ObjectiveUpdated",
+          "payload": {
+            "objectiveId": "clear-candies",
+            "count": 3
+          }
+        }
+      ],
+      "expectState": [
+        "default(first(where(Scores, 'who', 'game')).points, 0) == 180",
+        "first(where(ObjectiveState, 'objectiveId', 'clear-candies')).count == 3",
+        "count(where(where(Tiles, 'layer', 'candy'), 'tileId', 'red')) == 0"
+      ]
+    },
+    {
+      "name": "A swap with no moves left is refused; the last move running out loses the level (LivesOut, then DeclareOutcome)",
+      "state": {
+        "GameRules": [
+          {
+            "seed": 0,
+            "tuning": {
+              "pointsPerCandy": 60,
+              "movesPerLevel": 25,
+              "star1": 1200,
+              "star2": 2000,
+              "star3": 3000
+            }
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "board",
+            "layer": "candy",
+            "cell": "3,3",
+            "tileId": "yellow"
+          },
+          {
+            "map": "board",
+            "layer": "candy",
+            "cell": "3,4",
+            "tileId": "green"
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "moves",
+            "left": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SwapCandies",
+          "fields": {
+            "playerId": "p1",
+            "map": "board",
+            "from": "3,3",
+            "to": "3,4",
+            "fromTile": "yellow",
+            "toTile": "green"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SwapCandies"
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "moves",
+            "count": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "players",
+            "reason": "out of lives"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LivesOut",
+          "payload": {
+            "pool": "moves"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "reason": "out of lives"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives['moves'].left == 0",
+        "Outcome.reason == 'out of lives'"
+      ]
+    },
+    {
+      "name": "Completing the candy objective wins the level, and a 3-star score pays three stars",
+      "state": {
+        "GameRules": [
+          {
+            "seed": 0,
+            "tuning": {
+              "pointsPerCandy": 60,
+              "movesPerLevel": 25,
+              "star1": 1200,
+              "star2": 2000,
+              "star3": 3000
+            }
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "clear-candies",
+            "counts": "CandiesCleared",
+            "required": 30,
+            "lists": [
+              "common"
+            ]
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "",
+            "objectiveId": "clear-candies",
+            "count": 29,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "Scores": [
+          {
+            "who": "game",
+            "points": 2990
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "stars",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "board",
+            "layer": "candy",
+            "cell": "2,2",
+            "tileId": "orange"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ClearMatch",
+          "fields": {
+            "map": "board",
+            "cells": [
+              "2,2"
+            ],
+            "colour": "orange",
+            "cascade": 1
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "playerId": "",
+            "objectiveId": "clear-candies",
+            "amount": 1
+          }
+        },
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "objectiveId": "clear-candies"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "players",
+            "reason": "objectives done"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "stars",
+            "amount": 3
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "clear-candies"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "reason": "objectives done"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.reason == 'objectives done'",
+        "first(where(ObjectiveState, 'objectiveId', 'clear-candies')).done == true",
+        "default(first(where(Wallets, 'currency', 'stars')).amount, 0) == 3"
+      ]
+    },
+    {
+      "name": "A hammer booster clears the candy it is used on, and one hammer is used up",
+      "state": {
+        "GameRules": [
+          {
+            "seed": 0,
+            "tuning": {
+              "pointsPerCandy": 60,
+              "movesPerLevel": 25,
+              "star1": 1200,
+              "star2": 2000,
+              "star3": 3000
+            }
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "hammer",
+            "stack": 9,
+            "consumedOnUse": true,
+            "price": 30
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "hammer",
+                "count": 2
+              }
+            ]
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "board",
+            "layer": "candy",
+            "cell": "4,4",
+            "tileId": "purple"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "hammer",
+            "target": "4,4"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "UseItem"
+        },
+        {
+          "send": "ClearMatch",
+          "fields": {
+            "map": "board",
+            "cells": [
+              "4,4"
+            ]
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "itemId": "hammer",
+            "target": "4,4"
+          }
+        },
+        {
+          "id": "CandiesCleared",
+          "payload": {
+            "count": 1
+          }
+        }
+      ],
+      "expectState": [
+        "first(first(where(Inventories, 'containerId', 'p1')).slots).count == 1",
+        "count(where(where(Tiles, 'cell', '4,4'), 'tileId', 'purple')) == 0"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "One row: seed 0 and tuning: pointsPerCandy 60, movesPerLevel 25, star1 1200, star2 2000, star3 3000. The 9x9 board size is written in the content text (boardWidth 9, boardHeight 9) and no link reads it."
+    },
+    {
+      "table": "TileDefs",
+      "rows": "Six candy colours (red, yellow, green, blue, purple, orange) on the candy layer; not walkable, no states."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Three levels in a chain (level-1 to level-3), each on the board map, with the next level and a normal tag. Real games have thousands; these show the chain."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Clear 30 candies (common list) and clear 50 candies (hard list), counted by CandiesCleared."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "The hammer booster: stack 9, consumed when used, price 30 gold."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "One offer: a hammer for 30 gold (kind item; the shop gives one)."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold (bought with real money outside the model) and stars (kept across sessions)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Board of candies",
+      "to": "Tiles, layer 'candy', map 'board', one row per cell (tilemap)",
+      "how": "tileId is the candy colour; an empty tileId is an empty cell. Scenarios read cells with where(Tiles, 'cell', ...)."
+    },
+    {
+      "concept": "Swap two neighbouring candies",
+      "to": "SwapCandies (extension command, candy-match)",
+      "how": "Refused unless the cells are one step apart (distance) and a move is left; the two tiles change places in one effect; CandiesSwapped is announced."
+    },
+    {
+      "concept": "Moves left",
+      "to": "Lives pool 'moves' (vitals)",
+      "how": "SetLives on LevelLoaded; LoseLife on each swap; LivesOut when empty, which win-lives-out turns into a loss."
+    },
+    {
+      "concept": "Clear a match",
+      "to": "ClearMatch (extension command) with the cells the match finder found",
+      "how": "Empties the cells and announces CandiesCleared with count, colour and cascade."
+    },
+    {
+      "concept": "Score",
+      "to": "points-formula (scoring), on CandiesCleared",
+      "how": "count x pointsPerCandy x cascade; AwardPoints to 'game' in Scores."
+    },
+    {
+      "concept": "Level objective",
+      "to": "Objectives (ObjectiveDefs, ObjectiveState) with AdvanceObjective and CompleteObjective links",
+      "how": "Each CandiesCleared advances the objectives that count it; reaching required completes it; win-objectives declares the win."
+    },
+    {
+      "concept": "Stars",
+      "to": "payout-table (payoutrule) into Wallets, currency stars",
+      "how": "Grades from the top score against star1 to star3; paid only when the outcome is a win."
+    },
+    {
+      "concept": "Hammer booster",
+      "to": "Inventories slot, UseItem, ItemUsed, hammer-clear link to ClearMatch",
+      "how": "UseItem spends one from the slot (consumedOnUse) and clears the target cell."
+    },
+    {
+      "concept": "Level flow",
+      "to": "levels module: LoadLevel, LevelLoaded, StartScope, CompleteLevel, next in LevelDefs",
+      "how": "Loading starts the scope and deals the moves and objectives; completing a level ends its scope."
+    },
+    {
+      "concept": "Buying a hammer",
+      "to": "Shop (Purchase) with Wallets gold",
+      "how": "Purchase spends gold and delivers the item as one step; refused when gold is short."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "candy-match",
+      "name": "Candy match finder",
+      "layer": "systems",
+      "pattern": "Match finder",
+      "instance": "game",
+      "role": "match-state",
+      "phase": "commands",
+      "owns": [],
+      "reads": [
+        "Tiles",
+        "TileDefs"
+      ],
+      "handles": [
+        "SwapCandies",
+        "ClearMatch"
+      ],
+      "listens": [],
+      "sends": [],
+      "emits": [
+        "CandiesSwapped",
+        "CandiesCleared"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Accepts the player's swap and the cleared cells. The finder that looks for runs of three or more (and the cascades after them) is engine code in the Unity client; it sends ClearMatch with the cells it found.",
+      "why": "The model has no rule that finds runs or patterns over a board. A grid rule (grid-lines, grid-groups) would need a kind per cell and a group test that the expression language cannot state."
+    },
+    {
+      "kind": "command",
+      "id": "SwapCandies",
+      "payload": [
+        "playerId",
+        "map",
+        "from",
+        "to",
+        "fromTile",
+        "toTile"
+      ],
+      "refuse": "distance(cmd.from, cmd.to) != 1 or default(Lives['moves'].left, 0) <= 0 or default(first(where(where(Tiles, 'cell', cmd.from), 'layer', 'candy')).tileId, '') != cmd.fromTile or default(first(where(where(Tiles, 'cell', cmd.to), 'layer', 'candy')).tileId, '') != cmd.toTile",
+      "effect": [
+        {
+          "data": "Tiles",
+          "op": "update",
+          "forEach": "[cmd.from, cmd.to]",
+          "match": {
+            "map": "cmd.map",
+            "layer": "'candy'",
+            "cell": "item"
+          },
+          "set": {
+            "tileId": "if(item == cmd.from, cmd.toTile, cmd.fromTile)"
+          }
+        },
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "CandiesSwapped",
+              "map": {
+                "playerId": "cmd.playerId",
+                "map": "cmd.map",
+                "from": "cmd.from",
+                "to": "cmd.to"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "The player's swap. Refused unless the cells are neighbours and a move is left. It does not check that the swap makes a match: a board check is not expressible (see gaps)."
+    },
+    {
+      "kind": "command",
+      "id": "ClearMatch",
+      "payload": [
+        "map",
+        "cells",
+        "colour",
+        "cascade"
+      ],
+      "effect": [
+        {
+          "data": "Tiles",
+          "op": "update",
+          "forEach": "cmd.cells",
+          "match": {
+            "map": "cmd.map",
+            "layer": "'candy'",
+            "cell": "item"
+          },
+          "set": {
+            "tileId": "''"
+          }
+        },
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "CandiesCleared",
+              "map": {
+                "count": "count(cmd.cells)",
+                "colour": "default(cmd.colour, '')",
+                "cascade": "default(cmd.cascade, 1)"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Empties the cleared cells and announces how many went. Refilling the board from above is not modelled (see gaps)."
+    },
+    {
+      "kind": "event",
+      "id": "CandiesSwapped",
+      "payload": [
+        "playerId",
+        "map",
+        "from",
+        "to"
+      ],
+      "why": "A swap was accepted; a move is spent on it."
+    },
+    {
+      "kind": "event",
+      "id": "CandiesCleared",
+      "payload": [
+        "count",
+        "colour",
+        "cascade"
+      ],
+      "why": "Candies left the board; scores, objectives and the cue read it."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Board (Tiles, candy layer)",
+      "home": "A Board MonoBehaviour on a scene object; a 9x9 array of candy tile ids, mirrored from Tiles and updated by the server-side rules"
+    },
+    {
+      "thing": "Candy match finder (candy-match)",
+      "home": "A plain C# MatchFinder service called after a swap; it scans rows and columns and sends ClearMatch"
+    },
+    {
+      "thing": "Rules authority (levels, objectives, win, shop)",
+      "home": "A GameManager MonoBehaviour that holds Scores, Lives (moves), ObjectiveState and Wallets for the single local player"
+    },
+    {
+      "thing": "Message bus (events)",
+      "home": "C# events or ScriptableObject event channels for CandiesSwapped, CandiesCleared, OutcomeReached"
+    },
+    {
+      "thing": "Saved data (Wallets stars, level progress)",
+      "home": "A local save file via a serializer; checkpoint save writes when a level completes"
+    },
+    {
+      "thing": "Level scene and candy sprites",
+      "home": "One scene per board layout, loaded by LoadLevel; candies are sprites from a SpriteAtlas, tweened with DOTween-style animation"
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 55,
+    "verdict": "strains",
+    "summary": "The model expresses the outer loop well: a level with a moves pool that runs out, objectives that complete, a score by formula, stars by a payout table, a booster used from an inventory, and a level chain. The board itself is the weak part. The grid module is built for falling pieces and has no swap, no board-wide match test and no refill, so the match-3 core (swap, find runs, cascade and refill) sits in two extensions and engine code. Scenarios pass because they start from a swap or a cleared-cells command and check the consequences, not because the model finds the matches.",
+    "strengths": [
+      "Tiles (tilemap) holds a per-cell candy colour with a map, layer and cell key, so a board can be read and changed by expressions.",
+      "The moves pool reuses Lives: LoseLife per swap, LivesOut when empty, and win-lives-out turns that into a loss.",
+      "Objectives and win-objectives cover the level goal, and payout-table gives stars from the score.",
+      "Inventories and UseItem handle a consumable booster with no extension."
+    ],
+    "scenariosProve": "Six scenarios, all starting from a player command or an item use: a non-adjacent swap is refused and costs no move; a valid swap exchanges the tiles and spends a move; a cleared run scores 180 and counts toward the objective; a swap with no moves left is refused and the last move loses; completing the objective wins and pays three stars; a hammer clears one candy and is used up.",
+    "gaps": [
+      "Match detection (candy-match, and every scenario): the model cannot state 'three or more in a row' over the board. The finder is engine code, so the checker cannot tell a swap that makes no match from one that does. SwapCandies is accepted for any two neighbouring cells; a real game refuses a swap that makes no match.",
+      "Refill and cascades (ClearMatch): after a clear the candies above must fall and new random candies must fill the top. tilemap has no gravity fill; grid-lines drops full rows of a falling-piece board only; grid-groups (match groups) is declared in core.json but has no link or effect, and GridState cells carry no kind.",
+      "Special candies (striped, wrapped, colour bomb): a 4- or 5-match makes a new candy whose clear differs. Tiles.state could hold the kind, but TileDefs has no triggers and no effect reads it, so this is not modelled.",
+      "Obstacles on other layers (jelly that needs two hits, ice, locked candy): ClearMatch touches only the candy layer, and no rule steps a layer's state on a clear. Objectives also cannot filter by colour: ObjectiveDefs.counts is written but no system reads it, so each objective counts every candy.",
+      "Lives regeneration (five hearts, one back every 30 minutes, also while the app is closed): the regen clock is a per-player timer that runs while offline. resets needs persistent-backend (build in Unity) and only does daily and weekly scope resets, not a 30-minute regen.",
+      "win-lives-out fires on any pool. A hearts pool beside the moves pool would end a level when the hearts ran out, and no parameter names the pool. Scenarios keep to the moves pool.",
+      "Per-level numbers: LevelDefs.rulesOverride is in the table but no link reads it, so moves (25) and star thresholds are the same on every level. Level 2 would need its own moves.",
+      "Money and social: real-money purchases, rewarded ads, and gifts of lives to friends are not in the model (market needs persistent-backend; SendMail is for items and currency between players).",
+      "Swap check: the client sends the two candies it sees (fromTile, toTile), and SwapCandies checks them against Tiles before swapping; the model has no way to read the board for the swap itself, so a stale client view is only caught by the refuse test."
+    ],
+    "recommendations": [
+      "Add a board-pattern rule to the grid or tilemap modules: a strategy that finds runs of N same-kind cells after a change (a 'runs' helper in expressions, or a tilemap grid rule with a kind per cell), so 'three in a row' can be written and checked.",
+      "Add a swap command to the tilemap module (SwapTiles, refused unless the cells are neighbours and the rule finds a match), and a gravity-fill step (fall, then refill from a seeded stream) for tile boards.",
+      "Make grid-groups real: a link or effect that clears same-kind groups and sends ClearCells, reading a kind per cell.",
+      "Let objectives filter by a data field, so counts can name a colour or kind (ObjectiveDefs.counts read by the objectives system).",
+      "Name the pool in win-lives-out's link (or make LivesOut carry the pool), so a hearts pool can run out without ending a level.",
+      "Add a timed regeneration for a counted pool (a timer that adds one every N seconds per player, with offline catch-up from the real clock) that does not need persistent-backend for a single-player save.",
+      "Give LevelDefs a read-through for rulesOverride in the levels system, so per-level moves and thresholds are expressible."
+    ],
+    "extensions": 5,
+    "genrePattern": {
+      "genre": "Match-3 swap puzzle with levels, a moves limit and objectives (Candy Crush style)",
+      "signatureMechanics": [
+        "Swap two neighbouring pieces; only a swap that makes a run of three or more is allowed",
+        "Runs clear, pieces fall and new ones fill from the top, with cascades that score more",
+        "A fixed number of moves per level; running out loses",
+        "Level objectives (clear N of a kind, clear obstacles) and stars from the score",
+        "Boosters (a hammer, a colour bomb) bought with currency or earned, used on the board",
+        "A chain of levels on a map, with a save at each level"
+      ],
+      "modulesThatMatter": [
+        "tilemap (Tiles per cell: the board)",
+        "vitals lives pool used as moves (LoseLife, LivesOut)",
+        "win-any with win-objectives and win-lives-out",
+        "objectives (ObjectiveDefs, AdvanceObjective, CompleteObjective)",
+        "scoring with points-formula on CandiesCleared",
+        "payout-table for stars",
+        "inventory (UseItem) and shop (Purchase) for boosters",
+        "levels (LoadLevel, LevelLoaded, LevelCompleted) for the chain"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players move one piece at a time, swapping it with a neighbour, instead of dropping pieces from the top?",
+        "Do matching pieces disappear as a group, with the ones above falling into the gap?",
+        "Is each level limited by a number of moves, so running out of moves means failing?",
+        "Does each level have a goal such as collecting a number of pieces or clearing obstacles?",
+        "Do you earn stars for a high score on a level?",
+        "Can you buy or earn single-use boosters that clear pieces on the board?",
+        "Is the game split into many levels that you play in a fixed order on a map?",
+        "Do you lose lives or hearts over time that come back while the game is closed?"
+      ],
+      "missingSettings": [
+        "A 'match-3 swap' or 'board kind' setting for the view: fixed-screen covers the layout but not that the board is swapped, not moved",
+        "A save setting for 'checkpoint per level with a moves budget' is covered by checkpoint, but per-level budgets are not in the catalogue",
+        "A 'lives regenerate while closed' time setting: the real-world time option needs persistent-backend, which is not a single-player save",
+        "A 'monetisation' setting (real-money purchases, rewarded ads): nothing in the catalogue describes it, and it changes the economy more than any other setting"
+      ]
+    }
+  },
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      }
+    ],
+    "modules": [
+      "tilemap",
+      "levels",
+      "vitals",
+      "inventory",
+      "economy",
+      "shop",
+      "objectives",
+      "scoring",
+      "win"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "levels",
+      "vitals",
+      "inventory",
+      "economy",
+      "shop",
+      "objectives",
+      "scoring",
+      "win",
+      "tilemap",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "candy-match"
+    ],
+    "capabilities": [
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 22,
+    "totalSystems": 81,
+    "usedPercent": 27,
+    "usedModules": 9,
+    "totalModules": 68,
+    "extensionCount": 5,
+    "extensionSystems": 1,
+    "scenarios": [
+      {
+        "name": "A swap between two candies that are not next to each other is refused, and costs no move",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SwapCandies",
+            "fields": {
+              "playerId": "p1",
+              "map": "board",
+              "from": "0,0",
+              "to": "2,2",
+              "fromTile": "red",
+              "toTile": "green"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A valid swap exchanges the two candies and spends one move (CandiesSwapped, then LoseLife)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SwapCandies",
+            "fields": {
+              "playerId": "p1",
+              "map": "board",
+              "from": "1,1",
+              "to": "1,2",
+              "fromTile": "red",
+              "toTile": "blue"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "swap-costs-move",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "moves",
+              "count": 1
+            },
+            "on": "CandiesSwapped"
+          }
+        ],
+        "events": [
+          "CandiesSwapped"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A cleared run of three scores 3 x 60 and counts 3 toward the candy objective",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ClearMatch",
+            "fields": {
+              "map": "board",
+              "cells": [
+                "1,1",
+                "1,2",
+                "1,3"
+              ],
+              "colour": "red",
+              "cascade": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "objective-progress",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "clear-candies",
+              "amount": 3,
+              "playerId": ""
+            },
+            "on": "CandiesCleared"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 180
+            },
+            "on": "CandiesCleared"
+          }
+        ],
+        "events": [
+          "CandiesCleared",
+          "ObjectiveUpdated",
+          "ScoreChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A swap with no moves left is refused; the last move running out loses the level (LivesOut, then DeclareOutcome)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SwapCandies",
+            "fields": {
+              "playerId": "p1",
+              "map": "board",
+              "from": "3,3",
+              "to": "3,4",
+              "fromTile": "yellow",
+              "toTile": "green"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "swap-costs-move",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "moves",
+              "count": 1
+            },
+            "on": "CandiesSwapped"
+          },
+          {
+            "link": "rule:win-lives-out",
+            "send": "DeclareOutcome",
+            "fields": {
+              "loser": "players",
+              "reason": "out of lives"
+            },
+            "on": "LivesOut"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stars",
+              "playerId": "p1",
+              "amount": 0
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "CandiesSwapped",
+          "LivesOut",
+          "OutcomeReached",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Completing the candy objective wins the level, and a 3-star score pays three stars",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ClearMatch",
+            "fields": {
+              "map": "board",
+              "cells": [
+                "2,2"
+              ],
+              "colour": "orange",
+              "cascade": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "objective-progress",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "clear-candies",
+              "amount": 1,
+              "playerId": ""
+            },
+            "on": "CandiesCleared"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 60
+            },
+            "on": "CandiesCleared"
+          },
+          {
+            "link": "objective-done",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "clear-candies",
+              "playerId": ""
+            },
+            "on": "ObjectiveUpdated"
+          },
+          {
+            "link": "rule:win-objectives",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "players",
+              "reason": "objectives done"
+            },
+            "on": "ObjectiveCompleted"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stars",
+              "playerId": "p1",
+              "amount": 3
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "CandiesCleared",
+          "ObjectiveUpdated",
+          "ScoreChanged",
+          "ObjectiveCompleted",
+          "OutcomeReached",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A hammer booster clears the candy it is used on, and one hammer is used up",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "hammer",
+              "target": "4,4"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "hammer-clear",
+            "send": "ClearMatch",
+            "fields": {
+              "cells": [
+                "4,4"
+              ],
+              "map": "board",
+              "colour": "",
+              "cascade": 1
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 60
+            },
+            "on": "CandiesCleared"
+          }
+        ],
+        "events": [
+          "ItemUsed",
+          "CandiesCleared",
+          "ScoreChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "seed": 0,
+        "tuning": {
+          "pointsPerCandy": 60,
+          "movesPerLevel": 25,
+          "star1": 1200,
+          "star2": 2000,
+          "star3": 3000,
+          "boardWidth": 9,
+          "boardHeight": 9
+        }
+      }
+    ],
+    "TileDefs": [
+      {
+        "tileId": "red",
+        "layer": "candy",
+        "walkable": false,
+        "states": []
+      },
+      {
+        "tileId": "yellow",
+        "layer": "candy",
+        "walkable": false,
+        "states": []
+      },
+      {
+        "tileId": "green",
+        "layer": "candy",
+        "walkable": false,
+        "states": []
+      },
+      {
+        "tileId": "blue",
+        "layer": "candy",
+        "walkable": false,
+        "states": []
+      },
+      {
+        "tileId": "purple",
+        "layer": "candy",
+        "walkable": false,
+        "states": []
+      },
+      {
+        "tileId": "orange",
+        "layer": "candy",
+        "walkable": false,
+        "states": []
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "level-1",
+        "map": "board",
+        "next": "level-2",
+        "tags": [
+          "normal"
+        ]
+      },
+      {
+        "levelId": "level-2",
+        "map": "board",
+        "next": "level-3",
+        "tags": [
+          "normal"
+        ]
+      },
+      {
+        "levelId": "level-3",
+        "map": "board",
+        "next": "",
+        "tags": [
+          "normal"
+        ]
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "clear-candies",
+        "counts": "CandiesCleared",
+        "required": 30,
+        "perPlayer": false,
+        "lists": [
+          "common"
+        ]
+      },
+      {
+        "objectiveId": "clear-candies-hard",
+        "counts": "CandiesCleared",
+        "required": 50,
+        "perPlayer": false,
+        "lists": [
+          "hard"
+        ]
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "hammer",
+        "stack": 9,
+        "consumedOnUse": true,
+        "price": 30
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "hammer-buy",
+        "sells": "hammer",
+        "kind": "item",
+        "price": {
+          "amount": 30,
+          "currency": "gold"
+        },
+        "restocks": "never"
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 0,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "stars",
+        "start": 0,
+        "keptAcross": "saved"
+      }
+    ]
+  },
+  "tuningNote": "Designed to fit the game, not copied from the published game: a 9x9 board, 60 points a candy, 25 moves a level, stars at 1200, 2000 and 3000 points, and a 30-candy objective. The real game's per-level numbers are not known to me, so none is claimed as published.",
+  "tuningGaps": [
+    "Per-level moves and star thresholds: LevelDefs has no field a link reads (rulesOverride is unread), so every level shares 25 moves.",
+    "Colour-specific objectives: ObjectiveDefs.counts is written but no system reads it, so an objective counts every candy.",
+    "Special candies: no table has a field for a striped, wrapped or colour-bomb candy's effect.",
+    "Obstacle layers (jelly, ice) with hits to clear: no table holds the number of hits left on a tile."
+  ]
+}

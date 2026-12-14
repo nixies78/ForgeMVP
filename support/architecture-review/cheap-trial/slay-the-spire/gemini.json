@@ -1,0 +1,7179 @@
+{
+  "id": "slay-the-spire",
+  "name": "Slay the Spire",
+  "type": "Deck-building roguelike: turn-based card combat on a branching Spire map",
+  "preset": "card_board",
+  "engine": "unity",
+  "players": "1",
+  "round": "cheap-trial",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Single-player deck-building roguelike climbing a three-act branching Spire map (plus Act 4 Heart): each floor opens a room scope for turn-based card combat (draw, energy-gated hand plays, discard, exhaust, powers, enemy telegraphed intents, Block soaking damage before HP), shops, campfires or events, offering card and relic rewards between fights while persistent profiles track Ascension unlocks, XP and run bests.",
+  "settings": {
+    "view": "side",
+    "camera": "fixed",
+    "platform": [
+      "pc",
+      "console",
+      "mobile"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "session": "run",
+    "save": "checkpoint",
+    "world": [
+      "run",
+      "save"
+    ],
+    "time": "turns",
+    "players": "solo"
+  },
+  "modules": [
+    "turns",
+    "cards",
+    "attributes",
+    "abilities",
+    "vitals",
+    "ai",
+    "encounters",
+    "levels",
+    "runmap",
+    "offers",
+    "triggers",
+    "inventory",
+    "economy",
+    "shop",
+    "dialogue",
+    "difficulty",
+    "tallies",
+    "scoring",
+    "progression",
+    "win"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "turns-player-then-world",
+    "points-formula",
+    "win-any",
+    "win-final-level",
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "points-formula": {
+      "on": "OutcomeReached",
+      "who": "first(Players.playerId)",
+      "let": {
+        "base": "default(Tallies['game']['floor'].value, 0) * 5 + default(Tallies['game']['elitesSlain'].value, 0) * 10 + default(Tallies['game']['bossesSlain'].value, 0) * 50 + if(event.winner == 'player', 200, 0)",
+        "ascMult": "1 + default(Difficulty.total, 0) * 0.05"
+      },
+      "points": "floor(base * ascMult)",
+      "if": "true",
+      "reads": [
+        "Tallies",
+        "Players",
+        "Difficulty"
+      ]
+    },
+    "win-any": {
+      "rules": [
+        "win-final-level",
+        "win-conditions"
+      ]
+    },
+    "win-final-level": {
+      "finalLevel": "boss-heart",
+      "side": "player"
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "player",
+          "result": "lose",
+          "reads": [
+            "Players",
+            "LifeState"
+          ],
+          "when": "exists(Players.entityId) and exists(LifeState[first(Players.entityId)]) and not LifeState[first(Players.entityId)].alive",
+          "reason": "slain"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "EntityRegistry": {
+      "default": "round",
+      "player": "run"
+    },
+    "AttributeState": {
+      "default": "entity",
+      "player": "run"
+    },
+    "ActiveEffects": {
+      "default": "entity",
+      "player": "encounter"
+    },
+    "Tags": {
+      "default": "entity",
+      "player": "encounter"
+    },
+    "GrantedAbilities": {
+      "default": "entity",
+      "player": "run"
+    },
+    "LifeState": {
+      "default": "entity",
+      "player": "run"
+    },
+    "Inventories": "run",
+    "Wallets": "run",
+    "TurnState": "encounter",
+    "Lives": "run",
+    "Tallies": "run",
+    "Timers": "run",
+    "Outcome": "run",
+    "Flags": "run",
+    "Difficulty": "run",
+    "Scores": "run"
+  },
+  "needs": [
+    "two-d",
+    "saved-per-player"
+  ],
+  "tags": {
+    "data": {
+      "DeckList": [
+        "hud",
+        "menu"
+      ]
+    },
+    "events": {
+      "CardPlayed": [
+        "cue"
+      ],
+      "TurnStarted": [
+        "cue"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "run-start",
+      "on": "RoundStarted",
+      "send": "StartScope",
+      "set": {
+        "scope": "run",
+        "id": "spire-run"
+      },
+      "map": {
+        "for": "first(Players.playerId)"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Opening a Spire attempt starts the run scope for the player."
+    },
+    {
+      "id": "run-setup",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.scope == 'run'"
+      },
+      "sends": [
+        {
+          "send": "StartTallyTimer",
+          "set": {
+            "for": "game",
+            "name": "runTime"
+          },
+          "copy": false
+        },
+        {
+          "send": "GenerateRunMap",
+          "map": {
+            "seed": "default(GameRules.seed, 1)"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "When the run scope opens, start the run clock and generate the Act map from the run seed."
+    },
+    {
+      "id": "neow-start",
+      "on": "RunMapGenerated",
+      "if": {
+        "reads": [
+          "DialogueDefs",
+          "Players"
+        ],
+        "test": "exists(DialogueDefs['neow-blessing']) and count(Players) > 0"
+      },
+      "send": "StartDialogue",
+      "map": {
+        "playerId": "first(Players.playerId)"
+      },
+      "set": {
+        "nodeId": "neow-blessing"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "At the start of Act 1, Neow offers her blessing dialogue before the first node is chosen."
+    },
+    {
+      "id": "room-exit",
+      "on": "NodeChosen",
+      "if": {
+        "reads": [
+          "LevelState"
+        ],
+        "test": "exists(LevelState['main']) and default(LevelState['main'].loaded, false)"
+      },
+      "send": "EndScope",
+      "set": {
+        "scope": "round",
+        "reason": "left"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Picking a new map node ends the previous room's round scope so offers and enemies reset."
+    },
+    {
+      "id": "node-to-level",
+      "on": "NodeChosen",
+      "let": {
+        "node": "first(where(default(RunMap.nodes, []), 'nodeId', event.nodeId))"
+      },
+      "if": {
+        "reads": [
+          "RunMap"
+        ],
+        "test": "exists(node) and default(node.level, '') != ''"
+      },
+      "send": "LoadLevel",
+      "map": {
+        "levelId": "node.level"
+      },
+      "set": {
+        "location": "main"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Choosing a node on the run map loads that node's room level."
+    },
+    {
+      "id": "floor-count",
+      "on": "LevelLoaded",
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "not has(default(LevelDefs[event.levelId].tags, []), 'hub')"
+      },
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "floor",
+        "amount": 1
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Entering a Spire room increments the floor counter."
+    },
+    {
+      "use": "levels.open-scope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 2
+    },
+    {
+      "use": "levels.start-encounter",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "event.scope == 'round' and default(LevelDefs[event.id].encounter, '') != ''"
+      },
+      "map": {
+        "encounterId": "LevelDefs[event.id].encounter"
+      },
+      "order": 1,
+      "line": "Starts the room's encounter once the round scope has cleared the previous room."
+    },
+    {
+      "id": "open-room-dialogue",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [
+          "LevelDefs",
+          "DialogueDefs",
+          "Players"
+        ],
+        "test": "event.scope == 'round' and default(LevelDefs[event.id].encounter, '') == '' and exists(DialogueDefs[event.id]) and count(Players) > 0"
+      },
+      "send": "StartDialogue",
+      "map": {
+        "playerId": "first(Players.playerId)",
+        "nodeId": "event.id"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Event and rest rooms without an encounter open their dialogue node on room start."
+    },
+    {
+      "id": "encounter-build-draw",
+      "on": "EncounterStarted",
+      "if": {
+        "reads": [
+          "Players",
+          "DeckList"
+        ],
+        "test": "count(Players) > 0"
+      },
+      "forEach": "shuffle(default(DeckList[first(Players.playerId)].cards, []))",
+      "send": "AddCard",
+      "map": {
+        "playerId": "first(Players.playerId)",
+        "cardId": "item"
+      },
+      "set": {
+        "pile": "draw"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Copies and shuffles the run's DeckList into the combat draw pile when an encounter starts."
+    },
+    {
+      "id": "encounter-start-turns",
+      "on": "EntitySpawned",
+      "if": {
+        "reads": [
+          "EncounterState",
+          "TurnState",
+          "Players"
+        ],
+        "test": "exists(EncounterState[event.owner]) and not exists(TurnState) and count(Players) > 0"
+      },
+      "send": "StartTurns",
+      "expr": {
+        "participants": "[first(Players.playerId), 'world']"
+      },
+      "set": {
+        "mode": "alternate"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Opens alternating player-then-world combat turns once the first enemy spawns; TurnStarted queues behind all spawned enemies."
+    },
+    {
+      "id": "player-turn-block-reset",
+      "on": "TurnStarted",
+      "if": {
+        "reads": [
+          "Players",
+          "Tags",
+          "AttributeState"
+        ],
+        "test": "exists(Players[event.playerId]) and default(Players[event.playerId].entityId, '') != '' and not hasTag(Players[event.playerId].entityId, 'barricade') and default(AttributeState[Players[event.playerId].entityId]['block'].current, 0) > 0"
+      },
+      "send": "ChangeAttribute",
+      "map": {
+        "entityId": "Players[event.playerId].entityId"
+      },
+      "set": {
+        "attribute": "block",
+        "to": 0,
+        "source": "turnReset"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Clears unretained Block at the start of the player's turn unless tagged barricade."
+    },
+    {
+      "id": "player-turn-energy",
+      "on": "TurnStarted",
+      "if": {
+        "reads": [
+          "Players",
+          "AttributeState"
+        ],
+        "test": "exists(Players[event.playerId]) and default(Players[event.playerId].entityId, '') != ''"
+      },
+      "send": "ChangeAttribute",
+      "map": {
+        "entityId": "Players[event.playerId].entityId"
+      },
+      "set": {
+        "attribute": "energy",
+        "source": "turnReset"
+      },
+      "expr": {
+        "to": "default(AttributeState[Players[event.playerId].entityId]['energy'].max, 3)"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Refills the player's energy to their max energy at the start of each turn."
+    },
+    {
+      "id": "player-turn-draw",
+      "on": "TurnStarted",
+      "if": {
+        "reads": [
+          "Players",
+          "GameRules"
+        ],
+        "test": "exists(Players[event.playerId])"
+      },
+      "send": "DrawCards",
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "expr": {
+        "count": "default(GameRules.tuning.handDrawCount, 5)"
+      },
+      "copy": false,
+      "order": 3,
+      "line": "Draws 5 cards (or GameRules.tuning.handDrawCount) at the start of the player's turn."
+    },
+    {
+      "id": "enemies-telegraph-intent",
+      "on": "TurnStarted",
+      "forEach": "if(exists(Players[event.playerId]) and count(where(EncounterState, 'cleared', false)) > 0, default(first(where(EncounterState, 'cleared', false)).alive, []), [])",
+      "let": {
+        "aid": "EntityRegistry[item].defId",
+        "abs": "default(AiDefs[aid].abilities, [])",
+        "ab": "if(count(abs) > 0, abs[(event.turnNumber - 1) % count(abs)], '')"
+      },
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "AiDefs",
+          "Players"
+        ],
+        "test": "ab != ''"
+      },
+      "send": "SetAiGoal",
+      "map": {
+        "entityId": "item",
+        "target": "first(Players.entityId)",
+        "intent": "ab"
+      },
+      "set": {
+        "goal": "combat"
+      },
+      "copy": false,
+      "order": 4,
+      "line": "Each living enemy chooses and telegraphs its next intent from its AiDefs ability rotation when the player's turn starts."
+    },
+    {
+      "id": "enemy-turn-block-reset",
+      "on": "TurnStarted",
+      "forEach": "if(event.playerId == 'world' and count(where(EncounterState, 'cleared', false)) > 0, default(first(where(EncounterState, 'cleared', false)).alive, []), [])",
+      "if": {
+        "reads": [
+          "AttributeState"
+        ],
+        "test": "default(AttributeState[item]['block'].current, 0) > 0"
+      },
+      "send": "ChangeAttribute",
+      "map": {
+        "entityId": "item"
+      },
+      "set": {
+        "attribute": "block",
+        "to": 0,
+        "source": "turnReset"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Clears each enemy's Block at the start of the enemy phase."
+    },
+    {
+      "id": "enemy-turn-act",
+      "on": "TurnStarted",
+      "forEach": "if(event.playerId == 'world' and count(where(EncounterState, 'cleared', false)) > 0, default(first(where(EncounterState, 'cleared', false)).alive, []), [])",
+      "if": {
+        "reads": [
+          "AiState",
+          "Players",
+          "Tags"
+        ],
+        "test": "exists(AiState[item]) and default(AiState[item].intent, '') != '' and not hasTag(item, 'Stunned')"
+      },
+      "send": "ActivateAbility",
+      "map": {
+        "entityId": "item",
+        "abilityId": "AiState[item].intent",
+        "target": "default(AiState[item].target, first(Players.entityId))"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "During the world turn, every alive enemy activates the ability telegraphed in AiState.intent."
+    },
+    {
+      "id": "enemy-turn-end",
+      "on": "TurnStarted",
+      "if": {
+        "reads": [],
+        "test": "event.playerId == 'world'"
+      },
+      "send": "EndTurn",
+      "set": {
+        "playerId": "world"
+      },
+      "copy": false,
+      "order": 3,
+      "line": "Ends the world turn after enemy abilities have queued, triggering RoundSettling so StartNextRound waits for all hits to resolve."
+    },
+    {
+      "id": "ability-apply-effects",
+      "on": "AbilityActivated",
+      "forEach": "default(AbilityDefs[event.abilityId].effects, [])",
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "item",
+        "target": "if(has(default(AbilityDefs[event.abilityId].tags, []), 'self'), event.entityId, default(event.target, event.entityId))",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Applies every EffectDefs entry listed on an activated enemy ability to its target (or self when tagged self)."
+    },
+    {
+      "id": "card-spend-energy",
+      "on": "CardPlayed",
+      "if": {
+        "reads": [
+          "CardDefs",
+          "Players"
+        ],
+        "test": "default(CardDefs[event.cardId].cost, 0) > 0"
+      },
+      "send": "ChangeAttribute",
+      "map": {
+        "entityId": "default(Players[event.playerId].entityId, event.playerId)",
+        "by": "0 - CardDefs[event.cardId].cost",
+        "source": "event.cardId"
+      },
+      "set": {
+        "attribute": "energy"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Spends the card's Energy cost from the player's character when CardPlayed is announced."
+    },
+    {
+      "id": "tally-card-played",
+      "on": "CardPlayed",
+      "send": "AddTally",
+      "map": {
+        "for": "event.playerId"
+      },
+      "set": {
+        "name": "cardsPlayed",
+        "amount": 1
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Counts cards played in the run tally."
+    },
+    {
+      "id": "end-turn-discard",
+      "on": "TurnEnded",
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "exists(Players[event.playerId])"
+      },
+      "send": "DiscardHand",
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Discards remaining cards in hand when the player ends their turn."
+    },
+    {
+      "id": "tally-elite-kill",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'elite')"
+      },
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "elitesSlain",
+        "amount": 1
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "tally-boss-kill",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'boss')"
+      },
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "bossesSlain",
+        "amount": 1
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "use": "encounters.clear-level",
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "order": 1
+    },
+    {
+      "id": "encounter-close-scope",
+      "on": "EncounterCleared",
+      "send": "EndScope",
+      "set": {
+        "scope": "encounter",
+        "reason": "cleared"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Closes the combat encounter scope after clearing enemies so piles, TurnState and combat buffs reset."
+    },
+    {
+      "id": "encounter-gold-reward",
+      "on": "EncounterCleared",
+      "if": {
+        "reads": [
+          "EncounterDefs",
+          "Players"
+        ],
+        "test": "exists(EncounterDefs[event.encounterId]) and count(Players) > 0"
+      },
+      "send": "GrantCurrency",
+      "map": {
+        "playerId": "first(Players.playerId)"
+      },
+      "set": {
+        "currency": "gold"
+      },
+      "expr": {
+        "amount": "if(EncounterDefs[event.encounterId].kind == 'boss', 100, if(EncounterDefs[event.encounterId].kind == 'elite', 30, 15))"
+      },
+      "copy": false,
+      "order": 3,
+      "line": "Pays gold bounty based on encounter tier (normal, elite, boss) when combat clears."
+    },
+    {
+      "use": "levels.offer-on-complete",
+      "if": {
+        "reads": [
+          "LevelState",
+          "LevelDefs"
+        ],
+        "test": "default(LevelDefs[LevelState['main'].levelId].rewardPool, '') != ''"
+      },
+      "map": {
+        "playerId": "row.playerId",
+        "poolId": "LevelDefs[LevelState['main'].levelId].rewardPool"
+      },
+      "expr": {
+        "count": "default(RewardPools[LevelDefs[LevelState['main'].levelId].rewardPool].count, 3)"
+      },
+      "forEach": "player",
+      "order": 1
+    },
+    {
+      "id": "run-clock-stop",
+      "on": "OutcomeReached",
+      "send": "StopTallyTimer",
+      "set": {
+        "for": "game",
+        "name": "runTime"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "use": "progression.payout-xp",
+      "forEach": "player",
+      "map": {
+        "playerId": "row.playerId",
+        "reason": "event.reason"
+      },
+      "expr": {
+        "amount": "if(event.winner == 'player', 150, 50) + default(Tallies['game']['floor'].value, 0) * 10"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "run-close",
+      "on": "OutcomeReached",
+      "sends": [
+        {
+          "send": "EndScope",
+          "set": {
+            "scope": "encounter",
+            "reason": "runOver"
+          },
+          "copy": false
+        },
+        {
+          "send": "EndScope",
+          "set": {
+            "scope": "round",
+            "reason": "runOver"
+          },
+          "copy": false
+        },
+        {
+          "send": "EndScope",
+          "set": {
+            "scope": "run"
+          },
+          "map": {
+            "reason": "event.reason"
+          },
+          "copy": false
+        }
+      ],
+      "order": 3
+    },
+    {
+      "id": "floor-best",
+      "on": "ScopeEnded",
+      "if": {
+        "reads": [
+          "Tallies"
+        ],
+        "test": "event.scope == 'run' and exists(Tallies['game']['floor'].value)"
+      },
+      "send": "RecordBest",
+      "set": {
+        "for": "game",
+        "name": "floor",
+        "lowerIsBetter": false
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "time-best",
+      "on": "ScopeEnded",
+      "if": {
+        "reads": [
+          "Outcome",
+          "Tallies"
+        ],
+        "test": "event.scope == 'run' and Outcome.winner == 'player' and exists(Tallies['game']['runTime'].value)"
+      },
+      "send": "RecordBest",
+      "set": {
+        "for": "game",
+        "name": "runTime",
+        "lowerIsBetter": true
+      },
+      "copy": false,
+      "order": 2
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Act 1 start from RoundStarted: Neow blessing, map navigation to Jaw Worm combat, Bag of Marbles relic, and Turn 1 setup (with disconnected node refusal)",
+      "random": 0.5,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ironclad",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "ironclad"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ironclad",
+            "defId": "ironclad",
+            "owner": "p1"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "ironclad",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 80,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "block",
+            "min": 0,
+            "max": 999,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "energy",
+            "min": 0,
+            "max": 99,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ironclad",
+            "attribute": "health",
+            "base": 80,
+            "current": 80,
+            "max": 80
+          },
+          {
+            "entityId": "ironclad",
+            "attribute": "block",
+            "base": 0,
+            "current": 0,
+            "max": 999
+          },
+          {
+            "entityId": "ironclad",
+            "attribute": "energy",
+            "base": 3,
+            "current": 0,
+            "max": 3
+          }
+        ],
+        "DeckList": [
+          {
+            "playerId": "p1",
+            "cards": [
+              "strike",
+              "strike",
+              "strike",
+              "defend",
+              "defend",
+              "bash"
+            ]
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "bagOfMarbles",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "bagOfMarbles",
+            "stack": 1,
+            "consumedOnUse": false,
+            "triggers": [
+              {
+                "on": "EntitySpawned",
+                "if": {
+                  "reads": [
+                    "Tags"
+                  ],
+                  "test": "hasTag(event.entityId, 'enemy')"
+                },
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "vulnerable",
+                  "source": "bagOfMarbles"
+                },
+                "map": {
+                  "target": "event.entityId"
+                }
+              }
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "vulnerable",
+            "duration": "turns",
+            "grantsTags": [
+              "vulnerable"
+            ],
+            "stacking": "stack"
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "neow-blessing",
+            "speaker": "neow",
+            "line": "Choose a blessing.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "neow-gold",
+                "next": "neow-gold-done"
+              }
+            ]
+          },
+          {
+            "nodeId": "neow-gold-done",
+            "speaker": "neow",
+            "line": "Take this gold.",
+            "priority": 1,
+            "choices": [],
+            "sends": [
+              {
+                "send": "GrantCurrency",
+                "set": {
+                  "playerId": "p1",
+                  "currency": "gold",
+                  "amount": 100
+                }
+              }
+            ]
+          }
+        ],
+        "RunMap": {
+          "nodes": [
+            {
+              "nodeId": "n1",
+              "kind": "monster",
+              "level": "act1-combat-1",
+              "row": 1
+            },
+            {
+              "nodeId": "n2",
+              "kind": "shop",
+              "level": "act1-shop",
+              "row": 2
+            },
+            {
+              "nodeId": "n3",
+              "kind": "elite",
+              "level": "act1-elite-1",
+              "row": 2
+            }
+          ],
+          "edges": [
+            {
+              "from": "n1",
+              "to": "n2"
+            }
+          ],
+          "current": "",
+          "visited": []
+        },
+        "LevelDefs": [
+          {
+            "levelId": "act1-combat-1",
+            "map": "act1_combat",
+            "next": "",
+            "rewardPool": "ironclad-cards",
+            "encounter": "jaw-worm-solo",
+            "tags": [
+              "combat"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "jaw-worm-solo",
+            "groups": [
+              [
+                "jawWorm"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "act1"
+            ]
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "jawWorm",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 42
+            },
+            "startAbilities": [
+              "jawWormChomp",
+              "jawWormBellow"
+            ],
+            "dataLifetime": "entity"
+          }
+        ],
+        "AiDefs": [
+          {
+            "aiId": "jawWorm",
+            "abilities": [
+              "jawWormChomp",
+              "jawWormBellow"
+            ]
+          }
+        ],
+        "GameRules": {
+          "seed": 42,
+          "cardCost": "energy",
+          "tuning": {
+            "handDrawCount": 5
+          }
+        },
+        "ClockState": {
+          "now": 0
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "neow-gold"
+          }
+        },
+        {
+          "send": "ChooseNode",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "n1"
+          }
+        },
+        {
+          "send": "ChooseNode",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "n3"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "run",
+            "id": "spire-run",
+            "for": "p1"
+          }
+        },
+        {
+          "send": "StartTallyTimer",
+          "fields": {
+            "for": "game",
+            "name": "runTime"
+          }
+        },
+        {
+          "send": "GenerateRunMap",
+          "fields": {
+            "seed": 42
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "neow-blessing"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "neow-gold"
+          },
+          "refused": false
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 100
+          }
+        },
+        {
+          "send": "ChooseNode",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "n1"
+          },
+          "refused": false
+        },
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "act1-combat-1",
+            "location": "main"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "floor",
+            "amount": 1
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "act1-combat-1"
+          }
+        },
+        {
+          "send": "StartEncounter",
+          "fields": {
+            "encounterId": "jaw-worm-solo"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "jawWorm",
+            "owner": "jaw-worm-solo"
+          }
+        },
+        {
+          "send": "StartTurns",
+          "fields": {
+            "participants": [
+              "p1",
+              "world"
+            ],
+            "mode": "alternate"
+          }
+        },
+        {
+          "send": "JoinEncounter",
+          "fields": {
+            "encounterId": "jaw-worm-solo",
+            "entityId": "jawWorm#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "vulnerable",
+            "target": "jawWorm#1",
+            "source": "bagOfMarbles"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "attribute": "energy",
+            "source": "turnReset",
+            "entityId": "ironclad",
+            "to": 3
+          }
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 5
+          }
+        },
+        {
+          "send": "SetAiGoal",
+          "fields": {
+            "entityId": "jawWorm#1",
+            "intent": "jawWormChomp",
+            "goal": "combat"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "jawWorm#1",
+            "tag": "vulnerable"
+          }
+        },
+        {
+          "send": "ChooseNode",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "n3"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "RunMapGenerated"
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "neow-blessing"
+          }
+        },
+        {
+          "id": "LineChosen",
+          "payload": {
+            "playerId": "p1",
+            "choice": "neow-gold"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 100
+          }
+        },
+        {
+          "id": "NodeChosen",
+          "payload": {
+            "nodeId": "n1",
+            "kind": "monster"
+          }
+        },
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "act1-combat-1"
+          }
+        },
+        {
+          "id": "EncounterStarted",
+          "payload": {
+            "encounterId": "jaw-worm-solo"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "jawWorm#1",
+            "defId": "jawWorm"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "vulnerable",
+            "target": "jawWorm#1"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 100",
+        "Tallies['game']['floor'].value == 1",
+        "RunMap.current == 'n1'",
+        "LevelState['main'].levelId == 'act1-combat-1'",
+        "AttributeState['ironclad']['energy'].current == 3",
+        "count(Decks['p1'].hand) == 5",
+        "count(Decks['p1'].draw) == 1",
+        "has(Tags['jawWorm#1'].tags, 'vulnerable')",
+        "AiState['jawWorm#1'].intent == 'jawWormChomp'"
+      ]
+    },
+    {
+      "name": "Turn-based card combat: Bash, energy refusal, Defend, EndTurn discard, enemy attack soaked by Block, and RoundSettling into Turn 2",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ironclad",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "ironclad"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ironclad",
+            "defId": "ironclad",
+            "owner": "p1"
+          },
+          {
+            "entityId": "jawWorm#1",
+            "defId": "jawWorm",
+            "owner": "jaw-worm-solo"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "ironclad",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "jawWorm#1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "EncounterState": [
+          {
+            "encounterId": "jaw-worm-solo",
+            "alive": [
+              "jawWorm#1"
+            ],
+            "cleared": false,
+            "group": 1
+          }
+        ],
+        "TurnState": {
+          "participants": [
+            "p1",
+            "world"
+          ],
+          "order": [
+            "p1",
+            "world"
+          ],
+          "current": "p1",
+          "turnNumber": 1,
+          "mode": "alternate",
+          "ended": []
+        },
+        "AiDefs": [
+          {
+            "aiId": "jawWorm",
+            "abilities": [
+              "jawWormChomp",
+              "jawWormBellow"
+            ]
+          }
+        ],
+        "AiState": [
+          {
+            "entityId": "jawWorm#1",
+            "goal": "combat",
+            "target": "ironclad",
+            "intent": "jawWormChomp"
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "jawWorm#1",
+            "abilityId": "jawWormChomp",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "jawWorm#1",
+            "abilityId": "jawWormBellow",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "jawWormChomp",
+            "cost": 0,
+            "cooldown": 0,
+            "effects": [
+              "chompHit"
+            ],
+            "tags": [
+              "enemy"
+            ]
+          },
+          {
+            "abilityId": "jawWormBellow",
+            "cost": 0,
+            "cooldown": 0,
+            "effects": [
+              "bellowBlock"
+            ],
+            "tags": [
+              "enemy",
+              "self"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 80,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "block",
+            "min": 0,
+            "max": 999,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "energy",
+            "min": 0,
+            "max": 99,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ironclad",
+            "attribute": "health",
+            "base": 80,
+            "current": 80,
+            "max": 80
+          },
+          {
+            "entityId": "ironclad",
+            "attribute": "block",
+            "base": 0,
+            "current": 0,
+            "max": 999
+          },
+          {
+            "entityId": "ironclad",
+            "attribute": "energy",
+            "base": 3,
+            "current": 3,
+            "max": 3
+          },
+          {
+            "entityId": "jawWorm#1",
+            "attribute": "health",
+            "base": 42,
+            "current": 42,
+            "max": 42
+          },
+          {
+            "entityId": "jawWorm#1",
+            "attribute": "block",
+            "base": 0,
+            "current": 0,
+            "max": 999
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "bashDmg",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 8,
+            "absorbedBy": "block"
+          },
+          {
+            "effectId": "vulnerable",
+            "duration": "turns",
+            "grantsTags": [
+              "vulnerable"
+            ],
+            "stacking": "stack"
+          },
+          {
+            "effectId": "blockGain5",
+            "duration": "instant",
+            "attribute": "block",
+            "attributeChange": "add",
+            "amount": 5
+          },
+          {
+            "effectId": "chompHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 11,
+            "absorbedBy": "block"
+          },
+          {
+            "effectId": "bellowBlock",
+            "duration": "instant",
+            "attribute": "block",
+            "attributeChange": "add",
+            "amount": 6
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "bash",
+            "cost": 2,
+            "type": "attack",
+            "target": "enemy",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "sends": [
+                  {
+                    "send": "ApplyEffect",
+                    "set": {
+                      "effectId": "bashDmg"
+                    },
+                    "map": {
+                      "target": "event.target",
+                      "source": "Players[holder].entityId"
+                    }
+                  },
+                  {
+                    "send": "ApplyEffect",
+                    "set": {
+                      "effectId": "vulnerable"
+                    },
+                    "map": {
+                      "target": "event.target",
+                      "source": "Players[holder].entityId"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "cardId": "defend",
+            "cost": 1,
+            "type": "skill",
+            "target": "self",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "blockGain5"
+                },
+                "map": {
+                  "target": "Players[holder].entityId",
+                  "source": "Players[holder].entityId"
+                }
+              }
+            ]
+          },
+          {
+            "cardId": "demonForm",
+            "cost": 3,
+            "type": "power",
+            "target": "self"
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "hand": [
+              "bash",
+              "defend",
+              "demonForm"
+            ],
+            "draw": [
+              "strike",
+              "strike",
+              "defend",
+              "cleave",
+              "strike"
+            ],
+            "discard": [],
+            "exhaust": []
+          }
+        ],
+        "GameRules": {
+          "cardCost": "energy",
+          "tuning": {
+            "handDrawCount": 5
+          }
+        }
+      },
+      "events": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "bash",
+            "target": "jawWorm#1"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "demonForm",
+            "target": "ironclad"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "defend",
+            "target": "ironclad"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "bash",
+            "target": "jawWorm#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "ironclad",
+            "attribute": "energy",
+            "by": -2
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "bashDmg",
+            "target": "jawWorm#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "vulnerable",
+            "target": "jawWorm#1"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "demonForm"
+          },
+          "refused": true
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "defend"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "blockGain5",
+            "target": "ironclad"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": false
+        },
+        {
+          "send": "DiscardHand",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "jawWorm#1",
+            "abilityId": "jawWormChomp"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "world"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "chompHit",
+            "target": "ironclad"
+          }
+        },
+        {
+          "send": "StartNextRound"
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 5
+          }
+        },
+        {
+          "send": "SetAiGoal",
+          "fields": {
+            "entityId": "jawWorm#1",
+            "intent": "jawWormBellow"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CardPlayed",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "bash"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "jawWorm#1",
+            "attribute": "health",
+            "from": 42,
+            "to": 34
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "jawWorm#1",
+            "tag": "vulnerable",
+            "added": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "ironclad",
+            "attribute": "block",
+            "from": 0,
+            "to": 5
+          }
+        },
+        {
+          "id": "TurnEnded",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "world",
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "RoundSettling",
+          "payload": {
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "ironclad",
+            "attribute": "block",
+            "from": 5,
+            "to": 0
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "ironclad",
+            "attribute": "health",
+            "from": 80,
+            "to": 74
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 2
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['jawWorm#1']['health'].current == 34",
+        "has(Tags['jawWorm#1'].tags, 'vulnerable')",
+        "AttributeState['ironclad']['health'].current == 74",
+        "AttributeState['ironclad']['block'].current == 0",
+        "AttributeState['ironclad']['energy'].current == 3",
+        "TurnState.turnNumber == 2",
+        "TurnState.current == 'p1'",
+        "count(Decks['p1'].hand) == 5",
+        "count(Decks['p1'].discard) == 3",
+        "AiState['jawWorm#1'].intent == 'jawWormBellow'"
+      ]
+    },
+    {
+      "name": "Powers, Exhaust & Potions: Seeing Red exhausts for Energy, Dark Embrace draws on ExhaustCard, Barricade retains Block across turns, and Block Potion via UseItem",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ironclad",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "ironclad"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ironclad",
+            "defId": "ironclad",
+            "owner": "p1"
+          },
+          {
+            "entityId": "cultist#1",
+            "defId": "cultist",
+            "owner": "cultist-solo"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "ironclad",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "cultist#1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "EncounterState": [
+          {
+            "encounterId": "cultist-solo",
+            "alive": [
+              "cultist#1"
+            ],
+            "cleared": false,
+            "group": 1
+          }
+        ],
+        "TurnState": {
+          "participants": [
+            "p1",
+            "world"
+          ],
+          "order": [
+            "p1",
+            "world"
+          ],
+          "current": "p1",
+          "turnNumber": 1,
+          "mode": "alternate",
+          "ended": []
+        },
+        "AiDefs": [
+          {
+            "aiId": "cultist",
+            "abilities": [
+              "cultistIncantation"
+            ]
+          }
+        ],
+        "AiState": [
+          {
+            "entityId": "cultist#1",
+            "goal": "combat",
+            "target": "ironclad",
+            "intent": "cultistIncantation"
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "cultist#1",
+            "abilityId": "cultistIncantation",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "cultistIncantation",
+            "cost": 0,
+            "cooldown": 0,
+            "effects": [
+              "ritualGain"
+            ],
+            "tags": [
+              "enemy",
+              "self"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 80,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "block",
+            "min": 0,
+            "max": 999,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "energy",
+            "min": 0,
+            "max": 99,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ironclad",
+            "attribute": "health",
+            "base": 80,
+            "current": 80,
+            "max": 80
+          },
+          {
+            "entityId": "ironclad",
+            "attribute": "block",
+            "base": 0,
+            "current": 0,
+            "max": 999
+          },
+          {
+            "entityId": "ironclad",
+            "attribute": "energy",
+            "base": 3,
+            "current": 3,
+            "max": 3
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "blockPotion",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "blockPotion",
+            "stack": 1,
+            "useEffect": "gainBlock12",
+            "consumedOnUse": true
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "ritualGain",
+            "duration": "turns",
+            "grantsTags": [
+              "ritual"
+            ]
+          },
+          {
+            "effectId": "gainBlock12",
+            "duration": "instant",
+            "attribute": "block",
+            "attributeChange": "add",
+            "amount": 12
+          },
+          {
+            "effectId": "gainEnergy2",
+            "duration": "instant",
+            "attribute": "energy",
+            "attributeChange": "add",
+            "amount": 2
+          },
+          {
+            "effectId": "barricadePower",
+            "duration": "forever",
+            "grantsTags": [
+              "barricade"
+            ],
+            "stacking": "none"
+          },
+          {
+            "effectId": "darkEmbracePower",
+            "duration": "forever",
+            "stacking": "none",
+            "triggers": [
+              {
+                "on": "CardMoved",
+                "if": "event.to == 'exhaust'",
+                "send": "DrawCards",
+                "set": {
+                  "count": 1
+                },
+                "map": {
+                  "playerId": "event.playerId"
+                }
+              }
+            ]
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "seeingRed",
+            "cost": 0,
+            "type": "skill",
+            "target": "self",
+            "exhausts": true,
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "gainEnergy2"
+                },
+                "map": {
+                  "target": "Players[holder].entityId",
+                  "source": "Players[holder].entityId"
+                }
+              }
+            ]
+          },
+          {
+            "cardId": "darkEmbrace",
+            "cost": 2,
+            "type": "power",
+            "target": "self",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "darkEmbracePower"
+                },
+                "map": {
+                  "target": "Players[holder].entityId",
+                  "source": "Players[holder].entityId"
+                }
+              }
+            ]
+          },
+          {
+            "cardId": "barricade",
+            "cost": 2,
+            "type": "power",
+            "target": "self",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "barricadePower"
+                },
+                "map": {
+                  "target": "Players[holder].entityId",
+                  "source": "Players[holder].entityId"
+                }
+              }
+            ]
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "hand": [
+              "seeingRed",
+              "darkEmbrace",
+              "barricade",
+              "burn"
+            ],
+            "draw": [
+              "strike",
+              "defend",
+              "cleave",
+              "strike",
+              "defend",
+              "strike"
+            ],
+            "discard": [],
+            "exhaust": []
+          }
+        ],
+        "GameRules": {
+          "cardCost": "energy",
+          "tuning": {
+            "handDrawCount": 5
+          }
+        }
+      },
+      "events": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "darkEmbrace",
+            "target": "ironclad"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "seeingRed",
+            "target": "ironclad"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "barricade",
+            "target": "ironclad"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "blockPotion",
+            "target": "ironclad"
+          }
+        },
+        {
+          "send": "ExhaustCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "burn"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "cardId": "darkEmbrace"
+          },
+          "refused": false
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "cardId": "seeingRed"
+          },
+          "refused": false
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "cardId": "barricade"
+          },
+          "refused": false
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "itemId": "blockPotion"
+          },
+          "refused": false
+        },
+        {
+          "send": "ExhaustCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "burn"
+          }
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 1
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "darkEmbracePower",
+            "target": "ironclad"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "ironclad",
+            "attribute": "energy",
+            "from": 1,
+            "to": 3
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "ironclad",
+            "tag": "barricade",
+            "added": true
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "blockPotion",
+            "consumed": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "ironclad",
+            "attribute": "block",
+            "from": 0,
+            "to": 12
+          }
+        },
+        {
+          "id": "CardMoved",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "burn",
+            "from": "hand",
+            "to": "exhaust"
+          }
+        },
+        {
+          "id": "CardDrawn",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "strike"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 2
+          }
+        }
+      ],
+      "expectState": [
+        "has(Decks['p1'].exhaust, 'seeingRed')",
+        "has(Decks['p1'].exhaust, 'burn')",
+        "not has(Decks['p1'].discard, 'darkEmbrace')",
+        "not has(Decks['p1'].discard, 'barricade')",
+        "has(Tags['ironclad'].tags, 'barricade')",
+        "AttributeState['ironclad']['block'].current == 12",
+        "count(Inventories['p1'].slots) == 0",
+        "TurnState.turnNumber == 2"
+      ]
+    },
+    {
+      "name": "Post-combat rewards and Merchant shop: killing Cultist clears encounter, Burning Blood heals, gold & card reward offer, and Shop purchase + refusal",
+      "random": 0.2,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ironclad",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "ironclad"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ironclad",
+            "defId": "ironclad",
+            "owner": "p1"
+          },
+          {
+            "entityId": "cultist#1",
+            "defId": "cultist",
+            "owner": "cultist-solo"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "ironclad",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "cultist#1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "act1-combat-1",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "act1-combat-1",
+            "map": "act1_combat",
+            "next": "",
+            "rewardPool": "ironclad-cards",
+            "encounter": "cultist-solo",
+            "tags": [
+              "combat"
+            ]
+          },
+          {
+            "levelId": "act1-shop",
+            "map": "act1_shop",
+            "next": "",
+            "rewardPool": "",
+            "encounter": "",
+            "tags": [
+              "shop"
+            ]
+          }
+        ],
+        "RunMap": {
+          "nodes": [
+            {
+              "nodeId": "n1",
+              "kind": "monster",
+              "level": "act1-combat-1",
+              "row": 1
+            },
+            {
+              "nodeId": "n2",
+              "kind": "shop",
+              "level": "act1-shop",
+              "row": 2
+            }
+          ],
+          "edges": [
+            {
+              "from": "n1",
+              "to": "n2"
+            }
+          ],
+          "current": "n1",
+          "visited": [
+            "n1"
+          ]
+        },
+        "EncounterDefs": [
+          {
+            "encounterId": "cultist-solo",
+            "groups": [
+              [
+                "cultist"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "act1"
+            ]
+          }
+        ],
+        "EncounterState": [
+          {
+            "encounterId": "cultist-solo",
+            "alive": [
+              "cultist#1"
+            ],
+            "cleared": false,
+            "group": 1
+          }
+        ],
+        "TurnState": {
+          "participants": [
+            "p1",
+            "world"
+          ],
+          "order": [
+            "p1",
+            "world"
+          ],
+          "current": "p1",
+          "turnNumber": 1,
+          "mode": "alternate",
+          "ended": []
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 80,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "block",
+            "min": 0,
+            "max": 999,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "energy",
+            "min": 0,
+            "max": 99,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ironclad",
+            "attribute": "health",
+            "base": 80,
+            "current": 70,
+            "max": 80
+          },
+          {
+            "entityId": "ironclad",
+            "attribute": "energy",
+            "base": 3,
+            "current": 3,
+            "max": 3
+          },
+          {
+            "entityId": "cultist#1",
+            "attribute": "health",
+            "base": 48,
+            "current": 6,
+            "max": 48
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 100
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 99,
+            "keptAcross": [
+              "round",
+              "encounter"
+            ]
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "burningBlood",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "burningBlood",
+            "stack": 1,
+            "consumedOnUse": false,
+            "triggers": [
+              {
+                "on": "EncounterCleared",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "bloodHeal",
+                  "source": "burningBlood"
+                },
+                "map": {
+                  "target": "Players[holder].entityId"
+                }
+              }
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "strikeDmg",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 6,
+            "absorbedBy": "block"
+          },
+          {
+            "effectId": "bloodHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 6
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "strike",
+            "cost": 1,
+            "type": "attack",
+            "target": "enemy",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "strikeDmg"
+                },
+                "map": {
+                  "target": "event.target",
+                  "source": "Players[holder].entityId"
+                }
+              }
+            ]
+          }
+        ],
+        "DeckList": [
+          {
+            "playerId": "p1",
+            "cards": [
+              "strike",
+              "defend"
+            ]
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "hand": [
+              "strike"
+            ],
+            "draw": [],
+            "discard": [],
+            "exhaust": []
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "ironclad-cards",
+            "entries": [
+              {
+                "reward": "cleave",
+                "kind": "card",
+                "weight": 10
+              },
+              {
+                "reward": "pommelStrike",
+                "kind": "card",
+                "weight": 10
+              },
+              {
+                "reward": "inflame",
+                "kind": "card",
+                "weight": 5
+              }
+            ],
+            "count": 3
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "shop-cleave",
+            "sells": "cleave",
+            "price": 75,
+            "currency": "gold",
+            "kind": "card",
+            "stock": 1,
+            "restocks": "round"
+          },
+          {
+            "offerId": "shop-vajra",
+            "sells": "vajra",
+            "price": 150,
+            "currency": "gold",
+            "kind": "item",
+            "stock": 1,
+            "restocks": "round"
+          }
+        ],
+        "GameRules": {
+          "cardCost": "energy"
+        }
+      },
+      "events": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "strike",
+            "target": "cultist#1"
+          }
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "ironclad-cards#1",
+            "choice": "pommelStrike"
+          }
+        },
+        {
+          "send": "ChooseNode",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "n2"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "shop-cleave"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "shop-vajra"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "cardId": "strike",
+            "target": "cultist#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "cultist#1",
+            "cause": "health",
+            "by": "ironclad"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "cultist#1"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "act1-combat-1"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "encounter",
+            "reason": "cleared"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 15
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "bloodHeal",
+            "target": "ironclad"
+          }
+        },
+        {
+          "send": "MakeOffer",
+          "fields": {
+            "playerId": "p1",
+            "poolId": "ironclad-cards",
+            "count": 3
+          }
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "offerId": "ironclad-cards#1",
+            "choice": "pommelStrike"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "pommelStrike"
+          }
+        },
+        {
+          "send": "ChooseNode",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "n2"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "offerId": "shop-cleave"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "cleave"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "offerId": "shop-vajra"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "cultist#1",
+            "by": "ironclad"
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "cultist-solo"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 115,
+            "previous": 100
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "ironclad",
+            "attribute": "health",
+            "from": 70,
+            "to": 76
+          }
+        },
+        {
+          "id": "OfferMade",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "ironclad-cards#1"
+          }
+        },
+        {
+          "id": "OfferPicked",
+          "payload": {
+            "offerId": "ironclad-cards#1",
+            "reward": "pommelStrike",
+            "kind": "card"
+          }
+        },
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "act1-shop"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 40,
+            "previous": 115
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "shop-cleave"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['ironclad']['health'].current == 76",
+        "Wallets['p1']['gold'].amount == 40",
+        "hasAll(DeckList['p1'].cards, ['strike', 'defend', 'pommelStrike', 'cleave'])",
+        "not exists(Decks['p1'])",
+        "not exists(TurnState)",
+        "LevelState['main'].levelId == 'act1-shop'"
+      ]
+    },
+    {
+      "name": "Fairy in a Bottle revive and defeat: first fatal hit revives Ironclad and consumes potion, second fatal hit triggers win-conditions loss, XP payout, and run-close",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ironclad",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "ironclad"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ironclad",
+            "defId": "ironclad",
+            "owner": "p1"
+          },
+          {
+            "entityId": "gremlinNob#1",
+            "defId": "gremlinNob",
+            "owner": "gremlin-nob-elite"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "ironclad",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 80,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ironclad",
+            "attribute": "health",
+            "base": 80,
+            "current": 10,
+            "max": 80
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "fairyInABottle",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "fairyInABottle",
+            "stack": 1,
+            "consumedOnUse": true,
+            "triggers": [
+              {
+                "on": "Died",
+                "if": {
+                  "reads": [
+                    "Players"
+                  ],
+                  "test": "event.entityId == Players[holder].entityId"
+                },
+                "sends": [
+                  {
+                    "send": "Revive",
+                    "set": {
+                      "health": 24
+                    },
+                    "map": {
+                      "entityId": "event.entityId"
+                    }
+                  },
+                  {
+                    "send": "RemoveItem",
+                    "set": {
+                      "itemId": "fairyInABottle",
+                      "count": 1
+                    },
+                    "map": {
+                      "containerId": "holder"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "nobSkullBashHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 15
+          },
+          {
+            "effectId": "nobRushHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 30
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "floor",
+            "value": 12
+          },
+          {
+            "for": "game",
+            "name": "runTime",
+            "timerStartedAt": 0
+          }
+        ],
+        "ClockState": {
+          "now": 300
+        },
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 100,
+            "unlocks": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "nobSkullBashHit",
+            "target": "ironclad",
+            "source": "gremlinNob#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "nobRushHit",
+            "target": "ironclad",
+            "source": "gremlinNob#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "nobSkullBashHit",
+            "target": "ironclad"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "ironclad",
+            "by": "gremlinNob#1"
+          }
+        },
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "ironclad",
+            "health": 24
+          }
+        },
+        {
+          "send": "RemoveItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "fairyInABottle",
+            "count": 1
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "ironclad",
+            "attribute": "health",
+            "to": 24,
+            "source": "revive"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "nobRushHit",
+            "target": "ironclad"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "ironclad",
+            "by": "gremlinNob#1"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "player",
+            "reason": "slain"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 170
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "for": "game",
+            "name": "floor"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "ironclad",
+            "by": "gremlinNob#1"
+          }
+        },
+        {
+          "id": "Revived",
+          "payload": {
+            "entityId": "ironclad",
+            "health": 24
+          }
+        },
+        {
+          "id": "ItemRemoved",
+          "payload": {
+            "itemId": "fairyInABottle",
+            "count": 1
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "ironclad",
+            "attribute": "health",
+            "from": 0,
+            "to": 24
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "ironclad",
+            "by": "gremlinNob#1"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "player",
+            "reason": "slain"
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "for": "game",
+            "name": "floor",
+            "best": 12
+          }
+        }
+      ],
+      "expectState": [
+        "count(Inventories['p1'].slots) == 0",
+        "Profile['p1'].xp == 270",
+        "TallyBests['game']['floor'].best == 12",
+        "not exists(LifeState['ironclad'])",
+        "count(Outcome) == 0"
+      ]
+    },
+    {
+      "name": "Corrupt Heart victory: killing Corrupt Heart clears boss encounter, triggers win-final-level, Ascension-scaled score, XP payout, and fastest runTime best",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ironclad",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "ironclad"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ironclad",
+            "defId": "ironclad",
+            "owner": "p1"
+          },
+          {
+            "entityId": "corruptHeart#1",
+            "defId": "corruptHeart",
+            "owner": "corrupt-heart-fight"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "corruptHeart#1",
+            "tags": [
+              "enemy",
+              "boss"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "ironclad",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "corruptHeart#1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "boss-heart",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "boss-heart",
+            "map": "boss_heart",
+            "next": "",
+            "rewardPool": "",
+            "encounter": "corrupt-heart-fight",
+            "tags": [
+              "boss"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "corrupt-heart-fight",
+            "groups": [
+              [
+                "corruptHeart"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "act4"
+            ]
+          }
+        ],
+        "EncounterState": [
+          {
+            "encounterId": "corrupt-heart-fight",
+            "alive": [
+              "corruptHeart#1"
+            ],
+            "cleared": false,
+            "group": 1
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 80,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "energy",
+            "min": 0,
+            "max": 99,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ironclad",
+            "attribute": "health",
+            "base": 80,
+            "current": 65,
+            "max": 80
+          },
+          {
+            "entityId": "ironclad",
+            "attribute": "energy",
+            "base": 3,
+            "current": 2,
+            "max": 3
+          },
+          {
+            "entityId": "corruptHeart#1",
+            "attribute": "health",
+            "base": 750,
+            "current": 8,
+            "max": 750
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "cleaveDmg",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 10
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "cleave",
+            "cost": 1,
+            "type": "attack",
+            "target": "all-enemies",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "cleaveDmg"
+                },
+                "map": {
+                  "target": "event.target",
+                  "source": "Players[holder].entityId"
+                }
+              }
+            ]
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "hand": [
+              "cleave"
+            ],
+            "draw": [],
+            "discard": [],
+            "exhaust": []
+          }
+        ],
+        "Difficulty": {
+          "level": 5,
+          "modifiers": {
+            "ascension": 5
+          },
+          "total": 5
+        },
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "floor",
+            "value": 55
+          },
+          {
+            "for": "game",
+            "name": "elitesSlain",
+            "value": 4
+          },
+          {
+            "for": "game",
+            "name": "bossesSlain",
+            "value": 2
+          },
+          {
+            "for": "game",
+            "name": "runTime",
+            "timerStartedAt": 0
+          }
+        ],
+        "TallyBests": [
+          {
+            "for": "game",
+            "name": "runTime",
+            "best": 2400,
+            "lowerIsBetter": true
+          }
+        ],
+        "ClockState": {
+          "now": 1800
+        },
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 500,
+            "unlocks": []
+          }
+        ],
+        "GameRules": {
+          "cardCost": "energy"
+        }
+      },
+      "events": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "cleave",
+            "target": "corruptHeart#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "cardId": "cleave",
+            "target": "corruptHeart#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "corruptHeart#1",
+            "cause": "health",
+            "by": "ironclad"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "bossesSlain",
+            "amount": 1
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "corruptHeart#1"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "boss-heart"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "final level"
+          }
+        },
+        {
+          "send": "StopTallyTimer",
+          "fields": {
+            "for": "game",
+            "name": "runTime"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 700
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "p1",
+            "points": 831
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "for": "game",
+            "name": "floor"
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "for": "game",
+            "name": "runTime",
+            "lowerIsBetter": true
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "corruptHeart#1",
+            "by": "ironclad"
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "corrupt-heart-fight"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "boss-heart"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "loser": "",
+            "reason": "final level"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "p1",
+            "points": 831
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "for": "game",
+            "name": "runTime",
+            "best": 1800,
+            "previousBest": 2400
+          }
+        }
+      ],
+      "expectState": [
+        "Profile['p1'].xp == 1200",
+        "TallyBests['game']['floor'].best == 55",
+        "TallyBests['game']['runTime'].best == 1800",
+        "not exists(Tallies['game']['runTime'])",
+        "not exists(EntityRegistry['corruptHeart#1'])",
+        "count(Outcome) == 0"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: runs; scopes: [run, round, encounter]. One run = one Spire climb; one round = one floor/room; one encounter = one card fight."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold (start 99, keptAcross [round, encounter], cleared when run ends)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Playable characters (ironclad, silent, defect, watcher) with startAttributes (health, energy, block), maxAttributes, startTags [player], startLoadout (starter relic); plus Spire enemies, elites and bosses across Acts 1-4 (jawWorm, cultist, louseRed, gremlinNob, lagavulin, slimeBoss, hexaghost, guardian, timeEater, corruptHeart) with dataLifetime entity."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (min 0, max 999, atZero kill), block (min 0, max 999, atZero none), energy (min 0, max 99, atZero none)."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "player, enemy, elite, boss, vulnerable, weak, frail, barricade, darkEmbrace, metallicize, ritual, Stunned."
+    },
+    {
+      "table": "CardDefs",
+      "rows": "Attacks, Skills, Powers, Statuses and Curses (strike, defend, bash, cleave, inflame, demonForm, barricade, seeingRed, darkEmbrace, pommelStrike, neutralize, burn, ascendBane) with cost, type, target, exhausts, retain, flags, upgradesTo and CardPlayed/CardDrawn content triggers."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Enemy intent actions (jawWormChomp, jawWormBellow, cultistIncantation, cultistDarkStrike, louseBite, nobSkullBash, heartBloodShots) referencing EffectDefs and tags (self vs player-targeted)."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Instant attack damage effects (absorbedBy block), block-gain effects, status/buff effects (vulnerable, weak, frail, strength, metallicize, darkEmbracePower, barricadePower) with grantsTags and EffectDefs.triggers, plus potion/relic heals (potionHeal, bloodHeal, fairyRevive)."
+    },
+    {
+      "table": "CueDefs",
+      "rows": "Card play, hit impact, block clang, exhaust ash, buff chime and death sound/VFX cues."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Relics (burningBlood, bagOfMarbles, vajra, anchor, akabeko) with content triggers on EncounterStarted/EncounterCleared/TurnStarted/CardPlayed, and Potions (firePotion, blockPotion, fairyInABottle, bloodPotion) with consumedOnUse and useEffect or Died triggers."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Room definitions per Act and node kind (act1-combat-1, act1-elite-1, act1-shop, act1-rest, act1-event-1, act1-boss, boss-heart) naming encounter, rewardPool and room tags."
+    },
+    {
+      "table": "RunMapDefs",
+      "rows": "15-row, 7-column Spire node layout per Act with node weights (monster, elite, shop, rest, event, treasure) and placement rules (no back-to-back shops/rests/elites, treasure at row 8, boss at row 15)."
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "Enemy compositions per fight (jaw-worm-solo, cultist-solo, dual-louses, gremlin-nob-elite, slime-boss-fight, corrupt-heart-fight) with single-wave groups and kind (normal | elite | boss)."
+    },
+    {
+      "table": "EncounterPools",
+      "rows": "Act- and depth-filtered pools (act1-easy, act1-hard, act1-elite, act1-boss, act4-boss) with weights and minDepth/maxDepth."
+    },
+    {
+      "table": "RewardPools",
+      "rows": "Card reward pools per class/rarity (ironclad-cards, boss-relics, shop-relics) with weights and count 3."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Merchant stock offers priced in gold (cards, relics, potions, restocks round)."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Enemy intent patterns and ability rotations (jawWorm, cultist, louseRed, gremlinNob, corruptHeart)."
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "Neow's opening blessing choices, Spire '?' mystery events (golden-idol, cleric) and campfire Rest/Smith dialogue nodes using DialogueDefs.sends."
+    },
+    {
+      "table": "DifficultyDefs",
+      "rows": "Ascension modifiers (ascension 1-20: stronger elites, deadlier enemies, Ascender's Bane curse, tougher bosses)."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Character, card-tier and Ascension unlocks granted via progression."
+    },
+    {
+      "table": "GameRules",
+      "rows": "cardCost: 'energy', seed, tuning (handDrawCount 5, maxHandSize 10, potionSlots 3, cardRemoveBaseCost 75, campHealFraction 0.3)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Spire branching map & floors",
+      "to": "runmap (RunMap, RunMapDefs, GenerateRunMap, ChooseNode) + levels (LevelDefs, LevelState, LoadLevel) + round scope",
+      "how": "ChooseNode validates edges from RunMap.current (refusing disconnected nodes), room-exit closes the prior room's round scope, node-to-level loads the room, floor-count increments Tallies['game']['floor'] and levels.open-scope opens the new round scope."
+    },
+    {
+      "concept": "Master deck vs. combat piles",
+      "to": "cards: DeckList (run lifetime) vs. Decks draw/hand/discard/exhaust (encounter lifetime)",
+      "how": "On EncounterStarted, encounter-build-draw shuffles DeckList into Decks.draw via AddCard; DrawCards automatically reshuffles discard into draw when short; ExhaustCard/PlayCard move played cards to discard, exhaust or none (powers); EndScope(encounter) clears combat piles while preserving DeckList."
+    },
+    {
+      "concept": "Energy & playing cards",
+      "to": "PlayCard (GameRules.cardCost = 'energy') + CardPlayed -> card-spend-energy link + CardDefs.triggers",
+      "how": "PlayCard natively refuses cards not in hand or costing more than AttributeState[entityId]['energy'].current; card-spend-energy subtracts the cost with ChangeAttribute; CardDefs.triggers fires on CardPlayed/CardDrawn/CardMoved to apply damage, block, draw, exhaust or power effects."
+    },
+    {
+      "concept": "Block & HP damage soaking",
+      "to": "attributes (AttributeState health/block, EffectDefs.absorbedBy = 'block') + vitals (Kill/Died)",
+      "how": "Attack effects declare absorbedBy: 'block', so ApplyEffect subtracts from block first and leaks only remaining damage to health; health reaching 0 triggers attributes.zero-health -> Kill -> Died. Block resets at turn start via player-turn-block-reset and enemy-turn-block-reset."
+    },
+    {
+      "concept": "Turn-based combat & enemy intents",
+      "to": "turns (TurnState, turns-player-then-world, EndTurn, RoundSettling, StartNextRound) + ai (AiState, AiDefs, SetAiGoal)",
+      "how": "Player turn refills energy, draws 5 cards and sets each alive enemy's AiState.intent; EndTurn passes from player to 'world', discards hand, executes each enemy's ActivateAbility -> ability-apply-effects, and ends 'world' turn -> RoundSettling -> turns.next-round (settle) starts the next round."
+    },
+    {
+      "concept": "Relics & Potions",
+      "to": "inventory (Inventories, ItemDefs, UseItem) + triggers (ItemDefs.triggers)",
+      "how": "Relics and potions sit in the player's run-scoped Inventories; relics react passively via ItemDefs.triggers (EncounterStarted, EncounterCleared, CardPlayed, Died), while potions use UseItem (consumedOnUse: true, firing ItemUsed triggers even on the last charge)."
+    },
+    {
+      "concept": "Powers, buffs & status debuffs",
+      "to": "attributes (ActiveEffects, EffectDefs.grantsTags, EffectDefs.triggers) + tags",
+      "how": "Power cards apply encounter-scoped ActiveEffects whose EffectDefs.triggers react to combat events (e.g. Dark Embrace draws a card on CardMoved to exhaust) and EffectDefs.grantsTags adds tags like 'barricade' or 'vulnerable'."
+    },
+    {
+      "concept": "Post-combat rewards & Merchant",
+      "to": "encounters (EncounterCleared) + offers (MakeOffer, PickOffer, RewardPools) + economy (gold) + shop (Purchase)",
+      "how": "Killing the final enemy clears the encounter, awards gold, closes the encounter scope, completes the room and opens a 3-card RewardPools offer via PickOffer; Merchant nodes use ShopDefs and Purchase in gold with Wallets."
+    },
+    {
+      "concept": "Neow, '?' events & Campfires",
+      "to": "dialogue (DialogueDefs, StartDialogue, ChooseLine, DialogueDefs.sends)",
+      "how": "Opening blessings, mystery '?' rooms and Rest/Smith choices run as DialogueDefs nodes where ChooseLine advances the conversation and DialogueDefs.sends executes rewards or heals."
+    },
+    {
+      "concept": "Ascension, Score, XP & Victory/Defeat",
+      "to": "difficulty + scoring (points-formula) + progression (GrantXP) + tallies (TallyBests) + win (win-any: win-final-level + win-conditions)",
+      "how": "Defeating boss-heart triggers win-final-level; player death (not revived by a Died trigger such as Fairy in a Bottle) triggers win-conditions on LifeState. OutcomeReached stops the run clock, computes Ascension-scaled score, grants XP, settles bests and closes the run."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Core director, MessageBus, GameFlow, TurnState, Links, RunMap",
+      "home": "Persistent C# GameManager / RunManager MonoBehaviour (DontDestroyOnLoad) with a synchronous C# event queue (FIFO, phase-ordered) and ScriptableObject LinkTable; note: core.json's NetworkBehaviour/NetworkVariable roles are skipped because settings.players is 'solo'."
+    },
+    {
+      "thing": "Content tables (CardDefs, EntityDefs, EffectDefs, AbilityDefs, ItemDefs, EncounterDefs, RewardPools, ShopDefs, DialogueDefs, DifficultyDefs)",
+      "home": "ScriptableObjects loaded via Resources or Addressables (one SO asset per card/relic/enemy/encounter/pool, matching Unity's definition home)."
+    },
+    {
+      "thing": "Cards & Decks (DeckList, Decks draw/hand/discard/exhaust)",
+      "home": "C# DeckController component on the RunState object (DeckList) and CombatState object (draw/hand/discard/exhaust Lists), emitting CardDrawn/CardPlayed/CardMoved events to the UI hand fan."
+    },
+    {
+      "thing": "Attributes, ActiveEffects, Abilities & Tags (player & enemies)",
+      "home": "Custom C# StatsComponent, EffectRunner and TagSet MonoBehaviours on the Player GameObject (persisting across floor scene loads via RunState) and Enemy GameObject prefabs (destroyed on room exit); Unity has no built-in GAS."
+    },
+    {
+      "thing": "Enemy AI & Intents (AiDefs, AiState)",
+      "home": "C# EnemyBrain MonoBehaviour per enemy prefab reading AiDefs ScriptableObjects and pushing intent icons to world-space UI."
+    },
+    {
+      "thing": "Map, Combat Arena, Hand Fan, Reward Screen, Shop & Event UI",
+      "home": "uGUI Canvas / UI Toolkit views: SpireMapPanel (reads RunMap, sends ChooseNode), HandView + PileCounters (reads Decks, sends PlayCard/EndTurn), RewardModal (reads Offers, sends PickOffer), ShopRug (reads ShopStock, sends Purchase), DialoguePanel (reads Conversations, sends ChooseLine)."
+    },
+    {
+      "thing": "Audio & VFX Cues (CueDefs)",
+      "home": "AudioSource + ParticleSystem / VFX Graph cue listener subscribed to CardPlayed, AttributeChanged, EffectApplied and Died."
+    },
+    {
+      "thing": "Saved Meta-Progression (Profile, TallyBests, WorldFlags)",
+      "home": "Serialized JSON run-save and meta-profile files written via Application.persistentDataPath at every floor checkpoint (ScopeEnded round) and on OutcomeReached."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 78,
+    "verdict": "fits",
+    "summary": "Forge v1.2 models Slay the Spire's core roguelike deckbuilder loop cleanly with zero extensions: nested run/round/encounter scopes, RunMap node traversal, DeckList vs. Decks combat piles with automatic reshuffle, energy-gated PlayCard, Block-soaked damage via EffectDefs.absorbedBy, alternating player-then-world turns with RoundSettling, and data-driven relic/card/power triggers. Six end-to-end scenarios pass with zero unmodelled commands, while gaps cluster around card upgrade instances, PlayCard exhaust event emission, turn-based buff decay, multi-hit attacks, and Strength/Vulnerable/Weak damage modifiers.",
+    "strengths": [
+      "Nested run, round and encounter scopes cleanly separate persistent DeckList/Wallets/Inventories from per-fight Decks, TurnState and ActiveEffects.",
+      "PlayCard natively enforces hand membership and GameRules.cardCost energy checks, while DrawCards reshuffles discard into draw automatically.",
+      "Content triggers on ItemDefs, CardDefs and EffectDefs express relics (Bag of Marbles, Burning Blood, Fairy in a Bottle), powers (Dark Embrace, Barricade) and cards without custom game code.",
+      "EffectDefs.absorbedBy handles Block soaking damage before health, and attributes.zero-health -> Kill -> Died chains cleanly into Fairy in a Bottle's Died revive trigger or win-conditions.",
+      "turns-player-then-world + RoundSettling + turns.next-round (settle) guarantees enemy abilities and damage resolve before the next turn's block reset and draw."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves RoundStarted -> run scope -> seeded RunMap generation -> Neow DialogueDefs blessing -> ChooseNode edge validation & refusal -> LevelLoaded -> StartEncounter -> Bag of Marbles EntitySpawned trigger -> Turn 1 setup.",
+      "Scenario 2 proves PlayCard energy spending and refusal (Demon Form at 1 energy), Defend Block gain, EndTurn discard, Jaw Worm intent execution soaking Block, and RoundSettling into Turn 2.",
+      "Scenario 3 proves Dark Embrace (EffectDefs.triggers on CardMoved to exhaust), Seeing Red (0-cost energy gain and exhaust), Barricade (forever tag retaining Block across Turn 2 reset), and Block Potion via UseItem.",
+      "Scenario 4 proves combat victory clearing EncounterState, Burning Blood EncounterCleared heal, 3-card RewardPools MakeOffer/PickOffer, node transition to Merchant, and gold ShopDefs Purchase + refusal.",
+      "Scenario 5 proves Fairy in a Bottle Died trigger reviving Ironclad and consuming the potion on the first lethal hit, followed by win-conditions loss, GrantXP, RecordBest, and run scope cleanup on the second.",
+      "Scenario 6 proves Corrupt Heart boss kill triggering win-final-level, Ascension-scaled points-formula scoring, XP payout, and fastest runTime TallyBests."
+    ],
+    "gaps": [
+      "Card upgrades & per-card instance state (Scenario 1, Scenario 3): UpgradeCard has no effect in core.json and DeckList/Decks store bare cardId strings rather than per-instance upgrade/modifier state, forcing CardDefs to duplicate upgraded cards (e.g. strike vs strikePlus) instead of inline upgrade deltas.",
+      "PlayCard exhaust does not emit CardMoved (Scenario 3): PlayCard moves cards with exhausts: true directly to Decks.exhaust without emitting CardMoved, so EffectDefs.darkEmbracePower only fires on explicit ExhaustCard and misses exhausted Skills/Attacks.",
+      "Turn-based effect duration decay (Scenario 2, Scenario 6): EffectDefs.duration supports 'turns', but attributes only auto-expire 'seconds' timers via TimerExpired; Vulnerable, Weak, Frail and Ritual require manual turn-decrement links.",
+      "Energy cap vs. turn refill conflict (Scenario 3): ApplyEffect clamps AttributeState.current to AttributeState.max, which conflicts with using energy.max as the per-turn refill target in player-turn-energy when Seeing Red or relics grant temporary energy above 3 mid-turn.",
+      "Multi-hit attacks & dynamic damage modifiers (Scenario 2, Scenario 6): EffectDefs/AbilityDefs lack a repeat/hits count for multi-hit attacks (Blood Shots 2x12, Twin Strike), and calc-add-multiply lacks Slay the Spire's additive Strength + multiplicative Vulnerable (1.5x) / Weak (0.75x) combat pipeline.",
+      "Unmodelled RemoveCard & dynamic shop pricing (Scenario 4): RemoveCard has no effect in core.json for Merchant card removal, and ShopDefs lacks escalating price formulas (75g + 25g per removal).",
+      "Unity engine-mapping gaps: core.json marks ability-system as 'build' on Unity (requiring custom StatsComponent/EffectRunner), roles for rules-authority/match-state/player assume NetworkBehaviour/NetworkVariable even when settings.players is 'solo', and CardDefs/DeckController has no dedicated Unity role."
+    ],
+    "recommendations": [
+      "Add CardMoved emission inside PlayCard when a played card moves to discard or exhaust so triggers like Dark Embrace and Feel No Pain fire uniformly.",
+      "Model UpgradeCard (and per-card instance flags or automatic cardId -> upgradesTo mapping) in the cards module.",
+      "Add automatic turn-based duration decrement and RemoveEffect on TurnEnded/RoundSettling for EffectDefs with duration: 'turns'.",
+      "Allow ApplyEffect to optionally bypass AttributeState.max (or separate AttributeState.turnRefill from hard max) for uncapped mid-turn resources like Energy.",
+      "Add a hits/repeat field on EffectDefs or AbilityDefs and structured AI intent weights/cooldowns on AiDefs.",
+      "Add a solo-mode note or local-state variant on core.json Unity roles so single-player games do not inherit NetworkBehaviour/NetworkVariable boilerplate."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Single-player roguelike deckbuilder",
+      "signatureMechanics": [
+        "Branching node-map climb with room scopes (combat, elite, shop, rest, event, boss)",
+        "Persistent run deck (DeckList) copied into per-fight draw/hand/discard/exhaust piles (Decks)",
+        "Energy-gated card play and turn-based player-then-world combat with telegraphed enemy intents",
+        "Block soaking damage before HP and data-driven triggers for relics, powers, and potions",
+        "Post-combat card/gold/relic offers, shops, and persistent meta-progression (Ascension, XP, bests)"
+      ],
+      "modulesThatMatter": [
+        "cards",
+        "turns (turns-player-then-world)",
+        "attributes (calc-add-multiply)",
+        "abilities",
+        "vitals",
+        "ai",
+        "encounters",
+        "levels",
+        "runmap",
+        "offers",
+        "triggers",
+        "inventory",
+        "economy",
+        "shop",
+        "dialogue",
+        "difficulty",
+        "tallies",
+        "scoring (points-formula)",
+        "progression",
+        "win (win-any, win-final-level, win-conditions)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Does the player build a persistent deck over a run and draw/play/discard cards each fight?",
+        "Does each fight happen on a branching map of rooms (combats, elites, shops, campfires, events, boss)?",
+        "Do enemies act in turns after the player and telegraph their next move?",
+        "Do cards spend a per-turn resource (Energy) and can temporary armor (Block) soak damage before HP?",
+        "Do passive relics, powers, or consumable potions react to combat events and persist across rooms?",
+        "Does the game unlock higher difficulty tiers (Ascension) and track run scores/bests between attempts?"
+      ],
+      "missingSettings": [
+        "Card/deck presentation style (hand-fan vs. board-lane) and combat pacing (instant vs. animated)",
+        "Ascension/heat progression unlock mode (per-character vs. shared)",
+        "Mid-run checkpoint save granularity (per-floor autosave vs. ironman)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "runs",
+        "scopes": [
+          "run",
+          "round",
+          "encounter"
+        ],
+        "settleOrder": {
+          "run": [
+            "scoring",
+            "progression",
+            "tallies",
+            "save"
+          ],
+          "round": [
+            "save"
+          ],
+          "encounter": [
+            "offers",
+            "economy"
+          ]
+        },
+        "phases": [
+          "input",
+          "commands",
+          "abilities",
+          "effects",
+          "simulation",
+          "triggers",
+          "rules",
+          "outcome",
+          "persistence",
+          "presentation"
+        ],
+        "roundsToPlay": 56,
+        "eventOrder": {
+          "EncounterCleared": [
+            "encounters",
+            "triggers",
+            "levels"
+          ]
+        }
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 99,
+        "max": 9999,
+        "keptAcross": [
+          "round",
+          "encounter"
+        ]
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 999,
+        "default": 80,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "block",
+        "min": 0,
+        "max": 999,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "energy",
+        "min": 0,
+        "max": 99,
+        "default": 3,
+        "atZero": "none"
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "player",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "enemy",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "elite",
+        "parent": "enemy",
+        "blocks": []
+      },
+      {
+        "tag": "boss",
+        "parent": "enemy",
+        "blocks": []
+      },
+      {
+        "tag": "vulnerable",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "weak",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "frail",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "barricade",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "darkEmbrace",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "metallicize",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "ritual",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Stunned",
+        "parent": "",
+        "blocks": []
+      }
+    ],
+    "CueDefs": [
+      {
+        "cue": "cardPlay",
+        "sound": "sfx_card_whoosh",
+        "visual": "vfx_card_trail"
+      },
+      {
+        "cue": "hitImpact",
+        "sound": "sfx_sword_slash",
+        "visual": "vfx_slash_spark"
+      },
+      {
+        "cue": "blockClang",
+        "sound": "sfx_shield_clang",
+        "visual": "vfx_block_ripple"
+      },
+      {
+        "cue": "exhaustAsh",
+        "sound": "sfx_ash_burn",
+        "visual": "vfx_exhaust_embers"
+      },
+      {
+        "cue": "buffChime",
+        "sound": "sfx_power_chime",
+        "visual": "vfx_aura_pulse"
+      },
+      {
+        "cue": "death",
+        "sound": "sfx_enemy_dissolve",
+        "visual": "vfx_smoke_poof"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "strikeDmg",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 6,
+        "absorbedBy": "block",
+        "cue": "hitImpact"
+      },
+      {
+        "effectId": "bashDmg",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 8,
+        "absorbedBy": "block",
+        "cue": "hitImpact"
+      },
+      {
+        "effectId": "cleaveDmg",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 8,
+        "absorbedBy": "block",
+        "cue": "hitImpact"
+      },
+      {
+        "effectId": "pommelDmg",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 9,
+        "absorbedBy": "block",
+        "cue": "hitImpact"
+      },
+      {
+        "effectId": "neutralizeDmg",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 3,
+        "absorbedBy": "block",
+        "cue": "hitImpact"
+      },
+      {
+        "effectId": "firePotionDmg",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 20,
+        "absorbedBy": "block",
+        "cue": "hitImpact"
+      },
+      {
+        "effectId": "blockGain5",
+        "duration": "instant",
+        "attribute": "block",
+        "attributeChange": "add",
+        "amount": 5,
+        "cue": "blockClang"
+      },
+      {
+        "effectId": "blockGain12",
+        "duration": "instant",
+        "attribute": "block",
+        "attributeChange": "add",
+        "amount": 12,
+        "cue": "blockClang"
+      },
+      {
+        "effectId": "bellowBlock",
+        "duration": "instant",
+        "attribute": "block",
+        "attributeChange": "add",
+        "amount": 6,
+        "cue": "blockClang"
+      },
+      {
+        "effectId": "chompHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 11,
+        "absorbedBy": "block",
+        "cue": "hitImpact"
+      },
+      {
+        "effectId": "darkStrikeHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 6,
+        "absorbedBy": "block",
+        "cue": "hitImpact"
+      },
+      {
+        "effectId": "louseBiteHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 6,
+        "absorbedBy": "block",
+        "cue": "hitImpact"
+      },
+      {
+        "effectId": "nobSkullBashHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 15,
+        "absorbedBy": "block",
+        "cue": "hitImpact"
+      },
+      {
+        "effectId": "heartBloodShotsHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 2,
+        "absorbedBy": "block",
+        "cue": "hitImpact"
+      },
+      {
+        "effectId": "gainEnergy2",
+        "duration": "instant",
+        "attribute": "energy",
+        "attributeChange": "add",
+        "amount": 2,
+        "cue": "buffChime"
+      },
+      {
+        "effectId": "bloodHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 6,
+        "cue": "buffChime"
+      },
+      {
+        "effectId": "potionHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 20,
+        "cue": "buffChime"
+      },
+      {
+        "effectId": "fairyRevive",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "set",
+        "amount": 24,
+        "cue": "buffChime"
+      },
+      {
+        "effectId": "vulnerable",
+        "duration": "turns",
+        "grantsTags": [
+          "vulnerable"
+        ],
+        "stacking": "stack",
+        "cue": "buffChime"
+      },
+      {
+        "effectId": "weak",
+        "duration": "turns",
+        "grantsTags": [
+          "weak"
+        ],
+        "stacking": "stack",
+        "cue": "buffChime"
+      },
+      {
+        "effectId": "frail",
+        "duration": "turns",
+        "grantsTags": [
+          "frail"
+        ],
+        "stacking": "stack",
+        "cue": "buffChime"
+      },
+      {
+        "effectId": "strength",
+        "duration": "forever",
+        "modifiers": {
+          "attackDamage": 2
+        },
+        "stacking": "stack",
+        "cue": "buffChime"
+      },
+      {
+        "effectId": "metallicize",
+        "duration": "forever",
+        "grantsTags": [
+          "metallicize"
+        ],
+        "stacking": "stack",
+        "cue": "buffChime"
+      },
+      {
+        "effectId": "ritualGain",
+        "duration": "turns",
+        "grantsTags": [
+          "ritual"
+        ],
+        "stacking": "stack",
+        "cue": "buffChime"
+      },
+      {
+        "effectId": "darkEmbracePower",
+        "duration": "forever",
+        "grantsTags": [
+          "darkEmbrace"
+        ],
+        "stacking": "none",
+        "triggers": [
+          {
+            "on": "CardMoved",
+            "if": "event.to == 'exhaust'",
+            "send": "DrawCards",
+            "set": {
+              "count": 1
+            },
+            "map": {
+              "playerId": "event.playerId"
+            }
+          }
+        ],
+        "cue": "buffChime"
+      },
+      {
+        "effectId": "barricadePower",
+        "duration": "forever",
+        "grantsTags": [
+          "barricade"
+        ],
+        "stacking": "none",
+        "cue": "buffChime"
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "jawWormChomp",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "chompHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      },
+      {
+        "abilityId": "jawWormBellow",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "bellowBlock",
+          "strength"
+        ],
+        "tags": [
+          "enemy",
+          "self"
+        ]
+      },
+      {
+        "abilityId": "cultistIncantation",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "ritualGain"
+        ],
+        "tags": [
+          "enemy",
+          "self"
+        ]
+      },
+      {
+        "abilityId": "cultistDarkStrike",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "darkStrikeHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      },
+      {
+        "abilityId": "louseBite",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "louseBiteHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      },
+      {
+        "abilityId": "nobSkullBash",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "nobSkullBashHit",
+          "vulnerable"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      },
+      {
+        "abilityId": "heartBloodShots",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "heartBloodShotsHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "ironclad",
+        "prefab": "Ironclad",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 80,
+          "block": 0,
+          "energy": 3
+        },
+        "maxAttributes": {
+          "health": 80,
+          "block": 999,
+          "energy": 99
+        },
+        "startLoadout": [
+          "burningBlood"
+        ],
+        "dataLifetime": "run"
+      },
+      {
+        "defId": "silent",
+        "prefab": "Silent",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 70,
+          "block": 0,
+          "energy": 3
+        },
+        "maxAttributes": {
+          "health": 70,
+          "block": 999,
+          "energy": 99
+        },
+        "startLoadout": [
+          "ringOfTheSnake"
+        ],
+        "dataLifetime": "run"
+      },
+      {
+        "defId": "defect",
+        "prefab": "Defect",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 75,
+          "block": 0,
+          "energy": 3
+        },
+        "maxAttributes": {
+          "health": 75,
+          "block": 999,
+          "energy": 99
+        },
+        "startLoadout": [
+          "crackedCore"
+        ],
+        "dataLifetime": "run"
+      },
+      {
+        "defId": "watcher",
+        "prefab": "Watcher",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 72,
+          "block": 0,
+          "energy": 3
+        },
+        "maxAttributes": {
+          "health": 72,
+          "block": 999,
+          "energy": 99
+        },
+        "startLoadout": [
+          "pureWater"
+        ],
+        "dataLifetime": "run"
+      },
+      {
+        "defId": "jawWorm",
+        "prefab": "JawWorm",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 42,
+          "block": 0
+        },
+        "maxAttributes": {
+          "health": 44,
+          "block": 999
+        },
+        "startAbilities": [
+          "jawWormChomp",
+          "jawWormBellow"
+        ],
+        "bounty": 15,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "cultist",
+        "prefab": "Cultist",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 48,
+          "block": 0
+        },
+        "maxAttributes": {
+          "health": 54,
+          "block": 999
+        },
+        "startAbilities": [
+          "cultistIncantation",
+          "cultistDarkStrike"
+        ],
+        "bounty": 15,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "louseRed",
+        "prefab": "LouseRed",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 12,
+          "block": 0
+        },
+        "maxAttributes": {
+          "health": 15,
+          "block": 999
+        },
+        "startAbilities": [
+          "louseBite"
+        ],
+        "bounty": 10,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "gremlinNob",
+        "prefab": "GremlinNob",
+        "startTags": [
+          "enemy",
+          "elite"
+        ],
+        "startAttributes": {
+          "health": 84,
+          "block": 0
+        },
+        "maxAttributes": {
+          "health": 90,
+          "block": 999
+        },
+        "startAbilities": [
+          "nobSkullBash"
+        ],
+        "bounty": 30,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "lagavulin",
+        "prefab": "Lagavulin",
+        "startTags": [
+          "enemy",
+          "elite"
+        ],
+        "startAttributes": {
+          "health": 110,
+          "block": 8
+        },
+        "maxAttributes": {
+          "health": 115,
+          "block": 999
+        },
+        "startAbilities": [
+          "nobSkullBash"
+        ],
+        "bounty": 30,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "slimeBoss",
+        "prefab": "SlimeBoss",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 140,
+          "block": 0
+        },
+        "maxAttributes": {
+          "health": 150,
+          "block": 999
+        },
+        "startAbilities": [
+          "jawWormChomp"
+        ],
+        "bounty": 100,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "hexaghost",
+        "prefab": "Hexaghost",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 250,
+          "block": 0
+        },
+        "maxAttributes": {
+          "health": 264,
+          "block": 999
+        },
+        "startAbilities": [
+          "cultistDarkStrike"
+        ],
+        "bounty": 100,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "guardian",
+        "prefab": "Guardian",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 240,
+          "block": 0
+        },
+        "maxAttributes": {
+          "health": 250,
+          "block": 999
+        },
+        "startAbilities": [
+          "jawWormBellow"
+        ],
+        "bounty": 100,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "timeEater",
+        "prefab": "TimeEater",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 456,
+          "block": 0
+        },
+        "maxAttributes": {
+          "health": 480,
+          "block": 999
+        },
+        "startAbilities": [
+          "nobSkullBash"
+        ],
+        "bounty": 100,
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "corruptHeart",
+        "prefab": "CorruptHeart",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 750,
+          "block": 0
+        },
+        "maxAttributes": {
+          "health": 800,
+          "block": 999
+        },
+        "startAbilities": [
+          "heartBloodShots"
+        ],
+        "bounty": 100,
+        "dataLifetime": "entity"
+      }
+    ],
+    "CardDefs": [
+      {
+        "cardId": "strike",
+        "cost": 1,
+        "effects": [
+          "strikeDmg"
+        ],
+        "rarity": "starter",
+        "exhausts": false,
+        "upgradesTo": "strikePlus",
+        "retain": false,
+        "type": "attack",
+        "target": "enemy",
+        "flags": []
+      },
+      {
+        "cardId": "defend",
+        "cost": 1,
+        "effects": [
+          "blockGain5"
+        ],
+        "rarity": "starter",
+        "exhausts": false,
+        "upgradesTo": "defendPlus",
+        "retain": false,
+        "type": "skill",
+        "target": "self",
+        "flags": []
+      },
+      {
+        "cardId": "bash",
+        "cost": 2,
+        "effects": [
+          "bashDmg",
+          "vulnerable"
+        ],
+        "rarity": "starter",
+        "exhausts": false,
+        "upgradesTo": "bashPlus",
+        "retain": false,
+        "type": "attack",
+        "target": "enemy",
+        "flags": []
+      },
+      {
+        "cardId": "cleave",
+        "cost": 1,
+        "effects": [
+          "cleaveDmg"
+        ],
+        "rarity": "common",
+        "exhausts": false,
+        "upgradesTo": "cleavePlus",
+        "retain": false,
+        "type": "attack",
+        "target": "all-enemies",
+        "flags": []
+      },
+      {
+        "cardId": "pommelStrike",
+        "cost": 1,
+        "effects": [
+          "pommelDmg"
+        ],
+        "rarity": "common",
+        "exhausts": false,
+        "upgradesTo": "pommelStrikePlus",
+        "retain": false,
+        "type": "attack",
+        "target": "enemy",
+        "flags": [],
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "DrawCards",
+            "set": {
+              "count": 1
+            },
+            "map": {
+              "playerId": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "neutralize",
+        "cost": 0,
+        "effects": [
+          "neutralizeDmg",
+          "weak"
+        ],
+        "rarity": "starter",
+        "exhausts": false,
+        "upgradesTo": "neutralizePlus",
+        "retain": false,
+        "type": "attack",
+        "target": "enemy",
+        "flags": []
+      },
+      {
+        "cardId": "seeingRed",
+        "cost": 1,
+        "effects": [
+          "gainEnergy2"
+        ],
+        "rarity": "uncommon",
+        "exhausts": true,
+        "upgradesTo": "seeingRedPlus",
+        "retain": false,
+        "type": "skill",
+        "target": "self",
+        "flags": [
+          "exhaust"
+        ]
+      },
+      {
+        "cardId": "inflame",
+        "cost": 1,
+        "effects": [
+          "strength"
+        ],
+        "rarity": "uncommon",
+        "exhausts": false,
+        "upgradesTo": "inflamePlus",
+        "retain": false,
+        "type": "power",
+        "target": "self",
+        "flags": []
+      },
+      {
+        "cardId": "darkEmbrace",
+        "cost": 2,
+        "effects": [
+          "darkEmbracePower"
+        ],
+        "rarity": "uncommon",
+        "exhausts": false,
+        "upgradesTo": "darkEmbracePlus",
+        "retain": false,
+        "type": "power",
+        "target": "self",
+        "flags": []
+      },
+      {
+        "cardId": "barricade",
+        "cost": 3,
+        "effects": [
+          "barricadePower"
+        ],
+        "rarity": "rare",
+        "exhausts": false,
+        "upgradesTo": "barricadePlus",
+        "retain": false,
+        "type": "power",
+        "target": "self",
+        "flags": []
+      },
+      {
+        "cardId": "demonForm",
+        "cost": 3,
+        "effects": [
+          "strength"
+        ],
+        "rarity": "rare",
+        "exhausts": false,
+        "upgradesTo": "demonFormPlus",
+        "retain": false,
+        "type": "power",
+        "target": "self",
+        "flags": []
+      },
+      {
+        "cardId": "burn",
+        "cost": 0,
+        "effects": [],
+        "rarity": "special",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "type": "status",
+        "target": "none",
+        "flags": [
+          "unplayable"
+        ]
+      },
+      {
+        "cardId": "ascendBane",
+        "cost": 0,
+        "effects": [],
+        "rarity": "special",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "type": "curse",
+        "target": "none",
+        "flags": [
+          "unplayable",
+          "ethereal"
+        ]
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "burningBlood",
+        "stack": 1,
+        "price": 0,
+        "consumedOnUse": false,
+        "triggers": [
+          {
+            "on": "EncounterCleared",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "bloodHeal",
+              "source": "burningBlood"
+            },
+            "map": {
+              "target": "Players[holder].entityId"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "bagOfMarbles",
+        "stack": 1,
+        "price": 150,
+        "consumedOnUse": false,
+        "triggers": [
+          {
+            "on": "EntitySpawned",
+            "if": {
+              "reads": [
+                "Tags"
+              ],
+              "test": "hasTag(event.entityId, 'enemy')"
+            },
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "vulnerable",
+              "source": "bagOfMarbles"
+            },
+            "map": {
+              "target": "event.entityId"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "vajra",
+        "stack": 1,
+        "price": 150,
+        "consumedOnUse": false,
+        "triggers": [
+          {
+            "on": "EncounterStarted",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "strength",
+              "source": "vajra"
+            },
+            "map": {
+              "target": "Players[holder].entityId"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "anchor",
+        "stack": 1,
+        "price": 150,
+        "consumedOnUse": false,
+        "triggers": [
+          {
+            "on": "EncounterStarted",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "blockGain12",
+              "source": "anchor"
+            },
+            "map": {
+              "target": "Players[holder].entityId"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "akabeko",
+        "stack": 1,
+        "price": 150,
+        "consumedOnUse": false
+      },
+      {
+        "itemId": "firePotion",
+        "stack": 1,
+        "useEffect": "firePotionDmg",
+        "price": 50,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "blockPotion",
+        "stack": 1,
+        "useEffect": "blockGain12",
+        "price": 50,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "bloodPotion",
+        "stack": 1,
+        "useEffect": "potionHeal",
+        "price": 75,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "fairyInABottle",
+        "stack": 1,
+        "useEffect": "fairyRevive",
+        "price": 100,
+        "consumedOnUse": true,
+        "triggers": [
+          {
+            "on": "Died",
+            "if": {
+              "reads": [
+                "Players"
+              ],
+              "test": "event.entityId == Players[holder].entityId"
+            },
+            "sends": [
+              {
+                "send": "Revive",
+                "set": {
+                  "health": 24
+                },
+                "map": {
+                  "entityId": "event.entityId"
+                }
+              },
+              {
+                "send": "RemoveItem",
+                "set": {
+                  "itemId": "fairyInABottle",
+                  "count": 1
+                },
+                "map": {
+                  "containerId": "holder"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "act1-combat-1",
+        "map": "act1_combat",
+        "next": "",
+        "rewardPool": "ironclad-cards",
+        "encounter": "jaw-worm-solo",
+        "tags": [
+          "combat"
+        ]
+      },
+      {
+        "levelId": "act1-elite-1",
+        "map": "act1_elite",
+        "next": "",
+        "rewardPool": "boss-relics",
+        "encounter": "gremlin-nob-elite",
+        "tags": [
+          "combat",
+          "elite"
+        ]
+      },
+      {
+        "levelId": "act1-shop",
+        "map": "act1_shop",
+        "next": "",
+        "rewardPool": "",
+        "encounter": "",
+        "tags": [
+          "shop"
+        ]
+      },
+      {
+        "levelId": "act1-rest",
+        "map": "act1_rest",
+        "next": "",
+        "rewardPool": "",
+        "encounter": "",
+        "tags": [
+          "rest"
+        ]
+      },
+      {
+        "levelId": "act1-event-1",
+        "map": "act1_event",
+        "next": "",
+        "rewardPool": "",
+        "encounter": "",
+        "tags": [
+          "event"
+        ]
+      },
+      {
+        "levelId": "act1-boss",
+        "map": "act1_boss",
+        "next": "",
+        "rewardPool": "boss-relics",
+        "encounter": "slime-boss-fight",
+        "tags": [
+          "combat",
+          "boss"
+        ]
+      },
+      {
+        "levelId": "boss-heart",
+        "map": "boss_heart",
+        "next": "",
+        "rewardPool": "",
+        "encounter": "corrupt-heart-fight",
+        "tags": [
+          "combat",
+          "boss"
+        ]
+      }
+    ],
+    "RunMapDefs": [
+      {
+        "rows": 15,
+        "width": 7,
+        "rules": [
+          "no-back-to-back-shops-rests-elites",
+          "treasure-at-row-8",
+          "boss-at-row-15"
+        ]
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "jaw-worm-solo",
+        "groups": [
+          [
+            "jawWorm"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "ironclad-cards"
+      },
+      {
+        "encounterId": "cultist-solo",
+        "groups": [
+          [
+            "cultist"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "ironclad-cards"
+      },
+      {
+        "encounterId": "dual-louses",
+        "groups": [
+          [
+            "louseRed",
+            "louseRed"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "ironclad-cards"
+      },
+      {
+        "encounterId": "gremlin-nob-elite",
+        "groups": [
+          [
+            "gremlinNob"
+          ]
+        ],
+        "kind": "elite",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "ironclad-cards"
+      },
+      {
+        "encounterId": "slime-boss-fight",
+        "groups": [
+          [
+            "slimeBoss"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": "boss-relics"
+      },
+      {
+        "encounterId": "corrupt-heart-fight",
+        "groups": [
+          [
+            "corruptHeart"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "act4"
+        ],
+        "rewardPool": ""
+      }
+    ],
+    "EncounterPools": [
+      {
+        "poolId": "act1-easy",
+        "entries": [
+          {
+            "encounterId": "jaw-worm-solo",
+            "weight": 25,
+            "minDepth": 1,
+            "maxDepth": 3
+          },
+          {
+            "encounterId": "cultist-solo",
+            "weight": 25,
+            "minDepth": 1,
+            "maxDepth": 3
+          },
+          {
+            "encounterId": "dual-louses",
+            "weight": 25,
+            "minDepth": 1,
+            "maxDepth": 3
+          }
+        ],
+        "noRepeat": true
+      },
+      {
+        "poolId": "act1-hard",
+        "entries": [
+          {
+            "encounterId": "jaw-worm-solo",
+            "weight": 15,
+            "minDepth": 4,
+            "maxDepth": 14
+          },
+          {
+            "encounterId": "cultist-solo",
+            "weight": 15,
+            "minDepth": 4,
+            "maxDepth": 14
+          }
+        ],
+        "noRepeat": true
+      },
+      {
+        "poolId": "act1-elite",
+        "entries": [
+          {
+            "encounterId": "gremlin-nob-elite",
+            "weight": 33,
+            "minDepth": 6,
+            "maxDepth": 14
+          }
+        ],
+        "noRepeat": true
+      },
+      {
+        "poolId": "act1-boss",
+        "entries": [
+          {
+            "encounterId": "slime-boss-fight",
+            "weight": 33,
+            "minDepth": 15,
+            "maxDepth": 15
+          }
+        ],
+        "noRepeat": true
+      },
+      {
+        "poolId": "act4-boss",
+        "entries": [
+          {
+            "encounterId": "corrupt-heart-fight",
+            "weight": 100,
+            "minDepth": 55,
+            "maxDepth": 56
+          }
+        ],
+        "noRepeat": true
+      }
+    ],
+    "RewardPools": [
+      {
+        "poolId": "ironclad-cards",
+        "entries": [
+          {
+            "reward": "cleave",
+            "kind": "card",
+            "weight": 10,
+            "rarity": "common"
+          },
+          {
+            "reward": "pommelStrike",
+            "kind": "card",
+            "weight": 10,
+            "rarity": "common"
+          },
+          {
+            "reward": "inflame",
+            "kind": "card",
+            "weight": 5,
+            "rarity": "uncommon"
+          },
+          {
+            "reward": "barricade",
+            "kind": "card",
+            "weight": 2,
+            "rarity": "rare"
+          }
+        ],
+        "from": "pool",
+        "count": 3,
+        "unique": true
+      },
+      {
+        "poolId": "boss-relics",
+        "entries": [
+          {
+            "reward": "vajra",
+            "kind": "item",
+            "weight": 10,
+            "rarity": "boss"
+          }
+        ],
+        "from": "pool",
+        "count": 3,
+        "unique": true
+      },
+      {
+        "poolId": "shop-relics",
+        "entries": [
+          {
+            "reward": "bagOfMarbles",
+            "kind": "item",
+            "weight": 10,
+            "rarity": "common"
+          },
+          {
+            "reward": "anchor",
+            "kind": "item",
+            "weight": 10,
+            "rarity": "common"
+          },
+          {
+            "reward": "akabeko",
+            "kind": "item",
+            "weight": 10,
+            "rarity": "common"
+          }
+        ],
+        "from": "pool",
+        "count": 3,
+        "unique": true
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "shop-cleave",
+        "sells": "cleave",
+        "price": 50,
+        "stock": 1,
+        "restocks": "round",
+        "currency": "gold",
+        "kind": "card"
+      },
+      {
+        "offerId": "shop-pommelStrike",
+        "sells": "pommelStrike",
+        "price": 50,
+        "stock": 1,
+        "restocks": "round",
+        "currency": "gold",
+        "kind": "card"
+      },
+      {
+        "offerId": "shop-vajra",
+        "sells": "vajra",
+        "price": 150,
+        "stock": 1,
+        "restocks": "round",
+        "currency": "gold",
+        "kind": "item"
+      },
+      {
+        "offerId": "shop-blockPotion",
+        "sells": "blockPotion",
+        "price": 50,
+        "stock": 1,
+        "restocks": "round",
+        "currency": "gold",
+        "kind": "item"
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "jawWorm",
+        "behaviour": "Turn 1 Chomp; then weighted Bellow/Thrash/Chomp",
+        "senses": [],
+        "abilities": [
+          "jawWormChomp",
+          "jawWormBellow"
+        ]
+      },
+      {
+        "aiId": "cultist",
+        "behaviour": "Turn 1 Incantation; then Dark Strike every turn",
+        "senses": [],
+        "abilities": [
+          "cultistIncantation",
+          "cultistDarkStrike"
+        ]
+      },
+      {
+        "aiId": "louseRed",
+        "behaviour": "Bite or Grow",
+        "senses": [],
+        "abilities": [
+          "louseBite"
+        ]
+      },
+      {
+        "aiId": "gremlinNob",
+        "behaviour": "Turn 1 Bellow; then Skull Bash / Rush",
+        "senses": [],
+        "abilities": [
+          "nobSkullBash"
+        ]
+      },
+      {
+        "aiId": "corruptHeart",
+        "behaviour": "3-turn cycle: Debilitate, Blood Shots, Echo",
+        "senses": [],
+        "abilities": [
+          "heartBloodShots"
+        ]
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "neow-blessing",
+        "speaker": "neow",
+        "line": "Choose a blessing.",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "neow-gold",
+            "next": "neow-gold-done"
+          }
+        ],
+        "minutes": 0
+      },
+      {
+        "nodeId": "neow-gold-done",
+        "speaker": "neow",
+        "line": "Take this gold.",
+        "priority": 1,
+        "choices": [],
+        "sends": [
+          {
+            "send": "GrantCurrency",
+            "set": {
+              "currency": "gold",
+              "amount": 100
+            }
+          }
+        ],
+        "minutes": 0
+      },
+      {
+        "nodeId": "golden-idol",
+        "speaker": "event",
+        "line": "You see a shining Golden Idol on a pedestal.",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "take-idol",
+            "next": ""
+          }
+        ],
+        "sends": [
+          {
+            "send": "GrantCurrency",
+            "set": {
+              "currency": "gold",
+              "amount": 250
+            }
+          }
+        ],
+        "minutes": 0
+      },
+      {
+        "nodeId": "cleric",
+        "speaker": "cleric",
+        "line": "Hello friend! Need healing?",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "cleric-heal",
+            "next": ""
+          }
+        ],
+        "sends": [
+          {
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "potionHeal"
+            }
+          }
+        ],
+        "minutes": 0
+      },
+      {
+        "nodeId": "act1-rest",
+        "speaker": "campfire",
+        "line": "Rest to heal 30% HP, or Smith to upgrade a card.",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "rest-heal",
+            "next": ""
+          }
+        ],
+        "sends": [
+          {
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "potionHeal"
+            }
+          }
+        ],
+        "minutes": 0
+      }
+    ],
+    "DifficultyDefs": [
+      {
+        "modifierId": "ascension",
+        "ranks": 20,
+        "costPerRank": 1,
+        "effect": "Each rank adds +1 Ascension: deadlier enemies, less healing, Ascender's Bane at A10, double Act 3 boss at A20"
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "silent-unlock",
+        "requires": [],
+        "grants": "character:silent"
+      },
+      {
+        "unlockId": "defect-unlock",
+        "requires": [
+          "silent-unlock"
+        ],
+        "grants": "character:defect"
+      },
+      {
+        "unlockId": "watcher-unlock",
+        "requires": [
+          "defect-unlock"
+        ],
+        "grants": "character:watcher"
+      },
+      {
+        "unlockId": "ascension-1",
+        "requires": [],
+        "grants": "ascension:1"
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "seed": 42,
+        "cardCost": "energy",
+        "tuning": {
+          "handDrawCount": 5,
+          "maxHandSize": 10,
+          "potionSlots": 3,
+          "cardRemoveBaseCost": 75,
+          "campHealFraction": 0.3
+        }
+      }
+    ]
+  },
+  "tuningNote": "Values match published Slay the Spire Act 1-4 stats (Ironclad 80 HP / 3 Energy, Strike 6, Defend 5, Bash 8 + Vulnerable, Jaw Worm 42 HP, Cultist 48 HP, Gremlin Nob 84 HP, Corrupt Heart 750 HP, 99 starting gold, 5-card draw) and game-tuned shop/XP/Ascension constants. Durations are in turns or seconds; speeds are not applicable in turn-based combat.",
+  "tuningGaps": [
+    "Card upgrade deltas (e.g. Strike 6->9, Bash 8->10, Barricade cost 3->2) cannot be expressed as inline deltas on CardDefs without duplicating full CardDefs rows.",
+    "Multi-hit attack counts (e.g. Corrupt Heart Blood Shots 2x12, Twin Strike 5x2) have no repeat/hits field on EffectDefs or AbilityDefs.",
+    "Enemy AI intent weights and consecutive-use constraints (e.g. Jaw Worm 45% Bellow / 30% Thrash / 25% Chomp, never twice in a row) have no structured fields on AiDefs beyond free-text behaviour.",
+    "Escalating Merchant card-removal pricing (75 base + 25 per removal) has no dynamic price formula on ShopDefs.",
+    "Dynamic potion drop chance (+40% base, -10% on drop, +10% on miss) and card rarity pity-timer offset have no fields on RewardPools or LootTables."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldFlagChanged (from Dialogue).",
+        "ids": [
+          "dialogue",
+          "WorldFlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CardMoved (from Cards).",
+        "ids": [
+          "cards",
+          "CardMoved"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "dialogue",
+      "levels",
+      "runmap",
+      "attributes",
+      "abilities",
+      "vitals",
+      "ai",
+      "inventory",
+      "economy",
+      "shop",
+      "cards",
+      "offers",
+      "triggers",
+      "tallies",
+      "scoring",
+      "win",
+      "encounters",
+      "difficulty",
+      "turns",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "dialogue",
+      "levels",
+      "attributes",
+      "abilities",
+      "vitals",
+      "ai",
+      "inventory",
+      "economy",
+      "shop",
+      "cards",
+      "scoring",
+      "win",
+      "turns",
+      "progression",
+      "offers",
+      "triggers",
+      "tallies",
+      "encounters",
+      "runmap",
+      "difficulty",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 33,
+    "totalSystems": 81,
+    "usedPercent": 41,
+    "usedModules": 20,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Act 1 start from RoundStarted: Neow blessing, map navigation to Jaw Worm combat, Bag of Marbles relic, and Turn 1 setup (with disconnected node refusal)",
+        "sent": [
+          {
+            "link": "run-start",
+            "send": "StartScope",
+            "fields": {
+              "scope": "run",
+              "id": "spire-run",
+              "for": "p1"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "run-setup",
+            "send": "StartTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "runTime"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "run-setup",
+            "send": "GenerateRunMap",
+            "fields": {
+              "seed": 42
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "neow-start",
+            "send": "StartDialogue",
+            "fields": {
+              "nodeId": "neow-blessing",
+              "playerId": "p1"
+            },
+            "on": "RunMapGenerated"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "neow-gold"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:DialogueDefs.neow-gold-done",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "gold",
+              "amount": 100
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseNode",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "n1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "node-to-level",
+            "send": "LoadLevel",
+            "fields": {
+              "location": "main",
+              "levelId": "act1-combat-1"
+            },
+            "on": "NodeChosen"
+          },
+          {
+            "link": "floor-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "floor",
+              "amount": 1
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "act1-combat-1"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "levels.start-encounter",
+            "send": "StartEncounter",
+            "fields": {
+              "encounterId": "jaw-worm-solo"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "encounter-build-draw",
+            "send": "AddCard",
+            "fields": {
+              "pile": "draw",
+              "playerId": "p1",
+              "cardId": "defend"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounter-build-draw",
+            "send": "AddCard",
+            "fields": {
+              "pile": "draw",
+              "playerId": "p1",
+              "cardId": "strike"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounter-build-draw",
+            "send": "AddCard",
+            "fields": {
+              "pile": "draw",
+              "playerId": "p1",
+              "cardId": "defend"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounter-build-draw",
+            "send": "AddCard",
+            "fields": {
+              "pile": "draw",
+              "playerId": "p1",
+              "cardId": "strike"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounter-build-draw",
+            "send": "AddCard",
+            "fields": {
+              "pile": "draw",
+              "playerId": "p1",
+              "cardId": "bash"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounter-build-draw",
+            "send": "AddCard",
+            "fields": {
+              "pile": "draw",
+              "playerId": "p1",
+              "cardId": "strike"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "jawWorm",
+              "owner": "jaw-worm-solo"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounter-start-turns",
+            "send": "StartTurns",
+            "fields": {
+              "mode": "alternate",
+              "participants": [
+                "p1",
+                "world"
+              ]
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "jaw-worm-solo",
+              "entityId": "jawWorm#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "trigger:ItemDefs.bagOfMarbles",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "vulnerable",
+              "source": "bagOfMarbles",
+              "target": "jawWorm#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "player-turn-energy",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "energy",
+              "source": "turnReset",
+              "entityId": "ironclad",
+              "to": 3
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "player-turn-draw",
+            "send": "DrawCards",
+            "fields": {
+              "playerId": "p1",
+              "count": 5
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "enemies-telegraph-intent",
+            "send": "SetAiGoal",
+            "fields": {
+              "goal": "combat",
+              "entityId": "jawWorm#1",
+              "target": "ironclad",
+              "intent": "jawWormChomp"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "jawWorm#1",
+              "tag": "vulnerable"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseNode",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "n3"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "ScopeStarted",
+          "RunMapGenerated",
+          "DialogueLine",
+          "LineChosen",
+          "DialogueLine",
+          "CurrencyChanged",
+          "NodeChosen",
+          "LevelLoaded",
+          "TallyChanged",
+          "ScopeStarted",
+          "EncounterStarted",
+          "CardMoved",
+          "CardMoved",
+          "CardMoved",
+          "CardMoved",
+          "CardMoved",
+          "CardMoved",
+          "EntitySpawned",
+          "TurnStarted",
+          "EffectApplied",
+          "AttributeChanged",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "AiGoalChanged",
+          "TagChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Turn-based card combat: Bash, energy refusal, Defend, EndTurn discard, enemy attack soaked by Block, and RoundSettling into Turn 2",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "bash",
+              "target": "jawWorm#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "card-spend-energy",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "energy",
+              "entityId": "ironclad",
+              "by": -2,
+              "source": "bash"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "tally-card-played",
+            "send": "AddTally",
+            "fields": {
+              "name": "cardsPlayed",
+              "amount": 1,
+              "for": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.bash",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "bashDmg",
+              "target": "jawWorm#1",
+              "source": "ironclad"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.bash",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "vulnerable",
+              "target": "jawWorm#1",
+              "source": "ironclad"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "jawWorm#1",
+              "tag": "vulnerable"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "demonForm",
+              "target": "ironclad"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "defend",
+              "target": "ironclad"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "card-spend-energy",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "energy",
+              "entityId": "ironclad",
+              "by": -1,
+              "source": "defend"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "tally-card-played",
+            "send": "AddTally",
+            "fields": {
+              "name": "cardsPlayed",
+              "amount": 1,
+              "for": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.defend",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "blockGain5",
+              "target": "ironclad",
+              "source": "ironclad"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "end-turn-discard",
+            "send": "DiscardHand",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "TurnEnded"
+          },
+          {
+            "link": "enemy-turn-act",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "jawWorm#1",
+              "abilityId": "jawWormChomp",
+              "target": "ironclad"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "enemy-turn-end",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "world"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "ability-apply-effects",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "chompHit",
+              "target": "ironclad",
+              "source": "jawWorm#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "turns.next-round",
+            "send": "StartNextRound",
+            "fields": {},
+            "on": "RoundSettling"
+          },
+          {
+            "link": "player-turn-energy",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "energy",
+              "source": "turnReset",
+              "entityId": "ironclad",
+              "to": 3
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "player-turn-draw",
+            "send": "DrawCards",
+            "fields": {
+              "playerId": "p1",
+              "count": 5
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "enemies-telegraph-intent",
+            "send": "SetAiGoal",
+            "fields": {
+              "goal": "combat",
+              "entityId": "jawWorm#1",
+              "target": "ironclad",
+              "intent": "jawWormBellow"
+            },
+            "on": "TurnStarted"
+          }
+        ],
+        "events": [
+          "CardPlayed",
+          "AttributeChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "EffectApplied",
+          "TagChanged",
+          "CardPlayed",
+          "AttributeChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "TurnEnded",
+          "TurnStarted",
+          "AbilityActivated",
+          "TurnEnded",
+          "RoundSettling",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "TurnStarted",
+          "AttributeChanged",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "AiGoalChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Powers, Exhaust & Potions: Seeing Red exhausts for Energy, Dark Embrace draws on ExhaustCard, Barricade retains Block across turns, and Block Potion via UseItem",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "darkEmbrace",
+              "target": "ironclad"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "card-spend-energy",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "energy",
+              "entityId": "ironclad",
+              "by": -2,
+              "source": "darkEmbrace"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "tally-card-played",
+            "send": "AddTally",
+            "fields": {
+              "name": "cardsPlayed",
+              "amount": 1,
+              "for": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.darkEmbrace",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "darkEmbracePower",
+              "target": "ironclad",
+              "source": "ironclad"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "seeingRed",
+              "target": "ironclad"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "tally-card-played",
+            "send": "AddTally",
+            "fields": {
+              "name": "cardsPlayed",
+              "amount": 1,
+              "for": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.seeingRed",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "gainEnergy2",
+              "target": "ironclad",
+              "source": "ironclad"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "barricade",
+              "target": "ironclad"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "card-spend-energy",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "energy",
+              "entityId": "ironclad",
+              "by": -2,
+              "source": "barricade"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "tally-card-played",
+            "send": "AddTally",
+            "fields": {
+              "name": "cardsPlayed",
+              "amount": 1,
+              "for": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.barricade",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "barricadePower",
+              "target": "ironclad",
+              "source": "ironclad"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "ironclad",
+              "tag": "barricade"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "blockPotion",
+              "target": "ironclad"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.use-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "gainBlock12",
+              "target": "ironclad",
+              "source": "blockPotion"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "scenario",
+            "send": "ExhaustCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "burn"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:EffectDefs.darkEmbracePower",
+            "send": "DrawCards",
+            "fields": {
+              "count": 1,
+              "playerId": "p1"
+            },
+            "on": "CardMoved"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "end-turn-discard",
+            "send": "DiscardHand",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "TurnEnded"
+          },
+          {
+            "link": "enemy-turn-act",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "cultist#1",
+              "abilityId": "cultistIncantation",
+              "target": "ironclad"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "enemy-turn-end",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "world"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "ability-apply-effects",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "ritualGain",
+              "target": "cultist#1",
+              "source": "cultist#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "cultist#1",
+              "tag": "ritual"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "turns.next-round",
+            "send": "StartNextRound",
+            "fields": {},
+            "on": "RoundSettling"
+          },
+          {
+            "link": "player-turn-energy",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "energy",
+              "source": "turnReset",
+              "entityId": "ironclad",
+              "to": 3
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "player-turn-draw",
+            "send": "DrawCards",
+            "fields": {
+              "playerId": "p1",
+              "count": 5
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "enemies-telegraph-intent",
+            "send": "SetAiGoal",
+            "fields": {
+              "goal": "combat",
+              "entityId": "cultist#1",
+              "target": "ironclad",
+              "intent": "cultistIncantation"
+            },
+            "on": "TurnStarted"
+          }
+        ],
+        "events": [
+          "CardPlayed",
+          "AttributeChanged",
+          "TallyChanged",
+          "EffectApplied",
+          "CardPlayed",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "CardPlayed",
+          "AttributeChanged",
+          "TallyChanged",
+          "EffectApplied",
+          "TagChanged",
+          "ItemUsed",
+          "AttributeChanged",
+          "EffectApplied",
+          "CardMoved",
+          "CardDrawn",
+          "TurnEnded",
+          "TurnStarted",
+          "AbilityActivated",
+          "TurnEnded",
+          "RoundSettling",
+          "EffectApplied",
+          "TagChanged",
+          "TurnStarted",
+          "AttributeChanged",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "AiGoalChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Post-combat rewards and Merchant shop: killing Cultist clears encounter, Burning Blood heals, gold & card reward offer, and Shop purchase + refusal",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "strike",
+              "target": "cultist#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "card-spend-energy",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "energy",
+              "entityId": "ironclad",
+              "by": -1,
+              "source": "strike"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "tally-card-played",
+            "send": "AddTally",
+            "fields": {
+              "name": "cardsPlayed",
+              "amount": 1,
+              "for": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.strike",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "strikeDmg",
+              "target": "cultist#1",
+              "source": "ironclad"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "cultist#1",
+              "cause": "health",
+              "by": "ironclad"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "cultist#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "act1-combat-1"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "encounter-close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "reason": "cleared"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "encounter-gold-reward",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 15
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "trigger:ItemDefs.burningBlood",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "bloodHeal",
+              "source": "burningBlood",
+              "target": "ironclad"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "levels.offer-on-complete",
+            "send": "MakeOffer",
+            "fields": {
+              "playerId": "p1",
+              "poolId": "ironclad-cards",
+              "count": 3
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "PickOffer",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "ironclad-cards#1",
+              "choice": "pommelStrike"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "offers.grant-card",
+            "send": "AddCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "pommelStrike"
+            },
+            "on": "OfferPicked"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseNode",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "n2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "room-exit",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "left"
+            },
+            "on": "NodeChosen"
+          },
+          {
+            "link": "node-to-level",
+            "send": "LoadLevel",
+            "fields": {
+              "location": "main",
+              "levelId": "act1-shop"
+            },
+            "on": "NodeChosen"
+          },
+          {
+            "link": "floor-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "floor",
+              "amount": 1
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "act1-shop"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "shop-cleave"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-card",
+            "send": "AddCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "cleave"
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "shop-vajra"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "CardPlayed",
+          "AttributeChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "EncounterCleared",
+          "LevelCompleted",
+          "ScopeEnded",
+          "CurrencyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "OfferMade",
+          "OfferPicked",
+          "CardMoved",
+          "NodeChosen",
+          "ScopeEnded",
+          "LevelLoaded",
+          "TallyChanged",
+          "ScopeStarted",
+          "CurrencyChanged",
+          "Purchased",
+          "CardMoved"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Fairy in a Bottle revive and defeat: first fatal hit revives Ironclad and consumes potion, second fatal hit triggers win-conditions loss, XP payout, and run-close",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "nobSkullBashHit",
+              "target": "ironclad",
+              "source": "gremlinNob#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "ironclad",
+              "cause": "health",
+              "by": "gremlinNob#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "trigger:ItemDefs.fairyInABottle",
+            "send": "Revive",
+            "fields": {
+              "health": 24,
+              "entityId": "ironclad"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "trigger:ItemDefs.fairyInABottle",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "fairyInABottle",
+              "count": 1,
+              "containerId": "p1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "attributes.revive-health",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "ironclad",
+              "attribute": "health",
+              "to": 24,
+              "source": "revive"
+            },
+            "on": "Revived"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "nobRushHit",
+              "target": "ironclad",
+              "source": "gremlinNob#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "ironclad",
+              "cause": "health",
+              "by": "gremlinNob#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "player",
+              "reason": "slain"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "run-clock-stop",
+            "send": "StopTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "runTime"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "playerId": "p1",
+              "reason": "slain",
+              "amount": 170
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "reason": "runOver"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "runOver"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "run",
+              "reason": "slain"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "p1",
+              "points": 60
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "floor-best",
+            "send": "RecordBest",
+            "fields": {
+              "for": "game",
+              "name": "floor",
+              "lowerIsBetter": false
+            },
+            "on": "ScopeEnded"
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "Revived",
+          "ItemRemoved",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "OutcomeReached",
+          "TallyChanged",
+          "ScopeEnded",
+          "ScopeEnded",
+          "ScopeEnded",
+          "ScoreChanged",
+          "NewBest"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Corrupt Heart victory: killing Corrupt Heart clears boss encounter, triggers win-final-level, Ascension-scaled score, XP payout, and fastest runTime best",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "cleave",
+              "target": "corruptHeart#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "card-spend-energy",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "energy",
+              "entityId": "ironclad",
+              "by": -1,
+              "source": "cleave"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "tally-card-played",
+            "send": "AddTally",
+            "fields": {
+              "name": "cardsPlayed",
+              "amount": 1,
+              "for": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.cleave",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "cleaveDmg",
+              "target": "corruptHeart#1",
+              "source": "ironclad"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "corruptHeart#1",
+              "cause": "health",
+              "by": "ironclad"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tally-boss-kill",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "bossesSlain",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "corruptHeart#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "boss-heart"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "encounter-close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "reason": "cleared"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "encounter-gold-reward",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 100
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "rule:win-final-level",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "final level"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "run-clock-stop",
+            "send": "StopTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "runTime"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "playerId": "p1",
+              "reason": "final level",
+              "amount": 700
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "reason": "runOver"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "runOver"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "run-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "run",
+              "reason": "final level"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "p1",
+              "points": 831
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "floor-best",
+            "send": "RecordBest",
+            "fields": {
+              "for": "game",
+              "name": "floor",
+              "lowerIsBetter": false
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "time-best",
+            "send": "RecordBest",
+            "fields": {
+              "for": "game",
+              "name": "runTime",
+              "lowerIsBetter": true
+            },
+            "on": "ScopeEnded"
+          }
+        ],
+        "events": [
+          "CardPlayed",
+          "AttributeChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "TallyChanged",
+          "EncounterCleared",
+          "LevelCompleted",
+          "OutcomeReached",
+          "ScopeEnded",
+          "CurrencyChanged",
+          "TallyChanged",
+          "ScopeEnded",
+          "ScopeEnded",
+          "ScopeEnded",
+          "ScoreChanged",
+          "NewBest",
+          "NewBest"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

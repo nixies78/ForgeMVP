@@ -1,0 +1,6067 @@
+{
+  "id": "doom-eternal",
+  "name": "Doom Eternal",
+  "type": "Fast single-player first-person shooter (arena combat with resource loop)",
+  "preset": "combat",
+  "engine": "ue",
+  "players": "1",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Fast first-person arena shooter driven by a push-forward combat resource loop: the Doom Slayer dashes, double-jumps and Meat Hooks through multi-wave demon arenas, spending ammo attributes per weapon ability and refilling health via Glory Kills on staggered enemies, ammo via Chainsaw kills, and armour via Flame Belch.",
+  "settings": {
+    "view": "first-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "run",
+    "save": "checkpoint",
+    "world": "save",
+    "time": "realtime",
+    "players": "solo"
+  },
+  "modules": [
+    "space",
+    "motion",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "ai",
+    "pathfinding",
+    "spawning",
+    "encounters",
+    "hazards",
+    "interaction",
+    "levels",
+    "zones",
+    "inventory",
+    "pickups",
+    "economy",
+    "shop",
+    "triggers",
+    "objectives",
+    "tallies",
+    "progression",
+    "win"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "move-character",
+    "spawn-fixed",
+    "win-any",
+    "win-final-level",
+    "win-lives-out"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-final-level",
+        "win-lives-out"
+      ]
+    },
+    "win-final-level": {
+      "finalLevel": "final-sin",
+      "side": "player"
+    },
+    "win-lives-out": {
+      "side": "player"
+    }
+  },
+  "lifetimes": {
+    "Wallets": "saved",
+    "Inventories": "saved",
+    "ObjectiveState": "saved",
+    "ShopStock": "saved",
+    "Lives": "run",
+    "Loadouts": "run",
+    "Tallies": "run",
+    "Outcome": "run",
+    "Timers": "run",
+    "AttributeState": {
+      "default": "entity",
+      "player": "run"
+    },
+    "ActiveEffects": {
+      "default": "entity",
+      "player": "run"
+    },
+    "GrantedAbilities": {
+      "default": "entity",
+      "player": "run"
+    },
+    "LifeState": {
+      "default": "entity",
+      "player": "run"
+    },
+    "Tags": {
+      "default": "entity",
+      "player": "run"
+    },
+    "Motion": {
+      "default": "entity",
+      "player": "run"
+    },
+    "EntityRegistry": {
+      "default": "round",
+      "player": "run"
+    }
+  },
+  "needs": [],
+  "tags": {
+    "commands": {
+      "SelectSlot": [
+        "choice"
+      ]
+    },
+    "events": {
+      "Hit": [
+        "trigger"
+      ],
+      "PickedUp": [
+        "trigger"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "use": "levels.close-scope",
+      "set": {
+        "scope": "round",
+        "reason": "completed"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "arena-trigger",
+      "on": "TriggerEntered",
+      "send": "StartEncounter",
+      "if": {
+        "reads": [
+          "Tags",
+          "EncounterDefs"
+        ],
+        "test": "hasTag(event.entityId, 'player') and exists(EncounterDefs[event.volumeId])"
+      },
+      "map": {
+        "encounterId": "event.volumeId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "use": "levels.start-encounter",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "event.scope == 'round' and default(LevelDefs[event.id].encounter, '') != ''"
+      },
+      "map": {
+        "encounterId": "LevelDefs[event.id].encounter"
+      },
+      "order": 1
+    },
+    {
+      "use": "encounters.clear-level",
+      "if": {
+        "reads": [
+          "LevelState",
+          "LevelDefs"
+        ],
+        "test": "default(LevelDefs[LevelState['main'].levelId].encounter, '') == event.encounterId"
+      },
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      }
+    },
+    {
+      "id": "weapon-damage",
+      "on": "Hit",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "WeaponDefs"
+        ],
+        "test": "exists(WeaponDefs[event.weaponId].damageEffect)"
+      },
+      "map": {
+        "effectId": "WeaponDefs[event.weaponId].damageEffect",
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "dash-moves",
+      "on": "AbilityActivated",
+      "send": "MoveAction",
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "has(AbilityDefs[event.abilityId].tags, 'dash')"
+      },
+      "set": {
+        "action": "dash",
+        "phase": "pressed"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "meathook-pull",
+      "on": "AbilityActivated",
+      "send": "ApplyForce",
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "has(AbilityDefs[event.abilityId].tags, 'meathook')"
+      },
+      "set": {
+        "force": "pull"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "enemy-stagger",
+      "on": "AttributeChanged",
+      "send": "AddTag",
+      "if": {
+        "reads": [
+          "Tags",
+          "AttributeState"
+        ],
+        "test": "event.attribute == 'health' and event.to > 0 and hasTag(event.entityId, 'enemy') and not hasTag(event.entityId, 'Staggered') and event.to <= floor(default(AttributeState[event.entityId]['health'].max, 100) * 0.25)"
+      },
+      "set": {
+        "tag": "Staggered"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "glory-kill-execute",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.abilityId == 'glory-kill' and hasTag(event.target, 'Staggered')"
+      },
+      "sends": [
+        {
+          "send": "Kill",
+          "set": {
+            "cause": "glory-kill"
+          },
+          "map": {
+            "entityId": "event.target",
+            "by": "event.entityId"
+          },
+          "copy": false
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "gloryKillHeal",
+            "source": "glory-kill"
+          },
+          "map": {
+            "target": "event.entityId"
+          },
+          "copy": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "set": {
+            "attribute": "bloodPunch",
+            "by": 1,
+            "source": "glory-kill"
+          },
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "gloryKills",
+            "amount": 1
+          },
+          "copy": false
+        }
+      ],
+      "order": 1
+    },
+    {
+      "id": "chainsaw-execute",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [],
+        "test": "event.abilityId == 'chainsaw'"
+      },
+      "sends": [
+        {
+          "send": "Kill",
+          "set": {
+            "cause": "chainsaw"
+          },
+          "map": {
+            "entityId": "event.target",
+            "by": "event.entityId"
+          },
+          "copy": false
+        },
+        {
+          "send": "SpawnPickup",
+          "set": {
+            "tableId": "chainsaw-ammo",
+            "at": "target"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1
+    },
+    {
+      "id": "flame-belch-burn",
+      "on": "AbilityActivated",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [],
+        "test": "event.abilityId == 'flame-belch'"
+      },
+      "set": {
+        "effectId": "onFire"
+      },
+      "map": {
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "burning-drops-armour",
+      "on": "Died",
+      "send": "SpawnPickup",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'OnFire')"
+      },
+      "set": {
+        "tableId": "flame-armour",
+        "at": "dead"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "ice-bomb-freeze",
+      "on": "AbilityActivated",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [],
+        "test": "event.abilityId == 'ice-bomb'"
+      },
+      "set": {
+        "effectId": "frozen"
+      },
+      "map": {
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "frozen-drops-health",
+      "on": "Died",
+      "send": "SpawnPickup",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'Frozen')"
+      },
+      "set": {
+        "tableId": "ice-health",
+        "at": "dead"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "blood-punch-blast",
+      "on": "AbilityActivated",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [],
+        "test": "event.abilityId == 'blood-punch'"
+      },
+      "set": {
+        "effectId": "bloodPunchBlast"
+      },
+      "map": {
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "pickup-instant-resource",
+      "on": "PickedUp",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "ItemDefs",
+          "Players"
+        ],
+        "test": "default(ItemDefs[event.itemId].useEffect, '') != '' and exists(Players[event.playerId])"
+      },
+      "set": {
+        "source": "pickup"
+      },
+      "map": {
+        "effectId": "ItemDefs[event.itemId].useEffect",
+        "target": "Players[event.playerId].entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "fuel-recharge-start",
+      "on": "AttributeChanged",
+      "send": "StartTimer",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.attribute == 'fuel' and event.to == 0 and hasTag(event.entityId, 'player')"
+      },
+      "set": {
+        "name": "fuelRecharge",
+        "seconds": 20
+      },
+      "map": {
+        "for": "event.entityId"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "fuel-recharge-done",
+      "on": "TimerExpired",
+      "send": "ChangeAttribute",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'fuelRecharge'"
+      },
+      "set": {
+        "attribute": "fuel",
+        "by": 1,
+        "source": "recharge"
+      },
+      "map": {
+        "entityId": "event.for"
+      },
+      "copy": false
+    },
+    {
+      "use": "vitals.death-costs-life",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'player')"
+      },
+      "set": {
+        "pool": "game",
+        "count": 1
+      },
+      "order": 1
+    },
+    {
+      "id": "extra-life-revive",
+      "on": "Died",
+      "send": "Revive",
+      "if": {
+        "reads": [
+          "Tags",
+          "Lives"
+        ],
+        "test": "hasTag(event.entityId, 'player') and Lives['game'].left > 0"
+      },
+      "set": {
+        "health": "max"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "kill-tally",
+      "on": "Died",
+      "send": "AddTally",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'enemy')"
+      },
+      "set": {
+        "for": "game",
+        "name": "kills",
+        "amount": 1
+      },
+      "copy": false,
+      "order": 3
+    },
+    {
+      "id": "slayer-gate-unlock",
+      "on": "EncounterCleared",
+      "send": "AddItem",
+      "if": {
+        "reads": [],
+        "test": "event.encounterId == 'slayer-gate-1'"
+      },
+      "set": {
+        "containerId": "slayer",
+        "itemId": "empyreanKey",
+        "count": 1
+      },
+      "copy": false
+    },
+    {
+      "id": "level-xp",
+      "on": "LevelCompleted",
+      "send": "GrantXP",
+      "set": {
+        "playerId": "p1",
+        "amount": 1000,
+        "reason": "level-clear"
+      },
+      "copy": false
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Push-forward resource loop: combat shotgun staggers an imp (enemy-stagger), Glory Kill executes it for health and Blood Punch, Flame Belch and Ice Bomb tag a zombie (refusing MoveAction while Frozen), Chainsaw spends fuel to kill it and spawn pickups, PickedUp refills shells, and 20 s later fuel recharges",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Slayer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "slayer"
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0
+        },
+        "EntityRegistry": [
+          {
+            "entityId": "slayer",
+            "defId": "slayer",
+            "owner": "p1"
+          },
+          {
+            "entityId": "imp#1",
+            "defId": "imp",
+            "owner": "arena-1"
+          },
+          {
+            "entityId": "zombie#1",
+            "defId": "zombie",
+            "owner": "arena-1"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "slayer",
+            "startTags": [
+              "player"
+            ],
+            "movementProfile": "slayer"
+          },
+          {
+            "defId": "imp",
+            "startTags": [
+              "enemy"
+            ]
+          },
+          {
+            "defId": "zombie",
+            "startTags": [
+              "enemy"
+            ]
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "slayer",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "imp#1",
+            "tags": [
+              "enemy"
+            ]
+          },
+          {
+            "entityId": "zombie#1",
+            "tags": [
+              "enemy"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 200,
+            "default": 100
+          },
+          {
+            "attribute": "shells",
+            "min": 0,
+            "max": 24,
+            "default": 20
+          },
+          {
+            "attribute": "fuel",
+            "min": 0,
+            "max": 3,
+            "default": 1
+          },
+          {
+            "attribute": "bloodPunch",
+            "min": 0,
+            "max": 2,
+            "default": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "slayer",
+            "attribute": "health",
+            "base": 100,
+            "current": 60,
+            "max": 100
+          },
+          {
+            "entityId": "slayer",
+            "attribute": "shells",
+            "base": 24,
+            "current": 20,
+            "max": 24
+          },
+          {
+            "entityId": "slayer",
+            "attribute": "fuel",
+            "base": 3,
+            "current": 1,
+            "max": 3
+          },
+          {
+            "entityId": "slayer",
+            "attribute": "bloodPunch",
+            "base": 2,
+            "current": 0,
+            "max": 2
+          },
+          {
+            "entityId": "imp#1",
+            "attribute": "health",
+            "base": 100,
+            "current": 100,
+            "max": 100
+          },
+          {
+            "entityId": "zombie#1",
+            "attribute": "health",
+            "base": 50,
+            "current": 50,
+            "max": 50
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "slayer",
+            "abilityId": "shotgun-fire",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "slayer",
+            "abilityId": "glory-kill",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "slayer",
+            "abilityId": "flame-belch",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "slayer",
+            "abilityId": "ice-bomb",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "slayer",
+            "abilityId": "chainsaw",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shotgun-fire",
+            "cost": 1,
+            "costAttribute": "shells",
+            "cooldown": 0,
+            "tags": [
+              "weapon"
+            ]
+          },
+          {
+            "abilityId": "glory-kill",
+            "cost": 0,
+            "cooldown": 0,
+            "tags": [
+              "utility"
+            ]
+          },
+          {
+            "abilityId": "flame-belch",
+            "cost": 0,
+            "cooldown": 0,
+            "tags": [
+              "equipment"
+            ]
+          },
+          {
+            "abilityId": "ice-bomb",
+            "cost": 0,
+            "cooldown": 0,
+            "tags": [
+              "equipment"
+            ]
+          },
+          {
+            "abilityId": "chainsaw",
+            "cost": 1,
+            "costAttribute": "fuel",
+            "cooldown": 0,
+            "tags": [
+              "utility"
+            ]
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "combat-shotgun",
+            "ability": "shotgun-fire",
+            "damageEffect": "combatShotgunHit",
+            "range": "ranged"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "combatShotgunHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 80
+          },
+          {
+            "effectId": "gloryKillHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 30
+          },
+          {
+            "effectId": "onFire",
+            "duration": "seconds",
+            "seconds": 5,
+            "grantsTags": [
+              "OnFire"
+            ]
+          },
+          {
+            "effectId": "frozen",
+            "duration": "seconds",
+            "seconds": 4,
+            "grantsTags": [
+              "Frozen"
+            ]
+          },
+          {
+            "effectId": "ammoShellsRefill",
+            "duration": "instant",
+            "attribute": "shells",
+            "attributeChange": "add",
+            "amount": 8
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "chainsaw-ammo",
+            "entries": [
+              {
+                "itemId": "ammoShells",
+                "weight": 1,
+                "chance": 1,
+                "min": 8,
+                "max": 8
+              }
+            ]
+          },
+          {
+            "tableId": "flame-armour",
+            "entries": [
+              {
+                "itemId": "armourShard",
+                "weight": 1,
+                "chance": 1,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "ice-health",
+            "entries": [
+              {
+                "itemId": "healthPack",
+                "weight": 1,
+                "chance": 1,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "ammoShells",
+            "stack": 1,
+            "useEffect": "ammoShellsRefill",
+            "consumedOnUse": true
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "shotgun-fire",
+            "target": "imp#1"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "slayer",
+            "target": "imp#1",
+            "weaponId": "combat-shotgun",
+            "abilityId": "shotgun-fire"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "glory-kill",
+            "target": "imp#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "flame-belch",
+            "target": "zombie#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "ice-bomb",
+            "target": "zombie#1"
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "zombie#1",
+            "action": "walk",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "chainsaw",
+            "target": "zombie#1"
+          }
+        },
+        {
+          "id": "PickedUp",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "pickup#1",
+            "itemId": "ammoShells"
+          }
+        },
+        {
+          "wait": 20
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "shotgun-fire"
+          },
+          "refused": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "slayer",
+            "attribute": "shells",
+            "by": -1
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "combatShotgunHit",
+            "target": "imp#1",
+            "source": "slayer"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "imp#1",
+            "tag": "Staggered"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "imp#1",
+            "cause": "glory-kill",
+            "by": "slayer"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "gloryKillHeal",
+            "target": "slayer",
+            "source": "glory-kill"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "slayer",
+            "attribute": "bloodPunch",
+            "by": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "gloryKills",
+            "amount": 1
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "onFire",
+            "target": "zombie#1"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "zombie#1",
+            "tag": "OnFire"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "frozen",
+            "target": "zombie#1"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "zombie#1",
+            "tag": "Frozen"
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "zombie#1",
+            "action": "walk"
+          },
+          "refused": true
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "chainsaw"
+          },
+          "refused": false
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "zombie#1",
+            "cause": "chainsaw",
+            "by": "slayer"
+          }
+        },
+        {
+          "send": "SpawnPickup",
+          "fields": {
+            "tableId": "chainsaw-ammo"
+          }
+        },
+        {
+          "send": "SpawnPickup",
+          "fields": {
+            "tableId": "flame-armour"
+          }
+        },
+        {
+          "send": "SpawnPickup",
+          "fields": {
+            "tableId": "ice-health"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "fuelRecharge",
+            "seconds": 20,
+            "for": "slayer"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "ammoShellsRefill",
+            "target": "slayer",
+            "source": "pickup"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "slayer",
+            "attribute": "fuel",
+            "by": 1,
+            "source": "recharge"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "slayer",
+            "attribute": "shells",
+            "from": 20,
+            "to": 19
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "imp#1",
+            "attribute": "health",
+            "from": 100,
+            "to": 20
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "imp#1",
+            "tag": "Staggered",
+            "added": true
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "imp#1",
+            "by": "slayer",
+            "cause": "glory-kill"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "slayer",
+            "attribute": "health",
+            "from": 60,
+            "to": 90
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "gloryKills",
+            "value": 1
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "zombie#1",
+            "tag": "OnFire",
+            "added": true
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "zombie#1",
+            "tag": "Frozen",
+            "added": true
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "zombie#1",
+            "by": "slayer",
+            "cause": "chainsaw"
+          }
+        },
+        {
+          "id": "PickupSpawned",
+          "payload": {
+            "itemId": "ammoShells"
+          }
+        },
+        {
+          "id": "PickupSpawned",
+          "payload": {
+            "itemId": "armourShard"
+          }
+        },
+        {
+          "id": "PickupSpawned",
+          "payload": {
+            "itemId": "healthPack"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "slayer",
+            "attribute": "shells",
+            "from": 19,
+            "to": 24
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "fuelRecharge",
+            "for": "slayer"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "slayer",
+            "attribute": "fuel",
+            "from": 0,
+            "to": 1,
+            "source": "recharge"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['slayer']['health'].current == 90",
+        "AttributeState['slayer']['bloodPunch'].current == 1",
+        "AttributeState['slayer']['shells'].current == 24",
+        "AttributeState['slayer']['fuel'].current == 1",
+        "Tallies['game']['gloryKills'].value == 1",
+        "LifeState['imp#1'].alive == false",
+        "LifeState['zombie#1'].alive == false",
+        "count(PickupState) == 3",
+        "ClockState.now == 20"
+      ],
+      "random": 0.5
+    },
+    {
+      "name": "Ammo economy, armour soak, Extra Life (1-UP) revive, and Game Over: firing BFG-9000 spends 2 bfgCells and a second shot is refused; Mancubus blast soaks 15 armour before hitting health; second blast kills Slayer and Extra Life revives him at max health (100); Tyrant rocket kills Slayer with 0 lives left, declaring out-of-lives loss",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Slayer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "slayer"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "slayer",
+            "defId": "slayer",
+            "owner": "p1"
+          },
+          {
+            "entityId": "mancubus#1",
+            "defId": "mancubus",
+            "owner": "arena-1"
+          },
+          {
+            "entityId": "tyrant#1",
+            "defId": "tyrant",
+            "owner": "arena-1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "slayer",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "mancubus#1",
+            "tags": [
+              "enemy"
+            ]
+          },
+          {
+            "entityId": "tyrant#1",
+            "tags": [
+              "enemy"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "slayer",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "game",
+            "left": 2
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 200,
+            "default": 100
+          },
+          {
+            "attribute": "armour",
+            "min": 0,
+            "max": 150,
+            "default": 0
+          },
+          {
+            "attribute": "bfgCells",
+            "min": 0,
+            "max": 2,
+            "default": 2
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "slayer",
+            "attribute": "health",
+            "base": 100,
+            "current": 20,
+            "max": 100
+          },
+          {
+            "entityId": "slayer",
+            "attribute": "armour",
+            "base": 15,
+            "current": 15,
+            "max": 150
+          },
+          {
+            "entityId": "slayer",
+            "attribute": "bfgCells",
+            "base": 2,
+            "current": 2,
+            "max": 2
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "slayer",
+            "abilityId": "bfg-9000",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "bfg-9000",
+            "cost": 2,
+            "costAttribute": "bfgCells",
+            "cooldown": 0,
+            "tags": [
+              "weapon"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "mancubusBlast",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 30,
+            "absorbedBy": "armour"
+          },
+          {
+            "effectId": "tyrantRocket",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120,
+            "absorbedBy": "armour"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "bfg-9000",
+            "target": "mancubus#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "bfg-9000",
+            "target": "mancubus#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "mancubusBlast",
+            "target": "slayer",
+            "source": "mancubus#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "mancubusBlast",
+            "target": "slayer",
+            "source": "mancubus#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "tyrantRocket",
+            "target": "slayer",
+            "source": "tyrant#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "bfg-9000"
+          },
+          "refused": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "slayer",
+            "attribute": "bfgCells",
+            "by": -2
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "bfg-9000"
+          },
+          "refused": true
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "mancubusBlast",
+            "target": "slayer"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "mancubusBlast",
+            "target": "slayer"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "slayer",
+            "cause": "health",
+            "by": "mancubus#1"
+          }
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "game",
+            "count": 1
+          }
+        },
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "slayer",
+            "health": "max"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "slayer",
+            "attribute": "health",
+            "to": 100,
+            "source": "revive"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "tyrantRocket",
+            "target": "slayer"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "slayer",
+            "cause": "health",
+            "by": "tyrant#1"
+          }
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "game",
+            "count": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "player",
+            "reason": "out of lives"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "slayer",
+            "attribute": "bfgCells",
+            "from": 2,
+            "to": 0
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "slayer",
+            "attribute": "armour",
+            "from": 15,
+            "to": 0
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "slayer",
+            "attribute": "health",
+            "from": 20,
+            "to": 5
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "slayer",
+            "attribute": "health",
+            "from": 5,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "slayer",
+            "by": "mancubus#1"
+          }
+        },
+        {
+          "id": "Revived",
+          "payload": {
+            "entityId": "slayer",
+            "health": "max"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "slayer",
+            "attribute": "health",
+            "from": 0,
+            "to": 100,
+            "source": "revive"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "slayer",
+            "attribute": "health",
+            "from": 100,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "slayer",
+            "by": "tyrant#1"
+          }
+        },
+        {
+          "id": "LivesOut",
+          "payload": {
+            "pool": "game"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "player",
+            "reason": "out of lives"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['slayer']['bfgCells'].current == 0",
+        "AttributeState['slayer']['armour'].current == 0",
+        "AttributeState['slayer']['health'].current == 0",
+        "Lives['game'].left == 0",
+        "LifeState['slayer'].alive == false",
+        "Outcome.loser == 'player'",
+        "Outcome.reason == 'out of lives'"
+      ],
+      "exact": true
+    },
+    {
+      "name": "Slayer movement & Rune trigger: dash spends Motion.resources.dash (2 -> 1), immediate second dash is refused by cooldown, after 0.75 s second dash spends 1 -> 0, third dash is refused at 0 charges; Meat Hook applies pull force; Glory Kill triggers Blood Fueled rune effect",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Slayer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "slayer"
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0
+        },
+        "EntityRegistry": [
+          {
+            "entityId": "slayer",
+            "defId": "slayer",
+            "owner": "p1"
+          },
+          {
+            "entityId": "imp#1",
+            "defId": "imp",
+            "owner": "arena-1"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "slayer",
+            "movementProfile": "slayer",
+            "startTags": [
+              "player"
+            ]
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "slayer",
+            "rule": "move-character",
+            "speed": 12,
+            "actions": {
+              "dash": {
+                "resource": "dash"
+              }
+            }
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "slayer",
+            "resources": {
+              "dash": 2
+            },
+            "moveState": "idle"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "slayer",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "imp#1",
+            "tags": [
+              "enemy",
+              "Staggered"
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "slayer",
+            "abilityId": "dash",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "slayer",
+            "abilityId": "meathook",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "slayer",
+            "abilityId": "glory-kill",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "dash",
+            "cost": 0,
+            "cooldown": 0.75,
+            "tags": [
+              "dash"
+            ]
+          },
+          {
+            "abilityId": "meathook",
+            "cost": 0,
+            "cooldown": 0,
+            "tags": [
+              "meathook"
+            ]
+          },
+          {
+            "abilityId": "glory-kill",
+            "cost": 0,
+            "cooldown": 0,
+            "tags": [
+              "utility"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 200,
+            "default": 100
+          },
+          {
+            "attribute": "bloodPunch",
+            "min": 0,
+            "max": 2,
+            "default": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "slayer",
+            "attribute": "health",
+            "base": 100,
+            "current": 80,
+            "max": 100
+          },
+          {
+            "entityId": "slayer",
+            "attribute": "bloodPunch",
+            "base": 2,
+            "current": 0,
+            "max": 2
+          }
+        ],
+        "ActiveEffects": [
+          {
+            "effectId": "bloodFueledRune",
+            "target": "slayer",
+            "source": "rune",
+            "stacks": 1
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "gloryKillHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 30
+          },
+          {
+            "effectId": "bloodFueledBoost",
+            "duration": "seconds",
+            "seconds": 3,
+            "grantsTags": [
+              "BloodFueled"
+            ]
+          },
+          {
+            "effectId": "bloodFueledRune",
+            "duration": "forever",
+            "triggers": [
+              {
+                "on": "TallyChanged",
+                "match": "event.name == 'gloryKills'",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "bloodFueledBoost"
+                },
+                "map": {
+                  "target": "holder",
+                  "source": "holder"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "dash"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "dash"
+          }
+        },
+        {
+          "wait": 0.75
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "dash"
+          }
+        },
+        {
+          "wait": 0.75
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "dash"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "meathook",
+            "target": "imp#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "glory-kill",
+            "target": "imp#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "dash"
+          },
+          "refused": false
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "slayer",
+            "action": "dash",
+            "phase": "pressed"
+          },
+          "refused": false
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "dash"
+          },
+          "refused": true
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "dash"
+          },
+          "refused": false
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "slayer",
+            "action": "dash",
+            "phase": "pressed"
+          },
+          "refused": false
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "dash"
+          },
+          "refused": false
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "slayer",
+            "action": "dash",
+            "phase": "pressed"
+          },
+          "refused": true
+        },
+        {
+          "send": "ApplyForce",
+          "fields": {
+            "entityId": "slayer",
+            "force": "pull"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "imp#1",
+            "cause": "glory-kill"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "gloryKills",
+            "amount": 1
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "bloodFueledBoost",
+            "target": "slayer"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "slayer",
+            "tag": "BloodFueled"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "MoveStateChanged",
+          "payload": {
+            "entityId": "slayer",
+            "to": "dash"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "gloryKills",
+            "value": 1
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "bloodFueledBoost",
+            "target": "slayer"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "slayer",
+            "tag": "BloodFueled",
+            "added": true
+          }
+        }
+      ],
+      "expectState": [
+        "Motion['slayer'].resources.dash == 0",
+        "Motion['slayer'].lastForce == 'pull'",
+        "has(Tags['slayer'].tags, 'BloodFueled')",
+        "ActiveEffects['bloodFueledBoost']['slayer'].stacks == 1",
+        "ClockState.now == 1.5"
+      ]
+    },
+    {
+      "name": "Multi-wave arena & Slayer Gate unlock: loading cultist-base opens round scope, TriggerEntered on slayer-gate-1 starts the 2-wave encounter, wave 1 spawns imp#1 and zombie#1, killing both spawns wave 2 (arachnotron#1), and killing it clears the encounter and grants empyreanKey",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Slayer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "slayer"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "slayer",
+            "defId": "slayer",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "slayer",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "cultist-base",
+            "map": "cultist_base",
+            "next": "",
+            "rewardPool": "",
+            "encounter": "",
+            "tags": [
+              "combat"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "slayer-gate-1",
+            "groups": [
+              [
+                "imp",
+                "zombie"
+              ],
+              [
+                "arachnotron"
+              ]
+            ],
+            "kind": "elite",
+            "tags": [
+              "slayerGate"
+            ]
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "imp",
+            "startTags": [
+              "enemy"
+            ],
+            "dataLifetime": "entity",
+            "startAttributes": {
+              "health": 100
+            }
+          },
+          {
+            "defId": "zombie",
+            "startTags": [
+              "enemy"
+            ],
+            "dataLifetime": "entity",
+            "startAttributes": {
+              "health": 50
+            }
+          },
+          {
+            "defId": "arachnotron",
+            "startTags": [
+              "enemy",
+              "heavy"
+            ],
+            "dataLifetime": "entity",
+            "startAttributes": {
+              "health": 400
+            }
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 100
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "slayer",
+            "slots": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "cultist-base"
+          }
+        },
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "slayer-gate-1",
+            "entityId": "slayer"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "imp#1",
+            "cause": "combat",
+            "by": "slayer"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "zombie#1",
+            "cause": "combat",
+            "by": "slayer"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "arachnotron#1",
+            "cause": "combat",
+            "by": "slayer"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "cultist-base"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "cultist-base"
+          }
+        },
+        {
+          "send": "StartEncounter",
+          "fields": {
+            "encounterId": "slayer-gate-1"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "imp",
+            "owner": "slayer-gate-1"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "zombie",
+            "owner": "slayer-gate-1"
+          }
+        },
+        {
+          "send": "JoinEncounter",
+          "fields": {
+            "encounterId": "slayer-gate-1",
+            "entityId": "imp#1"
+          }
+        },
+        {
+          "send": "JoinEncounter",
+          "fields": {
+            "encounterId": "slayer-gate-1",
+            "entityId": "zombie#1"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "imp#1"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "zombie#1"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "arachnotron",
+            "owner": "slayer-gate-1"
+          }
+        },
+        {
+          "send": "JoinEncounter",
+          "fields": {
+            "encounterId": "slayer-gate-1",
+            "entityId": "arachnotron#1"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "arachnotron#1"
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "slayer",
+            "itemId": "empyreanKey",
+            "count": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "cultist-base"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "cultist-base"
+          }
+        },
+        {
+          "id": "EncounterStarted",
+          "payload": {
+            "encounterId": "slayer-gate-1"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "imp#1",
+            "defId": "imp"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "zombie#1",
+            "defId": "zombie"
+          }
+        },
+        {
+          "id": "EncounterGroupCleared",
+          "payload": {
+            "encounterId": "slayer-gate-1",
+            "group": 1
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "arachnotron#1",
+            "defId": "arachnotron"
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "slayer-gate-1"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "slayer",
+            "itemId": "empyreanKey",
+            "count": 1
+          }
+        }
+      ],
+      "expectState": [
+        "LevelState['main'].levelId == 'cultist-base'",
+        "EncounterState['slayer-gate-1'].cleared == true",
+        "EncounterState['slayer-gate-1'].group == 2",
+        "sum(where(Inventories['slayer'].slots, 'itemId', 'empyreanKey').count) == 1",
+        "Tallies['game']['kills'].value == 3"
+      ]
+    },
+    {
+      "name": "Campaign finale & win-final-level: loading final-sin starts the Icon of Sin boss encounter; defeating the boss clears the encounter, completes final-sin, declares campaign victory through win-final-level, closes the round scope, and grants 1000 XP",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Slayer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "slayer"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "slayer",
+            "defId": "slayer",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "slayer",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "final-sin",
+            "map": "final_sin",
+            "next": "",
+            "rewardPool": "",
+            "encounter": "icon-of-sin-boss",
+            "tags": [
+              "boss",
+              "final"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "icon-of-sin-boss",
+            "groups": [
+              [
+                "icon-of-sin"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "final"
+            ]
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "icon-of-sin",
+            "startTags": [
+              "enemy",
+              "boss"
+            ],
+            "dataLifetime": "entity",
+            "startAttributes": {
+              "health": 1000
+            }
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 2000,
+            "default": 100
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "crucibleFinisher",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1000
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 0,
+            "unlocks": [],
+            "stats": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "final-sin"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "crucibleFinisher",
+            "target": "icon-of-sin#1",
+            "source": "slayer"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "final-sin"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "final-sin"
+          }
+        },
+        {
+          "send": "StartEncounter",
+          "fields": {
+            "encounterId": "icon-of-sin-boss"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "icon-of-sin",
+            "owner": "icon-of-sin-boss"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "crucibleFinisher",
+            "target": "icon-of-sin#1",
+            "source": "slayer"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "icon-of-sin#1",
+            "cause": "health",
+            "by": "slayer"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "icon-of-sin#1"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "final-sin"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "completed"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 1000,
+            "reason": "level-clear"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "final level"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "final-sin"
+          }
+        },
+        {
+          "id": "EncounterStarted",
+          "payload": {
+            "encounterId": "icon-of-sin-boss"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "icon-of-sin#1",
+            "defId": "icon-of-sin"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "icon-of-sin#1",
+            "by": "slayer",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "icon-of-sin-boss"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "final-sin"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "reason": "final level"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "completed"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.winner == 'player'",
+        "Outcome.reason == 'final level'",
+        "LevelState['main'].completed == true",
+        "Profile['p1'].xp == 1000",
+        "not exists(EntityRegistry['icon-of-sin#1'])"
+      ]
+    },
+    {
+      "name": "Praetor Suit & Weapon Mod progression via Shop: buying dashRefill spends 2 Praetor Tokens and grants the unlock (repeat purchase is refused at 0 tokens); buying sticky-bombs spends 1 Weapon Point and grants the mod ability to Slayer",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Slayer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "slayer"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "praetorTokens",
+            "amount": 2
+          },
+          {
+            "playerId": "p1",
+            "currency": "weaponPoints",
+            "amount": 3
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "suit-dash-refill",
+            "sells": "dashRefill",
+            "price": 2,
+            "currency": "praetorTokens",
+            "kind": "unlock",
+            "stock": 1,
+            "restocks": "never"
+          },
+          {
+            "offerId": "mod-sticky-bombs",
+            "sells": "sticky-bombs",
+            "price": 1,
+            "currency": "weaponPoints",
+            "kind": "ability",
+            "stock": 1,
+            "restocks": "never"
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 0,
+            "unlocks": [],
+            "stats": {}
+          }
+        ],
+        "GrantedAbilities": []
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "suit-dash-refill"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "suit-dash-refill"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "mod-sticky-bombs"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "suit-dash-refill"
+          },
+          "refused": false
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "dashRefill"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "suit-dash-refill"
+          },
+          "refused": true
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "mod-sticky-bombs"
+          },
+          "refused": false
+        },
+        {
+          "send": "GrantAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "sticky-bombs"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "praetorTokens",
+            "amount": 0,
+            "previous": 2
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "suit-dash-refill"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "dashRefill"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "weaponPoints",
+            "amount": 2,
+            "previous": 3
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "mod-sticky-bombs"
+          }
+        },
+        {
+          "id": "AbilityGranted",
+          "payload": {
+            "entityId": "slayer",
+            "abilityId": "sticky-bombs"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['praetorTokens'].amount == 0",
+        "Wallets['p1']['weaponPoints'].amount == 2",
+        "has(Profile['p1'].unlocks, 'dashRefill')",
+        "GrantedAbilities['slayer']['sticky-bombs'].level == 1"
+      ],
+      "exact": true
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: runs; scopes: run, round. A campaign run holds Slayer stats, Extra Lives, and tallies; each mission level opens a round scope via levels.open-scope on LevelLoaded and closes it on LevelCompleted."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (0..200, default 100), armour (0..150, default 0), shells (0..24, default 20), bullets (0..180, default 120), cells (0..250, default 150), rockets (0..13, default 8), bfgCells (0..2, default 2), fuel (0..3, default 1), bloodPunch (0..2, default 0)"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "slayer (dataLifetime run, startTags [player], startAttributes health 100 / armour 0 / shells 20 / bullets 120 / cells 150 / rockets 8 / fuel 1 / bloodPunch 0, startAbilities [dash, glory-kill, chainsaw, flame-belch, ice-bomb, blood-punch, meathook, shotgun-fire, heavy-cannon-fire, super-shotgun-fire]); fodder demons (imp, zombie, gargoyle, soldier); heavy demons (arachnotron, mancubus, revenant, hell-knight, whiplash, cacodemon); super-heavy demons (marauder, tyrant, doom-hunter, baron-of-hell, archvile); boss (icon-of-sin)"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "slayer (move-character, fast ground speed 12, double jump, 2 dash charges recharging 0.75 s each, air control); demon profiles (imp-agile, zombie-slow, cacodemon-flyer, knight-rusher, tyrant-heavy)"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Campaign missions: hell-on-earth, exultia, cultist-base, doom-hunter-base, super-gore-nest, arc-complex, mars-core, taras-nabad, nekrovol, urdak, final-sin (final level for win-final-level)"
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "Arena encounters per level and Slayer Gates (e.g., cultist-arena-1, arc-lobby-arena, slayer-gate-1, icon-of-sin-boss), each with multi-wave groups of demons spawned in turn as each wave clears"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Demon behaviour trees: fodder pressure, heavy ranged/area denial, Marauder counter-stance, Archvile buff-totem summoning, Icon of Sin phase attacks"
+    },
+    {
+      "table": "WeaponDefs / AbilityDefs",
+      "rows": "8 Slayer weapons (combat-shotgun, heavy-cannon, plasma-rifle, rocket-launcher, super-shotgun, ballista, chaingun, bfg-9000) plus Crucible; firing abilities specify costAttribute (shells, bullets, cells, rockets, bfgCells) and cost so ActivateAbility enforces and spends ammo; utility abilities: dash, glory-kill, chainsaw (costAttribute fuel), flame-belch, ice-bomb, blood-punch (costAttribute bloodPunch), meathook"
+    },
+    {
+      "table": "EffectDefs / TagDefs / CueDefs",
+      "rows": "Instant weapon damage effects with absorbedBy armour; status effects onFire (grants OnFire), frozen (grants Frozen, blocking MoveAction), gloryKillHeal, armourShard, ammoShellsRefill, ammoBulletsRefill, bloodPunchBlast, lavaBurn; tags Staggered, OnFire, Frozen, BloodFueled, player, enemy, boss"
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "Slime/lava pools, purple goo (slows movement), tentacle ambush, buff totem aura"
+    },
+    {
+      "table": "ItemDefs / LootTables",
+      "rows": "Instant resource pickups (healthPack, armourShard, ammoShells, ammoBullets) with useEffect applied on PickedUp; collectible items (empyreanKey, sentinelBattery, automap, cheatCode); LootTables chainsaw-ammo, flame-armour, ice-health"
+    },
+    {
+      "table": "CurrencyDefs / ShopDefs / UnlockDefs",
+      "rows": "Currencies: weaponPoints, praetorTokens, sentinelBatteries (keptAcross saved). ShopDefs for Praetor Suit perks (dash-refill, faster-flame-belch), Weapon Mods (sticky-bombs, micro-missiles, meat-hook-mastery), and Fortress of Doom Sentinel Battery unlocks"
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Mission challenges (perform 5 Glory Kills, destroy 3 weakpoints, clear Slayer Gate) rewarded with Weapon Points"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Slayer movement (dash, double jump, Meat Hook)",
+      "to": "motion (move-character, Motion.resources.dash, MoveAction, ApplyForce) + abilities (dash, meathook)",
+      "how": "Dash ability activates MoveAction dash, spending Motion.resources.dash (2 charges) and refused at 0; Meat Hook sends ApplyForce pull toward the target."
+    },
+    {
+      "concept": "Weapons & ammo economy",
+      "to": "abilities (AbilityDefs.costAttribute & cost) + combat (WeaponDefs, Hit) + attributes (AttributeState)",
+      "how": "Each weapon fire ability names its ammo attribute (shells, bullets, cells, rockets) and cost; v1.2 ActivateAbility refuses when out of ammo and attributes.ability-cost spends it. Hit triggers weapon-damage to apply damageEffect."
+    },
+    {
+      "concept": "Armour soaking damage",
+      "to": "attributes (AttributeState.armour + EffectDefs.absorbedBy: 'armour')",
+      "how": "Enemy attack effects name absorbedBy: 'armour' so armour absorbs damage before health is reduced."
+    },
+    {
+      "concept": "Glory Kill (stagger -> execute -> health + Blood Punch)",
+      "to": "tags (Staggered) + links (enemy-stagger, glory-kill-execute) + abilities (glory-kill)",
+      "how": "When enemy health drops to <= 25% of max, enemy-stagger adds Staggered; activating glory-kill kills the staggered demon, heals the Slayer, increments bloodPunch, and counts gloryKills."
+    },
+    {
+      "concept": "Chainsaw (fuel -> kill -> ammo piñata)",
+      "to": "abilities (chainsaw, costAttribute: fuel) + pickups (SpawnPickup, LootTables) + links (chainsaw-execute, pickup-instant-resource, fuel-recharge-*)",
+      "how": "Chainsaw spends 1 fuel via ActivateAbility, kills the demon, and spawns ammo pickups from chainsaw-ammo; PickedUp applies the ammo refill effect. When fuel hits 0, a 20 s timer recharges 1 pip."
+    },
+    {
+      "concept": "Flame Belch & Ice Bomb (armour & health drops)",
+      "to": "abilities (flame-belch, ice-bomb) + attributes (onFire, frozen effects) + tags (OnFire, Frozen) + links",
+      "how": "Flame Belch applies onFire (grants OnFire); Ice Bomb applies frozen (grants Frozen, blocking MoveAction). Dying while OnFire spawns flame-armour pickups; dying while Frozen spawns ice-health pickups."
+    },
+    {
+      "concept": "Arena encounters & multi-wave spawns",
+      "to": "encounters (EncounterDefs, EncounterState) + spawning + ai + pathfinding + space (TriggerEntered)",
+      "how": "Entering an arena volume (TriggerEntered) or starting a level starts its EncounterDefs multi-wave fight; SpawnEntity spawns wave 1 with startAttributes/startTags, MarkDefeated advances waves on Died, and EncounterCleared completes the arena."
+    },
+    {
+      "concept": "Extra Lives (1-UP) & Mission Win/Loss",
+      "to": "vitals (Lives, death-costs-life, revive-health) + win (win-any: win-final-level, win-lives-out)",
+      "how": "Slayer death spends a life from Lives; while lives remain, extra-life-revive sends Revive with health 'max'. When Lives hits 0, LivesOut triggers win-lives-out. Clearing final-sin triggers win-final-level."
+    },
+    {
+      "concept": "Upgrades, Runes & Mastery Triggers",
+      "to": "economy + shop (Purchase) + triggers (EffectDefs/AbilityDefs contentTriggers) + progression",
+      "how": "Weapon Points and Praetor Tokens buy mods and suit perks via Purchase; Rune passives (e.g. Blood Fueled speed boost on Glory Kill) run as content triggers."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "flow, links, levels, encounters (rules authority & arena pacing)",
+      "home": "AGameModeBase in persistent campaign map; Links as a UWorldSubsystem bound to UGameplayMessageSubsystem; mission levels streamed via ULevelStreamingDynamic or OpenLevel with GameInstance persistence."
+    },
+    {
+      "thing": "Slayer character, movement, GAS (health, armour, ammo, abilities, effects, tags)",
+      "home": "ACharacter with custom UCharacterMovementComponent (dash charges, double jump, Meat Hook pull) and GAS UAbilitySystemComponent + UAttributeSet (health, armour, shells, bullets, cells, rockets, fuel, bloodPunch) + UGameplayAbility assets."
+    },
+    {
+      "thing": "Demons (attributes, tags, AI, pathfinding)",
+      "home": "Enemy ACharacter actors with per-entity UAbilitySystemComponent (destroyed on despawn), AAIController running Behavior Trees / StateTree with NavMesh and EQS."
+    },
+    {
+      "thing": "Weapons, hits & pickups",
+      "home": "UGameplayAbility trace/projectile attacks emitting Hit events; pooled pickup actors launched with physics impulses on SpawnPickup and collected via sphere overlap."
+    },
+    {
+      "thing": "Content tables (EntityDefs, WeaponDefs, AbilityDefs, EffectDefs, EncounterDefs, LevelDefs, LootTables, ShopDefs)",
+      "home": "UPrimaryDataAsset and UDataTable assets loaded via Asset Manager."
+    },
+    {
+      "thing": "Camera, HUD, Audio & VFX",
+      "home": "First-person UCameraComponent on Slayer; UMG / CommonUI HUD reading AttributeState, Lives, and cooldowns; MetaSounds and Niagara triggered by GameplayCue notifies."
+    },
+    {
+      "thing": "Saved data (Profile, Wallets, Inventories, ShopStock, ObjectiveState)",
+      "home": "USaveGame written at level checkpoints and mission completion."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 78,
+    "verdict": "fits",
+    "summary": "Forge v1.2 captures Doom Eternal's core push-forward resource loop—ammo-gated weapon abilities, armour soak, stagger-to-Glory-Kill execution, Chainsaw fuel/pickup piñatas, Flame Belch/Ice Bomb status drops, Extra Life revives, and multi-wave arenas—with 0 extensions and all 6 scenarios passing. However, projectile/trace Hit emission, pickup collection, target-tag ability preconditions, destructible weakpoints, and AI/movement physics still require injected scenario events or engine-side work.",
+    "strengths": [
+      "AbilityDefs.costAttribute and ActivateAbility's v1.2 cost refusal cleanly model per-weapon ammo pools (shells, bfgCells) and Chainsaw fuel pips without custom scripts.",
+      "EffectDefs.absorbedBy ('armour') and EffectDefs.grantsTags ('OnFire', 'Frozen') with automatic Tag removal on expiry model Doom Eternal's damage soak and status-driven resource drops natively.",
+      "vitals (Lives, Revive with health 'max') combined with win-any (win-final-level, win-lives-out) express Extra Life 1-UPs and campaign Game Over cleanly.",
+      "encounters (multi-wave groups, JoinEncounter, MarkDefeated, EncounterCleared) and triggers (contentTriggers on EffectDefs) handle Slayer Gates, boss fights, and Rune passives like Blood Fueled.",
+      "shop (Purchase with custom currencies weaponPoints, praetorTokens, sentinelBatteries) and progression (GrantUnlock, GrantAbility) model Praetor Suit perks and Weapon Mods."
+    ],
+    "scenariosProve": [
+      "Push-forward resource loop: proves ActivateAbility spends shells, Hit -> ApplyEffect drops Imp health to 20% to trigger Staggered, Glory Kill executes for health + Blood Punch, Flame Belch/Ice Bomb tag a Zombie (refusing MoveAction while Frozen), Chainsaw spends fuel and spawns LootTables pickups, PickedUp refills shells, and a 20 s Timer recharges fuel.",
+      "Ammo economy, armour soak, Extra Life (1-UP) revive, and Game Over: proves BFG-9000 refuses at 0 bfgCells, Mancubus blasts soak 15 armour before reducing health, 1-UP Revive restores max health (100), and a lethal hit at 0 lives triggers win-lives-out.",
+      "Slayer movement & Rune trigger: proves dash spends Motion.resources.dash (2 -> 1 -> 0) with 0.75 s cooldown refusal, Meat Hook sends ApplyForce 'pull', and Glory Kill's TallyChanged fires the BloodFueledRune content trigger.",
+      "Multi-wave arena & Slayer Gate unlock: proves LoadLevel opens round scope, TriggerEntered starts a 2-wave EncounterDefs fight, clearing wave 1 spawns wave 2, and EncounterCleared grants empyreanKey.",
+      "Campaign finale & win-final-level: proves defeating Icon of Sin clears the encounter, completes final-sin, triggers win-final-level before ScopeEnded, and grants 1000 XP.",
+      "Praetor Suit & Weapon Mod progression via Shop: proves Purchase deducts praetorTokens/weaponPoints, grants unlocks and mod abilities, and refuses duplicate/unaffordable purchases."
+    ],
+    "gaps": [
+      "combat has no modelled hit-detection or Hit emission: in 'Push-forward resource loop', ActivateAbility ('shotgun-fire') does not emit Hit or read WeaponDefs.range/damageEffect, forcing the scenario to inject a raw Hit event.",
+      "pickups and inventory are disconnected in the dry run: SpawnPickup writes PickupState (not WorldItems), and pickups has no reaction to turn TriggerEntered into PickedUp, so 'Push-forward resource loop' had to inject PickedUp manually.",
+      "AbilityDefs cannot check target tags or scale cost by target tier: ActivateAbility.blockedBy only checks the caster's Tags, not cmd.target (so Glory Kill cannot be refused on an unstaggered demon at the ability layer), and Chainsaw's 1-vs-3 fuel cost by demon weight class cannot be expressed in AbilityDefs.cost.",
+      "No sub-entity or weakpoint health model: destructible demon parts (Arachnotron turret, Mancubus cannons) have no table or per-part AttributeState, leaving mission-weakpoints in ObjectiveDefs dependent on an external TagChanged ('WeakpointDestroyed').",
+      "Movement resources and physics remain unmodelled: in 'Slayer movement & Rune trigger', Motion.resources.dash does not auto-recharge on dashCooldown without manual timers, double-jump air resets on Landed are absent, and Meat Hook's target-tracking pull is reduced to a static ApplyForce string.",
+      "AI and pathfinding have no dry-run simulation: AiDefs behaviours, FindPath, and enemy attack selection have no effects, requiring 'Ammo economy' to inject enemy ApplyEffect steps directly.",
+      "Weapon wheel and alternate-fire mods lack modelled effects: SelectSlot has no effect, Loadouts.equipped holds only a single weaponId, and WeaponDefs lacks alt-fire / mod-mastery overrides.",
+      "UE engine-mapping problem (homes / roles): core.json maps rules-authority and game-keyed server state to AGameModeBase or UWorldSubsystem, both of which are destroyed on OpenLevel between Doom Eternal campaign missions; run-scoped state (Lives, FlowDef, Tallies) must instead live on UGameInstanceSubsystem.",
+      "UE engine-mapping problem (GAS lifetime): core.json maps entity-keyed state to a UActorComponent (ASC) on the actor, but Slayer's GAS state has lifetime 'run' across level loads; in UE the Slayer's ASC must sit on APlayerState (or persist via USaveGame/GameInstance) rather than ACharacter.",
+      "UE engine-mapping problem (solo replication): roles and homes assume replicated AGameStateBase / APlayerState even when settings.players is 'solo'."
+    ],
+    "recommendations": [
+      "In combat, add an optional dry-run trace/hit reaction or command (ResolveAttack) on AbilityActivated for abilities linked in WeaponDefs so WeaponDefs.damageEffect and range participate in chains without injecting Hit.",
+      "Unify pickups and inventory collection by having PickUpItem (or a new CollectPickup command/reaction on TriggerEntered) read PickupState and emit PickedUp automatically.",
+      "Extend AbilityDefs with targetRequiresTags (checked against Tags[cmd.target] in ActivateAbility.refuse) and optional costExpr so target-gated finishers (Glory Kill) and weight-scaled abilities (Chainsaw) work without link workarounds.",
+      "Add an optional parts/weakpoints list to EntityDefs (with separate health pools and onBreak tags/effects) to support weakpoint-destruction combat.",
+      "Allow MovementDefs.actions to declare rechargeSeconds (auto-starting a recharge timer on Motion) and resetOnLanded for double-jump/air-dash loops.",
+      "Update core.json UE homes/roles to distinguish per-level AGameModeBase from cross-level UGameInstanceSubsystem for 'run'-lifetime game state, and note APlayerState-hosted GAS ASCs for persistent player characters."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Fast single-player arena FPS",
+      "signatureMechanics": [
+        "Push-forward resource loop (kills/status effects drop health, armour, and ammo)",
+        "High-mobility 3D traversal (dashes, double jumps, grapple/Meat Hook)",
+        "Per-weapon ammo attributes and cooldown-gated utility/equipment abilities",
+        "Multi-wave arena encounters triggered by spatial volumes",
+        "Extra-life (1-UP) revive pool and mission-to-mission campaign progression"
+      ],
+      "modulesThatMatter": [
+        "motion (move-character)",
+        "attributes (calc-add-multiply, absorbedBy, grantsTags)",
+        "abilities (costAttribute, cooldown)",
+        "combat (WeaponDefs, Hit)",
+        "vitals (Lives, Revive)",
+        "encounters (multi-wave groups)",
+        "pickups (LootTables, SpawnPickup)",
+        "tags",
+        "triggers",
+        "shop",
+        "win (win-any, win-final-level, win-lives-out)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players fight through the eyes of a fast-moving character with dashes, jumps, or grapples in 3D arenas?",
+        "Does each weapon or utility tool spend its own ammo or charge pool and go on cooldown?",
+        "Do enemies drop health, armour, or ammo pickups based on how you kill or debuff them?",
+        "Are fights structured as multi-wave demon/enemy arenas inside each mission level?",
+        "Does the player have Extra Lives (1-UPs) that revive them on the spot until the pool runs out?",
+        "Can players spend earned points between or during missions to unlock suit perks and weapon mods?"
+      ],
+      "missingSettings": [
+        "difficulty (preset difficulty tiers and permadeath/Ultra-Nightmare mode)",
+        "combatFeel / aiming (hitscan vs projectile, aim assist)",
+        "progressionStructure (linear mission campaign vs roguelike run)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "runs",
+        "scopes": [
+          "run",
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "tallies",
+            "progression"
+          ]
+        },
+        "phases": [
+          "lobby",
+          "playing",
+          "results"
+        ],
+        "roundsToPlay": 13,
+        "eventOrder": {
+          "Died": [
+            "vitals",
+            "encounters",
+            "tallies"
+          ]
+        }
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 200,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "armour",
+        "min": 0,
+        "max": 150,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "shells",
+        "min": 0,
+        "max": 24,
+        "default": 20,
+        "atZero": "none"
+      },
+      {
+        "attribute": "bullets",
+        "min": 0,
+        "max": 180,
+        "default": 120,
+        "atZero": "none"
+      },
+      {
+        "attribute": "cells",
+        "min": 0,
+        "max": 250,
+        "default": 150,
+        "atZero": "none"
+      },
+      {
+        "attribute": "rockets",
+        "min": 0,
+        "max": 13,
+        "default": 8,
+        "atZero": "none"
+      },
+      {
+        "attribute": "bfgCells",
+        "min": 0,
+        "max": 2,
+        "default": 2,
+        "atZero": "none"
+      },
+      {
+        "attribute": "fuel",
+        "min": 0,
+        "max": 3,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "bloodPunch",
+        "min": 0,
+        "max": 2,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "slayer",
+        "dataLifetime": "run",
+        "movementProfile": "slayer",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "armour": 0,
+          "shells": 20,
+          "bullets": 120,
+          "cells": 150,
+          "rockets": 8,
+          "bfgCells": 2,
+          "fuel": 1,
+          "bloodPunch": 0
+        },
+        "maxAttributes": {
+          "health": 200,
+          "armour": 150,
+          "shells": 24,
+          "bullets": 180,
+          "cells": 250,
+          "rockets": 13,
+          "bfgCells": 2,
+          "fuel": 3,
+          "bloodPunch": 2
+        },
+        "startAbilities": [
+          "dash",
+          "glory-kill",
+          "chainsaw",
+          "flame-belch",
+          "ice-bomb",
+          "blood-punch",
+          "meathook",
+          "shotgun-fire",
+          "heavy-cannon-fire",
+          "super-shotgun-fire"
+        ]
+      },
+      {
+        "defId": "zombie",
+        "dataLifetime": "entity",
+        "movementProfile": "zombie-slow",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 50
+        },
+        "maxAttributes": {
+          "health": 50
+        },
+        "startAbilities": [
+          "zombie-claw"
+        ]
+      },
+      {
+        "defId": "imp",
+        "dataLifetime": "entity",
+        "movementProfile": "imp-agile",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 100
+        },
+        "maxAttributes": {
+          "health": 100
+        },
+        "startAbilities": [
+          "imp-fireball"
+        ]
+      },
+      {
+        "defId": "gargoyle",
+        "dataLifetime": "entity",
+        "movementProfile": "imp-agile",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 100
+        },
+        "maxAttributes": {
+          "health": 100
+        },
+        "startAbilities": [
+          "imp-fireball"
+        ]
+      },
+      {
+        "defId": "soldier",
+        "dataLifetime": "entity",
+        "movementProfile": "zombie-slow",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 120
+        },
+        "maxAttributes": {
+          "health": 120
+        },
+        "startAbilities": [
+          "soldier-blaster"
+        ]
+      },
+      {
+        "defId": "arachnotron",
+        "dataLifetime": "entity",
+        "movementProfile": "knight-rusher",
+        "startTags": [
+          "enemy",
+          "heavy"
+        ],
+        "startAttributes": {
+          "health": 400
+        },
+        "maxAttributes": {
+          "health": 400
+        },
+        "startAbilities": [
+          "arachnotron-turret"
+        ]
+      },
+      {
+        "defId": "cacodemon",
+        "dataLifetime": "entity",
+        "movementProfile": "cacodemon-flyer",
+        "startTags": [
+          "enemy",
+          "heavy"
+        ],
+        "startAttributes": {
+          "health": 350
+        },
+        "maxAttributes": {
+          "health": 350
+        },
+        "startAbilities": [
+          "cacodemon-bite"
+        ]
+      },
+      {
+        "defId": "hell-knight",
+        "dataLifetime": "entity",
+        "movementProfile": "knight-rusher",
+        "startTags": [
+          "enemy",
+          "heavy"
+        ],
+        "startAttributes": {
+          "health": 450
+        },
+        "maxAttributes": {
+          "health": 450
+        },
+        "startAbilities": [
+          "knight-slam"
+        ]
+      },
+      {
+        "defId": "revenant",
+        "dataLifetime": "entity",
+        "movementProfile": "cacodemon-flyer",
+        "startTags": [
+          "enemy",
+          "heavy"
+        ],
+        "startAttributes": {
+          "health": 350
+        },
+        "maxAttributes": {
+          "health": 350
+        },
+        "startAbilities": [
+          "revenant-missiles"
+        ]
+      },
+      {
+        "defId": "mancubus",
+        "dataLifetime": "entity",
+        "movementProfile": "tyrant-heavy",
+        "startTags": [
+          "enemy",
+          "heavy"
+        ],
+        "startAttributes": {
+          "health": 600
+        },
+        "maxAttributes": {
+          "health": 600
+        },
+        "startAbilities": [
+          "mancubus-blast"
+        ]
+      },
+      {
+        "defId": "whiplash",
+        "dataLifetime": "entity",
+        "movementProfile": "imp-agile",
+        "startTags": [
+          "enemy",
+          "heavy"
+        ],
+        "startAttributes": {
+          "health": 400
+        },
+        "maxAttributes": {
+          "health": 400
+        },
+        "startAbilities": [
+          "whiplash-whip"
+        ]
+      },
+      {
+        "defId": "marauder",
+        "dataLifetime": "entity",
+        "movementProfile": "imp-agile",
+        "startTags": [
+          "enemy",
+          "super-heavy"
+        ],
+        "startAttributes": {
+          "health": 800
+        },
+        "maxAttributes": {
+          "health": 800
+        },
+        "startAbilities": [
+          "marauder-axe"
+        ]
+      },
+      {
+        "defId": "doom-hunter",
+        "dataLifetime": "entity",
+        "movementProfile": "knight-rusher",
+        "startTags": [
+          "enemy",
+          "super-heavy"
+        ],
+        "startAttributes": {
+          "health": 900
+        },
+        "maxAttributes": {
+          "health": 900
+        },
+        "startAbilities": [
+          "tyrant-rocket"
+        ]
+      },
+      {
+        "defId": "baron-of-hell",
+        "dataLifetime": "entity",
+        "movementProfile": "knight-rusher",
+        "startTags": [
+          "enemy",
+          "super-heavy"
+        ],
+        "startAttributes": {
+          "health": 1000
+        },
+        "maxAttributes": {
+          "health": 1000
+        },
+        "startAbilities": [
+          "knight-slam"
+        ]
+      },
+      {
+        "defId": "archvile",
+        "dataLifetime": "entity",
+        "movementProfile": "tyrant-heavy",
+        "startTags": [
+          "enemy",
+          "super-heavy"
+        ],
+        "startAttributes": {
+          "health": 850
+        },
+        "maxAttributes": {
+          "health": 850
+        },
+        "startAbilities": [
+          "archvile-flame"
+        ]
+      },
+      {
+        "defId": "tyrant",
+        "dataLifetime": "entity",
+        "movementProfile": "tyrant-heavy",
+        "startTags": [
+          "enemy",
+          "super-heavy"
+        ],
+        "startAttributes": {
+          "health": 1200
+        },
+        "maxAttributes": {
+          "health": 1200
+        },
+        "startAbilities": [
+          "tyrant-rocket"
+        ]
+      },
+      {
+        "defId": "icon-of-sin",
+        "dataLifetime": "entity",
+        "movementProfile": "tyrant-heavy",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 1000
+        },
+        "maxAttributes": {
+          "health": 1000
+        },
+        "startAbilities": [
+          "tyrant-rocket"
+        ]
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "slayer",
+        "rule": "move-character",
+        "speed": 12,
+        "accel": 60,
+        "jump": 10,
+        "dash": 28,
+        "actions": {
+          "dash": {
+            "resource": "dash"
+          }
+        },
+        "tuning": {
+          "doubleJump": 1,
+          "airControl": 0.85,
+          "dashCooldown": 0.75
+        }
+      },
+      {
+        "profileId": "imp-agile",
+        "rule": "move-character",
+        "speed": 9,
+        "accel": 30,
+        "jump": 8
+      },
+      {
+        "profileId": "zombie-slow",
+        "rule": "move-character",
+        "speed": 4,
+        "accel": 15,
+        "jump": 0
+      },
+      {
+        "profileId": "cacodemon-flyer",
+        "rule": "move-character",
+        "speed": 7,
+        "accel": 20,
+        "jump": 0,
+        "tuning": {
+          "flight": 1
+        }
+      },
+      {
+        "profileId": "knight-rusher",
+        "rule": "move-character",
+        "speed": 11,
+        "accel": 40,
+        "jump": 9
+      },
+      {
+        "profileId": "tyrant-heavy",
+        "rule": "move-character",
+        "speed": 5,
+        "accel": 15,
+        "jump": 0
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "hell-on-earth",
+        "map": "hell_on_earth",
+        "next": "exultia",
+        "tags": [
+          "combat"
+        ]
+      },
+      {
+        "levelId": "exultia",
+        "map": "exultia",
+        "next": "cultist-base",
+        "tags": [
+          "combat"
+        ]
+      },
+      {
+        "levelId": "cultist-base",
+        "map": "cultist_base",
+        "next": "doom-hunter-base",
+        "encounter": "",
+        "tags": [
+          "combat"
+        ]
+      },
+      {
+        "levelId": "doom-hunter-base",
+        "map": "doom_hunter_base",
+        "next": "super-gore-nest",
+        "tags": [
+          "combat",
+          "boss"
+        ]
+      },
+      {
+        "levelId": "super-gore-nest",
+        "map": "super_gore_nest",
+        "next": "arc-complex",
+        "tags": [
+          "combat"
+        ]
+      },
+      {
+        "levelId": "arc-complex",
+        "map": "arc_complex",
+        "next": "mars-core",
+        "tags": [
+          "combat"
+        ]
+      },
+      {
+        "levelId": "mars-core",
+        "map": "mars_core",
+        "next": "taras-nabad",
+        "tags": [
+          "combat"
+        ]
+      },
+      {
+        "levelId": "taras-nabad",
+        "map": "taras_nabad",
+        "next": "nekrovol",
+        "tags": [
+          "combat"
+        ]
+      },
+      {
+        "levelId": "nekrovol",
+        "map": "nekrovol",
+        "next": "urdak",
+        "tags": [
+          "combat"
+        ]
+      },
+      {
+        "levelId": "urdak",
+        "map": "urdak",
+        "next": "final-sin",
+        "tags": [
+          "combat",
+          "boss"
+        ]
+      },
+      {
+        "levelId": "final-sin",
+        "map": "final_sin",
+        "next": "",
+        "encounter": "icon-of-sin-boss",
+        "tags": [
+          "boss",
+          "final"
+        ]
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "cultist-arena-1",
+        "groups": [
+          [
+            "zombie",
+            "imp",
+            "imp"
+          ],
+          [
+            "hell-knight",
+            "arachnotron"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "arena"
+        ]
+      },
+      {
+        "encounterId": "arc-lobby-arena",
+        "groups": [
+          [
+            "gargoyle",
+            "soldier",
+            "whiplash"
+          ],
+          [
+            "mancubus",
+            "marauder"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "arena"
+        ]
+      },
+      {
+        "encounterId": "slayer-gate-1",
+        "groups": [
+          [
+            "imp",
+            "zombie"
+          ],
+          [
+            "arachnotron"
+          ]
+        ],
+        "kind": "elite",
+        "tags": [
+          "slayerGate"
+        ]
+      },
+      {
+        "encounterId": "icon-of-sin-boss",
+        "groups": [
+          [
+            "icon-of-sin"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "final"
+        ]
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "fodder-pressure",
+        "behaviour": "swarm-rush",
+        "senses": [
+          "sight",
+          "sound"
+        ],
+        "abilities": [
+          "zombie-claw",
+          "imp-fireball"
+        ]
+      },
+      {
+        "aiId": "heavy-ranged",
+        "behaviour": "area-denial",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "arachnotron-turret",
+          "mancubus-blast"
+        ]
+      },
+      {
+        "aiId": "marauder-duelist",
+        "behaviour": "counter-stance",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "marauder-axe"
+        ]
+      },
+      {
+        "aiId": "archvile-summoner",
+        "behaviour": "buff-totem-summon",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "archvile-flame"
+        ]
+      },
+      {
+        "aiId": "icon-of-sin-boss",
+        "behaviour": "boss-phases",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "tyrant-rocket"
+        ]
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "combat-shotgun",
+        "ability": "shotgun-fire",
+        "damageEffect": "combatShotgunHit",
+        "range": 25
+      },
+      {
+        "weaponId": "heavy-cannon",
+        "ability": "heavy-cannon-fire",
+        "damageEffect": "heavyCannonHit",
+        "range": 60
+      },
+      {
+        "weaponId": "plasma-rifle",
+        "ability": "plasma-fire",
+        "damageEffect": "plasmaHit",
+        "range": 45
+      },
+      {
+        "weaponId": "rocket-launcher",
+        "ability": "rocket-fire",
+        "damageEffect": "rocketHit",
+        "range": 70
+      },
+      {
+        "weaponId": "super-shotgun",
+        "ability": "super-shotgun-fire",
+        "damageEffect": "superShotgunHit",
+        "range": 12
+      },
+      {
+        "weaponId": "ballista",
+        "ability": "ballista-fire",
+        "damageEffect": "ballistaHit",
+        "range": 80
+      },
+      {
+        "weaponId": "chaingun",
+        "ability": "chaingun-fire",
+        "damageEffect": "chaingunHit",
+        "range": 55
+      },
+      {
+        "weaponId": "bfg-9000",
+        "ability": "bfg-9000",
+        "damageEffect": "bfgBlast",
+        "range": 100
+      },
+      {
+        "weaponId": "crucible",
+        "ability": "crucible-slash",
+        "damageEffect": "crucibleFinisher",
+        "range": 4
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "shotgun-fire",
+        "cost": 1,
+        "costAttribute": "shells",
+        "cooldown": 0.5,
+        "effects": [
+          "combatShotgunHit"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "heavy-cannon-fire",
+        "cost": 1,
+        "costAttribute": "bullets",
+        "cooldown": 0.12,
+        "effects": [
+          "heavyCannonHit"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "plasma-fire",
+        "cost": 1,
+        "costAttribute": "cells",
+        "cooldown": 0.1,
+        "effects": [
+          "plasmaHit"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "rocket-fire",
+        "cost": 1,
+        "costAttribute": "rockets",
+        "cooldown": 0.9,
+        "effects": [
+          "rocketHit"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "super-shotgun-fire",
+        "cost": 2,
+        "costAttribute": "shells",
+        "cooldown": 1.1,
+        "effects": [
+          "superShotgunHit"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "ballista-fire",
+        "cost": 25,
+        "costAttribute": "cells",
+        "cooldown": 1.3,
+        "effects": [
+          "ballistaHit"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "chaingun-fire",
+        "cost": 1,
+        "costAttribute": "bullets",
+        "cooldown": 0.07,
+        "effects": [
+          "chaingunHit"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "bfg-9000",
+        "cost": 2,
+        "costAttribute": "bfgCells",
+        "cooldown": 0,
+        "effects": [
+          "bfgBlast"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "crucible-slash",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "crucibleFinisher"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "sticky-bombs",
+        "cost": 1,
+        "costAttribute": "shells",
+        "cooldown": 0.8,
+        "effects": [
+          "stickyBombHit"
+        ],
+        "tags": [
+          "weapon",
+          "mod"
+        ]
+      },
+      {
+        "abilityId": "dash",
+        "cost": 0,
+        "cooldown": 0.75,
+        "tags": [
+          "dash"
+        ]
+      },
+      {
+        "abilityId": "glory-kill",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "gloryKillHeal"
+        ],
+        "tags": [
+          "utility"
+        ]
+      },
+      {
+        "abilityId": "chainsaw",
+        "cost": 1,
+        "costAttribute": "fuel",
+        "cooldown": 0,
+        "tags": [
+          "utility"
+        ]
+      },
+      {
+        "abilityId": "flame-belch",
+        "cost": 0,
+        "cooldown": 14,
+        "effects": [
+          "onFire"
+        ],
+        "tags": [
+          "equipment"
+        ]
+      },
+      {
+        "abilityId": "ice-bomb",
+        "cost": 0,
+        "cooldown": 30,
+        "effects": [
+          "frozen"
+        ],
+        "tags": [
+          "equipment"
+        ]
+      },
+      {
+        "abilityId": "blood-punch",
+        "cost": 1,
+        "costAttribute": "bloodPunch",
+        "cooldown": 0,
+        "effects": [
+          "bloodPunchBlast"
+        ],
+        "tags": [
+          "utility"
+        ]
+      },
+      {
+        "abilityId": "meathook",
+        "cost": 0,
+        "cooldown": 8,
+        "tags": [
+          "meathook"
+        ]
+      },
+      {
+        "abilityId": "zombie-claw",
+        "cost": 0,
+        "cooldown": 1.5,
+        "effects": [
+          "zombieClaw"
+        ],
+        "tags": [
+          "enemy-attack"
+        ]
+      },
+      {
+        "abilityId": "imp-fireball",
+        "cost": 0,
+        "cooldown": 2,
+        "effects": [
+          "impFireball"
+        ],
+        "tags": [
+          "enemy-attack"
+        ]
+      },
+      {
+        "abilityId": "soldier-blaster",
+        "cost": 0,
+        "cooldown": 1.8,
+        "effects": [
+          "soldierBlaster"
+        ],
+        "tags": [
+          "enemy-attack"
+        ]
+      },
+      {
+        "abilityId": "arachnotron-turret",
+        "cost": 0,
+        "cooldown": 1.2,
+        "effects": [
+          "arachnotronBolt"
+        ],
+        "tags": [
+          "enemy-attack"
+        ]
+      },
+      {
+        "abilityId": "cacodemon-bite",
+        "cost": 0,
+        "cooldown": 2,
+        "effects": [
+          "cacodemonBite"
+        ],
+        "tags": [
+          "enemy-attack"
+        ]
+      },
+      {
+        "abilityId": "knight-slam",
+        "cost": 0,
+        "cooldown": 2.2,
+        "effects": [
+          "knightSlam"
+        ],
+        "tags": [
+          "enemy-attack"
+        ]
+      },
+      {
+        "abilityId": "revenant-missiles",
+        "cost": 0,
+        "cooldown": 2.5,
+        "effects": [
+          "revenantMissile"
+        ],
+        "tags": [
+          "enemy-attack"
+        ]
+      },
+      {
+        "abilityId": "mancubus-blast",
+        "cost": 0,
+        "cooldown": 2,
+        "effects": [
+          "mancubusBlast"
+        ],
+        "tags": [
+          "enemy-attack"
+        ]
+      },
+      {
+        "abilityId": "whiplash-whip",
+        "cost": 0,
+        "cooldown": 1.8,
+        "effects": [
+          "whiplashWhip"
+        ],
+        "tags": [
+          "enemy-attack"
+        ]
+      },
+      {
+        "abilityId": "marauder-axe",
+        "cost": 0,
+        "cooldown": 2,
+        "effects": [
+          "marauderAxe"
+        ],
+        "tags": [
+          "enemy-attack"
+        ]
+      },
+      {
+        "abilityId": "archvile-flame",
+        "cost": 0,
+        "cooldown": 4,
+        "effects": [
+          "archvileFlame"
+        ],
+        "tags": [
+          "enemy-attack"
+        ]
+      },
+      {
+        "abilityId": "tyrant-rocket",
+        "cost": 0,
+        "cooldown": 2.5,
+        "effects": [
+          "tyrantRocket"
+        ],
+        "tags": [
+          "enemy-attack"
+        ]
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "combatShotgunHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 80
+      },
+      {
+        "effectId": "heavyCannonHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 22
+      },
+      {
+        "effectId": "plasmaHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 18
+      },
+      {
+        "effectId": "rocketHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 220,
+        "radius": 4
+      },
+      {
+        "effectId": "superShotgunHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 260
+      },
+      {
+        "effectId": "ballistaHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 240
+      },
+      {
+        "effectId": "chaingunHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 20
+      },
+      {
+        "effectId": "bfgBlast",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 900,
+        "radius": 25
+      },
+      {
+        "effectId": "crucibleFinisher",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1000
+      },
+      {
+        "effectId": "stickyBombHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 150,
+        "radius": 3
+      },
+      {
+        "effectId": "gloryKillHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 30
+      },
+      {
+        "effectId": "onFire",
+        "duration": "seconds",
+        "seconds": 5,
+        "grantsTags": [
+          "OnFire"
+        ]
+      },
+      {
+        "effectId": "frozen",
+        "duration": "seconds",
+        "seconds": 4,
+        "grantsTags": [
+          "Frozen"
+        ]
+      },
+      {
+        "effectId": "bloodPunchBlast",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 300,
+        "radius": 5
+      },
+      {
+        "effectId": "armourShard",
+        "duration": "instant",
+        "attribute": "armour",
+        "attributeChange": "add",
+        "amount": 15
+      },
+      {
+        "effectId": "healthPack",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 25
+      },
+      {
+        "effectId": "ammoShellsRefill",
+        "duration": "instant",
+        "attribute": "shells",
+        "attributeChange": "add",
+        "amount": 8
+      },
+      {
+        "effectId": "ammoBulletsRefill",
+        "duration": "instant",
+        "attribute": "bullets",
+        "attributeChange": "add",
+        "amount": 30
+      },
+      {
+        "effectId": "bloodFueledBoost",
+        "duration": "seconds",
+        "seconds": 3,
+        "grantsTags": [
+          "BloodFueled"
+        ]
+      },
+      {
+        "effectId": "bloodFueledRune",
+        "duration": "forever",
+        "triggers": [
+          {
+            "on": "TallyChanged",
+            "match": "event.name == 'gloryKills'",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "bloodFueledBoost"
+            },
+            "map": {
+              "target": "holder",
+              "source": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "effectId": "lavaBurn",
+        "duration": "seconds",
+        "seconds": 1,
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 15,
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "purpleGooSlow",
+        "duration": "seconds",
+        "seconds": 1,
+        "grantsTags": [
+          "Slowed"
+        ]
+      },
+      {
+        "effectId": "zombieClaw",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10,
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "impFireball",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 18,
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "soldierBlaster",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 15,
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "arachnotronBolt",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 22,
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "cacodemonBite",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 35,
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "knightSlam",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 40,
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "revenantMissile",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 28,
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "mancubusBlast",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 30,
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "whiplashWhip",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 25,
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "marauderAxe",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 45,
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "archvileFlame",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 35,
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "tyrantRocket",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 120,
+        "absorbedBy": "armour"
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "Staggered"
+      },
+      {
+        "tag": "OnFire"
+      },
+      {
+        "tag": "Frozen",
+        "blocks": [
+          "MoveAction"
+        ]
+      },
+      {
+        "tag": "BloodFueled"
+      },
+      {
+        "tag": "Slowed"
+      },
+      {
+        "tag": "player"
+      },
+      {
+        "tag": "enemy"
+      },
+      {
+        "tag": "heavy"
+      },
+      {
+        "tag": "super-heavy"
+      },
+      {
+        "tag": "boss"
+      }
+    ],
+    "CueDefs": [
+      {
+        "cue": "shotgun-blast",
+        "sound": "sfx_shotgun_fire",
+        "visual": "vfx_muzzle_flash"
+      },
+      {
+        "cue": "glory-kill-crunch",
+        "sound": "sfx_glory_kill",
+        "visual": "vfx_blood_burst"
+      },
+      {
+        "cue": "chainsaw-rev",
+        "sound": "sfx_chainsaw",
+        "visual": "vfx_ammo_pinata"
+      },
+      {
+        "cue": "flame-belch-whoosh",
+        "sound": "sfx_flame_belch",
+        "visual": "vfx_fire_cone"
+      },
+      {
+        "cue": "ice-bomb-shatter",
+        "sound": "sfx_ice_bomb",
+        "visual": "vfx_frost_nova"
+      },
+      {
+        "cue": "bfg-detonation",
+        "sound": "sfx_bfg_blast",
+        "visual": "vfx_argent_plasma"
+      },
+      {
+        "cue": "armour-pickup",
+        "sound": "sfx_armour_chime",
+        "visual": "vfx_armour_spark"
+      },
+      {
+        "cue": "stagger-flash",
+        "sound": "sfx_stagger_ding",
+        "visual": "vfx_orange_highlight"
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "slime-pool",
+        "effect": "lavaBurn",
+        "interval": 1
+      },
+      {
+        "hazardId": "lava-pool",
+        "effect": "lavaBurn",
+        "interval": 0.5
+      },
+      {
+        "hazardId": "purple-goo",
+        "effect": "purpleGooSlow",
+        "interval": 0.5
+      },
+      {
+        "hazardId": "tentacle-ambush",
+        "effect": "zombieClaw",
+        "interval": 2
+      },
+      {
+        "hazardId": "buff-totem-aura",
+        "effect": "bloodFueledBoost",
+        "interval": 1
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "healthPack",
+        "stack": 1,
+        "useEffect": "healthPack",
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "armourShard",
+        "stack": 1,
+        "useEffect": "armourShard",
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "ammoShells",
+        "stack": 1,
+        "useEffect": "ammoShellsRefill",
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "ammoBullets",
+        "stack": 1,
+        "useEffect": "ammoBulletsRefill",
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "empyreanKey",
+        "stack": 6,
+        "consumedOnUse": false
+      },
+      {
+        "itemId": "sentinelBattery",
+        "stack": 10,
+        "consumedOnUse": false
+      },
+      {
+        "itemId": "automap",
+        "stack": 1,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "cheatCode",
+        "stack": 15,
+        "consumedOnUse": false
+      }
+    ],
+    "LootTables": [
+      {
+        "tableId": "chainsaw-ammo",
+        "entries": [
+          {
+            "itemId": "ammoShells",
+            "weight": 1,
+            "chance": 1,
+            "min": 8,
+            "max": 8
+          },
+          {
+            "itemId": "ammoBullets",
+            "weight": 1,
+            "chance": 1,
+            "min": 20,
+            "max": 20
+          }
+        ]
+      },
+      {
+        "tableId": "flame-armour",
+        "entries": [
+          {
+            "itemId": "armourShard",
+            "weight": 1,
+            "chance": 1,
+            "min": 1,
+            "max": 3
+          }
+        ]
+      },
+      {
+        "tableId": "ice-health",
+        "entries": [
+          {
+            "itemId": "healthPack",
+            "weight": 1,
+            "chance": 1,
+            "min": 1,
+            "max": 2
+          }
+        ]
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "weaponPoints",
+        "start": 0,
+        "max": 99,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "praetorTokens",
+        "start": 0,
+        "max": 99,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "sentinelBatteries",
+        "start": 0,
+        "max": 20,
+        "keptAcross": "saved"
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "suit-dash-refill",
+        "sells": "dashRefill",
+        "price": 2,
+        "currency": "praetorTokens",
+        "kind": "unlock",
+        "stock": 1,
+        "restocks": "never"
+      },
+      {
+        "offerId": "suit-faster-flame-belch",
+        "sells": "fasterFlameBelch",
+        "price": 2,
+        "currency": "praetorTokens",
+        "kind": "unlock",
+        "stock": 1,
+        "restocks": "never"
+      },
+      {
+        "offerId": "mod-sticky-bombs",
+        "sells": "sticky-bombs",
+        "price": 1,
+        "currency": "weaponPoints",
+        "kind": "ability",
+        "stock": 1,
+        "restocks": "never"
+      },
+      {
+        "offerId": "mod-micro-missiles",
+        "sells": "micro-missiles",
+        "price": 1,
+        "currency": "weaponPoints",
+        "kind": "ability",
+        "stock": 1,
+        "restocks": "never"
+      },
+      {
+        "offerId": "mod-meat-hook-mastery",
+        "sells": "meat-hook-mastery",
+        "price": 3,
+        "currency": "weaponPoints",
+        "kind": "unlock",
+        "stock": 1,
+        "restocks": "never"
+      },
+      {
+        "offerId": "fortress-sentinel-crystal",
+        "sells": "sentinelCrystal",
+        "price": 2,
+        "currency": "sentinelBatteries",
+        "kind": "unlock",
+        "stock": 1,
+        "restocks": "never"
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "dashRefill",
+        "grants": "faster-dash-recharge"
+      },
+      {
+        "unlockId": "fasterFlameBelch",
+        "grants": "reduced-flame-belch-cooldown"
+      },
+      {
+        "unlockId": "meat-hook-mastery",
+        "grants": "burning-meathook"
+      },
+      {
+        "unlockId": "sentinelCrystal",
+        "grants": "max-health-armour-ammo-upgrade"
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "mission-glory-kills",
+        "counts": {
+          "event": "TallyChanged",
+          "target": "gloryKills"
+        },
+        "required": 5,
+        "perPlayer": true,
+        "reward": {
+          "currency": "weaponPoints",
+          "amount": 1
+        },
+        "lists": [
+          "mission"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "mission-weakpoints",
+        "counts": {
+          "event": "TagChanged",
+          "target": "WeakpointDestroyed"
+        },
+        "required": 3,
+        "perPlayer": true,
+        "reward": {
+          "currency": "weaponPoints",
+          "amount": 1
+        },
+        "lists": [
+          "mission"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "mission-slayer-gate",
+        "counts": {
+          "event": "EncounterCleared",
+          "target": "slayer-gate-1"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "reward": {
+          "currency": "weaponPoints",
+          "amount": 3
+        },
+        "lists": [
+          "mission"
+        ],
+        "total": false
+      }
+    ]
+  },
+  "tuningNote": "Numbers are designed to fit Doom Eternal's combat pacing (100 base / 200 max health, 150 max armour, 24 max shells, 3 chainsaw fuel pips) where exact published damage values vary by weapon mod and difficulty; speeds are in metres per second, ranges in metres, and cooldowns and durations in seconds.",
+  "tuningGaps": [
+    "Per-demon weakpoint definitions (destructible turret/cannon parts with separate health pools and stagger/falters on break)",
+    "Glory Kill stagger health threshold per demon tier (e.g. 25% for fodder, 18% for heavy) is hardcoded in link expressions rather than EntityDefs",
+    "Weapon mod mastery challenges and alternate-fire ammo/cooldown overrides on WeaponDefs",
+    "Chainsaw fuel cost scaling by demon weight class (1 pip for fodder, 3 pips for heavy; super-heavies immune)"
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PickupSpawned (from Pickups and loot).",
+        "ids": [
+          "pickups",
+          "PickupSpawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for LevelCompleted and not all have an order, so they run in file order.",
+        "ids": [
+          "LevelCompleted"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for EncounterCleared and not all have an order, so they run in file order.",
+        "ids": [
+          "EncounterCleared"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "7 links wait for AbilityActivated and not all have an order, so they run in file order.",
+        "ids": [
+          "AbilityActivated"
+        ]
+      }
+    ],
+    "modules": [
+      "spawning",
+      "space",
+      "interaction",
+      "zones",
+      "levels",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "pathfinding",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "triggers",
+      "objectives",
+      "tallies",
+      "win",
+      "encounters",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "spawning",
+      "space",
+      "interaction",
+      "levels",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "objectives",
+      "win",
+      "progression",
+      "motion",
+      "pathfinding",
+      "zones",
+      "triggers",
+      "tallies",
+      "encounters",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Pickups and loot",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 36,
+    "totalSystems": 81,
+    "usedPercent": 44,
+    "usedModules": 23,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Push-forward resource loop: combat shotgun staggers an imp (enemy-stagger), Glory Kill executes it for health and Blood Punch, Flame Belch and Ice Bomb tag a zombie (refusing MoveAction while Frozen), Chainsaw spends fuel to kill it and spawn pickups, PickedUp refills shells, and 20 s later fuel recharges",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "shotgun-fire",
+              "target": "imp#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "slayer",
+              "attribute": "shells",
+              "by": -1,
+              "source": "shotgun-fire"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "combatShotgunHit",
+              "target": "imp#1",
+              "source": "slayer"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "enemy-stagger",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Staggered",
+              "entityId": "imp#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "glory-kill",
+              "target": "imp#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "glory-kill-execute",
+            "send": "Kill",
+            "fields": {
+              "cause": "glory-kill",
+              "entityId": "imp#1",
+              "by": "slayer"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "glory-kill-execute",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "gloryKillHeal",
+              "source": "glory-kill",
+              "target": "slayer"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "glory-kill-execute",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "bloodPunch",
+              "by": 1,
+              "source": "glory-kill",
+              "entityId": "slayer"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "glory-kill-execute",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "gloryKills",
+              "amount": 1
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "kill-tally",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "kills",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "flame-belch",
+              "target": "zombie#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "flame-belch-burn",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "onFire",
+              "target": "zombie#1",
+              "source": "slayer"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "zombie#1",
+              "tag": "OnFire"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "ice-bomb",
+              "target": "zombie#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ice-bomb-freeze",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "frozen",
+              "target": "zombie#1",
+              "source": "slayer"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "zombie#1",
+              "tag": "Frozen"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveAction",
+            "fields": {
+              "entityId": "zombie#1",
+              "action": "walk",
+              "phase": "pressed"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "chainsaw",
+              "target": "zombie#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "chainsaw-execute",
+            "send": "Kill",
+            "fields": {
+              "cause": "chainsaw",
+              "entityId": "zombie#1",
+              "by": "slayer"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "chainsaw-execute",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "chainsaw-ammo",
+              "at": "target"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "slayer",
+              "attribute": "fuel",
+              "by": -1,
+              "source": "chainsaw"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "burning-drops-armour",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "flame-armour",
+              "at": "dead"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "frozen-drops-health",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "ice-health",
+              "at": "dead"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "kill-tally",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "kills",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "fuel-recharge-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "fuelRecharge",
+              "seconds": 20,
+              "for": "slayer"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "pickup-instant-resource",
+            "send": "ApplyEffect",
+            "fields": {
+              "source": "pickup",
+              "effectId": "ammoShellsRefill",
+              "target": "slayer"
+            },
+            "on": "PickedUp"
+          },
+          {
+            "link": "attributes.effect-ends",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "frozen",
+              "target": "zombie#1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "zombie#1",
+              "tag": "Frozen"
+            },
+            "on": "EffectRemoved"
+          },
+          {
+            "link": "attributes.effect-ends",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "onFire",
+              "target": "zombie#1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "zombie#1",
+              "tag": "OnFire"
+            },
+            "on": "EffectRemoved"
+          },
+          {
+            "link": "fuel-recharge-done",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "fuel",
+              "by": 1,
+              "source": "recharge",
+              "entityId": "slayer"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "TagChanged",
+          "AbilityActivated",
+          "Died",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "AbilityActivated",
+          "EffectApplied",
+          "TagChanged",
+          "AbilityActivated",
+          "EffectApplied",
+          "TagChanged",
+          "AbilityActivated",
+          "Died",
+          "PickupSpawned",
+          "AttributeChanged",
+          "PickupSpawned",
+          "PickupSpawned",
+          "TallyChanged",
+          "PickedUp",
+          "AttributeChanged",
+          "EffectApplied",
+          "TimerExpired",
+          "EffectRemoved",
+          "TagChanged",
+          "TimerExpired",
+          "EffectRemoved",
+          "TagChanged",
+          "TimerExpired",
+          "AttributeChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Ammo economy, armour soak, Extra Life (1-UP) revive, and Game Over: firing BFG-9000 spends 2 bfgCells and a second shot is refused; Mancubus blast soaks 15 armour before hitting health; second blast kills Slayer and Extra Life revives him at max health (100); Tyrant rocket kills Slayer with 0 lives left, declaring out-of-lives loss",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "bfg-9000",
+              "target": "mancubus#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "slayer",
+              "attribute": "bfgCells",
+              "by": -2,
+              "source": "bfg-9000"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "bfg-9000",
+              "target": "mancubus#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "mancubusBlast",
+              "target": "slayer",
+              "source": "mancubus#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "mancubusBlast",
+              "target": "slayer",
+              "source": "mancubus#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "slayer",
+              "cause": "health",
+              "by": "mancubus#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "vitals.death-costs-life",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "game",
+              "count": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "extra-life-revive",
+            "send": "Revive",
+            "fields": {
+              "health": "max",
+              "entityId": "slayer"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "attributes.revive-health",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "slayer",
+              "attribute": "health",
+              "to": 100,
+              "source": "revive"
+            },
+            "on": "Revived"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "tyrantRocket",
+              "target": "slayer",
+              "source": "tyrant#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "slayer",
+              "cause": "health",
+              "by": "tyrant#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "vitals.death-costs-life",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "game",
+              "count": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-lives-out",
+            "send": "DeclareOutcome",
+            "fields": {
+              "loser": "player",
+              "reason": "out of lives"
+            },
+            "on": "LivesOut"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "Revived",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "LivesOut",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Slayer movement & Rune trigger: dash spends Motion.resources.dash (2 -> 1), immediate second dash is refused by cooldown, after 0.75 s second dash spends 1 -> 0, third dash is refused at 0 charges; Meat Hook applies pull force; Glory Kill triggers Blood Fueled rune effect",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "dash"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dash-moves",
+            "send": "MoveAction",
+            "fields": {
+              "action": "dash",
+              "phase": "pressed",
+              "entityId": "slayer"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "dash"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "dash"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dash-moves",
+            "send": "MoveAction",
+            "fields": {
+              "action": "dash",
+              "phase": "pressed",
+              "entityId": "slayer"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "dash"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dash-moves",
+            "send": "MoveAction",
+            "fields": {
+              "action": "dash",
+              "phase": "pressed",
+              "entityId": "slayer"
+            },
+            "on": "AbilityActivated",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "meathook",
+              "target": "imp#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "meathook-pull",
+            "send": "ApplyForce",
+            "fields": {
+              "force": "pull",
+              "entityId": "slayer"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "glory-kill",
+              "target": "imp#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "glory-kill-execute",
+            "send": "Kill",
+            "fields": {
+              "cause": "glory-kill",
+              "entityId": "imp#1",
+              "by": "slayer"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "glory-kill-execute",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "gloryKillHeal",
+              "source": "glory-kill",
+              "target": "slayer"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "glory-kill-execute",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "bloodPunch",
+              "by": 1,
+              "source": "glory-kill",
+              "entityId": "slayer"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "glory-kill-execute",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "gloryKills",
+              "amount": 1
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "kill-tally",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "kills",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "trigger:EffectDefs.bloodFueledRune",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "bloodFueledBoost",
+              "target": "slayer",
+              "source": "slayer"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "slayer",
+              "tag": "BloodFueled"
+            },
+            "on": "EffectApplied"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "MoveStateChanged",
+          "AbilityActivated",
+          "MoveStateChanged",
+          "AbilityActivated",
+          "AbilityActivated",
+          "AbilityActivated",
+          "Died",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "EffectApplied",
+          "TagChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Multi-wave arena & Slayer Gate unlock: loading cultist-base opens round scope, TriggerEntered on slayer-gate-1 starts the 2-wave encounter, wave 1 spawns imp#1 and zombie#1, killing both spawns wave 2 (arachnotron#1), and killing it clears the encounter and grants empyreanKey",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "cultist-base"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "cultist-base"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "arena-trigger",
+            "send": "StartEncounter",
+            "fields": {
+              "encounterId": "slayer-gate-1"
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "imp",
+              "owner": "slayer-gate-1"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "zombie",
+              "owner": "slayer-gate-1"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "slayer-gate-1",
+              "entityId": "imp#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "slayer-gate-1",
+              "entityId": "zombie#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "imp#1",
+              "cause": "combat",
+              "by": "slayer"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "kill-tally",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "kills",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "imp#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "zombie#1",
+              "cause": "combat",
+              "by": "slayer"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "kill-tally",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "kills",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "zombie#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.next-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "arachnotron",
+              "owner": "slayer-gate-1"
+            },
+            "on": "EncounterGroupCleared"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "slayer-gate-1",
+              "entityId": "arachnotron#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "arachnotron#1",
+              "cause": "combat",
+              "by": "slayer"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "kill-tally",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "kills",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "arachnotron#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "slayer-gate-unlock",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "slayer",
+              "itemId": "empyreanKey",
+              "count": 1
+            },
+            "on": "EncounterCleared"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "TriggerEntered",
+          "EncounterStarted",
+          "EntitySpawned",
+          "EntitySpawned",
+          "Died",
+          "TallyChanged",
+          "Died",
+          "TallyChanged",
+          "EncounterGroupCleared",
+          "EntitySpawned",
+          "Died",
+          "TallyChanged",
+          "EncounterCleared",
+          "ItemAdded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Campaign finale & win-final-level: loading final-sin starts the Icon of Sin boss encounter; defeating the boss clears the encounter, completes final-sin, declares campaign victory through win-final-level, closes the round scope, and grants 1000 XP",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "final-sin"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "final-sin"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "levels.start-encounter",
+            "send": "StartEncounter",
+            "fields": {
+              "encounterId": "icon-of-sin-boss"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "icon-of-sin",
+              "owner": "icon-of-sin-boss"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "icon-of-sin-boss",
+              "entityId": "icon-of-sin#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "crucibleFinisher",
+              "target": "icon-of-sin#1",
+              "source": "slayer"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "icon-of-sin#1",
+              "cause": "health",
+              "by": "slayer"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "kill-tally",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "kills",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "icon-of-sin#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "final-sin"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "completed"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "level-xp",
+            "send": "GrantXP",
+            "fields": {
+              "playerId": "p1",
+              "amount": 1000,
+              "reason": "level-clear"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "rule:win-final-level",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "final level"
+            },
+            "on": "LevelCompleted"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "EncounterStarted",
+          "EntitySpawned",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "TallyChanged",
+          "EncounterCleared",
+          "LevelCompleted",
+          "OutcomeReached",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Praetor Suit & Weapon Mod progression via Shop: buying dashRefill spends 2 Praetor Tokens and grants the unlock (repeat purchase is refused at 0 tokens); buying sticky-bombs spends 1 Weapon Point and grants the mod ability to Slayer",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "suit-dash-refill"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-unlock",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "dashRefill"
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "suit-dash-refill"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "mod-sticky-bombs"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-ability",
+            "send": "GrantAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "sticky-bombs"
+            },
+            "on": "Purchased"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "Unlocked",
+          "CurrencyChanged",
+          "Purchased",
+          "AbilityGranted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

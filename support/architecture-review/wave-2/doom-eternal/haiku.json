@@ -1,0 +1,6674 @@
+{
+  "id": "doom-eternal",
+  "name": "Doom Eternal",
+  "type": "Action: fast first-person shooter with arena combat and a resource loop",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 2)"
+  },
+  "preset": "Combat",
+  "engine": "ue",
+  "players": "1",
+  "summary": "One Doom Slayer in a campaign of arenas: each arena locks its gate, waves of demons spawn group by group, and the Slayer keeps himself alive by glory killing staggered demons, by refuelling the chainsaw from kills, and by picking up ammo and armour. Death reloads from a checkpoint. The Doom Hunter in the final arena ends the game.",
+  "settings": {
+    "view": "first-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "checkpoint",
+    "world": "save",
+    "time": "realtime",
+    "players": "solo"
+  },
+  "modules": [
+    "motion",
+    "combat",
+    "abilities",
+    "attributes",
+    "vitals",
+    "ai",
+    "perception",
+    "encounters",
+    "spawning",
+    "pickups",
+    "inventory",
+    "interaction",
+    "levels",
+    "scoring",
+    "win"
+  ],
+  "strategies": [
+    "move-character",
+    "calc-add-multiply",
+    "points-elimination",
+    "win-final-level",
+    "spawn-checkpoint"
+  ],
+  "ruleSettings": {
+    "win-final-level": {
+      "finalLevel": "final-arena",
+      "side": "player"
+    }
+  },
+  "lifetimes": {
+    "Inventories": "saved",
+    "Loadouts": "run",
+    "AttributeState": {
+      "default": "round",
+      "player": "run"
+    },
+    "GrantedAbilities": {
+      "default": "round",
+      "player": "run"
+    },
+    "Fixtures": "round"
+  },
+  "needs": [],
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "if": {
+        "reads": [],
+        "test": "event.levelId != ''"
+      },
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "id": "arena-encounter",
+      "on": "LevelLoaded",
+      "send": "StartEncounter",
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "default(LevelDefs[event.levelId].encounter, '') != ''"
+      },
+      "map": {
+        "encounterId": "LevelDefs[event.levelId].encounter"
+      },
+      "order": 2
+    },
+    {
+      "id": "gate-close",
+      "on": "EncounterStarted",
+      "send": "SetFixture",
+      "set": {
+        "entityId": "arena-gate",
+        "state": "closed",
+        "by": "encounter"
+      },
+      "order": 1
+    },
+    {
+      "id": "gate-open",
+      "on": "EncounterCleared",
+      "send": "SetFixture",
+      "set": {
+        "entityId": "arena-gate",
+        "state": "open",
+        "by": "encounter"
+      },
+      "order": 1
+    },
+    {
+      "use": "encounters.clear-level",
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "order": 2
+    },
+    {
+      "id": "glory-kill",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "LifeState",
+          "Players"
+        ],
+        "test": "default(LifeState[event.entityId].downed, false) == true"
+      },
+      "sends": [
+        {
+          "send": "Kill",
+          "set": {
+            "cause": "glory"
+          },
+          "map": {
+            "entityId": "event.entityId",
+            "by": "Players[event.playerId].entityId"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "glorySlayerHeal"
+          },
+          "map": {
+            "target": "Players[event.playerId].entityId",
+            "source": "event.entityId"
+          }
+        }
+      ],
+      "order": 1
+    },
+    {
+      "id": "demon-loot",
+      "on": "Died",
+      "send": "SpawnPickup",
+      "if": {
+        "reads": [
+          "Tags",
+          "EntityRegistry"
+        ],
+        "test": "hasTag(event.entityId, 'demon')"
+      },
+      "map": {
+        "tableId": "EntityRegistry[event.entityId].defId",
+        "at": "'arena'"
+      },
+      "order": 1
+    },
+    {
+      "id": "slayer-checkpoint",
+      "on": "Died",
+      "send": "Revive",
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "default(EntityRegistry[event.entityId].defId, '') == 'slayer'"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "set": {
+        "health": "max"
+      },
+      "order": 2
+    },
+    {
+      "id": "weapon-damage",
+      "on": "Hit",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "WeaponDefs"
+        ],
+        "test": "exists(WeaponDefs[event.weaponId].damageEffect)"
+      },
+      "map": {
+        "effectId": "WeaponDefs[event.weaponId].damageEffect",
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "enemy-attack",
+      "on": "AbilityActivated",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "has(AbilityDefs[event.abilityId].tags, 'enemy')"
+      },
+      "map": {
+        "effectId": "first(AbilityDefs[event.abilityId].effects)",
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "pickup-use",
+      "on": "ItemPickedUp",
+      "send": "UseItem",
+      "map": {
+        "containerId": "event.containerId",
+        "itemId": "event.itemId",
+        "target": "event.containerId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "knockout-score",
+      "on": "Died",
+      "send": "AwardPoints",
+      "if": {
+        "reads": [
+          "Tags",
+          "Players"
+        ],
+        "test": "hasTag(event.entityId, 'demon') and count(where(Players, 'entityId', event.by)) > 0"
+      },
+      "map": {
+        "who": "first(where(Players, 'entityId', event.by)).playerId"
+      },
+      "set": {
+        "reason": "knockout"
+      },
+      "expr": {
+        "points": "1"
+      },
+      "order": 3
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Glory kill loop: the Slayer fires two shotgun blasts (one second apart, the cooldown between) at an imp; the second takes its demon health to zero, so it is knocked down (atZero down). A press of Interact on the downed imp completes at once, and the glory kill sends Kill with cause glory and heals the Slayer by 25 (60 health to 85); the imp's loot table is rolled and the knockout scores one point and shells are spent (20 to 18)",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Slayer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "slayer"
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "arena-1",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "slayer",
+            "defId": "slayer",
+            "owner": "p1"
+          },
+          {
+            "entityId": "imp1",
+            "defId": "imp",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "slayer",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "imp1",
+            "tags": [
+              "enemy",
+              "demon"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "slayer",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "imp1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "slayer",
+            "attribute": "health",
+            "base": 60,
+            "current": 60,
+            "max": 100
+          },
+          {
+            "entityId": "slayer",
+            "attribute": "shells",
+            "base": 20,
+            "current": 20,
+            "max": 200
+          },
+          {
+            "entityId": "imp1",
+            "attribute": "demonHealth",
+            "base": 60,
+            "current": 60,
+            "max": 60
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "slayer",
+            "abilityId": "fire-shotgun",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "Loadouts": [
+          {
+            "playerId": "p1",
+            "slots": [],
+            "equipped": "shotgun-slayer"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 200,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "armor",
+            "min": 0,
+            "max": 200,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "demonHealth",
+            "min": 0,
+            "max": 4000,
+            "default": 0,
+            "atZero": "down"
+          },
+          {
+            "attribute": "shells",
+            "min": 0,
+            "max": 200,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "plasma",
+            "min": 0,
+            "max": 300,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "fuel",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "fire-shotgun",
+            "cost": 1,
+            "costAttribute": "shells",
+            "cooldown": 0.9,
+            "effects": [
+              "shotgunBlast"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "ranged"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "fire-plasma",
+            "cost": 1,
+            "costAttribute": "plasma",
+            "cooldown": 0.2,
+            "effects": [
+              "plasmaBolt"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "ranged"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "chainsaw",
+            "cost": 5,
+            "costAttribute": "fuel",
+            "cooldown": 0.25,
+            "effects": [
+              "chainsawCut"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "imp-fireball",
+            "cost": 0,
+            "cooldown": 2.5,
+            "effects": [
+              "impFireball"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "ranged"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 25
+            }
+          },
+          {
+            "abilityId": "pinky-bite",
+            "cost": 0,
+            "cooldown": 1.5,
+            "effects": [
+              "pinkyBite"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "melee"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 2
+            }
+          },
+          {
+            "abilityId": "revenant-missile",
+            "cost": 0,
+            "cooldown": 3,
+            "effects": [
+              "revenantMissile"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "ranged"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 30
+            }
+          },
+          {
+            "abilityId": "doom-hunter-slam",
+            "cost": 0,
+            "cooldown": 4,
+            "effects": [
+              "doomHunterSlam"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "melee"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 6
+            }
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "shotgun-slayer",
+            "ability": "fire-shotgun",
+            "damageEffect": "shotgunBlast",
+            "range": "close, wide"
+          },
+          {
+            "weaponId": "plasma-slayer",
+            "ability": "fire-plasma",
+            "damageEffect": "plasmaBolt",
+            "range": "medium, hitscan"
+          },
+          {
+            "weaponId": "chainsaw-slayer",
+            "ability": "chainsaw",
+            "damageEffect": "chainsawCut",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "shotgunBlast",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 50,
+            "damageType": "shotgun"
+          },
+          {
+            "effectId": "plasmaBolt",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 12,
+            "damageType": "plasma"
+          },
+          {
+            "effectId": "chainsawCut",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "damageType": "melee"
+          },
+          {
+            "effectId": "impFireball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 14,
+            "damageType": "fire",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "pinkyBite",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "damageType": "melee",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "revenantMissile",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 22,
+            "damageType": "missile",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "doomHunterSlam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 35,
+            "damageType": "melee",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "glorySlayerHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "healthPackEffect",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "armorShardEffect",
+            "duration": "instant",
+            "attribute": "armor",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "ammoShells",
+            "duration": "instant",
+            "attribute": "shells",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "ammoPlasma",
+            "duration": "instant",
+            "attribute": "plasma",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "ammoFuel",
+            "duration": "instant",
+            "attribute": "fuel",
+            "attributeChange": "add",
+            "amount": 25
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "imp",
+            "entries": [
+              {
+                "itemId": "plasmaCell",
+                "weight": 3,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "healthPack",
+                "weight": 2,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "shells",
+                "weight": 1,
+                "chance": 0.2,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "pinky",
+            "entries": [
+              {
+                "itemId": "fuelCanister",
+                "weight": 3,
+                "chance": 0.6,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "armorShard",
+                "weight": 1,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "revenant",
+            "entries": [
+              {
+                "itemId": "shells",
+                "weight": 2,
+                "chance": 0.6,
+                "min": 1,
+                "max": 2
+              },
+              {
+                "itemId": "armorShard",
+                "weight": 1,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "doom-hunter",
+            "entries": [
+              {
+                "itemId": "healthPack",
+                "weight": 1,
+                "chance": 1,
+                "min": 2,
+                "max": 2
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "healthPack",
+            "stack": 10,
+            "useEffect": "healthPackEffect",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "armorShard",
+            "stack": 10,
+            "useEffect": "armorShardEffect",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "shells",
+            "stack": 20,
+            "useEffect": "ammoShells",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "plasmaCell",
+            "stack": 20,
+            "useEffect": "ammoPlasma",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "fuelCanister",
+            "stack": 5,
+            "useEffect": "ammoFuel",
+            "consumedOnUse": true
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "imp",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "pinky",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "revenant",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "doom-hunter",
+            "holdSeconds": 0,
+            "range": 3,
+            "result": "CompleteInteraction"
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "arena-1",
+            "map": "arena_1",
+            "next": "arena-2",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "arena-1",
+            "tags": [
+              "arena"
+            ]
+          },
+          {
+            "levelId": "arena-2",
+            "map": "arena_2",
+            "next": "final-arena",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "arena-2",
+            "tags": [
+              "arena"
+            ]
+          },
+          {
+            "levelId": "final-arena",
+            "map": "final_arena",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "final-doom-hunter",
+            "tags": [
+              "arena",
+              "boss"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "arena-1",
+            "groups": [
+              [
+                "imp",
+                "imp",
+                "pinky"
+              ],
+              [
+                "revenant",
+                "imp",
+                "imp"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "arena"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "arena-2",
+            "groups": [
+              [
+                "pinky",
+                "pinky",
+                "revenant"
+              ],
+              [
+                "imp",
+                "imp",
+                "imp",
+                "revenant"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "arena"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "final-doom-hunter",
+            "groups": [
+              [
+                "doom-hunter"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "arena",
+              "boss"
+            ],
+            "rewardPool": ""
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "slayer",
+            "prefab": "slayer",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "armor": 0,
+              "shells": 20,
+              "plasma": 50,
+              "fuel": 100
+            },
+            "startAbilities": [
+              "fire-shotgun",
+              "fire-plasma",
+              "chainsaw"
+            ],
+            "dataLifetime": "run",
+            "movementProfile": "slayer",
+            "maxAttributes": {
+              "health": 200,
+              "armor": 200,
+              "shells": 200,
+              "plasma": 300,
+              "fuel": 100
+            }
+          },
+          {
+            "defId": "imp",
+            "prefab": "imp",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 60
+            },
+            "startAbilities": [
+              "imp-fireball"
+            ],
+            "poolSize": 12,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-walker",
+            "tuning": {
+              "windUpSeconds": 0.6
+            }
+          },
+          {
+            "defId": "pinky",
+            "prefab": "pinky",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 180
+            },
+            "startAbilities": [
+              "pinky-bite"
+            ],
+            "poolSize": 6,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-charger",
+            "tuning": {
+              "windUpSeconds": 0.8
+            }
+          },
+          {
+            "defId": "revenant",
+            "prefab": "revenant",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 250
+            },
+            "startAbilities": [
+              "revenant-missile"
+            ],
+            "poolSize": 4,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-walker",
+            "tuning": {
+              "missileCooldownSeconds": 3
+            }
+          },
+          {
+            "defId": "doom-hunter",
+            "prefab": "doom-hunter",
+            "startTags": [
+              "enemy",
+              "demon",
+              "boss"
+            ],
+            "startAttributes": {
+              "demonHealth": 4000
+            },
+            "startAbilities": [
+              "doom-hunter-slam"
+            ],
+            "dataLifetime": "entity",
+            "movementProfile": "demon-boss",
+            "maxAttributes": {
+              "demonHealth": 4000
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "fire-shotgun",
+            "target": "imp1"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "slayer",
+            "target": "imp1",
+            "weaponId": "shotgun-slayer",
+            "abilityId": "fire-shotgun"
+          }
+        },
+        {
+          "wait": 1
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "fire-shotgun",
+            "target": "imp1"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "slayer",
+            "target": "imp1",
+            "weaponId": "shotgun-slayer",
+            "abilityId": "fire-shotgun"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "imp1",
+            "phase": "pressed"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "fire-shotgun",
+            "target": "imp1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "imp1",
+            "cause": "glory",
+            "by": "slayer"
+          }
+        },
+        {
+          "send": "SpawnPickup",
+          "fields": {
+            "tableId": "imp"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "imp1"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "entityId": "imp1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "imp1",
+            "cause": "glory"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['slayer']['health'].current == 85",
+        "AttributeState['slayer']['shells'].current == 18",
+        "LifeState['imp1'].alive == false",
+        "Scores['p1'].points == 1"
+      ]
+    },
+    {
+      "name": "Armour soaks a fireball: an imp's fireball (14, absorbed by armour first) lands on the Slayer with 25 armour; the armour takes all 14 (to 11) and health stays at 90",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Slayer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "slayer"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "slayer",
+            "defId": "slayer",
+            "owner": "p1"
+          },
+          {
+            "entityId": "imp1",
+            "defId": "imp",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "slayer",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "imp1",
+            "tags": [
+              "enemy",
+              "demon"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "slayer",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "imp1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "slayer",
+            "attribute": "health",
+            "base": 90,
+            "current": 90,
+            "max": 100
+          },
+          {
+            "entityId": "slayer",
+            "attribute": "armor",
+            "base": 25,
+            "current": 25,
+            "max": 200
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 200,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "armor",
+            "min": 0,
+            "max": 200,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "demonHealth",
+            "min": 0,
+            "max": 4000,
+            "default": 0,
+            "atZero": "down"
+          },
+          {
+            "attribute": "shells",
+            "min": 0,
+            "max": 200,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "plasma",
+            "min": 0,
+            "max": 300,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "fuel",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "fire-shotgun",
+            "cost": 1,
+            "costAttribute": "shells",
+            "cooldown": 0.9,
+            "effects": [
+              "shotgunBlast"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "ranged"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "fire-plasma",
+            "cost": 1,
+            "costAttribute": "plasma",
+            "cooldown": 0.2,
+            "effects": [
+              "plasmaBolt"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "ranged"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "chainsaw",
+            "cost": 5,
+            "costAttribute": "fuel",
+            "cooldown": 0.25,
+            "effects": [
+              "chainsawCut"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "imp-fireball",
+            "cost": 0,
+            "cooldown": 2.5,
+            "effects": [
+              "impFireball"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "ranged"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 25
+            }
+          },
+          {
+            "abilityId": "pinky-bite",
+            "cost": 0,
+            "cooldown": 1.5,
+            "effects": [
+              "pinkyBite"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "melee"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 2
+            }
+          },
+          {
+            "abilityId": "revenant-missile",
+            "cost": 0,
+            "cooldown": 3,
+            "effects": [
+              "revenantMissile"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "ranged"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 30
+            }
+          },
+          {
+            "abilityId": "doom-hunter-slam",
+            "cost": 0,
+            "cooldown": 4,
+            "effects": [
+              "doomHunterSlam"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "melee"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 6
+            }
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "shotgun-slayer",
+            "ability": "fire-shotgun",
+            "damageEffect": "shotgunBlast",
+            "range": "close, wide"
+          },
+          {
+            "weaponId": "plasma-slayer",
+            "ability": "fire-plasma",
+            "damageEffect": "plasmaBolt",
+            "range": "medium, hitscan"
+          },
+          {
+            "weaponId": "chainsaw-slayer",
+            "ability": "chainsaw",
+            "damageEffect": "chainsawCut",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "shotgunBlast",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 50,
+            "damageType": "shotgun"
+          },
+          {
+            "effectId": "plasmaBolt",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 12,
+            "damageType": "plasma"
+          },
+          {
+            "effectId": "chainsawCut",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "damageType": "melee"
+          },
+          {
+            "effectId": "impFireball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 14,
+            "damageType": "fire",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "pinkyBite",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "damageType": "melee",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "revenantMissile",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 22,
+            "damageType": "missile",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "doomHunterSlam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 35,
+            "damageType": "melee",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "glorySlayerHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "healthPackEffect",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "armorShardEffect",
+            "duration": "instant",
+            "attribute": "armor",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "ammoShells",
+            "duration": "instant",
+            "attribute": "shells",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "ammoPlasma",
+            "duration": "instant",
+            "attribute": "plasma",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "ammoFuel",
+            "duration": "instant",
+            "attribute": "fuel",
+            "attributeChange": "add",
+            "amount": 25
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "imp",
+            "entries": [
+              {
+                "itemId": "plasmaCell",
+                "weight": 3,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "healthPack",
+                "weight": 2,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "shells",
+                "weight": 1,
+                "chance": 0.2,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "pinky",
+            "entries": [
+              {
+                "itemId": "fuelCanister",
+                "weight": 3,
+                "chance": 0.6,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "armorShard",
+                "weight": 1,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "revenant",
+            "entries": [
+              {
+                "itemId": "shells",
+                "weight": 2,
+                "chance": 0.6,
+                "min": 1,
+                "max": 2
+              },
+              {
+                "itemId": "armorShard",
+                "weight": 1,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "doom-hunter",
+            "entries": [
+              {
+                "itemId": "healthPack",
+                "weight": 1,
+                "chance": 1,
+                "min": 2,
+                "max": 2
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "healthPack",
+            "stack": 10,
+            "useEffect": "healthPackEffect",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "armorShard",
+            "stack": 10,
+            "useEffect": "armorShardEffect",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "shells",
+            "stack": 20,
+            "useEffect": "ammoShells",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "plasmaCell",
+            "stack": 20,
+            "useEffect": "ammoPlasma",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "fuelCanister",
+            "stack": 5,
+            "useEffect": "ammoFuel",
+            "consumedOnUse": true
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "imp",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "pinky",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "revenant",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "doom-hunter",
+            "holdSeconds": 0,
+            "range": 3,
+            "result": "CompleteInteraction"
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "arena-1",
+            "map": "arena_1",
+            "next": "arena-2",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "arena-1",
+            "tags": [
+              "arena"
+            ]
+          },
+          {
+            "levelId": "arena-2",
+            "map": "arena_2",
+            "next": "final-arena",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "arena-2",
+            "tags": [
+              "arena"
+            ]
+          },
+          {
+            "levelId": "final-arena",
+            "map": "final_arena",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "final-doom-hunter",
+            "tags": [
+              "arena",
+              "boss"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "arena-1",
+            "groups": [
+              [
+                "imp",
+                "imp",
+                "pinky"
+              ],
+              [
+                "revenant",
+                "imp",
+                "imp"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "arena"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "arena-2",
+            "groups": [
+              [
+                "pinky",
+                "pinky",
+                "revenant"
+              ],
+              [
+                "imp",
+                "imp",
+                "imp",
+                "revenant"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "arena"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "final-doom-hunter",
+            "groups": [
+              [
+                "doom-hunter"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "arena",
+              "boss"
+            ],
+            "rewardPool": ""
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "slayer",
+            "prefab": "slayer",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "armor": 0,
+              "shells": 20,
+              "plasma": 50,
+              "fuel": 100
+            },
+            "startAbilities": [
+              "fire-shotgun",
+              "fire-plasma",
+              "chainsaw"
+            ],
+            "dataLifetime": "run",
+            "movementProfile": "slayer",
+            "maxAttributes": {
+              "health": 200,
+              "armor": 200,
+              "shells": 200,
+              "plasma": 300,
+              "fuel": 100
+            }
+          },
+          {
+            "defId": "imp",
+            "prefab": "imp",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 60
+            },
+            "startAbilities": [
+              "imp-fireball"
+            ],
+            "poolSize": 12,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-walker",
+            "tuning": {
+              "windUpSeconds": 0.6
+            }
+          },
+          {
+            "defId": "pinky",
+            "prefab": "pinky",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 180
+            },
+            "startAbilities": [
+              "pinky-bite"
+            ],
+            "poolSize": 6,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-charger",
+            "tuning": {
+              "windUpSeconds": 0.8
+            }
+          },
+          {
+            "defId": "revenant",
+            "prefab": "revenant",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 250
+            },
+            "startAbilities": [
+              "revenant-missile"
+            ],
+            "poolSize": 4,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-walker",
+            "tuning": {
+              "missileCooldownSeconds": 3
+            }
+          },
+          {
+            "defId": "doom-hunter",
+            "prefab": "doom-hunter",
+            "startTags": [
+              "enemy",
+              "demon",
+              "boss"
+            ],
+            "startAttributes": {
+              "demonHealth": 4000
+            },
+            "startAbilities": [
+              "doom-hunter-slam"
+            ],
+            "dataLifetime": "entity",
+            "movementProfile": "demon-boss",
+            "maxAttributes": {
+              "demonHealth": 4000
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "imp1",
+            "abilityId": "imp-fireball",
+            "target": "slayer",
+            "cost": 0
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "slayer",
+            "attribute": "armor",
+            "from": 25,
+            "to": 11
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['slayer']['health'].current == 90",
+        "AttributeState['slayer']['armor'].current == 11"
+      ]
+    },
+    {
+      "name": "Chainsaw refuel loop: the chainsaw costs fuel (5, the last of the Slayer's 5), its cut takes a pinky to zero demon health (knocked), and with no fuel left a second cut is refused; a kill by the chainsaw spawns a pickup from the pinky's loot table",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Slayer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "slayer"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "slayer",
+            "defId": "slayer",
+            "owner": "p1"
+          },
+          {
+            "entityId": "pinky1",
+            "defId": "pinky",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "slayer",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "pinky1",
+            "tags": [
+              "enemy",
+              "demon"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "slayer",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "pinky1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "slayer",
+            "attribute": "health",
+            "base": 100,
+            "current": 100,
+            "max": 200
+          },
+          {
+            "entityId": "slayer",
+            "attribute": "fuel",
+            "base": 5,
+            "current": 5,
+            "max": 100
+          },
+          {
+            "entityId": "pinky1",
+            "attribute": "demonHealth",
+            "base": 60,
+            "current": 60,
+            "max": 60
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "slayer",
+            "abilityId": "chainsaw",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "Loadouts": [
+          {
+            "playerId": "p1",
+            "slots": [],
+            "equipped": "chainsaw-slayer"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 200,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "armor",
+            "min": 0,
+            "max": 200,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "demonHealth",
+            "min": 0,
+            "max": 4000,
+            "default": 0,
+            "atZero": "down"
+          },
+          {
+            "attribute": "shells",
+            "min": 0,
+            "max": 200,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "plasma",
+            "min": 0,
+            "max": 300,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "fuel",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "fire-shotgun",
+            "cost": 1,
+            "costAttribute": "shells",
+            "cooldown": 0.9,
+            "effects": [
+              "shotgunBlast"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "ranged"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "fire-plasma",
+            "cost": 1,
+            "costAttribute": "plasma",
+            "cooldown": 0.2,
+            "effects": [
+              "plasmaBolt"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "ranged"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "chainsaw",
+            "cost": 5,
+            "costAttribute": "fuel",
+            "cooldown": 0.25,
+            "effects": [
+              "chainsawCut"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "imp-fireball",
+            "cost": 0,
+            "cooldown": 2.5,
+            "effects": [
+              "impFireball"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "ranged"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 25
+            }
+          },
+          {
+            "abilityId": "pinky-bite",
+            "cost": 0,
+            "cooldown": 1.5,
+            "effects": [
+              "pinkyBite"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "melee"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 2
+            }
+          },
+          {
+            "abilityId": "revenant-missile",
+            "cost": 0,
+            "cooldown": 3,
+            "effects": [
+              "revenantMissile"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "ranged"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 30
+            }
+          },
+          {
+            "abilityId": "doom-hunter-slam",
+            "cost": 0,
+            "cooldown": 4,
+            "effects": [
+              "doomHunterSlam"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "melee"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 6
+            }
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "shotgun-slayer",
+            "ability": "fire-shotgun",
+            "damageEffect": "shotgunBlast",
+            "range": "close, wide"
+          },
+          {
+            "weaponId": "plasma-slayer",
+            "ability": "fire-plasma",
+            "damageEffect": "plasmaBolt",
+            "range": "medium, hitscan"
+          },
+          {
+            "weaponId": "chainsaw-slayer",
+            "ability": "chainsaw",
+            "damageEffect": "chainsawCut",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "shotgunBlast",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 50,
+            "damageType": "shotgun"
+          },
+          {
+            "effectId": "plasmaBolt",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 12,
+            "damageType": "plasma"
+          },
+          {
+            "effectId": "chainsawCut",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "damageType": "melee"
+          },
+          {
+            "effectId": "impFireball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 14,
+            "damageType": "fire",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "pinkyBite",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "damageType": "melee",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "revenantMissile",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 22,
+            "damageType": "missile",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "doomHunterSlam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 35,
+            "damageType": "melee",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "glorySlayerHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "healthPackEffect",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "armorShardEffect",
+            "duration": "instant",
+            "attribute": "armor",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "ammoShells",
+            "duration": "instant",
+            "attribute": "shells",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "ammoPlasma",
+            "duration": "instant",
+            "attribute": "plasma",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "ammoFuel",
+            "duration": "instant",
+            "attribute": "fuel",
+            "attributeChange": "add",
+            "amount": 25
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "imp",
+            "entries": [
+              {
+                "itemId": "plasmaCell",
+                "weight": 3,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "healthPack",
+                "weight": 2,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "shells",
+                "weight": 1,
+                "chance": 0.2,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "pinky",
+            "entries": [
+              {
+                "itemId": "fuelCanister",
+                "weight": 3,
+                "chance": 0.6,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "armorShard",
+                "weight": 1,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "revenant",
+            "entries": [
+              {
+                "itemId": "shells",
+                "weight": 2,
+                "chance": 0.6,
+                "min": 1,
+                "max": 2
+              },
+              {
+                "itemId": "armorShard",
+                "weight": 1,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "doom-hunter",
+            "entries": [
+              {
+                "itemId": "healthPack",
+                "weight": 1,
+                "chance": 1,
+                "min": 2,
+                "max": 2
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "healthPack",
+            "stack": 10,
+            "useEffect": "healthPackEffect",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "armorShard",
+            "stack": 10,
+            "useEffect": "armorShardEffect",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "shells",
+            "stack": 20,
+            "useEffect": "ammoShells",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "plasmaCell",
+            "stack": 20,
+            "useEffect": "ammoPlasma",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "fuelCanister",
+            "stack": 5,
+            "useEffect": "ammoFuel",
+            "consumedOnUse": true
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "imp",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "pinky",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "revenant",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "doom-hunter",
+            "holdSeconds": 0,
+            "range": 3,
+            "result": "CompleteInteraction"
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "arena-1",
+            "map": "arena_1",
+            "next": "arena-2",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "arena-1",
+            "tags": [
+              "arena"
+            ]
+          },
+          {
+            "levelId": "arena-2",
+            "map": "arena_2",
+            "next": "final-arena",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "arena-2",
+            "tags": [
+              "arena"
+            ]
+          },
+          {
+            "levelId": "final-arena",
+            "map": "final_arena",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "final-doom-hunter",
+            "tags": [
+              "arena",
+              "boss"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "arena-1",
+            "groups": [
+              [
+                "imp",
+                "imp",
+                "pinky"
+              ],
+              [
+                "revenant",
+                "imp",
+                "imp"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "arena"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "arena-2",
+            "groups": [
+              [
+                "pinky",
+                "pinky",
+                "revenant"
+              ],
+              [
+                "imp",
+                "imp",
+                "imp",
+                "revenant"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "arena"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "final-doom-hunter",
+            "groups": [
+              [
+                "doom-hunter"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "arena",
+              "boss"
+            ],
+            "rewardPool": ""
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "slayer",
+            "prefab": "slayer",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "armor": 0,
+              "shells": 20,
+              "plasma": 50,
+              "fuel": 100
+            },
+            "startAbilities": [
+              "fire-shotgun",
+              "fire-plasma",
+              "chainsaw"
+            ],
+            "dataLifetime": "run",
+            "movementProfile": "slayer",
+            "maxAttributes": {
+              "health": 200,
+              "armor": 200,
+              "shells": 200,
+              "plasma": 300,
+              "fuel": 100
+            }
+          },
+          {
+            "defId": "imp",
+            "prefab": "imp",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 60
+            },
+            "startAbilities": [
+              "imp-fireball"
+            ],
+            "poolSize": 12,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-walker",
+            "tuning": {
+              "windUpSeconds": 0.6
+            }
+          },
+          {
+            "defId": "pinky",
+            "prefab": "pinky",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 180
+            },
+            "startAbilities": [
+              "pinky-bite"
+            ],
+            "poolSize": 6,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-charger",
+            "tuning": {
+              "windUpSeconds": 0.8
+            }
+          },
+          {
+            "defId": "revenant",
+            "prefab": "revenant",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 250
+            },
+            "startAbilities": [
+              "revenant-missile"
+            ],
+            "poolSize": 4,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-walker",
+            "tuning": {
+              "missileCooldownSeconds": 3
+            }
+          },
+          {
+            "defId": "doom-hunter",
+            "prefab": "doom-hunter",
+            "startTags": [
+              "enemy",
+              "demon",
+              "boss"
+            ],
+            "startAttributes": {
+              "demonHealth": 4000
+            },
+            "startAbilities": [
+              "doom-hunter-slam"
+            ],
+            "dataLifetime": "entity",
+            "movementProfile": "demon-boss",
+            "maxAttributes": {
+              "demonHealth": 4000
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "chainsaw",
+            "target": "pinky1"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "slayer",
+            "target": "pinky1",
+            "weaponId": "chainsaw-slayer",
+            "abilityId": "chainsaw"
+          }
+        },
+        {
+          "wait": 1
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "chainsaw",
+            "target": "pinky1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "pinky1",
+            "cause": "chainsaw",
+            "by": "slayer"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "chainsaw",
+            "target": "pinky1"
+          },
+          "refused": true
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "pinky1",
+            "cause": "chainsaw",
+            "by": "slayer"
+          }
+        },
+        {
+          "send": "SpawnPickup",
+          "fields": {
+            "tableId": "pinky"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "slayer",
+            "abilityId": "chainsaw"
+          }
+        },
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "pinky1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "pinky1",
+            "cause": "chainsaw"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['slayer']['fuel'].current == 0",
+        "LifeState['pinky1'].alive == false"
+      ]
+    },
+    {
+      "name": "Plasma with no cells is refused: the Slayer has 0 plasma, so ActivateAbility for the plasma rifle is refused and spends nothing; the imp keeps its 60 demon health",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Slayer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "slayer"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "slayer",
+            "defId": "slayer",
+            "owner": "p1"
+          },
+          {
+            "entityId": "imp1",
+            "defId": "imp",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "slayer",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "imp1",
+            "tags": [
+              "enemy",
+              "demon"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "slayer",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "imp1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "slayer",
+            "attribute": "health",
+            "base": 100,
+            "current": 100,
+            "max": 200
+          },
+          {
+            "entityId": "slayer",
+            "attribute": "plasma",
+            "base": 0,
+            "current": 0,
+            "max": 300
+          },
+          {
+            "entityId": "imp1",
+            "attribute": "demonHealth",
+            "base": 60,
+            "current": 60,
+            "max": 60
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "slayer",
+            "abilityId": "fire-plasma",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "Loadouts": [
+          {
+            "playerId": "p1",
+            "slots": [],
+            "equipped": "plasma-slayer"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 200,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "armor",
+            "min": 0,
+            "max": 200,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "demonHealth",
+            "min": 0,
+            "max": 4000,
+            "default": 0,
+            "atZero": "down"
+          },
+          {
+            "attribute": "shells",
+            "min": 0,
+            "max": 200,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "plasma",
+            "min": 0,
+            "max": 300,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "fuel",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "fire-shotgun",
+            "cost": 1,
+            "costAttribute": "shells",
+            "cooldown": 0.9,
+            "effects": [
+              "shotgunBlast"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "ranged"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "fire-plasma",
+            "cost": 1,
+            "costAttribute": "plasma",
+            "cooldown": 0.2,
+            "effects": [
+              "plasmaBolt"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "ranged"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "chainsaw",
+            "cost": 5,
+            "costAttribute": "fuel",
+            "cooldown": 0.25,
+            "effects": [
+              "chainsawCut"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "imp-fireball",
+            "cost": 0,
+            "cooldown": 2.5,
+            "effects": [
+              "impFireball"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "ranged"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 25
+            }
+          },
+          {
+            "abilityId": "pinky-bite",
+            "cost": 0,
+            "cooldown": 1.5,
+            "effects": [
+              "pinkyBite"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "melee"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 2
+            }
+          },
+          {
+            "abilityId": "revenant-missile",
+            "cost": 0,
+            "cooldown": 3,
+            "effects": [
+              "revenantMissile"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "ranged"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 30
+            }
+          },
+          {
+            "abilityId": "doom-hunter-slam",
+            "cost": 0,
+            "cooldown": 4,
+            "effects": [
+              "doomHunterSlam"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "melee"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 6
+            }
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "shotgun-slayer",
+            "ability": "fire-shotgun",
+            "damageEffect": "shotgunBlast",
+            "range": "close, wide"
+          },
+          {
+            "weaponId": "plasma-slayer",
+            "ability": "fire-plasma",
+            "damageEffect": "plasmaBolt",
+            "range": "medium, hitscan"
+          },
+          {
+            "weaponId": "chainsaw-slayer",
+            "ability": "chainsaw",
+            "damageEffect": "chainsawCut",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "shotgunBlast",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 50,
+            "damageType": "shotgun"
+          },
+          {
+            "effectId": "plasmaBolt",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 12,
+            "damageType": "plasma"
+          },
+          {
+            "effectId": "chainsawCut",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "damageType": "melee"
+          },
+          {
+            "effectId": "impFireball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 14,
+            "damageType": "fire",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "pinkyBite",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "damageType": "melee",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "revenantMissile",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 22,
+            "damageType": "missile",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "doomHunterSlam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 35,
+            "damageType": "melee",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "glorySlayerHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "healthPackEffect",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "armorShardEffect",
+            "duration": "instant",
+            "attribute": "armor",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "ammoShells",
+            "duration": "instant",
+            "attribute": "shells",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "ammoPlasma",
+            "duration": "instant",
+            "attribute": "plasma",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "ammoFuel",
+            "duration": "instant",
+            "attribute": "fuel",
+            "attributeChange": "add",
+            "amount": 25
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "imp",
+            "entries": [
+              {
+                "itemId": "plasmaCell",
+                "weight": 3,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "healthPack",
+                "weight": 2,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "shells",
+                "weight": 1,
+                "chance": 0.2,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "pinky",
+            "entries": [
+              {
+                "itemId": "fuelCanister",
+                "weight": 3,
+                "chance": 0.6,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "armorShard",
+                "weight": 1,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "revenant",
+            "entries": [
+              {
+                "itemId": "shells",
+                "weight": 2,
+                "chance": 0.6,
+                "min": 1,
+                "max": 2
+              },
+              {
+                "itemId": "armorShard",
+                "weight": 1,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "doom-hunter",
+            "entries": [
+              {
+                "itemId": "healthPack",
+                "weight": 1,
+                "chance": 1,
+                "min": 2,
+                "max": 2
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "healthPack",
+            "stack": 10,
+            "useEffect": "healthPackEffect",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "armorShard",
+            "stack": 10,
+            "useEffect": "armorShardEffect",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "shells",
+            "stack": 20,
+            "useEffect": "ammoShells",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "plasmaCell",
+            "stack": 20,
+            "useEffect": "ammoPlasma",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "fuelCanister",
+            "stack": 5,
+            "useEffect": "ammoFuel",
+            "consumedOnUse": true
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "imp",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "pinky",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "revenant",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "doom-hunter",
+            "holdSeconds": 0,
+            "range": 3,
+            "result": "CompleteInteraction"
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "arena-1",
+            "map": "arena_1",
+            "next": "arena-2",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "arena-1",
+            "tags": [
+              "arena"
+            ]
+          },
+          {
+            "levelId": "arena-2",
+            "map": "arena_2",
+            "next": "final-arena",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "arena-2",
+            "tags": [
+              "arena"
+            ]
+          },
+          {
+            "levelId": "final-arena",
+            "map": "final_arena",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "final-doom-hunter",
+            "tags": [
+              "arena",
+              "boss"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "arena-1",
+            "groups": [
+              [
+                "imp",
+                "imp",
+                "pinky"
+              ],
+              [
+                "revenant",
+                "imp",
+                "imp"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "arena"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "arena-2",
+            "groups": [
+              [
+                "pinky",
+                "pinky",
+                "revenant"
+              ],
+              [
+                "imp",
+                "imp",
+                "imp",
+                "revenant"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "arena"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "final-doom-hunter",
+            "groups": [
+              [
+                "doom-hunter"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "arena",
+              "boss"
+            ],
+            "rewardPool": ""
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "slayer",
+            "prefab": "slayer",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "armor": 0,
+              "shells": 20,
+              "plasma": 50,
+              "fuel": 100
+            },
+            "startAbilities": [
+              "fire-shotgun",
+              "fire-plasma",
+              "chainsaw"
+            ],
+            "dataLifetime": "run",
+            "movementProfile": "slayer",
+            "maxAttributes": {
+              "health": 200,
+              "armor": 200,
+              "shells": 200,
+              "plasma": 300,
+              "fuel": 100
+            }
+          },
+          {
+            "defId": "imp",
+            "prefab": "imp",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 60
+            },
+            "startAbilities": [
+              "imp-fireball"
+            ],
+            "poolSize": 12,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-walker",
+            "tuning": {
+              "windUpSeconds": 0.6
+            }
+          },
+          {
+            "defId": "pinky",
+            "prefab": "pinky",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 180
+            },
+            "startAbilities": [
+              "pinky-bite"
+            ],
+            "poolSize": 6,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-charger",
+            "tuning": {
+              "windUpSeconds": 0.8
+            }
+          },
+          {
+            "defId": "revenant",
+            "prefab": "revenant",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 250
+            },
+            "startAbilities": [
+              "revenant-missile"
+            ],
+            "poolSize": 4,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-walker",
+            "tuning": {
+              "missileCooldownSeconds": 3
+            }
+          },
+          {
+            "defId": "doom-hunter",
+            "prefab": "doom-hunter",
+            "startTags": [
+              "enemy",
+              "demon",
+              "boss"
+            ],
+            "startAttributes": {
+              "demonHealth": 4000
+            },
+            "startAbilities": [
+              "doom-hunter-slam"
+            ],
+            "dataLifetime": "entity",
+            "movementProfile": "demon-boss",
+            "maxAttributes": {
+              "demonHealth": 4000
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "fire-plasma",
+            "target": "imp1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "slayer",
+            "abilityId": "fire-plasma",
+            "target": "imp1"
+          },
+          "refused": true
+        }
+      ],
+      "expectState": [
+        "AttributeState['slayer']['plasma'].current == 0",
+        "AttributeState['imp1']['demonHealth'].current == 60"
+      ]
+    },
+    {
+      "name": "Arena gate and encounter: loading arena-1 starts its encounter and closes the gate; the last imp in the second group dies, the encounter clears, the gate opens, and the level completes (the arena's next door is arena-2, so the run goes on)",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Slayer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "slayer"
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "arena-1",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "slayer",
+            "defId": "slayer",
+            "owner": "p1"
+          },
+          {
+            "entityId": "imp1",
+            "defId": "imp",
+            "owner": "arena-1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "slayer",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "imp1",
+            "tags": [
+              "enemy",
+              "demon"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "slayer",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "imp1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "Fixtures": [
+          {
+            "entityId": "arena-gate",
+            "state": "closed",
+            "progress": 0,
+            "brokenBy": ""
+          }
+        ],
+        "EncounterState": [
+          {
+            "encounterId": "arena-1",
+            "alive": [
+              "imp1"
+            ],
+            "cleared": false,
+            "group": "2",
+            "instanceId": ""
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 200,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "armor",
+            "min": 0,
+            "max": 200,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "demonHealth",
+            "min": 0,
+            "max": 4000,
+            "default": 0,
+            "atZero": "down"
+          },
+          {
+            "attribute": "shells",
+            "min": 0,
+            "max": 200,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "plasma",
+            "min": 0,
+            "max": 300,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "fuel",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "fire-shotgun",
+            "cost": 1,
+            "costAttribute": "shells",
+            "cooldown": 0.9,
+            "effects": [
+              "shotgunBlast"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "ranged"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "fire-plasma",
+            "cost": 1,
+            "costAttribute": "plasma",
+            "cooldown": 0.2,
+            "effects": [
+              "plasmaBolt"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "ranged"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "chainsaw",
+            "cost": 5,
+            "costAttribute": "fuel",
+            "cooldown": 0.25,
+            "effects": [
+              "chainsawCut"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "imp-fireball",
+            "cost": 0,
+            "cooldown": 2.5,
+            "effects": [
+              "impFireball"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "ranged"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 25
+            }
+          },
+          {
+            "abilityId": "pinky-bite",
+            "cost": 0,
+            "cooldown": 1.5,
+            "effects": [
+              "pinkyBite"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "melee"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 2
+            }
+          },
+          {
+            "abilityId": "revenant-missile",
+            "cost": 0,
+            "cooldown": 3,
+            "effects": [
+              "revenantMissile"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "ranged"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 30
+            }
+          },
+          {
+            "abilityId": "doom-hunter-slam",
+            "cost": 0,
+            "cooldown": 4,
+            "effects": [
+              "doomHunterSlam"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "melee"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 6
+            }
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "shotgun-slayer",
+            "ability": "fire-shotgun",
+            "damageEffect": "shotgunBlast",
+            "range": "close, wide"
+          },
+          {
+            "weaponId": "plasma-slayer",
+            "ability": "fire-plasma",
+            "damageEffect": "plasmaBolt",
+            "range": "medium, hitscan"
+          },
+          {
+            "weaponId": "chainsaw-slayer",
+            "ability": "chainsaw",
+            "damageEffect": "chainsawCut",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "shotgunBlast",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 50,
+            "damageType": "shotgun"
+          },
+          {
+            "effectId": "plasmaBolt",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 12,
+            "damageType": "plasma"
+          },
+          {
+            "effectId": "chainsawCut",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "damageType": "melee"
+          },
+          {
+            "effectId": "impFireball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 14,
+            "damageType": "fire",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "pinkyBite",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "damageType": "melee",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "revenantMissile",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 22,
+            "damageType": "missile",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "doomHunterSlam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 35,
+            "damageType": "melee",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "glorySlayerHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "healthPackEffect",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "armorShardEffect",
+            "duration": "instant",
+            "attribute": "armor",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "ammoShells",
+            "duration": "instant",
+            "attribute": "shells",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "ammoPlasma",
+            "duration": "instant",
+            "attribute": "plasma",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "ammoFuel",
+            "duration": "instant",
+            "attribute": "fuel",
+            "attributeChange": "add",
+            "amount": 25
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "imp",
+            "entries": [
+              {
+                "itemId": "plasmaCell",
+                "weight": 3,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "healthPack",
+                "weight": 2,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "shells",
+                "weight": 1,
+                "chance": 0.2,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "pinky",
+            "entries": [
+              {
+                "itemId": "fuelCanister",
+                "weight": 3,
+                "chance": 0.6,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "armorShard",
+                "weight": 1,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "revenant",
+            "entries": [
+              {
+                "itemId": "shells",
+                "weight": 2,
+                "chance": 0.6,
+                "min": 1,
+                "max": 2
+              },
+              {
+                "itemId": "armorShard",
+                "weight": 1,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "doom-hunter",
+            "entries": [
+              {
+                "itemId": "healthPack",
+                "weight": 1,
+                "chance": 1,
+                "min": 2,
+                "max": 2
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "healthPack",
+            "stack": 10,
+            "useEffect": "healthPackEffect",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "armorShard",
+            "stack": 10,
+            "useEffect": "armorShardEffect",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "shells",
+            "stack": 20,
+            "useEffect": "ammoShells",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "plasmaCell",
+            "stack": 20,
+            "useEffect": "ammoPlasma",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "fuelCanister",
+            "stack": 5,
+            "useEffect": "ammoFuel",
+            "consumedOnUse": true
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "imp",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "pinky",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "revenant",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "doom-hunter",
+            "holdSeconds": 0,
+            "range": 3,
+            "result": "CompleteInteraction"
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "arena-1",
+            "map": "arena_1",
+            "next": "arena-2",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "arena-1",
+            "tags": [
+              "arena"
+            ]
+          },
+          {
+            "levelId": "arena-2",
+            "map": "arena_2",
+            "next": "final-arena",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "arena-2",
+            "tags": [
+              "arena"
+            ]
+          },
+          {
+            "levelId": "final-arena",
+            "map": "final_arena",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "final-doom-hunter",
+            "tags": [
+              "arena",
+              "boss"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "arena-1",
+            "groups": [
+              [
+                "imp",
+                "imp",
+                "pinky"
+              ],
+              [
+                "revenant",
+                "imp",
+                "imp"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "arena"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "arena-2",
+            "groups": [
+              [
+                "pinky",
+                "pinky",
+                "revenant"
+              ],
+              [
+                "imp",
+                "imp",
+                "imp",
+                "revenant"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "arena"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "final-doom-hunter",
+            "groups": [
+              [
+                "doom-hunter"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "arena",
+              "boss"
+            ],
+            "rewardPool": ""
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "slayer",
+            "prefab": "slayer",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "armor": 0,
+              "shells": 20,
+              "plasma": 50,
+              "fuel": 100
+            },
+            "startAbilities": [
+              "fire-shotgun",
+              "fire-plasma",
+              "chainsaw"
+            ],
+            "dataLifetime": "run",
+            "movementProfile": "slayer",
+            "maxAttributes": {
+              "health": 200,
+              "armor": 200,
+              "shells": 200,
+              "plasma": 300,
+              "fuel": 100
+            }
+          },
+          {
+            "defId": "imp",
+            "prefab": "imp",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 60
+            },
+            "startAbilities": [
+              "imp-fireball"
+            ],
+            "poolSize": 12,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-walker",
+            "tuning": {
+              "windUpSeconds": 0.6
+            }
+          },
+          {
+            "defId": "pinky",
+            "prefab": "pinky",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 180
+            },
+            "startAbilities": [
+              "pinky-bite"
+            ],
+            "poolSize": 6,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-charger",
+            "tuning": {
+              "windUpSeconds": 0.8
+            }
+          },
+          {
+            "defId": "revenant",
+            "prefab": "revenant",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 250
+            },
+            "startAbilities": [
+              "revenant-missile"
+            ],
+            "poolSize": 4,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-walker",
+            "tuning": {
+              "missileCooldownSeconds": 3
+            }
+          },
+          {
+            "defId": "doom-hunter",
+            "prefab": "doom-hunter",
+            "startTags": [
+              "enemy",
+              "demon",
+              "boss"
+            ],
+            "startAttributes": {
+              "demonHealth": 4000
+            },
+            "startAbilities": [
+              "doom-hunter-slam"
+            ],
+            "dataLifetime": "entity",
+            "movementProfile": "demon-boss",
+            "maxAttributes": {
+              "demonHealth": 4000
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "imp1",
+            "by": "slayer",
+            "defId": "imp",
+            "cause": "glory"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "arena-1"
+          }
+        },
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "arena-gate",
+            "state": "open"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "arena-1"
+          }
+        }
+      ],
+      "expectState": [
+        "Fixtures['arena-gate'].state == 'open'",
+        "LevelState['main'].completed == true"
+      ]
+    },
+    {
+      "name": "Death and checkpoint, then the final arena: a revenant's missile (22) takes the Slayer's 15 health to zero, so the Slayer dies to health and is revived at checkpoint with full health (max, 100); later, in the final arena, the Doom Hunter dies and the final level's completion ends the game with the player winning",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Slayer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "slayer"
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "final-arena",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "slayer",
+            "defId": "slayer",
+            "owner": "p1"
+          },
+          {
+            "entityId": "rev1",
+            "defId": "revenant",
+            "owner": ""
+          },
+          {
+            "entityId": "doom1",
+            "defId": "doom-hunter",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "slayer",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "rev1",
+            "tags": [
+              "enemy",
+              "demon"
+            ]
+          },
+          {
+            "entityId": "doom1",
+            "tags": [
+              "enemy",
+              "demon",
+              "boss"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "slayer",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "rev1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "doom1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "slayer",
+            "attribute": "health",
+            "base": 15,
+            "current": 15,
+            "max": 100
+          },
+          {
+            "entityId": "slayer",
+            "attribute": "armor",
+            "base": 0,
+            "current": 0,
+            "max": 200
+          },
+          {
+            "entityId": "doom1",
+            "attribute": "demonHealth",
+            "base": 4000,
+            "current": 4000,
+            "max": 4000
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 200,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "armor",
+            "min": 0,
+            "max": 200,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "demonHealth",
+            "min": 0,
+            "max": 4000,
+            "default": 0,
+            "atZero": "down"
+          },
+          {
+            "attribute": "shells",
+            "min": 0,
+            "max": 200,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "plasma",
+            "min": 0,
+            "max": 300,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "fuel",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "fire-shotgun",
+            "cost": 1,
+            "costAttribute": "shells",
+            "cooldown": 0.9,
+            "effects": [
+              "shotgunBlast"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "ranged"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "fire-plasma",
+            "cost": 1,
+            "costAttribute": "plasma",
+            "cooldown": 0.2,
+            "effects": [
+              "plasmaBolt"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "ranged"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "chainsaw",
+            "cost": 5,
+            "costAttribute": "fuel",
+            "cooldown": 0.25,
+            "effects": [
+              "chainsawCut"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "imp-fireball",
+            "cost": 0,
+            "cooldown": 2.5,
+            "effects": [
+              "impFireball"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "ranged"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 25
+            }
+          },
+          {
+            "abilityId": "pinky-bite",
+            "cost": 0,
+            "cooldown": 1.5,
+            "effects": [
+              "pinkyBite"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "melee"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 2
+            }
+          },
+          {
+            "abilityId": "revenant-missile",
+            "cost": 0,
+            "cooldown": 3,
+            "effects": [
+              "revenantMissile"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "ranged"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 30
+            }
+          },
+          {
+            "abilityId": "doom-hunter-slam",
+            "cost": 0,
+            "cooldown": 4,
+            "effects": [
+              "doomHunterSlam"
+            ],
+            "tags": [
+              "enemy",
+              "attack",
+              "melee"
+            ],
+            "targets": {
+              "team": "player",
+              "range": 6
+            }
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "shotgun-slayer",
+            "ability": "fire-shotgun",
+            "damageEffect": "shotgunBlast",
+            "range": "close, wide"
+          },
+          {
+            "weaponId": "plasma-slayer",
+            "ability": "fire-plasma",
+            "damageEffect": "plasmaBolt",
+            "range": "medium, hitscan"
+          },
+          {
+            "weaponId": "chainsaw-slayer",
+            "ability": "chainsaw",
+            "damageEffect": "chainsawCut",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "shotgunBlast",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 50,
+            "damageType": "shotgun"
+          },
+          {
+            "effectId": "plasmaBolt",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 12,
+            "damageType": "plasma"
+          },
+          {
+            "effectId": "chainsawCut",
+            "duration": "instant",
+            "attribute": "demonHealth",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "damageType": "melee"
+          },
+          {
+            "effectId": "impFireball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 14,
+            "damageType": "fire",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "pinkyBite",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "damageType": "melee",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "revenantMissile",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 22,
+            "damageType": "missile",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "doomHunterSlam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 35,
+            "damageType": "melee",
+            "absorbedBy": "armor"
+          },
+          {
+            "effectId": "glorySlayerHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "healthPackEffect",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "armorShardEffect",
+            "duration": "instant",
+            "attribute": "armor",
+            "attributeChange": "add",
+            "amount": 25
+          },
+          {
+            "effectId": "ammoShells",
+            "duration": "instant",
+            "attribute": "shells",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "ammoPlasma",
+            "duration": "instant",
+            "attribute": "plasma",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "ammoFuel",
+            "duration": "instant",
+            "attribute": "fuel",
+            "attributeChange": "add",
+            "amount": 25
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "imp",
+            "entries": [
+              {
+                "itemId": "plasmaCell",
+                "weight": 3,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "healthPack",
+                "weight": 2,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "shells",
+                "weight": 1,
+                "chance": 0.2,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "pinky",
+            "entries": [
+              {
+                "itemId": "fuelCanister",
+                "weight": 3,
+                "chance": 0.6,
+                "min": 1,
+                "max": 1
+              },
+              {
+                "itemId": "armorShard",
+                "weight": 1,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "revenant",
+            "entries": [
+              {
+                "itemId": "shells",
+                "weight": 2,
+                "chance": 0.6,
+                "min": 1,
+                "max": 2
+              },
+              {
+                "itemId": "armorShard",
+                "weight": 1,
+                "chance": 0.3,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          },
+          {
+            "tableId": "doom-hunter",
+            "entries": [
+              {
+                "itemId": "healthPack",
+                "weight": 1,
+                "chance": 1,
+                "min": 2,
+                "max": 2
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "healthPack",
+            "stack": 10,
+            "useEffect": "healthPackEffect",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "armorShard",
+            "stack": 10,
+            "useEffect": "armorShardEffect",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "shells",
+            "stack": 20,
+            "useEffect": "ammoShells",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "plasmaCell",
+            "stack": 20,
+            "useEffect": "ammoPlasma",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "fuelCanister",
+            "stack": 5,
+            "useEffect": "ammoFuel",
+            "consumedOnUse": true
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "imp",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "pinky",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "revenant",
+            "holdSeconds": 0,
+            "range": 2.5,
+            "result": "CompleteInteraction"
+          },
+          {
+            "defId": "doom-hunter",
+            "holdSeconds": 0,
+            "range": 3,
+            "result": "CompleteInteraction"
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "arena-1",
+            "map": "arena_1",
+            "next": "arena-2",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "arena-1",
+            "tags": [
+              "arena"
+            ]
+          },
+          {
+            "levelId": "arena-2",
+            "map": "arena_2",
+            "next": "final-arena",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "arena-2",
+            "tags": [
+              "arena"
+            ]
+          },
+          {
+            "levelId": "final-arena",
+            "map": "final_arena",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "final-doom-hunter",
+            "tags": [
+              "arena",
+              "boss"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "arena-1",
+            "groups": [
+              [
+                "imp",
+                "imp",
+                "pinky"
+              ],
+              [
+                "revenant",
+                "imp",
+                "imp"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "arena"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "arena-2",
+            "groups": [
+              [
+                "pinky",
+                "pinky",
+                "revenant"
+              ],
+              [
+                "imp",
+                "imp",
+                "imp",
+                "revenant"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "arena"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "final-doom-hunter",
+            "groups": [
+              [
+                "doom-hunter"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "arena",
+              "boss"
+            ],
+            "rewardPool": ""
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "slayer",
+            "prefab": "slayer",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "armor": 0,
+              "shells": 20,
+              "plasma": 50,
+              "fuel": 100
+            },
+            "startAbilities": [
+              "fire-shotgun",
+              "fire-plasma",
+              "chainsaw"
+            ],
+            "dataLifetime": "run",
+            "movementProfile": "slayer",
+            "maxAttributes": {
+              "health": 200,
+              "armor": 200,
+              "shells": 200,
+              "plasma": 300,
+              "fuel": 100
+            }
+          },
+          {
+            "defId": "imp",
+            "prefab": "imp",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 60
+            },
+            "startAbilities": [
+              "imp-fireball"
+            ],
+            "poolSize": 12,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-walker",
+            "tuning": {
+              "windUpSeconds": 0.6
+            }
+          },
+          {
+            "defId": "pinky",
+            "prefab": "pinky",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 180
+            },
+            "startAbilities": [
+              "pinky-bite"
+            ],
+            "poolSize": 6,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-charger",
+            "tuning": {
+              "windUpSeconds": 0.8
+            }
+          },
+          {
+            "defId": "revenant",
+            "prefab": "revenant",
+            "startTags": [
+              "enemy",
+              "demon"
+            ],
+            "startAttributes": {
+              "demonHealth": 250
+            },
+            "startAbilities": [
+              "revenant-missile"
+            ],
+            "poolSize": 4,
+            "dataLifetime": "entity",
+            "movementProfile": "demon-walker",
+            "tuning": {
+              "missileCooldownSeconds": 3
+            }
+          },
+          {
+            "defId": "doom-hunter",
+            "prefab": "doom-hunter",
+            "startTags": [
+              "enemy",
+              "demon",
+              "boss"
+            ],
+            "startAttributes": {
+              "demonHealth": 4000
+            },
+            "startAbilities": [
+              "doom-hunter-slam"
+            ],
+            "dataLifetime": "entity",
+            "movementProfile": "demon-boss",
+            "maxAttributes": {
+              "demonHealth": 4000
+            }
+          }
+        ],
+        "EncounterState": [
+          {
+            "encounterId": "final-doom-hunter",
+            "alive": [
+              "doom1"
+            ],
+            "cleared": false,
+            "group": "1",
+            "instanceId": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "rev1",
+            "abilityId": "revenant-missile",
+            "target": "slayer",
+            "cost": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "doom1",
+            "by": "slayer",
+            "defId": "doom-hunter",
+            "cause": "glory"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "doom1",
+            "by": "slayer",
+            "defId": "doom-hunter",
+            "cause": "glory"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "slayer",
+            "by": "rev1",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "Revived",
+          "payload": {
+            "entityId": "slayer"
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "final-doom-hunter"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "final-arena"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['slayer']['health'].current == 100",
+        "Outcome.winner == 'player'"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "One row: the Slayer has no lives pool (the checkpoint reload is the lose state); a checkpoint reload waits a short time before the Slayer is back."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "The Slayer (health, armour, shells, plasma, fuel; three weapon abilities; maxima from the design: health and armour 200), and demons: imp, pinky, revenant, doom-hunter (the boss), each with demonHealth and its abilities."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (0 to 200, atZero kill), armor (0 to 200, none), demonHealth (0 to 4000, atZero down: knocked first, killed by a glory kill), shells, plasma and fuel (ammo, none)."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "The Slayer's run and air dash (dash charges as resource 'dash'); demon walkers, a charging pinky, and the slow boss."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "imp (keeps range and throws fireballs), pinky (charges after a wind-up and bites), revenant (fires missiles on a cooldown), doom-hunter (boss: slams and charges)."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "The Slayer's three attacks (shotgun, plasma rifle, chainsaw, each with costAttribute and cooldown) and the enemies' attacks (tags enemy)."
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "shotgun-slayer, plasma-slayer and chainsaw-slayer, each with its ability and damage effect."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Shotgun, plasma and chainsaw damage to demonHealth; enemy hits to health (absorbed by armour first); glory kill heal; pickup effects (health, armour, shells, plasma, fuel)."
+    },
+    {
+      "table": "LootTables",
+      "rows": "What each demon drops when it dies (plasma cells, health, shells, fuel, armour shards), by weight and chance."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "healthPack, armorShard, shells, plasmaCell and fuelCanister: picked up into the Slayer's inventory and used on the Slayer (UseItem, consumed)."
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "The glory-kill press on each demon kind (no hold time) that completes with CompleteInteraction."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "arena-1 (to arena-2), arena-2 (to the final arena), final-arena (the boss arena)."
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "arena-1 and arena-2: two groups each, fought in turn; final-doom-hunter: the boss group, kind boss."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Shotgun, plasma rifle and chainsaw",
+      "to": "AbilityDefs and WeaponDefs (combat), damage through the Hit event and the weapon-damage link into EffectDefs",
+      "how": "ActivateAbility spends the cost and starts the cooldown; the engine's Hit event carries the weaponId, the link applies its damageEffect to demonHealth"
+    },
+    {
+      "concept": "Ammo and fuel as the cost of a shot",
+      "to": "AbilityDefs.costAttribute with AttributeState shells, plasma, fuel (attributes)",
+      "how": "ActivateAbility is refused without the cost and spends it; an empty plasma rifle is refused, not fired"
+    },
+    {
+      "concept": "Glory kill on a staggered demon",
+      "to": "AttributeDefs.atZero down (demonHealth), InteractionDefs, the glory-kill link",
+      "how": "demonHealth reaching zero knocks the demon; Interact on it completes at once; the link sends Kill with cause glory and applies the heal"
+    },
+    {
+      "concept": "Armour takes damage before health",
+      "to": "EffectDefs.absorbedBy armor (effects)",
+      "how": "an enemy hit first takes armour, then health; AttributeChanged shows the armour change"
+    },
+    {
+      "concept": "Kills refill ammo and health (the resource loop)",
+      "to": "LootTables and SpawnPickup (pickups), ItemDefs and UseItem (inventory), pickup-use link",
+      "how": "a demon's death spawns from its loot table; a picked-up item is used on the Slayer, and its effect adds the resource"
+    },
+    {
+      "concept": "Arena fight and gate",
+      "to": "LevelDefs.encounter, StartEncounter and EncounterDefs groups (encounters), SetFixture on arena-gate (interaction)",
+      "how": "LevelLoaded starts the arena's encounter; EncounterStarted closes the gate; each cleared group spawns the next; EncounterCleared opens the gate and CompleteLevel runs"
+    },
+    {
+      "concept": "Dash",
+      "to": "MovementDefs.dash and actions (motion, move-character)",
+      "how": "MoveAction dash spends a dash resource on the Slayer's Motion"
+    },
+    {
+      "concept": "Death and checkpoint",
+      "to": "AttributeDefs.atZero kill (health), Died, Revive, spawn-checkpoint (spawning)",
+      "how": "health at zero kills the Slayer; the checkpoint link revives him at max health"
+    },
+    {
+      "concept": "Enemy attacks",
+      "to": "AbilityDefs with tag enemy, AiDefs, AbilityActivated and the enemy-attack link",
+      "how": "an enemy ability activates, and its first effect hits the target"
+    },
+    {
+      "concept": "Final arena and the Doom Hunter",
+      "to": "EncounterDefs kind boss, LevelDefs final-arena, win-final-level with finalLevel",
+      "how": "the boss encounter clears; the final level's completion sends DeclareOutcome for the player"
+    },
+    {
+      "concept": "Score",
+      "to": "points-elimination (scoring) with a game link on Died",
+      "how": "each demon death awards one point to the player whose character got the knockout (scenario 1); the strategy itself has no link, which is a model gap"
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Slayer's health, armour, ammo and fuel (AttributeState), abilities and effects (GrantedAbilities, ActiveEffects)",
+      "home": "Gameplay Ability System: UAbilitySystemComponent on the APlayerState so a checkpoint revive keeps run data; UAttributeSet for health, armour, shells, plasma and fuel; gameplay abilities for each weapon with cost and cooldown tags"
+    },
+    {
+      "thing": "Demons (EntityDefs, AiDefs, demonHealth)",
+      "home": "Pawn with its own ability system component and an AIController; demonHealth is a UAttributeSet attribute that the knock (down) state reads; navmesh for the walkers and charger"
+    },
+    {
+      "thing": "Glory kill (InteractionDefs, Interact, CompleteInteraction)",
+      "home": "Interaction component on the demon, targeted by a line trace from the Slayer's camera; the glory-kill press is an Enhanced Input action that fires the interaction"
+    },
+    {
+      "thing": "Arena gate (Fixtures) and encounters (EncounterState)",
+      "home": "Game mode subsystem for the encounter logic; the gate is a door actor whose state (closed, open) is set by the encounter"
+    },
+    {
+      "thing": "Loot and pickups (LootTables, PickupState, WorldItems)",
+      "home": "Pickup actors spawned at the death location; overlap calls PickUpItem; the inventory component applies the item's effect"
+    },
+    {
+      "thing": "Checkpoints and the campaign (LevelState, saved Inventories and Loadouts)",
+      "home": "Level streaming for each arena; checkpoints saved to the local save file (saved-per-player); a reload restores the checkpoint, not the arena's state"
+    },
+    {
+      "thing": "HUD and first-person view (Fixtures, AttributeState hud tags, view first-person)",
+      "home": "UMG widgets bound to the attribute set; the camera is the Slayer's view"
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 55,
+    "verdict": "strains",
+    "summary": "The model carries the core of an arena shooter: the attribute-and-effect damage chain (shots as damage effects, armour absorbing before health), the cost-and-cooldown rule that makes an empty weapon refuse, the encounter that closes and opens an arena gate, and the checkpoint revive. It strains on the resource loop, which in Doom is a set of rules by which the kill method decides the reward (glory kill heals, chainsaw kills refuel, drops refill ammo), and on the difference between a knocked demon and a dead Slayer, which AttributeDefs.atZero can only make per attribute, so the demons' health had to become its own attribute (demonHealth). Hitscan and projectile travel are not in the model; the engine's Hit event stands for them. Scenarios 1 to 6 pass on the chain from the Slayer's input, while the reward-by-method and the tuning are approximate.",
+    "strengths": [
+      "Cost, cooldown and refuse (costAttribute) make an empty plasma rifle and an out-of-fuel chainsaw refuse cleanly, from the player's input.",
+      "absorbedBy puts armour in front of health for every enemy hit with one field.",
+      "atZero down on an attribute gives the knock-then-glory-kill pattern without an extension.",
+      "Encounters with groups in turn, plus SetFixture for the gate, cover the arena loop."
+    ],
+    "scenariosProve": [
+      "Scenario 1: the shotgun's cost and cooldown, the knock at zero demon health, the glory kill (Kill with cause glory), its heal, and the loot pickup.",
+      "Scenario 2: armour absorbs a fireball before health.",
+      "Scenario 3: the chainsaw spends fuel, the second cut is refused with no fuel, and a chainsaw kill spawns a pickup.",
+      "Scenario 4: the plasma rifle is refused with no plasma.",
+      "Scenario 5: the arena's gate closes on start, opens when the encounter clears, and the level completes.",
+      "Scenario 6: a death from health revives the Slayer at max health, and the final arena's completion declares the player the winner."
+    ],
+    "gaps": [
+      "Glory kill is gated on the demon being knocked only by a link (InteractionCompleted, if LifeState downed). Interact itself completes on any demon in range, so a press on a live imp would complete an interaction that the link then ignores. Interaction has no refuse on the target's state (scenario 1, the glory-kill link).",
+      "The resource loop is a set of links per method (a glory kill heals, a chainsaw kill spawns fuel), not a rule the model holds: the kill method is only the Died event's cause field, and nothing reads it as a reward rule (scenario 3, demon-loot).",
+      "One attribute cannot both knock a demon and kill the Slayer: AttributeDefs.atZero is per attribute, so the demons' health had to be demonHealth (scenario 1 knock; scenario 6 death). A per-entity-type atZero would fix it.",
+      "Hitscan and projectile travel are not modelled; the engine's Hit event stands for a shot that connects (scenarios 1 and 3), and enemy projectiles arrive as AbilityActivated (scenario 2).",
+      "Checkpoint reload restores health (Revive max, scenario 6), but not the arena's state; spawn-checkpoint has no effect that reloads a level's data.",
+      "Flame belch, the Blood Punch and the per-type ammo of each weapon are not modelled: a shared shells, plasma and fuel attribute stands in for them.",
+      "Scoring: the points-elimination strategy has no link in core.json, so it scores nothing on its own. This file adds a knockout link (a point per demon death, scenario 1); the glory-kill bonus and combos are not modelled."
+    ],
+    "recommendations": [
+      "Add a per-entity-type reaction to zero (EntityDefs.atZero, or AttributeDefs.atZero keyed by entity tag), so a player's health kills and a demon's stagger knocks.",
+      "Add a target-state refuse to Interact (InteractionDefs.requires, for example the target is downed), so a glory kill on a live demon is refused.",
+      "Add a rewards-by-method rule: a Died event's cause decides an effect on the killer (a glory kill heals, a chainsaw kill refuels), in the triggers module, without a link per method.",
+      "Let weapons name their own cost attribute and ammo type (WeaponDefs.costAttribute), so one ability does not share one ammo pool with another."
+    ],
+    "genrePattern": {
+      "genre": "Fast first-person arena shooter with a resource loop",
+      "signatureMechanics": [
+        "Ammo and fuel as the cost of each weapon, so an empty weapon is no use and the player must switch",
+        "Staggering a demon and finishing it with a glory kill, which heals",
+        "Kills refill the resources the player spends (chainsaw fuel, ammo, health, armour)",
+        "Arena fights that close the gate and open it when the last group falls",
+        "Armour that takes damage before health",
+        "A boss at the end of the campaign"
+      ],
+      "modulesThatMatter": [
+        "combat and abilities (costAttribute, cooldown, refuse) for the weapons",
+        "attributes and EffectDefs (absorbedBy armor, atZero down) for stagger and armour",
+        "encounters with EncounterDefs groups, and interaction SetFixture for the gate",
+        "pickups and inventory (LootTables, SpawnPickup, UseItem) for the resource drops",
+        "levels and win-final-level for the campaign",
+        "vitals and spawning (spawn-checkpoint) for the checkpoint"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do you shoot things with a weapon that runs out of ammo?",
+        "When an enemy falls, can you finish it with a special close-range move that gives you something back?",
+        "Do the things you kill give you back the ammo or health you spend?",
+        "Are fights held in rooms that lock until every wave is dead?",
+        "Does your armour take hits before your health does?",
+        "Do you come back after a death at the last checkpoint, not at the start of the game?",
+        "Is there a final boss at the end of a campaign of arenas?"
+      ],
+      "missingSettings": [
+        "A setting for combat pacing or a loop held together by a finishing move (the catalogue has no place for how fights are paced or rewarded)",
+        "A setting for the aim or weapon-travel model (hitscan, projectile, or a melee reach): view and input do not say how shots travel"
+      ]
+    },
+    "extensions": 0
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "lives": 0,
+        "respawnSeconds": 3,
+        "tuning": {
+          "checkpointReloadSeconds": 3
+        }
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "slayer",
+        "prefab": "slayer",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "armor": 0,
+          "shells": 20,
+          "plasma": 50,
+          "fuel": 100
+        },
+        "startAbilities": [
+          "fire-shotgun",
+          "fire-plasma",
+          "chainsaw"
+        ],
+        "dataLifetime": "run",
+        "movementProfile": "slayer",
+        "maxAttributes": {
+          "health": 200,
+          "armor": 200,
+          "shells": 200,
+          "plasma": 300,
+          "fuel": 100
+        }
+      },
+      {
+        "defId": "imp",
+        "prefab": "imp",
+        "startTags": [
+          "enemy",
+          "demon"
+        ],
+        "startAttributes": {
+          "demonHealth": 60
+        },
+        "startAbilities": [
+          "imp-fireball"
+        ],
+        "poolSize": 12,
+        "dataLifetime": "entity",
+        "movementProfile": "demon-walker",
+        "tuning": {
+          "windUpSeconds": 0.6
+        }
+      },
+      {
+        "defId": "pinky",
+        "prefab": "pinky",
+        "startTags": [
+          "enemy",
+          "demon"
+        ],
+        "startAttributes": {
+          "demonHealth": 180
+        },
+        "startAbilities": [
+          "pinky-bite"
+        ],
+        "poolSize": 6,
+        "dataLifetime": "entity",
+        "movementProfile": "demon-charger",
+        "tuning": {
+          "windUpSeconds": 0.8
+        }
+      },
+      {
+        "defId": "revenant",
+        "prefab": "revenant",
+        "startTags": [
+          "enemy",
+          "demon"
+        ],
+        "startAttributes": {
+          "demonHealth": 250
+        },
+        "startAbilities": [
+          "revenant-missile"
+        ],
+        "poolSize": 4,
+        "dataLifetime": "entity",
+        "movementProfile": "demon-walker",
+        "tuning": {
+          "missileCooldownSeconds": 3
+        }
+      },
+      {
+        "defId": "doom-hunter",
+        "prefab": "doom-hunter",
+        "startTags": [
+          "enemy",
+          "demon",
+          "boss"
+        ],
+        "startAttributes": {
+          "demonHealth": 4000
+        },
+        "startAbilities": [
+          "doom-hunter-slam"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "demon-boss",
+        "maxAttributes": {
+          "demonHealth": 4000
+        }
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 200,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "armor",
+        "min": 0,
+        "max": 200,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "demonHealth",
+        "min": 0,
+        "max": 4000,
+        "default": 0,
+        "atZero": "down"
+      },
+      {
+        "attribute": "shells",
+        "min": 0,
+        "max": 200,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "plasma",
+        "min": 0,
+        "max": 300,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "fuel",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "slayer",
+        "rule": "move-character",
+        "speed": 9,
+        "accel": 60,
+        "jump": 1,
+        "dash": 3,
+        "bufferMs": 120,
+        "actions": {
+          "dash": {
+            "resource": "dash"
+          }
+        },
+        "tuning": {
+          "dashCharges": 2,
+          "dashRecharge": 1.5
+        }
+      },
+      {
+        "profileId": "demon-walker",
+        "rule": "move-character",
+        "speed": 4,
+        "accel": 30,
+        "jump": 0
+      },
+      {
+        "profileId": "demon-charger",
+        "rule": "move-character",
+        "speed": 7,
+        "accel": 50,
+        "jump": 0,
+        "dash": 6
+      },
+      {
+        "profileId": "demon-boss",
+        "rule": "move-character",
+        "speed": 3.5,
+        "accel": 20,
+        "jump": 0
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "imp",
+        "behaviour": "keep 10 to 15 m away, throw a fireball when in line of sight, step back when the Slayer closes",
+        "senses": {
+          "sight": 25
+        },
+        "abilities": [
+          "imp-fireball"
+        ]
+      },
+      {
+        "aiId": "pinky",
+        "behaviour": "charge the Slayer after a 0.8 s wind-up, then bite",
+        "senses": {
+          "sight": 20
+        },
+        "abilities": [
+          "pinky-bite"
+        ]
+      },
+      {
+        "aiId": "revenant",
+        "behaviour": "fire a homing missile every 3 s while walking toward cover",
+        "senses": {
+          "sight": 30
+        },
+        "abilities": [
+          "revenant-missile"
+        ]
+      },
+      {
+        "aiId": "doom-hunter",
+        "behaviour": "boss: slam the ground, then charge, then slam again",
+        "senses": {
+          "sight": 40
+        },
+        "abilities": [
+          "doom-hunter-slam"
+        ]
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "fire-shotgun",
+        "cost": 1,
+        "costAttribute": "shells",
+        "cooldown": 0.9,
+        "effects": [
+          "shotgunBlast"
+        ],
+        "tags": [
+          "attack",
+          "player",
+          "ranged"
+        ],
+        "modifiedBy": [
+          "attack"
+        ]
+      },
+      {
+        "abilityId": "fire-plasma",
+        "cost": 1,
+        "costAttribute": "plasma",
+        "cooldown": 0.2,
+        "effects": [
+          "plasmaBolt"
+        ],
+        "tags": [
+          "attack",
+          "player",
+          "ranged"
+        ],
+        "modifiedBy": [
+          "attack"
+        ]
+      },
+      {
+        "abilityId": "chainsaw",
+        "cost": 5,
+        "costAttribute": "fuel",
+        "cooldown": 0.25,
+        "effects": [
+          "chainsawCut"
+        ],
+        "tags": [
+          "attack",
+          "player",
+          "melee"
+        ],
+        "modifiedBy": [
+          "attack"
+        ]
+      },
+      {
+        "abilityId": "imp-fireball",
+        "cost": 0,
+        "cooldown": 2.5,
+        "effects": [
+          "impFireball"
+        ],
+        "tags": [
+          "enemy",
+          "attack",
+          "ranged"
+        ],
+        "targets": {
+          "team": "player",
+          "range": 25
+        }
+      },
+      {
+        "abilityId": "pinky-bite",
+        "cost": 0,
+        "cooldown": 1.5,
+        "effects": [
+          "pinkyBite"
+        ],
+        "tags": [
+          "enemy",
+          "attack",
+          "melee"
+        ],
+        "targets": {
+          "team": "player",
+          "range": 2
+        }
+      },
+      {
+        "abilityId": "revenant-missile",
+        "cost": 0,
+        "cooldown": 3,
+        "effects": [
+          "revenantMissile"
+        ],
+        "tags": [
+          "enemy",
+          "attack",
+          "ranged"
+        ],
+        "targets": {
+          "team": "player",
+          "range": 30
+        }
+      },
+      {
+        "abilityId": "doom-hunter-slam",
+        "cost": 0,
+        "cooldown": 4,
+        "effects": [
+          "doomHunterSlam"
+        ],
+        "tags": [
+          "enemy",
+          "attack",
+          "melee"
+        ],
+        "targets": {
+          "team": "player",
+          "range": 6
+        }
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "shotgun-slayer",
+        "ability": "fire-shotgun",
+        "damageEffect": "shotgunBlast",
+        "range": "close, wide"
+      },
+      {
+        "weaponId": "plasma-slayer",
+        "ability": "fire-plasma",
+        "damageEffect": "plasmaBolt",
+        "range": "medium, hitscan"
+      },
+      {
+        "weaponId": "chainsaw-slayer",
+        "ability": "chainsaw",
+        "damageEffect": "chainsawCut",
+        "range": "melee"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "shotgunBlast",
+        "duration": "instant",
+        "attribute": "demonHealth",
+        "attributeChange": "subtract",
+        "amount": 50,
+        "damageType": "shotgun"
+      },
+      {
+        "effectId": "plasmaBolt",
+        "duration": "instant",
+        "attribute": "demonHealth",
+        "attributeChange": "subtract",
+        "amount": 12,
+        "damageType": "plasma"
+      },
+      {
+        "effectId": "chainsawCut",
+        "duration": "instant",
+        "attribute": "demonHealth",
+        "attributeChange": "subtract",
+        "amount": 90,
+        "damageType": "melee"
+      },
+      {
+        "effectId": "impFireball",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 14,
+        "damageType": "fire",
+        "absorbedBy": "armor"
+      },
+      {
+        "effectId": "pinkyBite",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 25,
+        "damageType": "melee",
+        "absorbedBy": "armor"
+      },
+      {
+        "effectId": "revenantMissile",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 22,
+        "damageType": "missile",
+        "absorbedBy": "armor"
+      },
+      {
+        "effectId": "doomHunterSlam",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 35,
+        "damageType": "melee",
+        "absorbedBy": "armor"
+      },
+      {
+        "effectId": "glorySlayerHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 25
+      },
+      {
+        "effectId": "healthPackEffect",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 25
+      },
+      {
+        "effectId": "armorShardEffect",
+        "duration": "instant",
+        "attribute": "armor",
+        "attributeChange": "add",
+        "amount": 25
+      },
+      {
+        "effectId": "ammoShells",
+        "duration": "instant",
+        "attribute": "shells",
+        "attributeChange": "add",
+        "amount": 20
+      },
+      {
+        "effectId": "ammoPlasma",
+        "duration": "instant",
+        "attribute": "plasma",
+        "attributeChange": "add",
+        "amount": 20
+      },
+      {
+        "effectId": "ammoFuel",
+        "duration": "instant",
+        "attribute": "fuel",
+        "attributeChange": "add",
+        "amount": 25
+      }
+    ],
+    "LootTables": [
+      {
+        "tableId": "imp",
+        "entries": [
+          {
+            "itemId": "plasmaCell",
+            "weight": 3,
+            "chance": 0.5,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "healthPack",
+            "weight": 2,
+            "chance": 0.3,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "shells",
+            "weight": 1,
+            "chance": 0.2,
+            "min": 1,
+            "max": 1
+          }
+        ]
+      },
+      {
+        "tableId": "pinky",
+        "entries": [
+          {
+            "itemId": "fuelCanister",
+            "weight": 3,
+            "chance": 0.6,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "armorShard",
+            "weight": 1,
+            "chance": 0.3,
+            "min": 1,
+            "max": 1
+          }
+        ]
+      },
+      {
+        "tableId": "revenant",
+        "entries": [
+          {
+            "itemId": "shells",
+            "weight": 2,
+            "chance": 0.6,
+            "min": 1,
+            "max": 2
+          },
+          {
+            "itemId": "armorShard",
+            "weight": 1,
+            "chance": 0.3,
+            "min": 1,
+            "max": 1
+          }
+        ]
+      },
+      {
+        "tableId": "doom-hunter",
+        "entries": [
+          {
+            "itemId": "healthPack",
+            "weight": 1,
+            "chance": 1,
+            "min": 2,
+            "max": 2
+          }
+        ]
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "healthPack",
+        "stack": 10,
+        "useEffect": "healthPackEffect",
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "armorShard",
+        "stack": 10,
+        "useEffect": "armorShardEffect",
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "shells",
+        "stack": 20,
+        "useEffect": "ammoShells",
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "plasmaCell",
+        "stack": 20,
+        "useEffect": "ammoPlasma",
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "fuelCanister",
+        "stack": 5,
+        "useEffect": "ammoFuel",
+        "consumedOnUse": true
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "imp",
+        "holdSeconds": 0,
+        "range": 2.5,
+        "result": "CompleteInteraction"
+      },
+      {
+        "defId": "pinky",
+        "holdSeconds": 0,
+        "range": 2.5,
+        "result": "CompleteInteraction"
+      },
+      {
+        "defId": "revenant",
+        "holdSeconds": 0,
+        "range": 2.5,
+        "result": "CompleteInteraction"
+      },
+      {
+        "defId": "doom-hunter",
+        "holdSeconds": 0,
+        "range": 3,
+        "result": "CompleteInteraction"
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "arena-1",
+        "map": "arena_1",
+        "next": "arena-2",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "arena-1",
+        "tags": [
+          "arena"
+        ]
+      },
+      {
+        "levelId": "arena-2",
+        "map": "arena_2",
+        "next": "final-arena",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "arena-2",
+        "tags": [
+          "arena"
+        ]
+      },
+      {
+        "levelId": "final-arena",
+        "map": "final_arena",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "final-doom-hunter",
+        "tags": [
+          "arena",
+          "boss"
+        ]
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "arena-1",
+        "groups": [
+          [
+            "imp",
+            "imp",
+            "pinky"
+          ],
+          [
+            "revenant",
+            "imp",
+            "imp"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "arena"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "arena-2",
+        "groups": [
+          [
+            "pinky",
+            "pinky",
+            "revenant"
+          ],
+          [
+            "imp",
+            "imp",
+            "imp",
+            "revenant"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "arena"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "final-doom-hunter",
+        "groups": [
+          [
+            "doom-hunter"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "arena",
+          "boss"
+        ],
+        "rewardPool": ""
+      }
+    ]
+  },
+  "tuningNote": "Approximate, from memory of the published game and not checked against a source: the Slayer's 100 starting health, a 200 health and armour cap (glory kills overheal), shotgun, plasma and chainsaw numbers, the 25 health from a glory kill, the 25 armour shard and the ammo pickups are designed to fit the game. Demon health (imp 60, pinky 180, revenant 250, Doom Hunter 4000) is a designed figure to fit the fights, not a published value. Units: seconds, metres, metres per second, health and demon health in points, fuel and ammo in units.",
+  "tuningGaps": [
+    "Per-weapon damage: each weapon has one damage effect, and the chainsaw's damage per second and the plasma rifle's rate of fire are only approximated by cooldown.",
+    "Glory kill heal depends on how the demon died (a staggered demon heals more than a plain kill): EffectDefs has one amount, and nothing scales it by the victim's state.",
+    "Per-type ammo for each weapon (shells, plasma, bolts, rockets): one ammo attribute each stands in for the weapon's pool; the weapon's own cost attribute is not a field.",
+    "Flame belch and the Blood Punch: no ability or effect is tuned for them, and their resource drop rules are not modelled.",
+    "Enemy wind-up and hit stun: only a windUpSeconds tuning value is kept on the entity, and no effect reads it.",
+    "Doom Hunter phase thresholds (the boss changes attacks at a share of its health): AiDefs has the behaviour text only."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Movement needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PickupSpawned (from Pickups and loot).",
+        "ids": [
+          "pickups",
+          "PickupSpawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      }
+    ],
+    "modules": [
+      "spawning",
+      "space",
+      "interaction",
+      "levels",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "perception",
+      "inventory",
+      "pickups",
+      "scoring",
+      "win",
+      "encounters"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "spawning",
+      "space",
+      "interaction",
+      "levels",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "perception",
+      "inventory",
+      "pickups",
+      "scoring",
+      "win",
+      "motion",
+      "encounters",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Pickups and loot",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 29,
+    "totalSystems": 81,
+    "usedPercent": 36,
+    "usedModules": 16,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Glory kill loop: the Slayer fires two shotgun blasts (one second apart, the cooldown between) at an imp; the second takes its demon health to zero, so it is knocked down (atZero down). A press of Interact on the downed imp completes at once, and the glory kill sends Kill with cause glory and heals the Slayer by 25 (60 health to 85); the imp's loot table is rolled and the knockout scores one point and shells are spent (20 to 18)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "fire-shotgun",
+              "target": "imp1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "slayer",
+              "attribute": "shells",
+              "by": -1,
+              "source": "fire-shotgun"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "shotgunBlast",
+              "target": "imp1",
+              "source": "slayer"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "fire-shotgun",
+              "target": "imp1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "slayer",
+              "attribute": "shells",
+              "by": -1,
+              "source": "fire-shotgun"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "shotgunBlast",
+              "target": "imp1",
+              "source": "slayer"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "imp1",
+              "by": "slayer"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "imp1",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "imp1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "glory-kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "glory",
+              "entityId": "imp1",
+              "by": "slayer"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "glory-kill",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "glorySlayerHeal",
+              "target": "slayer",
+              "source": "imp1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "demon-loot",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "imp",
+              "at": "arena"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "knockout-score",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "knockout",
+              "who": "p1",
+              "points": 1
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "AbilityActivated",
+          "AttributeChanged",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "Interacted",
+          "InteractionCompleted",
+          "Died",
+          "AttributeChanged",
+          "EffectApplied",
+          "ScoreChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Armour soaks a fireball: an imp's fireball (14, absorbed by armour first) lands on the Slayer with 25 armour; the armour takes all 14 (to 11) and health stays at 90",
+        "sent": [
+          {
+            "link": "enemy-attack",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "impFireball",
+              "target": "slayer",
+              "source": "imp1"
+            },
+            "on": "AbilityActivated"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Chainsaw refuel loop: the chainsaw costs fuel (5, the last of the Slayer's 5), its cut takes a pinky to zero demon health (knocked), and with no fuel left a second cut is refused; a kill by the chainsaw spawns a pickup from the pinky's loot table",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "chainsaw",
+              "target": "pinky1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "slayer",
+              "attribute": "fuel",
+              "by": -5,
+              "source": "chainsaw"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "chainsawCut",
+              "target": "pinky1",
+              "source": "slayer"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "pinky1",
+              "by": "slayer"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "pinky1",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "chainsaw",
+              "target": "pinky1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "pinky1",
+              "cause": "chainsaw",
+              "by": "slayer"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "demon-loot",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "pinky",
+              "at": "arena"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "knockout-score",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "knockout",
+              "who": "p1",
+              "points": 1
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "Died",
+          "PickupSpawned",
+          "ScoreChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Plasma with no cells is refused: the Slayer has 0 plasma, so ActivateAbility for the plasma rifle is refused and spends nothing; the imp keeps its 60 demon health",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "slayer",
+              "abilityId": "fire-plasma",
+              "target": "imp1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Arena gate and encounter: loading arena-1 starts its encounter and closes the gate; the last imp in the second group dies, the encounter clears, the gate opens, and the level completes (the arena's next door is arena-2, so the run goes on)",
+        "sent": [
+          {
+            "link": "demon-loot",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "imp",
+              "at": "arena"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "knockout-score",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "knockout",
+              "who": "p1",
+              "points": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "imp1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "gate-open",
+            "send": "SetFixture",
+            "fields": {
+              "entityId": "arena-gate",
+              "state": "open",
+              "by": "encounter"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "encounters.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "arena-1"
+            },
+            "on": "EncounterCleared"
+          }
+        ],
+        "events": [
+          "Died",
+          "ScoreChanged",
+          "EncounterCleared",
+          "FixtureChanged",
+          "LevelCompleted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Death and checkpoint, then the final arena: a revenant's missile (22) takes the Slayer's 15 health to zero, so the Slayer dies to health and is revived at checkpoint with full health (max, 100); later, in the final arena, the Doom Hunter dies and the final level's completion ends the game with the player winning",
+        "sent": [
+          {
+            "link": "enemy-attack",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "revenantMissile",
+              "target": "slayer",
+              "source": "rev1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "slayer",
+              "cause": "health",
+              "by": "rev1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "slayer-checkpoint",
+            "send": "Revive",
+            "fields": {
+              "health": "max",
+              "entityId": "slayer"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "slayer"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "attributes.revive-health",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "slayer",
+              "attribute": "health",
+              "to": 100,
+              "source": "revive"
+            },
+            "on": "Revived"
+          },
+          {
+            "link": "demon-loot",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "doom-hunter",
+              "at": "arena"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "knockout-score",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "knockout",
+              "who": "p1",
+              "points": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "doom1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "gate-open",
+            "send": "SetFixture",
+            "fields": {
+              "entityId": "arena-gate",
+              "state": "open",
+              "by": "encounter"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "encounters.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "final-arena"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "rule:win-final-level",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "final level"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "demon-loot",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "doom-hunter",
+              "at": "arena"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "knockout-score",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "knockout",
+              "who": "p1",
+              "points": 1
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "Revived",
+          "AttributeChanged",
+          "Died",
+          "PickupSpawned",
+          "ScoreChanged",
+          "EncounterCleared",
+          "FixtureChanged",
+          "LevelCompleted",
+          "OutcomeReached",
+          "Died",
+          "PickupSpawned",
+          "ScoreChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

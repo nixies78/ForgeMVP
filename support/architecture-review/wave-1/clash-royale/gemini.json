@@ -1,0 +1,5732 @@
+{
+  "id": "clash-royale",
+  "name": "Clash Royale",
+  "type": "Real-time 1v1 card-and-tower battler",
+  "preset": "strategy_defense",
+  "engine": "unity",
+  "players": "2",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Real-time 1v1 card-and-tower battler in a two-lane arena: players spend regenerating Elixir to cycle and play troop, building and spell cards from a 4-card hand (8-card deck) to destroy the opponent's Princess Towers (1 Crown each) and King Tower (3 Crowns, instant win) within 3 minutes or 2-minute Sudden Death overtime, with persistent card collections, shops, trophies and Clans.",
+  "settings": {
+    "view": "top-down",
+    "camera": "fixed",
+    "platform": "mobile",
+    "input": "touch",
+    "session": "minutes",
+    "save": "server",
+    "world": [
+      "match",
+      "save"
+    ],
+    "time": "realtime",
+    "players": "online-small"
+  },
+  "modules": [
+    "online",
+    "teams",
+    "space",
+    "motion",
+    "pathfinding",
+    "lanes",
+    "ai",
+    "attributes",
+    "abilities",
+    "combat",
+    "vitals",
+    "cards",
+    "triggers",
+    "scoring",
+    "win",
+    "economy",
+    "shop",
+    "progression",
+    "groups",
+    "tallies"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "teams-balanced",
+    "move-character",
+    "calc-add-multiply",
+    "points-direct",
+    "win-any",
+    "win-first-to",
+    "win-timer",
+    "payout-formula"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-first-to",
+        "win-timer"
+      ]
+    },
+    "win-first-to": {
+      "target": "3"
+    },
+    "win-timer": {
+      "timer": "match",
+      "overtime": "yes",
+      "overtimeSeconds": 120
+    },
+    "payout-formula": {
+      "reads": [],
+      "currency": "gold",
+      "let": {},
+      "amount": "if(event.winner == row.playerId, 50, 0)"
+    }
+  },
+  "lifetimes": {
+    "Decks": "round",
+    "DeckList": "saved",
+    "Scores": "round",
+    "Outcome": "round",
+    "Timers": "round",
+    "EntityRegistry": "round",
+    "AttributeState": "round",
+    "ActiveEffects": "round",
+    "GrantedAbilities": "round",
+    "LifeState": "round",
+    "Tags": "round",
+    "Motion": "round",
+    "AiState": "round",
+    "Wallets": "saved",
+    "ShopStock": "saved",
+    "Tallies": {
+      "default": "round",
+      "player": "saved"
+    },
+    "Groups": "saved"
+  },
+  "needs": [
+    "two-d",
+    "world-pointer"
+  ],
+  "tags": {
+    "commands": {
+      "PlayCard": [
+        "choice"
+      ],
+      "Purchase": [
+        "choice"
+      ]
+    },
+    "events": {
+      "CardPlayed": [
+        "cue"
+      ],
+      "Hit": [
+        "trigger"
+      ]
+    },
+    "data": {
+      "Groups": [
+        "menu"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "battle-start",
+      "on": "RoundStarted",
+      "sends": [
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "match",
+            "seconds": 180
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "double-elixir",
+            "seconds": 120
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "elixir-tick",
+            "seconds": 2.8,
+            "every": 2.8
+          },
+          "copy": false
+        }
+      ],
+      "line": "Starts the 3-minute battle timer, the 2x elixir threshold at 120s, and the 2.8s repeating elixir regeneration tick."
+    },
+    {
+      "id": "elixir-regen",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'elixir-tick'"
+      },
+      "forEach": "player",
+      "send": "ChangeAttribute",
+      "set": {
+        "attribute": "elixir",
+        "by": 1,
+        "source": "regen"
+      },
+      "map": {
+        "entityId": "row.entityId"
+      },
+      "copy": false,
+      "line": "Each elixir tick grants +1 elixir to each player's King Tower entity, clamped at AttributeDefs.elixir.max (10)."
+    },
+    {
+      "id": "start-double-elixir",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'double-elixir'"
+      },
+      "send": "StartTimer",
+      "set": {
+        "name": "elixir-tick",
+        "seconds": 1.4,
+        "every": 1.4
+      },
+      "copy": false,
+      "line": "At 120s into the match (60s remaining), doubles elixir generation speed by restarting elixir-tick at 1.4s."
+    },
+    {
+      "id": "spend-elixir",
+      "on": "CardPlayed",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Players",
+          "CardDefs"
+        ],
+        "test": "default(CardDefs[event.cardId].cost, 0) > 0"
+      },
+      "send": "ChangeAttribute",
+      "set": {
+        "attribute": "elixir"
+      },
+      "map": {
+        "entityId": "Players[event.playerId].entityId",
+        "source": "event.cardId"
+      },
+      "expr": {
+        "by": "0 - CardDefs[event.cardId].cost"
+      },
+      "copy": false,
+      "line": "Playing a card deducts its elixir cost from the player's King Tower elixir attribute."
+    },
+    {
+      "id": "cycle-card",
+      "on": "CardPlayed",
+      "order": 2,
+      "send": "DrawCards",
+      "set": {
+        "count": 1
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "copy": false,
+      "line": "Playing a card draws 1 replacement card from the draw pile into the 4-card hand (reshuffling discard when needed)."
+    },
+    {
+      "id": "unit-damage",
+      "on": "Hit",
+      "if": {
+        "reads": [
+          "WeaponDefs"
+        ],
+        "test": "exists(WeaponDefs[event.weaponId].damageEffect)"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "WeaponDefs[event.weaponId].damageEffect",
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "copy": false,
+      "line": "Combat hits apply the weapon's damage effect to the target."
+    },
+    {
+      "id": "princess-tower-crown",
+      "on": "Died",
+      "order": 1,
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "event.defId == 'princess-tower'"
+      },
+      "reads": [
+        "Players",
+        "EntityRegistry"
+      ],
+      "send": "AwardPoints",
+      "set": {
+        "reason": "princess tower"
+      },
+      "expr": {
+        "who": "first(without(Players.playerId, [EntityRegistry[event.entityId].owner]))",
+        "points": "1"
+      },
+      "copy": false,
+      "line": "Destroying an opponent's Princess Tower awards 1 Crown."
+    },
+    {
+      "id": "king-tower-crown",
+      "on": "Died",
+      "order": 1,
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "event.defId == 'king-tower'"
+      },
+      "reads": [
+        "Players",
+        "EntityRegistry"
+      ],
+      "send": "AwardPoints",
+      "set": {
+        "reason": "king tower"
+      },
+      "expr": {
+        "who": "first(without(Players.playerId, [EntityRegistry[event.entityId].owner]))",
+        "points": "3"
+      },
+      "copy": false,
+      "line": "Destroying the opponent's King Tower awards 3 Crowns, triggering win-first-to."
+    },
+    {
+      "id": "wake-king-on-princess",
+      "on": "Died",
+      "order": 2,
+      "forEach": "EntityRegistry",
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "Tags"
+        ],
+        "test": "event.defId == 'princess-tower' and row.defId == 'king-tower' and row.owner == EntityRegistry[event.entityId].owner and hasTag(row.entityId, 'Dormant')"
+      },
+      "send": "RemoveTag",
+      "set": {
+        "tag": "Dormant"
+      },
+      "map": {
+        "entityId": "row.entityId"
+      },
+      "copy": false,
+      "line": "Losing a Princess Tower wakes the same player's Dormant King Tower."
+    },
+    {
+      "id": "wake-king-on-damage",
+      "on": "AttributeChanged",
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "Tags"
+        ],
+        "test": "EntityRegistry[event.entityId].defId == 'king-tower' and event.attribute == 'health' and event.to < event.from and hasTag(event.entityId, 'Dormant')"
+      },
+      "send": "RemoveTag",
+      "set": {
+        "tag": "Dormant"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "line": "Damaging a Dormant King Tower wakes it."
+    },
+    {
+      "id": "match-over",
+      "on": "OutcomeReached",
+      "order": 1,
+      "sends": [
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "match"
+          },
+          "copy": false
+        },
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "double-elixir"
+          },
+          "copy": false
+        },
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "elixir-tick"
+          },
+          "copy": false
+        },
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "overtime"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Cancels all active battle timers when an outcome is declared."
+    },
+    {
+      "id": "award-trophies",
+      "on": "OutcomeReached",
+      "order": 2,
+      "if": {
+        "reads": [],
+        "test": "event.winner != ''"
+      },
+      "reads": [
+        "Players"
+      ],
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "trophies",
+            "amount": 30,
+            "key": ""
+          },
+          "map": {
+            "for": "event.winner"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "trophies",
+            "amount": -30,
+            "key": ""
+          },
+          "expr": {
+            "for": "first(without(Players.playerId, [event.winner]))"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Awards +30 trophies to the winner and -30 to the loser."
+    },
+    {
+      "id": "close-battle",
+      "on": "OutcomeReached",
+      "order": 3,
+      "send": "EndScope",
+      "set": {
+        "scope": "round",
+        "reason": "matchOver"
+      },
+      "copy": false,
+      "line": "Closes the battle round scope after payouts and timers are settled."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Elixir regeneration, card play, hand cycling, troop spawn, and double-elixir ramp",
+      "maxEvents": 500,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Blue",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": "king-p1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": "king-p2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "king-p1",
+            "defId": "king-tower",
+            "owner": "p1"
+          },
+          {
+            "entityId": "king-p2",
+            "defId": "king-tower",
+            "owner": "p2"
+          }
+        ],
+        "GameRules": {
+          "roundSeconds": 180,
+          "scoreToWin": 3,
+          "teamCount": 2,
+          "cardCost": "elixir"
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 10000,
+            "default": 100
+          },
+          {
+            "attribute": "elixir",
+            "min": 0,
+            "max": 10,
+            "default": 5
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "king-p1",
+            "attribute": "elixir",
+            "base": 5,
+            "current": 5,
+            "max": 10
+          },
+          {
+            "entityId": "king-p2",
+            "attribute": "elixir",
+            "base": 5,
+            "current": 5,
+            "max": 10
+          },
+          {
+            "entityId": "king-p2",
+            "attribute": "health",
+            "base": 2400,
+            "current": 2400,
+            "max": 2400
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [
+              "giant",
+              "zap"
+            ],
+            "hand": [
+              "knight",
+              "archers",
+              "fireball",
+              "cannon"
+            ],
+            "discard": [
+              "skeletons",
+              "musketeer"
+            ],
+            "exhaust": []
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "knight",
+            "cost": 3,
+            "type": "attack",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "SpawnEntity",
+                "set": {
+                  "defId": "knight"
+                },
+                "map": {
+                  "owner": "holder",
+                  "at": "event.target"
+                }
+              }
+            ]
+          },
+          {
+            "cardId": "fireball",
+            "cost": 4,
+            "type": "attack",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "fireballHit"
+                },
+                "map": {
+                  "target": "event.target",
+                  "source": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "cardId": "giant",
+            "cost": 5,
+            "type": "attack"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "knight",
+            "startTags": [
+              "troop",
+              "ground"
+            ],
+            "startAttributes": {
+              "health": 1450
+            },
+            "startAbilities": [
+              "knight-sword"
+            ],
+            "dataLifetime": "entity"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "fireballHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 572
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "giant",
+            "target": "10,12"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "knight",
+            "target": "10,12"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "fireball",
+            "target": "king-p2"
+          }
+        },
+        {
+          "wait": 5.6
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "fireball",
+            "target": "king-p2"
+          }
+        },
+        {
+          "wait": 114.4
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "match",
+            "seconds": 180
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "double-elixir",
+            "seconds": 120
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "elixir-tick",
+            "seconds": 2.8,
+            "every": 2.8
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "giant"
+          },
+          "refused": true
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "knight"
+          },
+          "refused": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "king-p1",
+            "attribute": "elixir",
+            "by": -3
+          }
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 1
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "knight",
+            "owner": "p1",
+            "at": "10,12"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "fireball"
+          },
+          "refused": true
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "fireball"
+          },
+          "refused": false
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "elixir-tick",
+            "seconds": 1.4,
+            "every": 1.4
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CardPlayed",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "knight",
+            "target": "10,12"
+          }
+        },
+        {
+          "id": "CardDrawn",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "giant"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "knight#1",
+            "defId": "knight",
+            "owner": "p1"
+          }
+        },
+        {
+          "id": "CardPlayed",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "fireball",
+            "target": "king-p2"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "double-elixir"
+          }
+        }
+      ],
+      "expectState": [
+        "round(ClockState.now) == 120",
+        "Timers['elixir-tick'].every == 1.4",
+        "AttributeState['king-p1']['elixir'].current == 10",
+        "AttributeState['king-p2']['elixir'].current == 10",
+        "exists(EntityRegistry['knight#1'])",
+        "AttributeState['knight#1']['health'].current == 1450",
+        "hasAll(Decks['p1'].hand, ['archers', 'cannon', 'giant', 'zap'])",
+        "hasAll(Decks['p1'].discard, ['skeletons', 'musketeer', 'knight', 'fireball'])"
+      ]
+    },
+    {
+      "name": "Princess Tower destruction, King Tower wake-up, and 3-Crown instant win with trophies and gold payout",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Blue",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": "king-p1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": "king-p2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "king-p1",
+            "defId": "king-tower",
+            "owner": "p1"
+          },
+          {
+            "entityId": "king-p2",
+            "defId": "king-tower",
+            "owner": "p2"
+          },
+          {
+            "entityId": "princess-p2-left",
+            "defId": "princess-tower",
+            "owner": "p2"
+          },
+          {
+            "entityId": "knight#1",
+            "defId": "knight",
+            "owner": "p1"
+          },
+          {
+            "entityId": "mini-pekka#1",
+            "defId": "mini-pekka",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "king-p1",
+            "tags": [
+              "Dormant"
+            ]
+          },
+          {
+            "entityId": "king-p2",
+            "tags": [
+              "Dormant"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "princess-p2-left",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "king-p2",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 10000,
+            "default": 100
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "princess-p2-left",
+            "attribute": "health",
+            "base": 1400,
+            "current": 100,
+            "max": 1400
+          },
+          {
+            "entityId": "king-p2",
+            "attribute": "health",
+            "base": 2400,
+            "current": 400,
+            "max": 2400
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "knight-sword",
+            "ability": "knight-attack",
+            "damageEffect": "knightSlash",
+            "range": "melee"
+          },
+          {
+            "weaponId": "mini-pekka-axe",
+            "ability": "mini-pekka-attack",
+            "damageEffect": "miniPekkaAxe",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "knightSlash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 167
+          },
+          {
+            "effectId": "miniPekkaAxe",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 598
+          }
+        ],
+        "Timers": [
+          {
+            "name": "match",
+            "for": "",
+            "endsAt": 180,
+            "clock": "game",
+            "paused": false
+          },
+          {
+            "name": "elixir-tick",
+            "for": "",
+            "endsAt": 2.8,
+            "every": 2.8,
+            "clock": "game",
+            "paused": false
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "trophies",
+            "key": "",
+            "value": 1000
+          },
+          {
+            "for": "p2",
+            "name": "trophies",
+            "key": "",
+            "value": 1000
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 100
+          },
+          {
+            "playerId": "p2",
+            "currency": "gold",
+            "amount": 100
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "knight#1",
+            "target": "princess-p2-left",
+            "weaponId": "knight-sword",
+            "abilityId": "knight-attack"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "mini-pekka#1",
+            "target": "king-p2",
+            "weaponId": "mini-pekka-axe",
+            "abilityId": "mini-pekka-attack"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "knightSlash",
+            "target": "princess-p2-left",
+            "source": "knight#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "princess-p2-left",
+            "cause": "health",
+            "by": "knight#1"
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "p1",
+            "points": 1,
+            "reason": "princess tower"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "king-p2",
+            "tag": "Dormant"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "miniPekkaAxe",
+            "target": "king-p2",
+            "source": "mini-pekka#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "king-p2",
+            "cause": "health",
+            "by": "mini-pekka#1"
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "p1",
+            "points": 3,
+            "reason": "king tower"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "p1",
+            "reason": "first to the score"
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "match"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "trophies",
+            "amount": 30
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p2",
+            "name": "trophies",
+            "amount": -30
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "matchOver"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 50
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "princess-p2-left",
+            "defId": "princess-tower"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "p1",
+            "points": 1,
+            "previous": 0
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "king-p2",
+            "tag": "Dormant",
+            "added": false
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "king-p2",
+            "defId": "king-tower"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "p1",
+            "points": 4,
+            "previous": 1
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "p1",
+            "reason": "first to the score"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "matchOver"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 150,
+            "previous": 100
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['p1']['trophies'].value == 1030",
+        "Tallies['p2']['trophies'].value == 970",
+        "Wallets['p1']['gold'].amount == 150",
+        "Wallets['p2']['gold'].amount == 100",
+        "count(Scores) == 0",
+        "count(Outcome) == 0",
+        "count(Timers) == 0",
+        "count(EntityRegistry) == 0"
+      ]
+    },
+    {
+      "name": "Dormant King Tower wakes on Zap spell damage, Stunned blocks ability until 0.5s expiry, and Cannon building spawns",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Blue",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": "king-p1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": "king-p2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "king-p1",
+            "defId": "king-tower",
+            "owner": "p1"
+          },
+          {
+            "entityId": "king-p2",
+            "defId": "king-tower",
+            "owner": "p2"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "king-p2",
+            "tags": [
+              "Dormant"
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "king-p2",
+            "abilityId": "king-cannon",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "king-cannon",
+            "cost": 0,
+            "cooldown": 1,
+            "blockedBy": [
+              "Dormant",
+              "Stunned"
+            ],
+            "effects": []
+          }
+        ],
+        "GameRules": {
+          "roundSeconds": 180,
+          "scoreToWin": 3,
+          "teamCount": 2,
+          "cardCost": "elixir"
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 10000,
+            "default": 100
+          },
+          {
+            "attribute": "elixir",
+            "min": 0,
+            "max": 10,
+            "default": 5
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "king-p1",
+            "attribute": "elixir",
+            "base": 6,
+            "current": 6,
+            "max": 10
+          },
+          {
+            "entityId": "king-p2",
+            "attribute": "health",
+            "base": 2400,
+            "current": 2400,
+            "max": 2400
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [
+              "knight",
+              "archers"
+            ],
+            "hand": [
+              "zap",
+              "cannon",
+              "giant",
+              "musketeer"
+            ],
+            "discard": [],
+            "exhaust": []
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "zap",
+            "cost": 2,
+            "type": "attack",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "zapStun"
+                },
+                "map": {
+                  "target": "event.target",
+                  "source": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "cardId": "cannon",
+            "cost": 3,
+            "type": "skill",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "SpawnEntity",
+                "set": {
+                  "defId": "cannon"
+                },
+                "map": {
+                  "owner": "holder",
+                  "at": "event.target"
+                }
+              }
+            ]
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "cannon",
+            "startTags": [
+              "building"
+            ],
+            "startAttributes": {
+              "health": 742
+            },
+            "lifespan": 30,
+            "dataLifetime": "entity"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "zapStun",
+            "duration": "seconds",
+            "seconds": 0.5,
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 159,
+            "grantsTags": [
+              "Stunned"
+            ]
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0
+        }
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "king-p2",
+            "abilityId": "king-cannon",
+            "target": "10,12"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "zap",
+            "target": "king-p2"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "king-p2",
+            "abilityId": "king-cannon",
+            "target": "10,12"
+          }
+        },
+        {
+          "wait": 0.5
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "king-p2",
+            "abilityId": "king-cannon",
+            "target": "10,12"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "cannon",
+            "target": "9,8"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "king-p2",
+            "abilityId": "king-cannon"
+          },
+          "refused": true
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "zapStun",
+            "target": "king-p2"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "king-p2",
+            "tag": "Dormant"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "king-p2",
+            "tag": "Stunned"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "king-p2",
+            "abilityId": "king-cannon"
+          },
+          "refused": true
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "zapStun",
+            "target": "king-p2"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "king-p2",
+            "tag": "Stunned"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "king-p2",
+            "abilityId": "king-cannon"
+          },
+          "refused": false
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "cannon",
+            "owner": "p1",
+            "at": "9,8"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "king-p2",
+            "tag": "Dormant",
+            "added": false
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "king-p2",
+            "tag": "Stunned",
+            "added": true
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "effect:zapStun",
+            "for": "king-p2"
+          }
+        },
+        {
+          "id": "EffectRemoved",
+          "payload": {
+            "effectId": "zapStun",
+            "target": "king-p2"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "king-p2",
+            "tag": "Stunned",
+            "added": false
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "king-p2",
+            "abilityId": "king-cannon"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "cannon#1",
+            "defId": "cannon",
+            "owner": "p1"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['king-p2']['health'].current == 2241",
+        "not has(Tags['king-p2'].tags, 'Dormant')",
+        "not has(Tags['king-p2'].tags, 'Stunned')",
+        "not exists(ActiveEffects['zapStun']['king-p2'])",
+        "AttributeState['king-p1']['elixir'].current == 1",
+        "exists(EntityRegistry['cannon#1'])",
+        "AttributeState['cannon#1']['health'].current == 742"
+      ]
+    },
+    {
+      "name": "Sudden Death overtime: 1-1 tie at 180s opens 120s overtime, and next tower destroyed wins immediately",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Blue",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": "king-p1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": "king-p2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "king-p1",
+            "defId": "king-tower",
+            "owner": "p1"
+          },
+          {
+            "entityId": "princess-p1-right",
+            "defId": "princess-tower",
+            "owner": "p1"
+          },
+          {
+            "entityId": "hog#1",
+            "defId": "hog-rider",
+            "owner": "p2"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "princess-p1-right",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 10000,
+            "default": 100
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "princess-p1-right",
+            "attribute": "health",
+            "base": 1400,
+            "current": 200,
+            "max": 1400
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "hog-hammer",
+            "ability": "hog-attack",
+            "damageEffect": "hogHammer",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "hogHammer",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 264
+          }
+        ],
+        "Scores": [
+          {
+            "who": "p1",
+            "points": 1
+          },
+          {
+            "who": "p2",
+            "points": 1
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 179
+        },
+        "Timers": [
+          {
+            "name": "match",
+            "for": "",
+            "endsAt": 180,
+            "clock": "game",
+            "paused": false
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "trophies",
+            "key": "",
+            "value": 1000
+          },
+          {
+            "for": "p2",
+            "name": "trophies",
+            "key": "",
+            "value": 1000
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 100
+          },
+          {
+            "playerId": "p2",
+            "currency": "gold",
+            "amount": 100
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ]
+      },
+      "events": [
+        {
+          "wait": 1
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "hog#1",
+            "target": "princess-p1-right",
+            "weaponId": "hog-hammer",
+            "abilityId": "hog-attack"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "overtime",
+            "seconds": 120,
+            "scope": "match"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "hogHammer",
+            "target": "princess-p1-right"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "princess-p1-right",
+            "cause": "health",
+            "by": "hog#1"
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "p2",
+            "points": 1,
+            "reason": "princess tower"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "p2",
+            "reason": "overtime"
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "overtime"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p2",
+            "name": "trophies",
+            "amount": 30
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "trophies",
+            "amount": -30
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "matchOver"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p2",
+            "currency": "gold",
+            "amount": 50
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "match"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "princess-p1-right",
+            "defId": "princess-tower"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "p2",
+            "points": 2,
+            "previous": 1
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "p2",
+            "reason": "overtime"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "matchOver"
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.now == 180",
+        "Tallies['p2']['trophies'].value == 1030",
+        "Tallies['p1']['trophies'].value == 970",
+        "Wallets['p2']['gold'].amount == 150",
+        "Wallets['p1']['gold'].amount == 100",
+        "count(Timers) == 0",
+        "count(Scores) == 0"
+      ]
+    },
+    {
+      "name": "4-card hand cycle reshuffles discard pile when draw pile is empty, and 1-0 Crown lead wins at 180s",
+      "random": 0.5,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Blue",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": "king-p1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": "king-p2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "king-p1",
+            "defId": "king-tower",
+            "owner": "p1"
+          },
+          {
+            "entityId": "king-p2",
+            "defId": "king-tower",
+            "owner": "p2"
+          }
+        ],
+        "GameRules": {
+          "roundSeconds": 180,
+          "scoreToWin": 3,
+          "teamCount": 2,
+          "cardCost": "elixir"
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 10000,
+            "default": 100
+          },
+          {
+            "attribute": "elixir",
+            "min": 0,
+            "max": 10,
+            "default": 5
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "king-p1",
+            "attribute": "elixir",
+            "base": 8,
+            "current": 8,
+            "max": 10
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [],
+            "hand": [
+              "knight",
+              "archers",
+              "zap",
+              "cannon"
+            ],
+            "discard": [
+              "giant",
+              "fireball",
+              "musketeer",
+              "skeletons"
+            ],
+            "exhaust": []
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "knight",
+            "cost": 3,
+            "type": "attack"
+          }
+        ],
+        "Scores": [
+          {
+            "who": "p1",
+            "points": 1
+          },
+          {
+            "who": "p2",
+            "points": 0
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 175
+        },
+        "Timers": [
+          {
+            "name": "match",
+            "for": "",
+            "endsAt": 180,
+            "clock": "game",
+            "paused": false
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "trophies",
+            "key": "",
+            "value": 1000
+          },
+          {
+            "for": "p2",
+            "name": "trophies",
+            "key": "",
+            "value": 1000
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 50
+          },
+          {
+            "playerId": "p2",
+            "currency": "gold",
+            "amount": 50
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "knight",
+            "target": "10,12"
+          }
+        },
+        {
+          "wait": 5
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "knight"
+          },
+          "refused": false
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "p1",
+            "reason": "time"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 50
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CardPlayed",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "knight"
+          }
+        },
+        {
+          "id": "CardDrawn",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "giant"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "match"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "p1",
+            "reason": "time"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "matchOver"
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.now == 180",
+        "Tallies['p1']['trophies'].value == 1030",
+        "Tallies['p2']['trophies'].value == 970",
+        "Wallets['p1']['gold'].amount == 100",
+        "Wallets['p2']['gold'].amount == 50",
+        "count(Decks) == 0",
+        "count(Timers) == 0"
+      ]
+    },
+    {
+      "name": "Shop card purchase (with gold refusal) and Clan (Groups) creation, join, and rank promotion",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Blue",
+            "ready": true,
+            "connected": true,
+            "location": "menu",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "menu",
+            "entityId": ""
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 150
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "shop-knight-pack",
+            "sells": "knight",
+            "price": 100,
+            "currency": "gold",
+            "kind": "card",
+            "stock": 1,
+            "restocks": "daily"
+          },
+          {
+            "offerId": "shop-epic-chest",
+            "sells": "baby-dragon",
+            "price": 200,
+            "currency": "gold",
+            "kind": "card",
+            "stock": 1,
+            "restocks": "daily"
+          }
+        ],
+        "DeckList": [
+          {
+            "playerId": "p1",
+            "cards": [
+              "archers",
+              "giant"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "shop-knight-pack"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "shop-epic-chest"
+          }
+        },
+        {
+          "send": "CreateGroup",
+          "fields": {
+            "kind": "clan",
+            "leader": "p1",
+            "limit": 50,
+            "name": "Royal Guard"
+          }
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "clan#1",
+            "playerId": "p2"
+          }
+        },
+        {
+          "send": "SetGroupRank",
+          "fields": {
+            "groupId": "clan#1",
+            "playerId": "p2",
+            "rank": "elder",
+            "by": "p1"
+          }
+        },
+        {
+          "send": "SetGroupRank",
+          "fields": {
+            "groupId": "clan#1",
+            "playerId": "p1",
+            "rank": "member",
+            "by": "p2"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "shop-knight-pack"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "knight"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "shop-epic-chest"
+          },
+          "refused": true
+        },
+        {
+          "send": "CreateGroup",
+          "fields": {
+            "kind": "clan",
+            "leader": "p1"
+          }
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "clan#1",
+            "playerId": "p2"
+          }
+        },
+        {
+          "send": "SetGroupRank",
+          "fields": {
+            "groupId": "clan#1",
+            "playerId": "p2",
+            "rank": "elder",
+            "by": "p1"
+          },
+          "refused": false
+        },
+        {
+          "send": "SetGroupRank",
+          "fields": {
+            "groupId": "clan#1",
+            "playerId": "p1",
+            "rank": "member",
+            "by": "p2"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 50,
+            "previous": 150
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "shop-knight-pack"
+          }
+        },
+        {
+          "id": "CardMoved",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "knight",
+            "from": "",
+            "to": "deck"
+          }
+        },
+        {
+          "id": "GroupChanged",
+          "payload": {
+            "groupId": "clan#1",
+            "kind": "clan",
+            "playerId": "p1",
+            "change": "created"
+          }
+        },
+        {
+          "id": "GroupChanged",
+          "payload": {
+            "groupId": "clan#1",
+            "kind": "clan",
+            "playerId": "p2",
+            "change": "joined"
+          }
+        },
+        {
+          "id": "GroupChanged",
+          "payload": {
+            "groupId": "clan#1",
+            "kind": "clan",
+            "playerId": "p2",
+            "change": "rank"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 50",
+        "hasAll(DeckList['p1'].cards, ['archers', 'giant', 'knight'])",
+        "Groups['clan#1'].leader == 'p1'",
+        "hasAll(Groups['clan#1'].members, ['p1', 'p2'])",
+        "Groups['clan#1'].ranks['p2'] == 'elder'"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: rounds; scopes: round. One round = one 1v1 battle; MatchState tracks lobby, playing and results phases."
+    },
+    {
+      "table": "GameRules",
+      "rows": "roundSeconds: 180, scoreToWin: 3 (crowns), teamCount: 2, cardCost: 'elixir' (checked by PlayCard against the player's King Tower elixir attribute), tuning for overtimeSeconds (120), doubleElixirAt (120), elixirMax (10), elixirStart (5), trophyWin (30)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (0..10000), elixir (0..10, default 5)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Towers: princess-tower (1400 HP, range 7.5), king-tower (2400 HP, starts with tag Dormant, holds elixir attribute 0..10). Troops: knight, archers, giant, goblin, hog-rider, mini-pekka, musketeer, baby-dragon, skeleton. Buildings: cannon (lifespan 30s)."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "Troop speed profiles (slow, medium, fast, very-fast) and flyer profile (ignores river, targets air/ground); static profile for towers and buildings."
+    },
+    {
+      "table": "PathDefs",
+      "rows": "Two fixed arena lanes (left-lane, right-lane) crossing the left and right bridges between blue and red towers."
+    },
+    {
+      "table": "CardDefs",
+      "rows": "8-card decks drawn from troops (knight, archers, giant, hog-rider, mini-pekka, musketeer, baby-dragon, goblins), buildings (cannon), and spells (fireball, arrows, zap). Each card has cost (1..5 elixir) and triggers on CardPlayed to SpawnEntity or ApplyEffect."
+    },
+    {
+      "table": "WeaponDefs / AbilityDefs / EffectDefs",
+      "rows": "Melee and ranged attacks per troop/tower with damageEffect; spell effects (fireballHit, arrowsHit, zapStun with grantsTags ['Stunned'] and 0.5s duration)."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Target acquisition rules (closest enemy in sight, or building-only for Giant and Hog Rider; towers attack closest enemy within range when not Dormant)."
+    },
+    {
+      "table": "ShopDefs / CurrencyDefs / UnlockDefs",
+      "rows": "Currencies: gold and gems (keptAcross saved). Daily shop offers selling card copies and unlocks in gold/gems."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "1v1 Arena & Two Lanes",
+      "to": "space + lanes (PathDefs left-lane, right-lane) + pathfinding",
+      "how": "Fixed top-down arena with two bridges; spawned troops follow the nearest lane path and use pathfinding/AI to engage enemies and towers in range."
+    },
+    {
+      "concept": "Elixir Bar (0-10, 2x Overtime)",
+      "to": "AttributeDefs (elixir on each player's King Tower) + Timers (elixir-tick, double-elixir) + links",
+      "how": "elixir-tick fires every 2.8s (1.4s after double-elixir at 120s) to add +1 elixir via ChangeAttribute; PlayCard refuses cards costing more than current elixir."
+    },
+    {
+      "concept": "8-Card Deck & 4-Card Hand Cycle",
+      "to": "cards (DeckList saved, Decks round) + cycle-card link",
+      "how": "PlayCard removes the played card from hand to discard and emits CardPlayed; spend-elixir deducts cost and cycle-card draws 1 from draw (reshuffling discard when empty)."
+    },
+    {
+      "concept": "Troop, Building & Spell Cards",
+      "to": "triggers (CardDefs.triggers on CardPlayed) -> SpawnEntity / ApplyEffect",
+      "how": "Troop and building cards spawn their EntityDefs (buildings with lifespan decay); spell cards apply instant or timed EffectDefs (e.g. fireballHit, zapStun)."
+    },
+    {
+      "concept": "Princess & King Towers",
+      "to": "EntityDefs (princess-tower, king-tower) + Tags (Dormant) + wake-king links",
+      "how": "King Tower starts with tag Dormant (blocking its attack ability via AbilityDefs.blockedBy); losing a Princess Tower or taking damage removes Dormant."
+    },
+    {
+      "concept": "Combat & Status Effects",
+      "to": "abilities + combat (Hit -> unit-damage) + attributes (ActiveEffects, grantsTags)",
+      "how": "Troops and towers activate attack abilities; Hit applies WeaponDefs.damageEffect; Zap applies Stunned via grantsTags for 0.5s; 0 health triggers Kill -> Died."
+    },
+    {
+      "concept": "Crowns, 3-Minute Timer & Sudden Death Overtime",
+      "to": "scoring (points-direct) + win-any (win-first-to 3, win-timer match with overtime 120s)",
+      "how": "Princess Tower death awards 1 Crown, King Tower death awards 3 Crowns (instant win). At 180s, higher Crowns wins; ties start a 120s overtime where the next ScoreChanged wins."
+    },
+    {
+      "concept": "Trophies, Shop & Clans",
+      "to": "tallies (trophies saved per player) + economy + shop + groups (Clans)",
+      "how": "OutcomeReached awards +30/-30 trophies and gold via payout-formula; ShopDefs sells cards for gold; Groups models Clans with leader, ranks and member limits."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Server-authoritative battle simulation (flow, links, cards, attributes, vitals, scoring, win)",
+      "home": "Server-side GameManager (NetworkBehaviour) running a fixed-tick simulation loop; clients send PlayCard RPCs with target coordinates and receive state."
+    },
+    {
+      "thing": "Elixir, Deck, Hand & Tower state",
+      "home": "Player NetworkObject with NetworkVariables for hand/next-card preview and elixir; King/Princess Tower GameObjects with NetworkVariables for health and Dormant state."
+    },
+    {
+      "thing": "Troops, Buildings & Spells",
+      "home": "GameObject prefabs pooled per EntityDef, driven by NavMeshAgent / custom steering along lane waypoints and MonoBehaviour combat/ability components."
+    },
+    {
+      "thing": "Content definitions (CardDefs, EntityDefs, EffectDefs, ShopDefs)",
+      "home": "ScriptableObject assets loaded via Addressables for shared client/server card stats, costs, and visuals."
+    },
+    {
+      "thing": "Mobile Touch HUD & Card Drag-and-Drop",
+      "home": "uGUI Canvas with World-pointer raycast onto the arena plane for card placement previews, elixir bar, 4-card hand, next-card slot, crown counter, and match timer."
+    },
+    {
+      "thing": "Persistent Profile, DeckList, Wallets & Clans (Groups)",
+      "home": "Persistent backend service (Cloud Save / REST API) storing player trophies, card collection, 8-card DeckList, gold/gems, and Clan membership."
+    }
+  ],
+  "review": {
+    "score": 7.5,
+    "fitPercent": 78,
+    "verdict": "fits with extensions",
+    "summary": "Forge v1.2 expresses Clash Royale's core real-time card-and-tower battler loop—elixir regeneration with double-elixir ramp, 4-card hand cycling, troop/building/spell card triggers, Dormant King Tower wake-up, Crown scoring, Sudden Death overtime, trophy tallies, shop offers, and Clans—using 20 modules and 0 extensions. However, spatial AoE spell targeting, territory-gated card deployment, multi-unit card spawns, card-level upgrade curves, and Unity's lack of built-in GAS and cloud-save primitives remain outside the model.",
+    "strengths": [
+      "cards + triggers + attributes compose cleanly: PlayCard enforces GameRules.cardCost against the King Tower's elixir attribute, DrawCards auto-reshuffles discard into draw, and CardDefs.triggers spawn troops/buildings or apply spell effects without custom glue.",
+      "Clock repeating timers (every: 2.8 -> 1.4 at 120s) and timed EffectDefs with grantsTags (zapStun applying Stunned for 0.5s and auto-reverting on TimerExpired) model real-time resource ticks and crowd control cleanly.",
+      "win-any combining win-first-to (3 Crowns) and win-timer (180s match with 120s Sudden Death overtime) handles both instant King Tower knockouts and tie-breaker overtime.",
+      "tallies (with saved per-player trophies and key: ''), economy (gold payout-formula), shop, and groups (Clans with leader and ranks) cover the full metagame shell."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves elixir cost refusal, CardPlayed -> ChangeAttribute (-elixir) + DrawCards + SpawnEntity, repeating 2.8s elixir-tick clamping at 10, and double-elixir ramp to 1.4s at 120s.",
+      "Scenario 2 proves Hit -> unit-damage -> Kill -> Princess Tower 1-Crown + King Tower Dormant wake-up -> King Tower 3-Crown instant win -> timer cleanup, +30/-30 trophy tallies, round scope reset, and 50 gold payout.",
+      "Scenario 3 proves Dormant blocks king-cannon, Zap wakes King Tower and applies 0.5s Stunned (blocking king-cannon until TimerExpired removes the effect and tag), and Cannon building spawns with EntityDefs stats.",
+      "Scenario 4 proves 1-1 tie at 180s opens a 120s match-scoped overtime timer and the next tower destruction immediately declares an overtime win.",
+      "Scenario 5 proves empty draw pile reshuffles discard on DrawCards and 1-0 Crown lead wins at 180s.",
+      "Scenario 6 proves ShopDefs card purchase (and gold refusal) adds to DeckList, and Groups supports Clan creation, joining, and leader-only rank promotion."
+    ],
+    "gaps": [
+      "Floating-point drift in ClockState.now across repeating fractional timers (Scenario 1): 42 ticks of 2.8s + 5.6s + 114.4s leave ClockState.now at 120.00000000000003, so exact ClockState.now == 120 fails unless wrapped in round().",
+      "No dry-run AoE radius resolution on EffectDefs.radius (Scenarios 1 & 3): Fireball and Zap must target a specific entityId rather than an arena coordinate that hits all entities within radius.",
+      "No territory/deployment-zone validation on PlayCard or SpawnEntity: Clash Royale's rule restricting troop placement to friendly territory (expanding when a Princess Tower falls) cannot be expressed without an extension.",
+      "No multi-unit spawn count on CardDefs/SpawnEntity (tuningGaps): swarm cards like Archers (2), Skeletons (3), and Goblins (3) require duplicating SpawnEntity triggers instead of a count/offset field.",
+      "UpgradeCard has no effect in core.json and CardDefs/UnlockDefs lack card-copy + gold level-scaling curves (Levels 1-15, +10% stats per level); EffectDefs also lacks target-tag damage multipliers for reduced Crown Tower spell damage.",
+      "Unity engine-mapping gaps: save: 'server' warns because Unity's cloud-saves capability is 'partial'; attributes/abilities require 'ability-system' which is 'build' on Unity (no built-in GAS); and roles.board maps Unity to Tilemap rather than a continuous NavMesh/lane arena with uGUI touch raycasting."
+    ],
+    "recommendations": [
+      "Snap or round ClockState.now / TimerExpired accumulation in check.js (or provide approximate float comparison in expr.js) to avoid 1e-14 drift on repeating fractional timers like 2.8s.",
+      "Add an optional count and formation/offset list to SpawnEntity (and CardDefs) so swarm cards can spawn multiple units in one step.",
+      "Model UpgradeCard's effect (spending card copies/currency to increment DeckList card level) and add optional target-tag multipliers on EffectDefs for reduced Crown Tower spell damage.",
+      "Update Unity's roles.board description to include 3D/2D NavMesh arena views alongside Tilemap, and clarify that mobile touch drag-and-drop uses UI Toolkit/uGUI raycasts rather than PlayerInput."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Real-time card-and-tower battler",
+      "signatureMechanics": [
+        "Regenerating shared resource (Elixir) with mid-match double-rate ramp",
+        "4-card active hand cycling through an 8-card deck with instant draw-and-reshuffle",
+        "Real-time troop, building, and spell deployment onto a two-lane arena",
+        "Asymmetric tower objectives (Princess Towers 1 Crown, Dormant King Tower 3 Crowns) with Sudden Death overtime",
+        "Persistent trophy ladder, card collection shop, and Clan groups"
+      ],
+      "modulesThatMatter": [
+        "cards",
+        "triggers",
+        "attributes",
+        "abilities",
+        "combat",
+        "vitals",
+        "lanes",
+        "pathfinding",
+        "ai",
+        "scoring",
+        "win (win-any, win-first-to, win-timer)",
+        "tallies",
+        "economy",
+        "shop",
+        "groups",
+        "online (net-authoritative)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players spend a regenerating real-time resource (like Elixir or Mana) to play cards from a cycling hand?",
+        "Do played cards either spawn autonomous units/buildings onto lanes or cast instant/timed spells?",
+        "Does destroying outer objectives (Princess Towers) score partial points and wake up a central boss/King Tower?",
+        "Does the match end immediately on a central objective kill or go to Sudden Death overtime if tied when time runs out?",
+        "Do players keep persistent trophies, card collections, shop offers, and Clans across matches?"
+      ],
+      "missingSettings": [
+        "Matchmaking / trophy-ladder mode (ranked vs tournament-standard level cap)",
+        "Deck size and active hand size configuration (e.g., 8-card deck, 4-card hand)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "rounds",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "scoring",
+            "win",
+            "tallies",
+            "economy"
+          ]
+        },
+        "phases": [
+          "lobby",
+          "playing",
+          "results"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 180,
+        "scoreToWin": 3,
+        "teamCount": 2,
+        "cardCost": "elixir",
+        "tuning": {
+          "overtimeSeconds": 120,
+          "doubleElixirAt": 120,
+          "elixirMax": 10,
+          "elixirStart": 5,
+          "elixirRegenSeconds": 2.8,
+          "doubleElixirRegenSeconds": 1.4,
+          "trophyWin": 30,
+          "trophyLoss": -30,
+          "victoryGold": 50
+        }
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 10000,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "elixir",
+        "min": 0,
+        "max": 10,
+        "default": 5,
+        "atZero": "none"
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "princess-tower",
+        "startTags": [
+          "tower",
+          "building"
+        ],
+        "startAttributes": {
+          "health": 1400
+        },
+        "maxAttributes": {
+          "health": 1400
+        },
+        "startAbilities": [
+          "princess-bow"
+        ],
+        "movementProfile": "static",
+        "dataLifetime": "round",
+        "tuning": {
+          "range": 7.5
+        }
+      },
+      {
+        "defId": "king-tower",
+        "startTags": [
+          "tower",
+          "building",
+          "Dormant"
+        ],
+        "startAttributes": {
+          "health": 2400,
+          "elixir": 5
+        },
+        "maxAttributes": {
+          "health": 2400,
+          "elixir": 10
+        },
+        "startAbilities": [
+          "king-cannon"
+        ],
+        "movementProfile": "static",
+        "dataLifetime": "round",
+        "tuning": {
+          "range": 7
+        }
+      },
+      {
+        "defId": "knight",
+        "startTags": [
+          "troop",
+          "ground"
+        ],
+        "startAttributes": {
+          "health": 1450
+        },
+        "maxAttributes": {
+          "health": 1450
+        },
+        "startAbilities": [
+          "knight-sword"
+        ],
+        "movementProfile": "medium",
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "archers",
+        "startTags": [
+          "troop",
+          "ground",
+          "ranged"
+        ],
+        "startAttributes": {
+          "health": 252
+        },
+        "maxAttributes": {
+          "health": 252
+        },
+        "startAbilities": [
+          "archer-bow"
+        ],
+        "movementProfile": "medium",
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "giant",
+        "startTags": [
+          "troop",
+          "ground",
+          "building-targeter"
+        ],
+        "startAttributes": {
+          "health": 3275
+        },
+        "maxAttributes": {
+          "health": 3275
+        },
+        "startAbilities": [
+          "giant-fist"
+        ],
+        "movementProfile": "slow",
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "goblin",
+        "startTags": [
+          "troop",
+          "ground"
+        ],
+        "startAttributes": {
+          "health": 167
+        },
+        "maxAttributes": {
+          "health": 167
+        },
+        "startAbilities": [
+          "goblin-dagger"
+        ],
+        "movementProfile": "very-fast",
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "hog-rider",
+        "startTags": [
+          "troop",
+          "ground",
+          "building-targeter"
+        ],
+        "startAttributes": {
+          "health": 1408
+        },
+        "maxAttributes": {
+          "health": 1408
+        },
+        "startAbilities": [
+          "hog-attack"
+        ],
+        "movementProfile": "very-fast",
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "mini-pekka",
+        "startTags": [
+          "troop",
+          "ground"
+        ],
+        "startAttributes": {
+          "health": 1129
+        },
+        "maxAttributes": {
+          "health": 1129
+        },
+        "startAbilities": [
+          "mini-pekka-attack"
+        ],
+        "movementProfile": "fast",
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "musketeer",
+        "startTags": [
+          "troop",
+          "ground",
+          "ranged"
+        ],
+        "startAttributes": {
+          "health": 598
+        },
+        "maxAttributes": {
+          "health": 598
+        },
+        "startAbilities": [
+          "musketeer-shot"
+        ],
+        "movementProfile": "medium",
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "baby-dragon",
+        "startTags": [
+          "troop",
+          "flying",
+          "ranged"
+        ],
+        "startAttributes": {
+          "health": 957
+        },
+        "maxAttributes": {
+          "health": 957
+        },
+        "startAbilities": [
+          "dragon-fireball"
+        ],
+        "movementProfile": "flyer-fast",
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "skeleton",
+        "startTags": [
+          "troop",
+          "ground"
+        ],
+        "startAttributes": {
+          "health": 67
+        },
+        "maxAttributes": {
+          "health": 67
+        },
+        "startAbilities": [
+          "skeleton-blade"
+        ],
+        "movementProfile": "fast",
+        "dataLifetime": "entity"
+      },
+      {
+        "defId": "cannon",
+        "startTags": [
+          "building"
+        ],
+        "startAttributes": {
+          "health": 742
+        },
+        "maxAttributes": {
+          "health": 742
+        },
+        "startAbilities": [
+          "cannon-shot"
+        ],
+        "movementProfile": "static",
+        "lifespan": 30,
+        "dataLifetime": "entity"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "static",
+        "rule": "move-character",
+        "speed": 0
+      },
+      {
+        "profileId": "slow",
+        "rule": "move-character",
+        "speed": 1.2
+      },
+      {
+        "profileId": "medium",
+        "rule": "move-character",
+        "speed": 1.6
+      },
+      {
+        "profileId": "fast",
+        "rule": "move-character",
+        "speed": 2.4
+      },
+      {
+        "profileId": "very-fast",
+        "rule": "move-character",
+        "speed": 3.2
+      },
+      {
+        "profileId": "flyer-fast",
+        "rule": "move-character",
+        "speed": 2.4,
+        "tuning": {
+          "ignoresRiver": 1
+        }
+      }
+    ],
+    "PathDefs": [
+      {
+        "pathId": "left-lane",
+        "points": [
+          "3,2",
+          "3,16",
+          "3,30"
+        ],
+        "speedScale": 1
+      },
+      {
+        "pathId": "right-lane",
+        "points": [
+          "14,2",
+          "14,16",
+          "14,30"
+        ],
+        "speedScale": 1
+      }
+    ],
+    "CardDefs": [
+      {
+        "cardId": "knight",
+        "cost": 3,
+        "rarity": "common",
+        "type": "attack",
+        "target": "none",
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "SpawnEntity",
+            "set": {
+              "defId": "knight"
+            },
+            "map": {
+              "owner": "holder",
+              "at": "event.target"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "archers",
+        "cost": 3,
+        "rarity": "common",
+        "type": "attack",
+        "target": "none",
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "SpawnEntity",
+            "set": {
+              "defId": "archers"
+            },
+            "map": {
+              "owner": "holder",
+              "at": "event.target"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "giant",
+        "cost": 5,
+        "rarity": "rare",
+        "type": "attack",
+        "target": "none",
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "SpawnEntity",
+            "set": {
+              "defId": "giant"
+            },
+            "map": {
+              "owner": "holder",
+              "at": "event.target"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "goblins",
+        "cost": 2,
+        "rarity": "common",
+        "type": "attack",
+        "target": "none",
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "SpawnEntity",
+            "set": {
+              "defId": "goblin"
+            },
+            "map": {
+              "owner": "holder",
+              "at": "event.target"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "hog-rider",
+        "cost": 4,
+        "rarity": "rare",
+        "type": "attack",
+        "target": "none",
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "SpawnEntity",
+            "set": {
+              "defId": "hog-rider"
+            },
+            "map": {
+              "owner": "holder",
+              "at": "event.target"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "mini-pekka",
+        "cost": 4,
+        "rarity": "rare",
+        "type": "attack",
+        "target": "none",
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "SpawnEntity",
+            "set": {
+              "defId": "mini-pekka"
+            },
+            "map": {
+              "owner": "holder",
+              "at": "event.target"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "musketeer",
+        "cost": 4,
+        "rarity": "rare",
+        "type": "attack",
+        "target": "none",
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "SpawnEntity",
+            "set": {
+              "defId": "musketeer"
+            },
+            "map": {
+              "owner": "holder",
+              "at": "event.target"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "baby-dragon",
+        "cost": 4,
+        "rarity": "epic",
+        "type": "attack",
+        "target": "none",
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "SpawnEntity",
+            "set": {
+              "defId": "baby-dragon"
+            },
+            "map": {
+              "owner": "holder",
+              "at": "event.target"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "skeletons",
+        "cost": 1,
+        "rarity": "common",
+        "type": "attack",
+        "target": "none",
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "SpawnEntity",
+            "set": {
+              "defId": "skeleton"
+            },
+            "map": {
+              "owner": "holder",
+              "at": "event.target"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "cannon",
+        "cost": 3,
+        "rarity": "common",
+        "type": "skill",
+        "target": "none",
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "SpawnEntity",
+            "set": {
+              "defId": "cannon"
+            },
+            "map": {
+              "owner": "holder",
+              "at": "event.target"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "fireball",
+        "cost": 4,
+        "rarity": "rare",
+        "type": "attack",
+        "target": "all-enemies",
+        "effects": [
+          "fireballHit"
+        ],
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "fireballHit"
+            },
+            "map": {
+              "target": "event.target",
+              "source": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "arrows",
+        "cost": 3,
+        "rarity": "common",
+        "type": "attack",
+        "target": "all-enemies",
+        "effects": [
+          "arrowsHit"
+        ],
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "arrowsHit"
+            },
+            "map": {
+              "target": "event.target",
+              "source": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "zap",
+        "cost": 2,
+        "rarity": "common",
+        "type": "attack",
+        "target": "all-enemies",
+        "effects": [
+          "zapStun"
+        ],
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "zapStun"
+            },
+            "map": {
+              "target": "event.target",
+              "source": "holder"
+            }
+          }
+        ]
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "knight-sword",
+        "ability": "knight-sword",
+        "damageEffect": "knightSlash",
+        "range": 1.2
+      },
+      {
+        "weaponId": "archer-bow",
+        "ability": "archer-bow",
+        "damageEffect": "archerArrow",
+        "range": 5
+      },
+      {
+        "weaponId": "giant-fist",
+        "ability": "giant-fist",
+        "damageEffect": "giantPunch",
+        "range": 1.2
+      },
+      {
+        "weaponId": "goblin-dagger",
+        "ability": "goblin-dagger",
+        "damageEffect": "goblinStab",
+        "range": 1.2
+      },
+      {
+        "weaponId": "hog-hammer",
+        "ability": "hog-attack",
+        "damageEffect": "hogHammer",
+        "range": 1.2
+      },
+      {
+        "weaponId": "mini-pekka-axe",
+        "ability": "mini-pekka-attack",
+        "damageEffect": "miniPekkaAxe",
+        "range": 1.2
+      },
+      {
+        "weaponId": "musketeer-rifle",
+        "ability": "musketeer-shot",
+        "damageEffect": "musketeerBullet",
+        "range": 6
+      },
+      {
+        "weaponId": "dragon-breath",
+        "ability": "dragon-fireball",
+        "damageEffect": "dragonSplash",
+        "range": 3.5
+      },
+      {
+        "weaponId": "skeleton-sword",
+        "ability": "skeleton-blade",
+        "damageEffect": "skeletonSlash",
+        "range": 1.2
+      },
+      {
+        "weaponId": "princess-bow",
+        "ability": "princess-bow",
+        "damageEffect": "princessArrow",
+        "range": 7.5
+      },
+      {
+        "weaponId": "king-cannon",
+        "ability": "king-cannon",
+        "damageEffect": "kingCannonBall",
+        "range": 7
+      },
+      {
+        "weaponId": "cannon-turret",
+        "ability": "cannon-shot",
+        "damageEffect": "cannonBall",
+        "range": 5.5
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "knight-sword",
+        "cost": 0,
+        "cooldown": 1.2,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "knightSlash"
+        ],
+        "targets": "ground"
+      },
+      {
+        "abilityId": "archer-bow",
+        "cost": 0,
+        "cooldown": 0.9,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "archerArrow"
+        ],
+        "targets": "air,ground"
+      },
+      {
+        "abilityId": "giant-fist",
+        "cost": 0,
+        "cooldown": 1.5,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "giantPunch"
+        ],
+        "targets": "building"
+      },
+      {
+        "abilityId": "goblin-dagger",
+        "cost": 0,
+        "cooldown": 1.1,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "goblinStab"
+        ],
+        "targets": "ground"
+      },
+      {
+        "abilityId": "hog-attack",
+        "cost": 0,
+        "cooldown": 1.6,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "hogHammer"
+        ],
+        "targets": "building"
+      },
+      {
+        "abilityId": "mini-pekka-attack",
+        "cost": 0,
+        "cooldown": 1.6,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "miniPekkaAxe"
+        ],
+        "targets": "ground"
+      },
+      {
+        "abilityId": "musketeer-shot",
+        "cost": 0,
+        "cooldown": 1,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "musketeerBullet"
+        ],
+        "targets": "air,ground"
+      },
+      {
+        "abilityId": "dragon-fireball",
+        "cost": 0,
+        "cooldown": 1.5,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "dragonSplash"
+        ],
+        "targets": "air,ground"
+      },
+      {
+        "abilityId": "skeleton-blade",
+        "cost": 0,
+        "cooldown": 1,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "skeletonSlash"
+        ],
+        "targets": "ground"
+      },
+      {
+        "abilityId": "princess-bow",
+        "cost": 0,
+        "cooldown": 0.8,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "princessArrow"
+        ],
+        "targets": "air,ground"
+      },
+      {
+        "abilityId": "king-cannon",
+        "cost": 0,
+        "cooldown": 1,
+        "blockedBy": [
+          "Dormant",
+          "Stunned"
+        ],
+        "effects": [
+          "kingCannonBall"
+        ],
+        "targets": "air,ground"
+      },
+      {
+        "abilityId": "cannon-shot",
+        "cost": 0,
+        "cooldown": 0.9,
+        "blockedBy": [
+          "Stunned"
+        ],
+        "effects": [
+          "cannonBall"
+        ],
+        "targets": "ground"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "knightSlash",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 167
+      },
+      {
+        "effectId": "archerArrow",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 89
+      },
+      {
+        "effectId": "giantPunch",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 211
+      },
+      {
+        "effectId": "goblinStab",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 99
+      },
+      {
+        "effectId": "hogHammer",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 264
+      },
+      {
+        "effectId": "miniPekkaAxe",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 598
+      },
+      {
+        "effectId": "musketeerBullet",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 181
+      },
+      {
+        "effectId": "dragonSplash",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 133,
+        "radius": 1.2
+      },
+      {
+        "effectId": "skeletonSlash",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 67
+      },
+      {
+        "effectId": "princessArrow",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 90
+      },
+      {
+        "effectId": "kingCannonBall",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 109
+      },
+      {
+        "effectId": "cannonBall",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 175
+      },
+      {
+        "effectId": "fireballHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 572,
+        "radius": 2.5
+      },
+      {
+        "effectId": "arrowsHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 303,
+        "radius": 4
+      },
+      {
+        "effectId": "zapStun",
+        "duration": "seconds",
+        "seconds": 0.5,
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 159,
+        "radius": 2.5,
+        "grantsTags": [
+          "Stunned"
+        ]
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "troop-melee",
+        "behaviour": "follow-lane-engage-nearest",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "knight-sword"
+        ]
+      },
+      {
+        "aiId": "troop-building-hunter",
+        "behaviour": "follow-lane-target-buildings",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "giant-fist",
+          "hog-attack"
+        ]
+      },
+      {
+        "aiId": "tower-defense",
+        "behaviour": "attack-closest-in-range-unless-dormant",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "princess-bow",
+          "king-cannon",
+          "cannon-shot"
+        ]
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "shop-knight-pack",
+        "sells": "knight",
+        "price": 100,
+        "currency": "gold",
+        "kind": "card",
+        "stock": 1,
+        "restocks": "daily"
+      },
+      {
+        "offerId": "shop-epic-chest",
+        "sells": "baby-dragon",
+        "price": 200,
+        "currency": "gold",
+        "kind": "card",
+        "stock": 1,
+        "restocks": "daily"
+      },
+      {
+        "offerId": "shop-giant-pack",
+        "sells": "giant",
+        "price": 50,
+        "currency": "gems",
+        "kind": "card",
+        "stock": 1,
+        "restocks": "daily"
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 0,
+        "max": 5000000,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "gems",
+        "start": 100,
+        "max": 999999,
+        "keptAcross": "saved"
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "arena-1-goblin-stadium",
+        "requires": {
+          "trophies": 0
+        },
+        "grants": [
+          "goblins",
+          "archers"
+        ]
+      },
+      {
+        "unlockId": "arena-2-bone-pit",
+        "requires": {
+          "trophies": 300
+        },
+        "grants": [
+          "skeletons",
+          "cannon"
+        ]
+      },
+      {
+        "unlockId": "arena-4-spell-valley",
+        "requires": {
+          "trophies": 1000
+        },
+        "grants": [
+          "zap",
+          "hog-rider"
+        ]
+      }
+    ]
+  },
+  "tuningNote": "Card stats, elixir costs, tower HP, troop speeds, and spell damages are based on Clash Royale tournament-standard (Level 11) values; units are seconds, tiles per second (movement), tiles (range/radius), HP, elixir, gold, gems, and trophies.",
+  "tuningGaps": [
+    "Multi-unit troop card spawns (e.g. Archers spawning 2 units, Skeletons spawning 3, Goblins spawning 3) cannot be expressed as a single spawn count on CardDefs/SpawnEntity without repeating SpawnEntity triggers.",
+    "Card level upgrade scaling (+10% HP and damage per card level from Level 1 to 15 using card copies and gold) has no progression curve table in CardDefs or UnlockDefs.",
+    "Crown-tower reduced spell damage (e.g. Fireball and Zap dealing reduced ~30% damage to Princess and King Towers compared to troops) has no target-tag multiplier on EffectDefs."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do saves kept online across devices (needed by the saving setting (On the server, all the time)). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CardMoved (from Cards).",
+        "ids": [
+          "cards",
+          "CardMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to GroupChanged (from Groups).",
+        "ids": [
+          "groups",
+          "GroupChanged"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for TimerExpired and not all have an order, so they run in file order.",
+        "ids": [
+          "TimerExpired"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "space",
+      "lanes",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "pathfinding",
+      "economy",
+      "shop",
+      "cards",
+      "triggers",
+      "tallies",
+      "scoring",
+      "win",
+      "progression",
+      "groups"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "space",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "economy",
+      "shop",
+      "cards",
+      "scoring",
+      "win",
+      "progression",
+      "motion",
+      "pathfinding",
+      "lanes",
+      "triggers",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "groups"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "the saving setting (On the server, all the time)",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 33,
+    "totalSystems": 81,
+    "usedPercent": 41,
+    "usedModules": 20,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Elixir regeneration, card play, hand cycling, troop spawn, and double-elixir ramp",
+        "sent": [
+          {
+            "link": "battle-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "match",
+              "seconds": 180
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "battle-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "double-elixir",
+              "seconds": 120
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "battle-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "elixir-tick",
+              "seconds": 2.8,
+              "every": 2.8
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "giant",
+              "target": "10,12"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "knight",
+              "target": "10,12"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "spend-elixir",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "entityId": "king-p1",
+              "source": "knight",
+              "by": -3
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "cycle-card",
+            "send": "DrawCards",
+            "fields": {
+              "count": 1,
+              "playerId": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.knight",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "knight",
+              "owner": "p1",
+              "at": "10,12"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "fireball",
+              "target": "king-p2"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "fireball",
+              "target": "king-p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "spend-elixir",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "entityId": "king-p1",
+              "source": "fireball",
+              "by": -4
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "cycle-card",
+            "send": "DrawCards",
+            "fields": {
+              "count": 1,
+              "playerId": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.fireball",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "fireballHit",
+              "target": "king-p2",
+              "source": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "elixir-regen",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "by": 1,
+              "source": "regen",
+              "entityId": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "start-double-elixir",
+            "send": "StartTimer",
+            "fields": {
+              "name": "elixir-tick",
+              "seconds": 1.4,
+              "every": 1.4
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "CardPlayed",
+          "AttributeChanged",
+          "CardDrawn",
+          "EntitySpawned",
+          "TimerExpired",
+          "AttributeChanged",
+          "AttributeChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "AttributeChanged",
+          "CardPlayed",
+          "AttributeChanged",
+          "CardDrawn",
+          "AttributeChanged",
+          "EffectApplied",
+          "TimerExpired",
+          "AttributeChanged",
+          "AttributeChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "AttributeChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "AttributeChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Princess Tower destruction, King Tower wake-up, and 3-Crown instant win with trophies and gold payout",
+        "sent": [
+          {
+            "link": "unit-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "knightSlash",
+              "target": "princess-p2-left",
+              "source": "knight#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "princess-p2-left",
+              "cause": "health",
+              "by": "knight#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "princess-tower-crown",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "princess tower",
+              "who": "p1",
+              "points": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "wake-king-on-princess",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "Dormant",
+              "entityId": "king-p2"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "unit-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "miniPekkaAxe",
+              "target": "king-p2",
+              "source": "mini-pekka#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "king-p2",
+              "cause": "health",
+              "by": "mini-pekka#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "king-tower-crown",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "king tower",
+              "who": "p1",
+              "points": 3
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-first-to",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "first to the score",
+              "winner": "p1"
+            },
+            "on": "ScoreChanged"
+          },
+          {
+            "link": "match-over",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "match"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "match-over",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "double-elixir"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "match-over",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "elixir-tick"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "match-over",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "overtime"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "award-trophies",
+            "send": "AddTally",
+            "fields": {
+              "name": "trophies",
+              "amount": 30,
+              "key": "",
+              "for": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "award-trophies",
+            "send": "AddTally",
+            "fields": {
+              "name": "trophies",
+              "amount": -30,
+              "key": "",
+              "for": "p2"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "close-battle",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "matchOver"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p2",
+              "amount": 0
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "ScoreChanged",
+          "TagChanged",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "ScoreChanged",
+          "OutcomeReached",
+          "TallyChanged",
+          "TallyChanged",
+          "ScopeEnded",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Dormant King Tower wakes on Zap spell damage, Stunned blocks ability until 0.5s expiry, and Cannon building spawns",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "king-p2",
+              "abilityId": "king-cannon",
+              "target": "10,12"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "zap",
+              "target": "king-p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "spend-elixir",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "entityId": "king-p1",
+              "source": "zap",
+              "by": -2
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "cycle-card",
+            "send": "DrawCards",
+            "fields": {
+              "count": 1,
+              "playerId": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.zap",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "zapStun",
+              "target": "king-p2",
+              "source": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "wake-king-on-damage",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "Dormant",
+              "entityId": "king-p2"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "king-p2",
+              "tag": "Stunned"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "king-p2",
+              "abilityId": "king-cannon",
+              "target": "10,12"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "attributes.effect-ends",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "zapStun",
+              "target": "king-p2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "king-p2",
+              "tag": "Stunned"
+            },
+            "on": "EffectRemoved"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "king-p2",
+              "abilityId": "king-cannon",
+              "target": "10,12"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "cannon",
+              "target": "9,8"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "spend-elixir",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "entityId": "king-p1",
+              "source": "cannon",
+              "by": -3
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "cycle-card",
+            "send": "DrawCards",
+            "fields": {
+              "count": 1,
+              "playerId": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.cannon",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "cannon",
+              "owner": "p1",
+              "at": "9,8"
+            },
+            "on": "CardPlayed"
+          }
+        ],
+        "events": [
+          "CardPlayed",
+          "AttributeChanged",
+          "CardDrawn",
+          "AttributeChanged",
+          "EffectApplied",
+          "TagChanged",
+          "TagChanged",
+          "TimerExpired",
+          "EffectRemoved",
+          "TagChanged",
+          "AbilityActivated",
+          "CardPlayed",
+          "AttributeChanged",
+          "CardDrawn",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Sudden Death overtime: 1-1 tie at 180s opens 120s overtime, and next tower destroyed wins immediately",
+        "sent": [
+          {
+            "link": "rule:win-timer#3",
+            "send": "StartTimer",
+            "fields": {
+              "name": "overtime",
+              "scope": "match",
+              "seconds": 120
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "unit-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "hogHammer",
+              "target": "princess-p1-right",
+              "source": "hog#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "princess-p1-right",
+              "cause": "health",
+              "by": "hog#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "princess-tower-crown",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "princess tower",
+              "who": "p2",
+              "points": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-timer#4",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "overtime",
+              "winner": "p2"
+            },
+            "on": "ScoreChanged"
+          },
+          {
+            "link": "match-over",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "match"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "match-over",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "double-elixir"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "match-over",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "elixir-tick"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "match-over",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "overtime"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "award-trophies",
+            "send": "AddTally",
+            "fields": {
+              "name": "trophies",
+              "amount": 30,
+              "key": "",
+              "for": "p2"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "award-trophies",
+            "send": "AddTally",
+            "fields": {
+              "name": "trophies",
+              "amount": -30,
+              "key": "",
+              "for": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "close-battle",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "matchOver"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 0
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p2",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "ScoreChanged",
+          "OutcomeReached",
+          "TallyChanged",
+          "TallyChanged",
+          "ScopeEnded",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "4-card hand cycle reshuffles discard pile when draw pile is empty, and 1-0 Crown lead wins at 180s",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "knight",
+              "target": "10,12"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "spend-elixir",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "elixir",
+              "entityId": "king-p1",
+              "source": "knight",
+              "by": -3
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "cycle-card",
+            "send": "DrawCards",
+            "fields": {
+              "count": 1,
+              "playerId": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "rule:win-timer#1",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "time",
+              "winner": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "match-over",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "match"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "match-over",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "double-elixir"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "match-over",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "elixir-tick"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "match-over",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "overtime"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "award-trophies",
+            "send": "AddTally",
+            "fields": {
+              "name": "trophies",
+              "amount": 30,
+              "key": "",
+              "for": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "award-trophies",
+            "send": "AddTally",
+            "fields": {
+              "name": "trophies",
+              "amount": -30,
+              "key": "",
+              "for": "p2"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "close-battle",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "matchOver"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 50
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p2",
+              "amount": 0
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "CardPlayed",
+          "AttributeChanged",
+          "CardDrawn",
+          "TimerExpired",
+          "OutcomeReached",
+          "TallyChanged",
+          "TallyChanged",
+          "ScopeEnded",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Shop card purchase (with gold refusal) and Clan (Groups) creation, join, and rank promotion",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "shop-knight-pack"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-card",
+            "send": "AddCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "knight"
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "shop-epic-chest"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "CreateGroup",
+            "fields": {
+              "kind": "clan",
+              "leader": "p1",
+              "limit": 50,
+              "name": "Royal Guard"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "JoinGroup",
+            "fields": {
+              "groupId": "clan#1",
+              "playerId": "p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SetGroupRank",
+            "fields": {
+              "groupId": "clan#1",
+              "playerId": "p2",
+              "rank": "elder",
+              "by": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SetGroupRank",
+            "fields": {
+              "groupId": "clan#1",
+              "playerId": "p1",
+              "rank": "member",
+              "by": "p2"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "CardMoved",
+          "GroupChanged",
+          "GroupChanged",
+          "GroupChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

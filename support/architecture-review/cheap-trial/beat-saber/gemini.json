@@ -1,0 +1,6394 @@
+{
+  "id": "beat-saber",
+  "name": "Beat Saber",
+  "type": "VR rhythm: dual-saber note slicing",
+  "preset": "puzzle_mystery",
+  "engine": "unity",
+  "players": "1",
+  "round": "cheap-trial",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Single-player VR rhythm game where tracked left and right sabers slice oncoming color-and-direction notes on a beat-synced ChartDefs timeline, dodge bombs and continuous head-collider walls, build combo and 1x-8x score multipliers, sustain an energy bar (or fail at 0 unless No Fail is active), and save personal best song scores per chart.",
+  "settings": {
+    "view": "vr",
+    "camera": "head",
+    "platform": [
+      "vr",
+      "pc"
+    ],
+    "input": "motion",
+    "session": "minutes",
+    "save": "scores",
+    "world": "match",
+    "time": "music",
+    "players": "solo"
+  },
+  "modules": [
+    "timeline",
+    "levels",
+    "space",
+    "hazards",
+    "attributes",
+    "vitals",
+    "scoring",
+    "tallies",
+    "difficulty",
+    "win"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "points-formula",
+    "win-any",
+    "win-timer",
+    "win-lives-out"
+  ],
+  "ruleSettings": {
+    "points-formula": {
+      "on": "NoteJudged",
+      "who": "'game'",
+      "reads": [
+        "Tallies",
+        "Flags",
+        "Difficulty",
+        "Outcome"
+      ],
+      "let": {
+        "mult": "default(Tallies['game']['multiplier'].value, 1)",
+        "mod": "if(default(Flags['noFailTriggered'].value, false), 0.5, 1) * (1 + default(Difficulty.modifiers.fasterSong, 0) * 0.08 + default(Difficulty.modifiers.superFastSong, 0) * 0.1 + default(Difficulty.modifiers.disappearingArrows, 0) * 0.07 + default(Difficulty.modifiers.ghostNotes, 0) * 0.11 - default(Difficulty.modifiers.slowerSong, 0) * 0.3)",
+        "raw": "floor(event.points * mult * mod)"
+      },
+      "if": "event.points > 0 and count(Outcome) == 0",
+      "points": "raw"
+    },
+    "win-any": {
+      "rules": [
+        "win-timer",
+        "win-lives-out"
+      ]
+    },
+    "win-timer": {
+      "timer": "round",
+      "winner": "'player'",
+      "tied": "false",
+      "overtime": "no"
+    },
+    "win-lives-out": {
+      "side": "player"
+    }
+  },
+  "lifetimes": {
+    "Scores": "round",
+    "Outcome": "round",
+    "Tallies": "round",
+    "Difficulty": "saved"
+  },
+  "needs": [
+    "saved-per-player",
+    "custom-ui",
+    "runtime-spawn"
+  ],
+  "tags": {
+    "commands": {
+      "LoadLevel": [
+        "choice"
+      ],
+      "SetModifier": [
+        "choice"
+      ],
+      "AdvancePhase": [
+        "choice"
+      ]
+    },
+    "events": {
+      "NoteJudged": [
+        "cue"
+      ],
+      "TallyChanged": [
+        "cue"
+      ],
+      "NewBest": [
+        "cue"
+      ]
+    },
+    "data": {
+      "TimelineState": [
+        "hud"
+      ],
+      "NoteState": [
+        "hud"
+      ],
+      "Difficulty": [
+        "menu"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "if": {
+        "reads": [],
+        "test": "event.levelId != 'menu'"
+      },
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "id": "song-setup",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'round'"
+      },
+      "reads": [
+        "Players"
+      ],
+      "order": 1,
+      "sends": [
+        {
+          "send": "SetLives",
+          "set": {
+            "pool": "game",
+            "left": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "SpawnEntity",
+          "set": {
+            "defId": "saberPlayer",
+            "at": "0,0,0"
+          },
+          "map": {
+            "owner": "first(Players.playerId)"
+          },
+          "expr": {
+            "controlled": "true"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "combo",
+            "value": 0
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "multiplier",
+            "value": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "multiplierProgress",
+            "value": 0
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimeline",
+          "map": {
+            "chartId": "event.id"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Opening a song round initializes 1 life, spawns the tracked player rig (with 50 starting energy capped at 100), zeroes combo and multiplier progress, sets multiplier to 1x, and starts the ChartDefs music timeline."
+    },
+    {
+      "id": "song-start-clock-and-mods",
+      "on": "TimelineStarted",
+      "order": 1,
+      "reads": [
+        "ChartDefs",
+        "GameRules",
+        "Difficulty"
+      ],
+      "let": {
+        "lastBeat": "default(top(default(ChartDefs[event.chartId].notes, []), 'beat').beat, 0)",
+        "songSeconds": "beatTime(lastBeat, event.bpm, default(ChartDefs[event.chartId].offset, 0)) + default(GameRules.tuning.outroSeconds, 2)",
+        "spd": "if(default(Difficulty.modifiers.superFastSong, 0) > 0, 1.5, if(default(Difficulty.modifiers.fasterSong, 0) > 0, 1.2, if(default(Difficulty.modifiers.slowerSong, 0) > 0, 0.85, 1)))"
+      },
+      "sends": [
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "round"
+          },
+          "expr": {
+            "seconds": "songSeconds"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTimeScale",
+          "set": {
+            "layer": "songSpeed"
+          },
+          "expr": {
+            "scale": "spd"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Starts the round completion timer at the last note's beat time plus outroSeconds and applies any speed modifier (Slower/Faster/Super Fast Song) to the clock's songSpeed layer."
+    },
+    {
+      "id": "note-good",
+      "on": "NoteJudged",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Outcome"
+        ],
+        "test": "event.grade != 'miss' and event.grade != 'bad' and count(Outcome) == 0"
+      },
+      "reads": [
+        "Tallies",
+        "Players"
+      ],
+      "let": {
+        "mult": "default(Tallies['game']['multiplier'].value, 1)",
+        "prog": "default(Tallies['game']['multiplierProgress'].value, 0) + 1",
+        "need": "if(mult >= 8, 999999, mult * 2)",
+        "levelUp": "mult < 8 and prog >= need",
+        "nextMult": "if(levelUp, mult * 2, mult)",
+        "nextProg": "if(mult >= 8, 0, if(levelUp, 0, prog))",
+        "who": "first(Players.entityId)"
+      },
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "combo",
+            "amount": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "goodCuts",
+            "amount": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "multiplier"
+          },
+          "expr": {
+            "value": "nextMult"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "multiplierProgress"
+          },
+          "expr": {
+            "value": "nextProg"
+          },
+          "copy": false
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "noteHeal",
+            "source": "note"
+          },
+          "expr": {
+            "target": "who"
+          },
+          "copy": false
+        }
+      ],
+      "line": "A good note slice increments combo and goodCuts, advances the 1x->2x->4x->8x multiplier ring before points-formula scores the hit, and restores energy."
+    },
+    {
+      "id": "note-bad-or-miss",
+      "on": "NoteJudged",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Outcome"
+        ],
+        "test": "(event.grade == 'miss' or event.grade == 'bad') and count(Outcome) == 0"
+      },
+      "reads": [
+        "Tallies",
+        "Players"
+      ],
+      "let": {
+        "mult": "default(Tallies['game']['multiplier'].value, 1)",
+        "nextMult": "max(1, floor(mult / 2))",
+        "who": "first(Players.entityId)",
+        "eff": "if(event.kind == 'bomb', 'bombDrain', if(event.grade == 'miss', 'missDrain', 'badCutDrain'))"
+      },
+      "sends": [
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "combo",
+            "value": 0
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "multiplier"
+          },
+          "expr": {
+            "value": "nextMult"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "multiplierProgress",
+            "value": 0
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "amount": 1
+          },
+          "expr": {
+            "name": "if(event.grade == 'miss', 'misses', 'badCuts')"
+          },
+          "copy": false
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "source": "note"
+          },
+          "expr": {
+            "effectId": "eff",
+            "target": "who"
+          },
+          "copy": false
+        }
+      ],
+      "line": "A missed note, wrong-direction cut, or sliced bomb resets combo and multiplier progress, halves the multiplier, counts misses or badCuts, and drains energy."
+    },
+    {
+      "id": "max-combo-track",
+      "on": "TallyChanged",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tallies"
+        ],
+        "test": "event.for == 'game' and event.name == 'combo' and event.value > default(Tallies['game']['maxCombo'].value, 0)"
+      },
+      "send": "SetTally",
+      "set": {
+        "for": "game",
+        "name": "maxCombo"
+      },
+      "map": {
+        "value": "event.value"
+      },
+      "copy": false,
+      "line": "Keeps the highest combo reached during the song."
+    },
+    {
+      "id": "wall-enter",
+      "on": "TriggerEntered",
+      "order": 1,
+      "if": {
+        "reads": [
+          "HazardDefs",
+          "Outcome"
+        ],
+        "test": "exists(HazardDefs[event.volumeId]) and count(Outcome) == 0"
+      },
+      "reads": [
+        "HazardDefs",
+        "Tallies"
+      ],
+      "let": {
+        "mult": "default(Tallies['game']['multiplier'].value, 1)",
+        "nextMult": "max(1, floor(mult / 2))"
+      },
+      "sends": [
+        {
+          "send": "ApplyEffect",
+          "map": {
+            "effectId": "HazardDefs[event.volumeId].effect",
+            "target": "event.entityId",
+            "source": "event.volumeId"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "combo",
+            "value": 0
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "multiplier"
+          },
+          "expr": {
+            "value": "nextMult"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "multiplierProgress",
+            "value": 0
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "wallDrain"
+          },
+          "map": {
+            "for": "event.entityId",
+            "data": "event.volumeId",
+            "seconds": "HazardDefs[event.volumeId].interval",
+            "every": "HazardDefs[event.volumeId].interval"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Head entering an obstacle wall tags the player InWall, drains initial energy, breaks combo, halves multiplier, and starts a repeating wallDrain tick."
+    },
+    {
+      "id": "wall-tick",
+      "on": "TimerExpired",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags",
+          "Outcome"
+        ],
+        "test": "event.name == 'wallDrain' and hasTag(event.for, 'InWall') and count(Outcome) == 0"
+      },
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "wallTickDrain",
+        "source": "wall"
+      },
+      "map": {
+        "target": "event.for"
+      },
+      "copy": false,
+      "line": "Each wallDrain interval while still tagged InWall drains additional energy."
+    },
+    {
+      "id": "wall-exit",
+      "on": "TriggerExited",
+      "order": 1,
+      "if": {
+        "reads": [
+          "HazardDefs"
+        ],
+        "test": "exists(HazardDefs[event.volumeId])"
+      },
+      "reads": [
+        "HazardDefs"
+      ],
+      "sends": [
+        {
+          "send": "RemoveEffect",
+          "map": {
+            "effectId": "HazardDefs[event.volumeId].effect",
+            "target": "event.entityId"
+          },
+          "copy": false
+        },
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "wallDrain"
+          },
+          "map": {
+            "for": "event.entityId"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Exiting a wall removes the wallInside effect (and InWall tag) and stops the wallDrain timer."
+    },
+    {
+      "id": "zero-energy-kill",
+      "on": "AttributeChanged",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Difficulty",
+          "Tags"
+        ],
+        "test": "event.attribute == 'health' and event.to <= 0 and event.from > 0 and hasTag(event.entityId, 'player') and default(Difficulty.modifiers.noFail, 0) == 0"
+      },
+      "send": "Kill",
+      "set": {
+        "cause": "health"
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "by": "event.source"
+      },
+      "copy": false,
+      "line": "Replaces attributes.zero-health so energy reaching 0 fails the song unless the No Fail modifier is active."
+    },
+    {
+      "id": "no-fail-penalty",
+      "on": "AttributeChanged",
+      "order": 2,
+      "if": {
+        "reads": [
+          "Difficulty",
+          "Flags",
+          "Tags"
+        ],
+        "test": "event.attribute == 'health' and event.to <= 0 and event.from > 0 and hasTag(event.entityId, 'player') and default(Difficulty.modifiers.noFail, 0) > 0 and not default(Flags['noFailTriggered'].value, false)"
+      },
+      "send": "SetFlag",
+      "set": {
+        "key": "noFailTriggered",
+        "value": true
+      },
+      "copy": false,
+      "line": "When energy hits 0 with No Fail active, flags noFailTriggered so points-formula halves subsequent note points instead of failing."
+    },
+    {
+      "use": "vitals.death-costs-life",
+      "set": {
+        "pool": "game",
+        "count": 1
+      },
+      "order": 1
+    },
+    {
+      "id": "song-over-cleanup",
+      "on": "OutcomeReached",
+      "order": 1,
+      "sends": [
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "timeline"
+          },
+          "copy": false
+        },
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "round"
+          },
+          "copy": false
+        },
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "wallDrain"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTimeScale",
+          "set": {
+            "layer": "songSpeed",
+            "scale": 1
+          },
+          "copy": false
+        }
+      ],
+      "line": "Stops the timeline sweep, round end, and wall drain timers and restores normal songSpeed scale when a song finishes or fails."
+    },
+    {
+      "id": "song-over-record",
+      "on": "OutcomeReached",
+      "order": 2,
+      "forEach": "player",
+      "if": {
+        "reads": [
+          "TimelineState",
+          "Scores"
+        ],
+        "test": "event.winner == 'player'"
+      },
+      "reads": [
+        "TimelineState",
+        "Scores"
+      ],
+      "send": "SetTally",
+      "set": {
+        "name": "songScore"
+      },
+      "map": {
+        "for": "row.playerId",
+        "key": "TimelineState.chartId"
+      },
+      "expr": {
+        "value": "default(Scores['game'].points, 0)"
+      },
+      "copy": false,
+      "line": "Copies the winning run's score into a per-chart tally so ScopeEnded can settle TallyBests before round data clears."
+    },
+    {
+      "id": "song-over-close",
+      "on": "OutcomeReached",
+      "order": 3,
+      "send": "EndScope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "reason": "event.reason"
+      },
+      "copy": false,
+      "line": "Closes the song round scope after cleanup and score tallying."
+    },
+    {
+      "id": "song-save-best",
+      "on": "ScopeEnded",
+      "order": 1,
+      "forEach": "player",
+      "if": {
+        "reads": [
+          "Outcome",
+          "TimelineState"
+        ],
+        "test": "event.scope == 'round' and Outcome.winner == 'player'"
+      },
+      "reads": [
+        "Outcome",
+        "TimelineState"
+      ],
+      "send": "RecordBest",
+      "set": {
+        "name": "songScore",
+        "lowerIsBetter": false
+      },
+      "map": {
+        "for": "row.playerId",
+        "key": "TimelineState.chartId"
+      },
+      "copy": false,
+      "line": "Updates saved TallyBests for the cleared chart when the song score beats the player's previous personal best."
+    },
+    {
+      "id": "song-return-menu",
+      "on": "ScopeEnded",
+      "order": 2,
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'round'"
+      },
+      "send": "LoadLevel",
+      "set": {
+        "levelId": "menu"
+      },
+      "copy": false,
+      "line": "Returns to the song-select/results menu level once the round scope ends."
+    },
+    {
+      "id": "pause-clock",
+      "on": "PhaseChanged",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.to == 'paused' or event.from == 'paused'"
+      },
+      "send": "SetTimeScale",
+      "set": {
+        "layer": "pause"
+      },
+      "expr": {
+        "scale": "if(event.to == 'paused', 0, 1)"
+      },
+      "copy": false,
+      "line": "Pausing via AdvancePhase sets the clock's pause layer to 0, halting the song clock and sweep/wall timers; resuming sets it back to 1."
+    }
+  ],
+  "reactionsOff": [
+    "attributes.zero-health"
+  ],
+  "scenarios": [
+    {
+      "name": "Song start to completion and personal best: LoadLevel opens the round, spawns saberPlayer (50 energy), starts ChartDefs timeline and round timer; hitting 6 perfect notes in time advances combo (1..6), ramps multiplier 1x -> 2x -> 4x, heals energy 50 -> 56, scores 1495, refuses a duplicate hit, wins on round TimerExpired, saves TallyBests, clears round state, and returns to menu",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "menu",
+            "map": "Menu",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "hub"
+            ]
+          },
+          {
+            "levelId": "escape-expert",
+            "map": "NiceEnvironment",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "song",
+              "expert"
+            ]
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "saberPlayer",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "maxAttributes": {
+              "health": 100
+            },
+            "dataLifetime": "round"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 50,
+            "atZero": "kill"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "noteHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 1,
+            "cue": "goodSlice"
+          }
+        ],
+        "ChartDefs": [
+          {
+            "chartId": "escape-expert",
+            "songId": "escape",
+            "bpm": 120,
+            "offset": 0,
+            "difficulty": "expert",
+            "notes": [
+              {
+                "noteId": "n1",
+                "beat": 1,
+                "lane": 1,
+                "kind": "note",
+                "dir": "down",
+                "length": 0
+              },
+              {
+                "noteId": "n2",
+                "beat": 2,
+                "lane": 2,
+                "kind": "note",
+                "dir": "down",
+                "length": 0
+              },
+              {
+                "noteId": "n3",
+                "beat": 3,
+                "lane": 1,
+                "kind": "note",
+                "dir": "up",
+                "length": 0
+              },
+              {
+                "noteId": "n4",
+                "beat": 4,
+                "lane": 2,
+                "kind": "note",
+                "dir": "up",
+                "length": 0
+              },
+              {
+                "noteId": "n5",
+                "beat": 5,
+                "lane": 0,
+                "kind": "note",
+                "dir": "left",
+                "length": 0
+              },
+              {
+                "noteId": "n6",
+                "beat": 6,
+                "lane": 3,
+                "kind": "note",
+                "dir": "right",
+                "length": 0
+              }
+            ],
+            "windows": [
+              {
+                "grade": "perfect",
+                "within": 0.05
+              },
+              {
+                "grade": "good",
+                "within": 0.1
+              },
+              {
+                "grade": "ok",
+                "within": 0.15
+              }
+            ],
+            "points": {
+              "perfect": 115,
+              "good": 100,
+              "ok": 70
+            }
+          }
+        ],
+        "GameRules": {
+          "seed": 0,
+          "lives": 1,
+          "tuning": {
+            "outroSeconds": 2
+          }
+        },
+        "Difficulty": {
+          "level": 0,
+          "modifiers": {},
+          "total": 0
+        },
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "escape-expert"
+          }
+        },
+        {
+          "wait": 0.5
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n1",
+            "dir": "down",
+            "lane": 1,
+            "hand": "left"
+          }
+        },
+        {
+          "wait": 0.5
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n2",
+            "dir": "down",
+            "lane": 2,
+            "hand": "right"
+          }
+        },
+        {
+          "wait": 0.5
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n3",
+            "dir": "up",
+            "lane": 1,
+            "hand": "left"
+          }
+        },
+        {
+          "wait": 0.5
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n4",
+            "dir": "up",
+            "lane": 2,
+            "hand": "right"
+          }
+        },
+        {
+          "wait": 0.5
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n5",
+            "dir": "left",
+            "lane": 0,
+            "hand": "left"
+          }
+        },
+        {
+          "wait": 0.5
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n6",
+            "dir": "right",
+            "lane": 3,
+            "hand": "right"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n6",
+            "dir": "right",
+            "lane": 3,
+            "hand": "right"
+          }
+        },
+        {
+          "wait": 2
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "escape-expert"
+          },
+          "refused": false
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "escape-expert"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "saberPlayer",
+            "owner": "p1",
+            "controlled": true
+          }
+        },
+        {
+          "send": "StartTimeline",
+          "fields": {
+            "chartId": "escape-expert"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "round",
+            "seconds": 5
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "noteId": "n1"
+          },
+          "refused": false
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 115
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "noteId": "n2"
+          },
+          "refused": false
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 230
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "noteId": "n6"
+          },
+          "refused": false
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 460
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "noteId": "n6"
+          },
+          "refused": true
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "time"
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "p1",
+            "name": "songScore",
+            "key": "escape-expert",
+            "value": 1495
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "time"
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "for": "p1",
+            "name": "songScore",
+            "key": "escape-expert"
+          }
+        },
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "menu"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "escape-expert"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "escape-expert"
+          }
+        },
+        {
+          "id": "TimelineStarted",
+          "payload": {
+            "chartId": "escape-expert",
+            "bpm": 120
+          }
+        },
+        {
+          "id": "NoteJudged",
+          "payload": {
+            "noteId": "n1",
+            "grade": "perfect",
+            "points": 115
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "from": 50,
+            "to": 51
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 115,
+            "previous": 0
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 345,
+            "previous": 115
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "from": 55,
+            "to": 56
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 1495,
+            "previous": 1035
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "round"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "loser": "",
+            "reason": "time"
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "for": "p1",
+            "name": "songScore",
+            "key": "escape-expert",
+            "best": 1495
+          }
+        },
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "menu"
+          }
+        }
+      ],
+      "expectState": [
+        "TallyBests['p1']['songScore']['escape-expert'].best == 1495",
+        "LevelState['main'].levelId == 'menu'",
+        "not exists(Scores['game'])",
+        "not exists(TimelineState)",
+        "not exists(NoteState['n1'])",
+        "not exists(EntityRegistry['saberPlayer#1'])",
+        "count(Outcome) == 0",
+        "ClockState.now == 5"
+      ]
+    },
+    {
+      "name": "Missed note sweep, bad cut, bomb hit, and fail at 0 energy: starting mid-song at 30 energy and 4x multiplier, a missed note is swept by SweepNotes (30 -> 15 energy, 4x -> 2x), a wrong-direction cut is judged bad (15 -> 5, 2x -> 1x), and slicing a bomb drops energy to 0, killing saberPlayer and losing via win-lives-out before closing the round without saving TallyBests",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "saberPlayer#1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "saberPlayer#1",
+            "defId": "saberPlayer",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "saberPlayer#1",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "saberPlayer#1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "game",
+            "left": 1
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "bad-test",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "menu",
+            "map": "Menu",
+            "tags": [
+              "hub"
+            ]
+          },
+          {
+            "levelId": "bad-test",
+            "map": "DefaultEnvironment",
+            "tags": [
+              "song"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 50,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "base": 50,
+            "current": 30,
+            "max": 100
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "missDrain",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 15,
+            "cue": "badSlice"
+          },
+          {
+            "effectId": "badCutDrain",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 10,
+            "cue": "badSlice"
+          },
+          {
+            "effectId": "bombDrain",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 15,
+            "cue": "bombHit"
+          }
+        ],
+        "ChartDefs": [
+          {
+            "chartId": "bad-test",
+            "songId": "bad",
+            "bpm": 120,
+            "offset": 0,
+            "difficulty": "hard",
+            "notes": [
+              {
+                "noteId": "n1",
+                "beat": 1,
+                "lane": 1,
+                "kind": "note",
+                "dir": "down",
+                "length": 0
+              },
+              {
+                "noteId": "n2",
+                "beat": 3,
+                "lane": 2,
+                "kind": "note",
+                "dir": "up",
+                "length": 0
+              },
+              {
+                "noteId": "b1",
+                "beat": 4,
+                "lane": 1,
+                "kind": "bomb",
+                "dir": "any",
+                "length": 0
+              }
+            ],
+            "windows": [
+              {
+                "grade": "perfect",
+                "within": 0.05
+              },
+              {
+                "grade": "good",
+                "within": 0.1
+              },
+              {
+                "grade": "ok",
+                "within": 0.15
+              }
+            ],
+            "points": {
+              "perfect": 115,
+              "good": 100,
+              "ok": 70
+            }
+          }
+        ],
+        "TimelineState": {
+          "chartId": "bad-test",
+          "bpm": 120,
+          "offset": 0,
+          "startedAt": 0,
+          "paused": false,
+          "lastSwept": -1
+        },
+        "Timers": [
+          {
+            "name": "timeline",
+            "for": "",
+            "endsAt": 0.125,
+            "paused": false,
+            "clock": "game",
+            "every": 0.125,
+            "scope": ""
+          },
+          {
+            "name": "round",
+            "for": "",
+            "endsAt": 10,
+            "paused": false,
+            "clock": "game",
+            "every": 0,
+            "scope": ""
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "combo",
+            "value": 5
+          },
+          {
+            "for": "game",
+            "name": "maxCombo",
+            "value": 5
+          },
+          {
+            "for": "game",
+            "name": "multiplier",
+            "value": 4
+          },
+          {
+            "for": "game",
+            "name": "multiplierProgress",
+            "value": 2
+          }
+        ],
+        "Scores": [
+          {
+            "who": "game",
+            "points": 1000
+          }
+        ],
+        "Difficulty": {
+          "level": 0,
+          "modifiers": {},
+          "total": 0
+        },
+        "ClockState": {
+          "scales": {
+            "songSpeed": 1
+          },
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "wait": 0.75
+        },
+        {
+          "wait": 0.75
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n2",
+            "dir": "down",
+            "lane": 2,
+            "hand": "right"
+          }
+        },
+        {
+          "wait": 0.5
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "b1",
+            "dir": "down",
+            "lane": 1,
+            "hand": "left"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SweepNotes",
+          "fields": {}
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "game",
+            "name": "multiplier",
+            "value": 2
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "missDrain",
+            "target": "saberPlayer#1"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "noteId": "n2",
+            "dir": "down"
+          },
+          "refused": false
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "game",
+            "name": "multiplier",
+            "value": 1
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "badCutDrain",
+            "target": "saberPlayer#1"
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "noteId": "b1"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "bombDrain",
+            "target": "saberPlayer#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "saberPlayer#1",
+            "cause": "health"
+          }
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "game",
+            "count": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "player",
+            "reason": "out of lives"
+          }
+        },
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "menu"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "NoteJudged",
+          "payload": {
+            "noteId": "n1",
+            "grade": "miss",
+            "points": 0,
+            "kind": "note"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "from": 30,
+            "to": 15
+          }
+        },
+        {
+          "id": "NoteJudged",
+          "payload": {
+            "noteId": "n2",
+            "grade": "bad",
+            "points": 0,
+            "kind": "note"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "from": 15,
+            "to": 5
+          }
+        },
+        {
+          "id": "NoteJudged",
+          "payload": {
+            "noteId": "b1",
+            "grade": "bad",
+            "points": 0,
+            "kind": "bomb"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "from": 5,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "LivesOut",
+          "payload": {
+            "pool": "game"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "player",
+            "reason": "out of lives"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "out of lives"
+          }
+        },
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "menu"
+          }
+        }
+      ],
+      "expectState": [
+        "LevelState['main'].levelId == 'menu'",
+        "not exists(TallyBests['p1'])",
+        "not exists(Lives['game'])",
+        "not exists(Scores['game'])",
+        "not exists(EntityRegistry['saberPlayer#1'])",
+        "not exists(Timers['timeline'])",
+        "not exists(Timers['round'])"
+      ]
+    },
+    {
+      "name": "Obstacle wall continuous drain and exit: TriggerEntered on wall applies wallInside (-15 energy 60 -> 45, grantsTag InWall), breaks combo (4 -> 0), halves multiplier (4x -> 2x), and starts repeating 0.25 s wallDrain timer; waiting 0.6 s fires two ticks (45 -> 35 -> 25); TriggerExited removes wallInside (removing InWall tag) and cancels wallDrain so waiting another 0.5 s drains nothing further",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "saberPlayer#1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "saberPlayer#1",
+            "defId": "saberPlayer",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "saberPlayer#1",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 50,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "base": 50,
+            "current": 60,
+            "max": 100
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "wallInside",
+            "duration": "forever",
+            "grantsTags": [
+              "InWall"
+            ],
+            "stacking": "none",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 15,
+            "cue": "wallEnter"
+          },
+          {
+            "effectId": "wallTickDrain",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 10,
+            "cue": "wallEnter"
+          }
+        ],
+        "HazardDefs": [
+          {
+            "hazardId": "wall",
+            "effect": "wallInside",
+            "interval": 0.25
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "combo",
+            "value": 4
+          },
+          {
+            "for": "game",
+            "name": "multiplier",
+            "value": 4
+          },
+          {
+            "for": "game",
+            "name": "multiplierProgress",
+            "value": 3
+          }
+        ],
+        "Difficulty": {
+          "level": 0,
+          "modifiers": {},
+          "total": 0
+        },
+        "ClockState": {
+          "scales": {
+            "songSpeed": 1
+          },
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "wall",
+            "entityId": "saberPlayer#1"
+          }
+        },
+        {
+          "wait": 0.6
+        },
+        {
+          "id": "TriggerExited",
+          "payload": {
+            "volumeId": "wall",
+            "entityId": "saberPlayer#1"
+          }
+        },
+        {
+          "wait": 0.5
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "wallInside",
+            "target": "saberPlayer#1"
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "game",
+            "name": "combo",
+            "value": 0
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "game",
+            "name": "multiplier",
+            "value": 2
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "wallDrain",
+            "for": "saberPlayer#1",
+            "seconds": 0.25,
+            "every": 0.25
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "saberPlayer#1",
+            "tag": "InWall"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "wallTickDrain",
+            "target": "saberPlayer#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "wallTickDrain",
+            "target": "saberPlayer#1"
+          }
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "wallInside",
+            "target": "saberPlayer#1"
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "wallDrain",
+            "for": "saberPlayer#1"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "saberPlayer#1",
+            "tag": "InWall"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "wall",
+            "entityId": "saberPlayer#1"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "from": 60,
+            "to": 45
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "tag": "InWall",
+            "added": true
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "wallDrain",
+            "for": "saberPlayer#1"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "from": 45,
+            "to": 35
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "wallDrain",
+            "for": "saberPlayer#1"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "from": 35,
+            "to": 25
+          }
+        },
+        {
+          "id": "TriggerExited",
+          "payload": {
+            "volumeId": "wall",
+            "entityId": "saberPlayer#1"
+          }
+        },
+        {
+          "id": "EffectRemoved",
+          "payload": {
+            "effectId": "wallInside",
+            "target": "saberPlayer#1"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "tag": "InWall",
+            "added": false
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['saberPlayer#1']['health'].current == 25",
+        "not hasTag('saberPlayer#1', 'InWall')",
+        "not exists(ActiveEffects['wallInside']['saberPlayer#1'])",
+        "not exists(Timers['wallDrain'])",
+        "Tallies['game']['combo'].value == 0",
+        "Tallies['game']['multiplier'].value == 2",
+        "ClockState.now == 1.1"
+      ]
+    },
+    {
+      "name": "Gameplay modifiers (fasterSong + noFail): fasterSong scales songSpeed to 1.2x (+8% score) and sets round timer at 5.0 game seconds; missing 4 notes drains energy 50 -> 0 and triggers no-fail-penalty (Flags.noFailTriggered = true) without failing; a subsequent perfect hit scores floor(115 * 1 * 0.5 * 1.08) = 62 and heals to 1; waiting 2.0 more real seconds reaches 5.0 game seconds, winning and saving TallyBests = 62",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "menu",
+            "map": "Menu",
+            "tags": [
+              "hub"
+            ]
+          },
+          {
+            "levelId": "fast-test",
+            "map": "DefaultEnvironment",
+            "tags": [
+              "song"
+            ]
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "saberPlayer",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "maxAttributes": {
+              "health": 100
+            },
+            "dataLifetime": "round"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 50,
+            "atZero": "kill"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "noteHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 1,
+            "cue": "goodSlice"
+          },
+          {
+            "effectId": "missDrain",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 15,
+            "cue": "badSlice"
+          }
+        ],
+        "ChartDefs": [
+          {
+            "chartId": "fast-test",
+            "songId": "fast",
+            "bpm": 120,
+            "offset": 0,
+            "difficulty": "expert",
+            "notes": [
+              {
+                "noteId": "n1",
+                "beat": 1,
+                "lane": 1,
+                "kind": "note",
+                "dir": "down",
+                "length": 0
+              },
+              {
+                "noteId": "n2",
+                "beat": 2,
+                "lane": 2,
+                "kind": "note",
+                "dir": "down",
+                "length": 0
+              },
+              {
+                "noteId": "n3",
+                "beat": 3,
+                "lane": 1,
+                "kind": "note",
+                "dir": "up",
+                "length": 0
+              },
+              {
+                "noteId": "n4",
+                "beat": 4,
+                "lane": 2,
+                "kind": "note",
+                "dir": "up",
+                "length": 0
+              },
+              {
+                "noteId": "n5",
+                "beat": 6,
+                "lane": 2,
+                "kind": "note",
+                "dir": "up",
+                "length": 0
+              }
+            ],
+            "windows": [
+              {
+                "grade": "perfect",
+                "within": 0.05
+              },
+              {
+                "grade": "good",
+                "within": 0.1
+              },
+              {
+                "grade": "ok",
+                "within": 0.15
+              }
+            ],
+            "points": {
+              "perfect": 115,
+              "good": 100,
+              "ok": 70
+            }
+          }
+        ],
+        "GameRules": {
+          "seed": 0,
+          "lives": 1,
+          "tuning": {
+            "outroSeconds": 2
+          }
+        },
+        "Difficulty": {
+          "level": 0,
+          "modifiers": {
+            "fasterSong": 1,
+            "noFail": 1
+          },
+          "total": 2
+        },
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "fast-test"
+          }
+        },
+        {
+          "wait": 2
+        },
+        {
+          "wait": 0.5
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "playerId": "p1",
+            "noteId": "n5",
+            "dir": "up",
+            "lane": 2,
+            "hand": "right"
+          }
+        },
+        {
+          "wait": 2
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "songSpeed",
+            "scale": 1.2
+          }
+        },
+        {
+          "send": "SetFlag",
+          "fields": {
+            "key": "noFailTriggered",
+            "value": true
+          }
+        },
+        {
+          "send": "JudgeHit",
+          "fields": {
+            "noteId": "n5"
+          },
+          "refused": false
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 62
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "time"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "songSpeed",
+            "scale": 1
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "for": "p1",
+            "name": "songScore",
+            "key": "fast-test"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "songSpeed",
+            "scale": 1.2
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "from": 5,
+            "to": 0
+          }
+        },
+        {
+          "id": "FlagChanged",
+          "payload": {
+            "key": "noFailTriggered",
+            "value": true
+          }
+        },
+        {
+          "id": "NoteJudged",
+          "payload": {
+            "noteId": "n5",
+            "grade": "perfect",
+            "points": 115
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 62,
+            "previous": 0
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "loser": "",
+            "reason": "time"
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "for": "p1",
+            "name": "songScore",
+            "key": "fast-test",
+            "best": 62
+          }
+        },
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "menu"
+          }
+        }
+      ],
+      "expectState": [
+        "TallyBests['p1']['songScore']['fast-test'].best == 62",
+        "LevelState['main'].levelId == 'menu'",
+        "abs(ClockState.realNow - 4.5) < 0.001",
+        "count(Outcome) == 0"
+      ]
+    },
+    {
+      "name": "Pause and resume via AdvancePhase: SetTimeScale with seconds <= 0 is refused; pausing via AdvancePhase sets ClockState.scales.pause to 0 so waiting 60 real seconds leaves game time frozen at 0; resuming restores pause scale to 1 and waiting 2.0 s sweeps the missed note and completes the song",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Player",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "saberPlayer#1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "saberPlayer#1",
+            "defId": "saberPlayer",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "saberPlayer#1",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "MatchState": {
+          "phase": "playing",
+          "round": 1,
+          "mode": "rounds",
+          "startedAt": 0
+        },
+        "PhaseDefs": [
+          {
+            "phase": "playing",
+            "next": "results",
+            "seconds": ""
+          },
+          {
+            "phase": "paused",
+            "next": "",
+            "seconds": ""
+          },
+          {
+            "phase": "results",
+            "next": "menu",
+            "seconds": ""
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "pause-test",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "menu",
+            "map": "Menu",
+            "tags": [
+              "hub"
+            ]
+          },
+          {
+            "levelId": "pause-test",
+            "map": "DefaultEnvironment",
+            "tags": [
+              "song"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 50,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "base": 50,
+            "current": 50,
+            "max": 100
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "missDrain",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 15,
+            "cue": "badSlice"
+          }
+        ],
+        "ChartDefs": [
+          {
+            "chartId": "pause-test",
+            "songId": "pause",
+            "bpm": 120,
+            "offset": 0,
+            "difficulty": "easy",
+            "notes": [
+              {
+                "noteId": "n1",
+                "beat": 1,
+                "lane": 1,
+                "kind": "note",
+                "dir": "down",
+                "length": 0
+              }
+            ],
+            "windows": [
+              {
+                "grade": "perfect",
+                "within": 0.05
+              },
+              {
+                "grade": "good",
+                "within": 0.1
+              },
+              {
+                "grade": "ok",
+                "within": 0.15
+              }
+            ],
+            "points": {
+              "perfect": 115,
+              "good": 100,
+              "ok": 70
+            }
+          }
+        ],
+        "TimelineState": {
+          "chartId": "pause-test",
+          "bpm": 120,
+          "offset": 0,
+          "startedAt": 0,
+          "paused": false,
+          "lastSwept": -1
+        },
+        "Timers": [
+          {
+            "name": "timeline",
+            "for": "",
+            "endsAt": 0.125,
+            "paused": false,
+            "clock": "game",
+            "every": 0.125,
+            "scope": ""
+          },
+          {
+            "name": "round",
+            "for": "",
+            "endsAt": 2,
+            "paused": false,
+            "clock": "game",
+            "every": 0,
+            "scope": ""
+          }
+        ],
+        "Scores": [
+          {
+            "who": "game",
+            "points": 0
+          }
+        ],
+        "Difficulty": {
+          "level": 0,
+          "modifiers": {},
+          "total": 0
+        },
+        "ClockState": {
+          "scales": {
+            "songSpeed": 1
+          },
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "pause",
+            "scale": 0,
+            "seconds": 0
+          }
+        },
+        {
+          "send": "AdvancePhase",
+          "fields": {
+            "to": "paused",
+            "reason": "playerPause"
+          }
+        },
+        {
+          "wait": 60
+        },
+        {
+          "send": "AdvancePhase",
+          "fields": {
+            "to": "playing",
+            "reason": "playerResume"
+          }
+        },
+        {
+          "wait": 2
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "pause",
+            "scale": 0,
+            "seconds": 0
+          },
+          "refused": true
+        },
+        {
+          "send": "AdvancePhase",
+          "fields": {
+            "to": "paused"
+          },
+          "refused": false
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "pause",
+            "scale": 0
+          }
+        },
+        {
+          "send": "AdvancePhase",
+          "fields": {
+            "to": "playing"
+          },
+          "refused": false
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "pause",
+            "scale": 1
+          }
+        },
+        {
+          "send": "SweepNotes",
+          "fields": {}
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "time"
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "for": "p1",
+            "name": "songScore",
+            "key": "pause-test"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "PhaseChanged",
+          "payload": {
+            "from": "playing",
+            "to": "paused"
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "pause",
+            "scale": 0
+          }
+        },
+        {
+          "id": "PhaseChanged",
+          "payload": {
+            "from": "paused",
+            "to": "playing"
+          }
+        },
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "pause",
+            "scale": 1
+          }
+        },
+        {
+          "id": "NoteJudged",
+          "payload": {
+            "noteId": "n1",
+            "grade": "miss",
+            "points": 0
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "saberPlayer#1",
+            "attribute": "health",
+            "from": 50,
+            "to": 35
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "round"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "loser": "",
+            "reason": "time"
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "for": "p1",
+            "name": "songScore",
+            "key": "pause-test",
+            "best": 0
+          }
+        },
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "menu"
+          }
+        }
+      ],
+      "expectState": [
+        "TallyBests['p1']['songScore']['pause-test'].best == 0",
+        "LevelState['main'].levelId == 'menu'",
+        "ClockState.now == 2",
+        "ClockState.realNow == 62",
+        "count(Outcome) == 0"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: rounds; scopes: round. Menu sits outside any open round; selecting a song loads its level and opens a round scope that resets TimelineState, NoteState, Scores, Tallies, Outcome, AttributeState, ActiveEffects, EntityRegistry, Tags, Lives, LifeState, Flags and Timers while TallyBests and Difficulty stay saved."
+    },
+    {
+      "table": "PhaseDefs",
+      "rows": "menu -> playing -> results, plus paused (paused has no automatic next; Resume sends AdvancePhase to playing). pause-clock binds paused/playing transitions to ClockState.scales.pause."
+    },
+    {
+      "table": "GameRules",
+      "rows": "lives 1, seed 0, tuning: outroSeconds (2 s buffer after last note beat), baseNotePoints (115), minSaberSpeed (for engine slice validation), comboThresholds (2/4/8 for 2x/4x/8x)."
+    },
+    {
+      "table": "ChartDefs",
+      "rows": "Per song and difficulty (Easy, Normal, Hard, Expert, Expert+): bpm, offset, notes ([{ noteId, beat, lane, kind (note | bomb | wall), dir (up | down | left | right | up-left | up-right | down-left | down-right | any), length }]), timing windows, and grade points (perfect 115, good 100, ok 70)."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "The song-select menu hub plus playable stage/song entries linking each environment and chartId."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "saberPlayer (startTags ['player'], startAttributes { health: 50 }, maxAttributes { health: 100 }, dataLifetime round)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (Beat Saber's energy bar: min 0, max 100, default 50, atZero 'kill')."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "noteHeal (+1 energy instant), missDrain (-15 energy instant), badCutDrain (-10 energy instant), bombDrain (-15 energy instant), wallInside (forever while inside wall, grantsTags ['InWall'], -15 initial energy), wallTickDrain (-10 energy per 0.25 s tick)."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "player (the tracked VR player rig), InWall (applied while the headset collider is inside an obstacle wall)."
+    },
+    {
+      "table": "CueDefs",
+      "rows": "goodSlice (saber slice audio + directional block split VFX + controller haptic pulse), badSlice (dull thud + X flash), bombHit (explosion VFX + heavy haptic), wallEnter (static hum + red vignette), newHighScore (victory chime)."
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "wall (effect wallInside, interval 0.25 s for continuous head-overlap drain)."
+    },
+    {
+      "table": "DifficultyDefs",
+      "rows": "Gameplay modifiers: noFail (score x0.5 on 0 energy instead of fail), slowerSong (0.85x speed, -30% score), fasterSong (1.2x speed, +8% score), superFastSong (1.5x speed, +10% score), disappearingArrows (+7% score), ghostNotes (+11% score)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Music clock, beatmap & note spawning",
+      "to": "timeline (ChartDefs, TimelineState, StartTimeline) + levels (LoadLevel -> levels.open-scope -> song-setup)",
+      "how": "Loading a song level opens a round scope; song-setup sends StartTimeline(chartId), locking TimelineState.startedAt to the game clock and starting the repeating 'timeline' sweep timer. Notes scroll down the 4x3 lane grid at beatTime(beat, bpm, offset) in the engine renderer."
+    },
+    {
+      "concept": "Slicing notes, cut direction & bombs",
+      "to": "JudgeHit (timeline) -> NoteJudged",
+      "how": "When a VR saber collider intersects a note or bomb, Controls sends JudgeHit with noteId, time, dir, lane, hand. JudgeHit compares dir (unless 'any') and lane, grades timing delta against ChartDefs.windows, marks bombs as 'bad', writes NoteState, and emits NoteJudged. Saber color/hand matching and swing-angle 0-115 accuracy are not modelled in JudgeHit."
+    },
+    {
+      "concept": "Missed notes",
+      "to": "Clock TimerExpired('timeline') -> timeline.sweep -> SweepNotes -> NoteJudged(miss)",
+      "how": "Every quarter beat the timeline timer triggers SweepNotes, which marks any unplayed kind=='note' past its widest window as 'miss' in NoteState and emits NoteJudged (bombs and walls are ignored)."
+    },
+    {
+      "concept": "Walls (obstacles)",
+      "to": "space (TriggerEntered / TriggerExited) + hazards (HazardDefs.wall) + wall-enter / wall-tick / wall-exit links",
+      "how": "When the headset collider enters a wall volume, wall-enter applies wallInside (granting tag InWall and draining initial energy), breaks combo, halves multiplier, and starts a repeating 0.25 s wallDrain timer. Each tick applies wallTickDrain while InWall remains; TriggerExited removes wallInside and cancels wallDrain."
+    },
+    {
+      "concept": "Combo & 1x/2x/4x/8x multiplier",
+      "to": "tallies (Tallies['game']: combo, maxCombo, multiplier, multiplierProgress, goodCuts, badCuts, misses) + note-good / note-bad-or-miss / max-combo-track links",
+      "how": "Good cuts advance multiplierProgress (thresholds 2, 4, 8 for 2x, 4x, 8x) and increment combo before points-formula reads multiplier; misses, bad cuts, bombs and walls zero combo and progress and halve multiplier (minimum 1x)."
+    },
+    {
+      "concept": "Scoring & gameplay modifiers",
+      "to": "scoring (points-formula on NoteJudged) + difficulty (Difficulty, DifficultyDefs, SetModifier) + song-start-clock-and-mods",
+      "how": "points-formula multiplies NoteJudged.points by Tallies['game']['multiplier'] and the active Difficulty.modifiers multiplier (and 0.5 if noFailTriggered). Speed modifiers scale ClockState via SetTimeScale(layer 'songSpeed'), speeding or slowing both the song clock and note sweeps."
+    },
+    {
+      "concept": "Energy bar, fail & No Fail",
+      "to": "attributes (AttributeState.health 0..100, start 50) + vitals (Lives 1) + zero-energy-kill / no-fail-penalty links + win-lives-out",
+      "how": "Good cuts apply noteHeal (+1); misses, bad cuts, bombs and wall ticks subtract energy. Reaching 0 sends Kill via zero-energy-kill unless Difficulty.modifiers.noFail > 0, in which case no-fail-penalty flags noFailTriggered instead of failing. Kill costs the 1 life and win-lives-out declares the loss."
+    },
+    {
+      "concept": "Song completion, pause & personal bests",
+      "to": "win-timer (timer 'round') + song-start-clock-and-mods + pause-clock + song-over-record / song-save-best (RecordBest -> TallyBests)",
+      "how": "TimelineStarted computes song duration from the last note's beat plus outroSeconds and starts timer 'round'; when it expires, win-timer declares the win. AdvancePhase('paused'/'playing') sets SetTimeScale(pause, 0/1). On win, song-over-record writes songScore and ScopeEnded triggers RecordBest into saved TallyBests."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "VR headset & dual saber tracking (controller, camera)",
+      "home": "XROrigin prefab in the SongScene: Main Camera with TrackedPoseDriver (NOT Cinemachine, which core.json camera role assumes for VR), LeftHand/RightHand ActionBasedController MonoBehaviours with SaberBlade capsule sweep colliders that compute swing velocity/direction and send JudgeHit, plus head SphereCollider sending TriggerEntered/TriggerExited on wall meshes."
+    },
+    {
+      "thing": "Music timeline, audio sync & note track (timeline, ClockState)",
+      "home": "AudioSyncClock MonoBehaviour on GameDirector (DontDestroyOnLoad) backed by AudioSettings.dspTime and AudioSource.PlayScheduled rather than Unity Update delta time, driving TimelineState and ChartDefs note/wall instantiation from an ObjectPool along the Z-axis track."
+    },
+    {
+      "thing": "Game flow, links, scoring, tallies, difficulty, win (rules-authority & match-state)",
+      "home": "Plain C# / MonoBehaviour SongGameManager (NOT NetworkBehaviour as core.json roles/homes assume, since settings.players is solo) holding an event FIFO queue, evaluating link expressions, and stepping phases per frame."
+    },
+    {
+      "thing": "Player energy, effects & tags (attributes, vitals)",
+      "home": "PlayerEnergyController MonoBehaviour on the XROrigin player object owning health (0..100), ActiveEffects list, and a HashSet<string> tag container (InWall), updating the 3D energy slider directly."
+    },
+    {
+      "thing": "ChartDefs, DifficultyDefs, EffectDefs, HazardDefs, LevelDefs (content)",
+      "home": "BeatmapChartSO ScriptableObjects (imported from Beat Saber .dat JSON beatmaps) and GameConfigSO assets loaded via Addressables."
+    },
+    {
+      "thing": "TallyBests & Difficulty modifiers (saved)",
+      "home": "Local JSON save file (PlayerData.json in Application.persistentDataPath) serialized by SaveService on ScopeEnded(round) and modifier toggle."
+    },
+    {
+      "thing": "World-space HUD, song-select menus & cues (hud, menus, audio, feedback)",
+      "home": "World-space uGUI Canvases (3D Score/Combo/Multiplier HUD flanking the note track; curved Song Select, Modifiers, Pause and Results screens) plus AudioSource + VFX Graph / ParticleSystem + XRController.SendHapticImpulse on NoteJudged and Hazard events."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 75,
+    "verdict": "fits",
+    "summary": "Forge v1.2 expresses Beat Saber's core rhythm loop—beat-synced chart playback, directional hit/miss/bomb judging, combo and 1x-8x multiplier scaling, energy bar heal/drain/fail, obstacle wall ticks, speed/no-fail modifiers, pause/resume, and personal bests—with 0 extensions and 0 unmodelled commands across all 5 scenarios. The main strains are that Beat Saber's VR spatial saber-color matching, 0-115 swing-angle scoring, NJS, and 3D wall geometry must stay outside the model's timing-window ChartDefs and HazardDefs tables, and several Unity VR/solo-player role mappings assume multiplayer Cinemachine defaults.",
+    "strengths": [
+      "The v1.2 timeline module (ChartDefs, TimelineState, NoteState, StartTimeline, JudgeHit, SweepNotes, beatTime, judge) directly models the beat-synced song clock and automatic missed-note sweeps.",
+      "ClockState's layered SetTimeScale ('songSpeed' and 'pause') cleanly composes Faster/Slower/Super Fast Song modifiers with pause/resume while keeping realNow and game now separated.",
+      "tallies + points-formula + difficulty + win-any (win-timer and win-lives-out) express the 1x->2x->4x->8x multiplier ring, No Fail 0.5x score penalty, and per-chart TallyBests without any extensions.",
+      "space (TriggerEntered/TriggerExited) + hazards + attributes + tags cleanly model continuous obstacle wall entry, repeating 0.25 s tick drain, and clean exit removal.",
+      "v1.2 gameSettings validates VR capabilities (vr-tracking, motion-input, audio-sync) against the Unity target engine."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves the full song round lifecycle: LoadLevel opens a round scope, spawns saberPlayer with 50/100 energy, starts ChartDefs timeline and round timer, ramps combo (1..6) and multiplier (1x->2x->4x), heals energy (50->56), scores 1495, refuses a duplicate JudgeHit, wins on round TimerExpired, saves TallyBests, clears round state, and returns to menu.",
+      "Scenario 2 proves failure handling: SweepNotes marks a missed note (-15 energy, 4x->2x), JudgeHit marks a wrong-direction cut as 'bad' (-10 energy, 2x->1x), slicing a bomb drops energy to 0, zero-energy-kill triggers Kill -> LoseLife -> win-lives-out, and the round closes without saving TallyBests.",
+      "Scenario 3 proves continuous spatial hazards: TriggerEntered on a wall applies wallInside (-15 energy, grants tag InWall), resets combo and halves multiplier, fires two 0.25 s wallDrain ticks (-10 each), and TriggerExited removes wallInside/InWall and cancels wallDrain.",
+      "Scenario 4 proves gameplay modifiers: fasterSong scales songSpeed to 1.2x (+8% score), missing 4 notes drains energy to 0 and flags noFailTriggered instead of failing, a subsequent perfect hit scores floor(115 * 1 * 0.5 * 1.08) = 62 and heals to 1, and completing the song saves TallyBests = 62.",
+      "Scenario 5 proves pause/resume and timer guards: SetTimeScale with seconds <= 0 is refused, AdvancePhase to 'paused' sets ClockState.scales.pause = 0 so 60 real seconds elapse with game time frozen at 0, and resuming restores scale 1 so waiting 2.0 s sweeps the missed note and finishes the song."
+    ],
+    "gaps": [
+      "No dual-hand saber color matching or spatial swing-angle scoring in timeline: ChartDefs.notes has no color/hand field and JudgeHit ignores cmd.hand for color validation and grades by timing window delta rather than Beat Saber's 0-115 blade swing geometry (0-70 pre-swing + 0-30 post-swing + 0-15 center accuracy) (shown in Scenario 1 and ChartDefs tuning).",
+      "No arc/chain note segments, per-chart Note Jump Speed (NJS), or 3D obstacle wall bounds: ChartDefs lacks NJS/jump-offset and arc/chain fields (forcing NJS into GameRules.tuning), and HazardDefs has only hazardId, effect, and interval without x/y/width/duration geometry (shown in ChartDefs/HazardDefs tuning and Scenario 3).",
+      "DifficultyDefs lacks numeric multiplier and speed-scale fields: DifficultyDefs only stores modifierId, ranks, costPerRank, and a text effect, forcing numeric score multipliers (+8%, +10%, -30%, 0.5x) and speed scales (1.2x, 1.5x, 0.85x) to be hardcoded in points-formula and song-start-clock-and-mods (shown in Scenario 4).",
+      "Floating-point accumulation in wait() under non-integer SetTimeScale: scaling game time by 1.2x with repeating 0.125 s timeline sweeps leaves ClockState.realNow at 4.499999999999998 instead of 4.5, requiring tolerance checks in expectState (shown in Scenario 4).",
+      "Unity engine-mapping mismatches in core.json: roles.camera maps Unity to 'Cinemachine camera' which is wrong for VR ('view: vr', 'camera: head' uses XROrigin + Main Camera with TrackedPoseDriver); roles.rules-authority and homes (keyedBy 'game') assume NetworkBehaviour/NetworkVariable even when settings.players is 'solo'; ports.time maps Unity to Time + coroutines instead of AudioSettings.dspTime + AudioSource.PlayScheduled for audio-sync."
+    ],
+    "recommendations": [
+      "Extend timeline (ChartDefs.notes and JudgeHit) with optional hand/color matching and a spatial accuracy/swing-score field or secondary scoring mode so VR rhythm games are not forced into pure timing-window grading.",
+      "Add optional numeric fields to DifficultyDefs (e.g., speedScale, scoreMultiplier, flags) so gameplay modifiers are data-driven instead of hardcoded in game links.",
+      "Add optional NJS/spawn-offset fields to ChartDefs and spatial bounds (width, height, duration) to HazardDefs for rhythm obstacle walls.",
+      "Update core.json Unity engine mappings so roles.camera accounts for VR (TrackedPoseDriver / XROrigin), roles.rules-authority/homes distinguish solo vs online games, and ports.time notes AudioSettings.dspTime when audio-sync is required."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "VR rhythm action",
+      "signatureMechanics": [
+        "Beat-synced note & obstacle track driven by a music clock",
+        "Directional and color-matched motion-controller slicing with combo & multiplier scaling",
+        "Energy/health bar that heals on good hits, drains on misses/bombs/walls, and fails at zero",
+        "Continuous spatial hazard volumes (obstacle walls) that break combo and drain energy over time",
+        "Pre-song gameplay modifiers trading speed, visibility, or no-fail for score multipliers",
+        "Per-chart personal best score persistence"
+      ],
+      "modulesThatMatter": [
+        "timeline",
+        "scoring (points-formula)",
+        "tallies (Tallies, TallyBests)",
+        "attributes",
+        "vitals (win-lives-out)",
+        "space",
+        "hazards",
+        "difficulty",
+        "levels",
+        "win (win-any, win-timer)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players look through a VR headset and swing motion controllers to slice or hit targets?",
+        "Is gameplay locked to a music beatmap with songs, BPM, and hit/miss timing windows?",
+        "Do consecutive good hits build a combo and score multiplier that resets or halves on mistakes?",
+        "Does an energy or health bar rise on good hits, drop on misses or hazards, and end the attempt at zero?",
+        "Can players toggle pre-song modifiers (such as faster speed or no-fail) that adjust the score?",
+        "Do you save each player's personal best score per song chart between sessions?"
+      ],
+      "missingSettings": [
+        "VR playspace / tracking mode (standing 360 vs 180-degree front-facing vs seated)",
+        "Comfort & haptics options (reduced debris, static lights, controller rumble intensity)",
+        "Audio/visual latency calibration (audio offset ms and note jump speed / reaction time)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "rounds",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "tallies",
+            "scoring",
+            "win"
+          ]
+        },
+        "phases": [
+          "menu",
+          "playing",
+          "paused",
+          "results"
+        ],
+        "roundsToPlay": 1,
+        "eventOrder": {
+          "NoteJudged": [
+            "note-good",
+            "note-bad-or-miss",
+            "points-formula"
+          ],
+          "OutcomeReached": [
+            "song-over-cleanup",
+            "song-over-record",
+            "song-over-close"
+          ],
+          "ScopeEnded": [
+            "song-save-best",
+            "song-return-menu"
+          ]
+        }
+      }
+    ],
+    "PhaseDefs": [
+      {
+        "phase": "menu",
+        "next": "playing",
+        "seconds": ""
+      },
+      {
+        "phase": "playing",
+        "next": "results",
+        "seconds": ""
+      },
+      {
+        "phase": "paused",
+        "next": "",
+        "seconds": ""
+      },
+      {
+        "phase": "results",
+        "next": "menu",
+        "seconds": ""
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 1,
+        "teamCount": 1,
+        "seed": 0,
+        "tuning": {
+          "outroSeconds": 2,
+          "baseNotePoints": 115,
+          "minSaberSpeed": 2,
+          "comboThresholds": [
+            2,
+            4,
+            8
+          ],
+          "noteJumpSpeedEasy": 10,
+          "noteJumpSpeedNormal": 10,
+          "noteJumpSpeedHard": 12,
+          "noteJumpSpeedExpert": 15,
+          "noteJumpSpeedExpertPlus": 18
+        }
+      }
+    ],
+    "ChartDefs": [
+      {
+        "chartId": "legend-easy",
+        "songId": "legend",
+        "bpm": 110,
+        "offset": 0,
+        "difficulty": "easy",
+        "notes": [
+          {
+            "noteId": "leg-e-1",
+            "beat": 4,
+            "lane": 1,
+            "kind": "note",
+            "dir": "down",
+            "length": 0
+          },
+          {
+            "noteId": "leg-e-2",
+            "beat": 8,
+            "lane": 2,
+            "kind": "note",
+            "dir": "down",
+            "length": 0
+          }
+        ],
+        "windows": [
+          {
+            "grade": "perfect",
+            "within": 0.05
+          },
+          {
+            "grade": "good",
+            "within": 0.1
+          },
+          {
+            "grade": "ok",
+            "within": 0.15
+          }
+        ],
+        "points": {
+          "perfect": 115,
+          "good": 100,
+          "ok": 70
+        }
+      },
+      {
+        "chartId": "100-bills-normal",
+        "songId": "100-bills",
+        "bpm": 128,
+        "offset": 0,
+        "difficulty": "normal",
+        "notes": [
+          {
+            "noteId": "100b-n-1",
+            "beat": 4,
+            "lane": 1,
+            "kind": "note",
+            "dir": "down",
+            "length": 0
+          },
+          {
+            "noteId": "100b-n-2",
+            "beat": 6,
+            "lane": 2,
+            "kind": "note",
+            "dir": "up",
+            "length": 0
+          },
+          {
+            "noteId": "100b-n-3",
+            "beat": 8,
+            "lane": 0,
+            "kind": "wall",
+            "dir": "any",
+            "length": 4
+          }
+        ],
+        "windows": [
+          {
+            "grade": "perfect",
+            "within": 0.05
+          },
+          {
+            "grade": "good",
+            "within": 0.1
+          },
+          {
+            "grade": "ok",
+            "within": 0.15
+          }
+        ],
+        "points": {
+          "perfect": 115,
+          "good": 100,
+          "ok": 70
+        }
+      },
+      {
+        "chartId": "breezer-hard",
+        "songId": "breezer",
+        "bpm": 125,
+        "offset": 0,
+        "difficulty": "hard",
+        "notes": [
+          {
+            "noteId": "brz-h-1",
+            "beat": 4,
+            "lane": 1,
+            "kind": "note",
+            "dir": "down-left",
+            "length": 0
+          },
+          {
+            "noteId": "brz-h-2",
+            "beat": 5,
+            "lane": 2,
+            "kind": "note",
+            "dir": "down-right",
+            "length": 0
+          },
+          {
+            "noteId": "brz-h-3",
+            "beat": 6,
+            "lane": 1,
+            "kind": "bomb",
+            "dir": "any",
+            "length": 0
+          }
+        ],
+        "windows": [
+          {
+            "grade": "perfect",
+            "within": 0.05
+          },
+          {
+            "grade": "good",
+            "within": 0.1
+          },
+          {
+            "grade": "ok",
+            "within": 0.15
+          }
+        ],
+        "points": {
+          "perfect": 115,
+          "good": 100,
+          "ok": 70
+        }
+      },
+      {
+        "chartId": "escape-expert",
+        "songId": "escape",
+        "bpm": 120,
+        "offset": 0,
+        "difficulty": "expert",
+        "notes": [
+          {
+            "noteId": "n1",
+            "beat": 1,
+            "lane": 1,
+            "kind": "note",
+            "dir": "down",
+            "length": 0
+          },
+          {
+            "noteId": "n2",
+            "beat": 2,
+            "lane": 2,
+            "kind": "note",
+            "dir": "down",
+            "length": 0
+          },
+          {
+            "noteId": "n3",
+            "beat": 3,
+            "lane": 1,
+            "kind": "note",
+            "dir": "up",
+            "length": 0
+          },
+          {
+            "noteId": "n4",
+            "beat": 4,
+            "lane": 2,
+            "kind": "note",
+            "dir": "up",
+            "length": 0
+          },
+          {
+            "noteId": "n5",
+            "beat": 5,
+            "lane": 0,
+            "kind": "note",
+            "dir": "left",
+            "length": 0
+          },
+          {
+            "noteId": "n6",
+            "beat": 6,
+            "lane": 3,
+            "kind": "note",
+            "dir": "right",
+            "length": 0
+          }
+        ],
+        "windows": [
+          {
+            "grade": "perfect",
+            "within": 0.05
+          },
+          {
+            "grade": "good",
+            "within": 0.1
+          },
+          {
+            "grade": "ok",
+            "within": 0.15
+          }
+        ],
+        "points": {
+          "perfect": 115,
+          "good": 100,
+          "ok": 70
+        }
+      },
+      {
+        "chartId": "angel-voices-expert",
+        "songId": "angel-voices",
+        "bpm": 130,
+        "offset": 0,
+        "difficulty": "expert",
+        "notes": [
+          {
+            "noteId": "av-e-1",
+            "beat": 2,
+            "lane": 0,
+            "kind": "note",
+            "dir": "up-left",
+            "length": 0
+          },
+          {
+            "noteId": "av-e-2",
+            "beat": 2.5,
+            "lane": 3,
+            "kind": "note",
+            "dir": "up-right",
+            "length": 0
+          },
+          {
+            "noteId": "av-e-3",
+            "beat": 4,
+            "lane": 1,
+            "kind": "note",
+            "dir": "any",
+            "length": 0
+          }
+        ],
+        "windows": [
+          {
+            "grade": "perfect",
+            "within": 0.05
+          },
+          {
+            "grade": "good",
+            "within": 0.1
+          },
+          {
+            "grade": "ok",
+            "within": 0.15
+          }
+        ],
+        "points": {
+          "perfect": 115,
+          "good": 100,
+          "ok": 70
+        }
+      },
+      {
+        "chartId": "reality-check-expert-plus",
+        "songId": "reality-check",
+        "bpm": 175,
+        "offset": 0,
+        "difficulty": "expertPlus",
+        "notes": [
+          {
+            "noteId": "rc-ep-1",
+            "beat": 4,
+            "lane": 0,
+            "kind": "note",
+            "dir": "down",
+            "length": 0
+          },
+          {
+            "noteId": "rc-ep-2",
+            "beat": 4.25,
+            "lane": 3,
+            "kind": "note",
+            "dir": "up",
+            "length": 0
+          },
+          {
+            "noteId": "rc-ep-3",
+            "beat": 4.5,
+            "lane": 1,
+            "kind": "note",
+            "dir": "down",
+            "length": 0
+          },
+          {
+            "noteId": "rc-ep-4",
+            "beat": 4.75,
+            "lane": 2,
+            "kind": "note",
+            "dir": "up",
+            "length": 0
+          }
+        ],
+        "windows": [
+          {
+            "grade": "perfect",
+            "within": 0.05
+          },
+          {
+            "grade": "good",
+            "within": 0.1
+          },
+          {
+            "grade": "ok",
+            "within": 0.15
+          }
+        ],
+        "points": {
+          "perfect": 115,
+          "good": 100,
+          "ok": 70
+        }
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "menu",
+        "map": "MenuEnvironment",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "hub"
+        ]
+      },
+      {
+        "levelId": "legend-easy",
+        "map": "DefaultEnvironment",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "song",
+          "easy"
+        ]
+      },
+      {
+        "levelId": "100-bills-normal",
+        "map": "DefaultEnvironment",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "song",
+          "normal"
+        ]
+      },
+      {
+        "levelId": "breezer-hard",
+        "map": "BigMirrorEnvironment",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "song",
+          "hard"
+        ]
+      },
+      {
+        "levelId": "escape-expert",
+        "map": "NiceEnvironment",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "song",
+          "expert"
+        ]
+      },
+      {
+        "levelId": "angel-voices-expert",
+        "map": "OriginsEnvironment",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "song",
+          "expert"
+        ]
+      },
+      {
+        "levelId": "reality-check-expert-plus",
+        "map": "TriangleEnvironment",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "song",
+          "expertPlus"
+        ]
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "saberPlayer",
+        "prefab": "XROriginSaberPlayer",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 50
+        },
+        "poolSize": 1,
+        "dataLifetime": "round",
+        "maxAttributes": {
+          "health": 100
+        },
+        "tuning": {
+          "headColliderRadius": 0.15,
+          "saberLength": 1
+        }
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 100,
+        "default": 50,
+        "atZero": "kill"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "noteHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 1,
+        "cue": "goodSlice"
+      },
+      {
+        "effectId": "missDrain",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 15,
+        "cue": "badSlice"
+      },
+      {
+        "effectId": "badCutDrain",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10,
+        "cue": "badSlice"
+      },
+      {
+        "effectId": "bombDrain",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 15,
+        "cue": "bombHit"
+      },
+      {
+        "effectId": "wallInside",
+        "duration": "forever",
+        "grantsTags": [
+          "InWall"
+        ],
+        "stacking": "none",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 15,
+        "cue": "wallEnter"
+      },
+      {
+        "effectId": "wallTickDrain",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10,
+        "cue": "wallEnter"
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "player"
+      },
+      {
+        "tag": "InWall",
+        "parent": "player"
+      }
+    ],
+    "CueDefs": [
+      {
+        "cue": "goodSlice",
+        "sound": "saber_slice_clean",
+        "visual": "block_split_sparks"
+      },
+      {
+        "cue": "badSlice",
+        "sound": "saber_bad_cut",
+        "visual": "red_x_flash"
+      },
+      {
+        "cue": "bombHit",
+        "sound": "bomb_explode",
+        "visual": "explosion_flash_haptic"
+      },
+      {
+        "cue": "wallEnter",
+        "sound": "wall_static_hum",
+        "visual": "red_vignette_overlay"
+      },
+      {
+        "cue": "newHighScore",
+        "sound": "victory_chime",
+        "visual": "high_score_confetti"
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "wall",
+        "effect": "wallInside",
+        "interval": 0.25
+      }
+    ],
+    "DifficultyDefs": [
+      {
+        "modifierId": "noFail",
+        "ranks": 1,
+        "costPerRank": 0,
+        "effect": "noFailTriggered halves score on 0 energy instead of fail"
+      },
+      {
+        "modifierId": "slowerSong",
+        "ranks": 1,
+        "costPerRank": 0,
+        "effect": "songSpeed 0.85x, score -30%"
+      },
+      {
+        "modifierId": "fasterSong",
+        "ranks": 1,
+        "costPerRank": 0,
+        "effect": "songSpeed 1.2x, score +8%"
+      },
+      {
+        "modifierId": "superFastSong",
+        "ranks": 1,
+        "costPerRank": 0,
+        "effect": "songSpeed 1.5x, score +10%"
+      },
+      {
+        "modifierId": "disappearingArrows",
+        "ranks": 1,
+        "costPerRank": 0,
+        "effect": "arrows fade before hit, score +7%"
+      },
+      {
+        "modifierId": "ghostNotes",
+        "ranks": 1,
+        "costPerRank": 0,
+        "effect": "notes invisible, score +11%"
+      }
+    ]
+  },
+  "tuningNote": "Numbers follow Beat Saber (2018) from memory where well known: 115 max points per normal block (70 pre-swing + 30 post-swing + 15 center accuracy), +1 energy on good cut (starting 50, max 100), -15 on miss/bomb and -10 on bad cut, 1x/2x/4x/8x multiplier thresholds at 2/4/8 hits, and official modifier percentages (+8% Faster Song at 1.2x speed, +10% Super Fast Song at 1.5x, -30% Slower Song at 0.85x, +7% Disappearing Arrows, +11% Ghost Notes, 0.5x No Fail on 0 energy); timing windows (0.05/0.10/0.15 s), wall drain (-15 enter, -10 per 0.25 s), and simplified OST chart excerpts are designed to fit the model. Units: seconds, beats per minute (bpm), metres (saberLength, headColliderRadius), metres per second (NJS), and points.",
+  "tuningGaps": [
+    "Dual-hand saber color matching (red/left vs blue/right): ChartDefs.notes has lane, kind, dir, length and beat but no color or hand field, and JudgeHit does not check cmd.hand against a note's color.",
+    "Spatial swing-angle scoring (0-70 pre-swing + 0-30 post-swing + 0-15 center-cut accuracy = 115): ChartDefs.points maps timing grades by window width, whereas Beat Saber scores blade swing geometry rather than timing delta.",
+    "Directional cut angle tolerance, minimum saber speed, and arc/chain note fields: GameRules.tuning holds minSaberSpeed for the engine, while ChartDefs.notes lacks arc/chain segment or cut-angle fields.",
+    "Per-chart note jump speed (NJS) and spawn jump offset: ChartDefs holds bpm and offset only, so noteJumpSpeed values per difficulty live in GameRules.tuning.",
+    "Obstacle wall spatial bounds (x, y height, width, beat duration): HazardDefs has only hazardId, effect and interval, with no obstacle geometry fields.",
+    "Numeric modifier score multipliers and speed scales: DifficultyDefs has ranks, costPerRank and effect only, so the numeric multipliers (+8%, +10%, -30%, 1.2x, 1.5x, 0.85x, 0.5x) are embedded in points-formula and song-start-clock-and-mods."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "space",
+      "levels",
+      "attributes",
+      "vitals",
+      "hazards",
+      "tallies",
+      "scoring",
+      "win",
+      "difficulty",
+      "timeline"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "space",
+      "levels",
+      "attributes",
+      "vitals",
+      "hazards",
+      "scoring",
+      "win",
+      "tallies",
+      "difficulty",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "timeline"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "audio-sync",
+        "name": "Gameplay locked to the music clock",
+        "by": "Music timeline",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "vr-tracking",
+        "name": "VR headset and tracked hands",
+        "by": "the view setting (In VR)",
+        "support": "yes"
+      },
+      {
+        "id": "motion-input",
+        "name": "Motion controllers and gestures",
+        "by": "the input setting (Motion controllers)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 23,
+    "totalSystems": 81,
+    "usedPercent": 28,
+    "usedModules": 10,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Song start to completion and personal best: LoadLevel opens the round, spawns saberPlayer (50 energy), starts ChartDefs timeline and round timer; hitting 6 perfect notes in time advances combo (1..6), ramps multiplier 1x -> 2x -> 4x, heals energy 50 -> 56, scores 1495, refuses a duplicate hit, wins on round TimerExpired, saves TallyBests, clears round state, and returns to menu",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "escape-expert"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "escape-expert"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "song-setup",
+            "send": "SetLives",
+            "fields": {
+              "pool": "game",
+              "left": 1
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "song-setup",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "saberPlayer",
+              "at": "0,0,0",
+              "owner": "p1",
+              "controlled": true
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "song-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "song-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 1
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "song-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "song-setup",
+            "send": "StartTimeline",
+            "fields": {
+              "chartId": "escape-expert"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "song-start-clock-and-mods",
+            "send": "StartTimer",
+            "fields": {
+              "name": "round",
+              "seconds": 5
+            },
+            "on": "TimelineStarted"
+          },
+          {
+            "link": "song-start-clock-and-mods",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "songSpeed",
+              "scale": 1
+            },
+            "on": "TimelineStarted"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n1",
+              "dir": "down",
+              "lane": 1,
+              "hand": "left"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "goodCuts",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "noteHeal",
+              "source": "note",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 115
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "max-combo-track",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "maxCombo",
+              "value": 1
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n2",
+              "dir": "down",
+              "lane": 2,
+              "hand": "right"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "goodCuts",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 2
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "noteHeal",
+              "source": "note",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 230
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "max-combo-track",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "maxCombo",
+              "value": 2
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n3",
+              "dir": "up",
+              "lane": 1,
+              "hand": "left"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "goodCuts",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 2
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "noteHeal",
+              "source": "note",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 230
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "max-combo-track",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "maxCombo",
+              "value": 3
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n4",
+              "dir": "up",
+              "lane": 2,
+              "hand": "right"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "goodCuts",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 2
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 2
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "noteHeal",
+              "source": "note",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 230
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "max-combo-track",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "maxCombo",
+              "value": 4
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n5",
+              "dir": "left",
+              "lane": 0,
+              "hand": "left"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "goodCuts",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 2
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 3
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "noteHeal",
+              "source": "note",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 230
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "max-combo-track",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "maxCombo",
+              "value": 5
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n6",
+              "dir": "right",
+              "lane": 3,
+              "hand": "right"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "goodCuts",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 4
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "noteHeal",
+              "source": "note",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 460
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "max-combo-track",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "maxCombo",
+              "value": 6
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n6",
+              "dir": "right",
+              "lane": 3,
+              "hand": "right"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:win-timer#1",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "time",
+              "winner": "player"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "timeline"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "round"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "wallDrain"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "songSpeed",
+              "scale": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-record",
+            "send": "SetTally",
+            "fields": {
+              "name": "songScore",
+              "for": "p1",
+              "key": "escape-expert",
+              "value": 1495
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "time"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-save-best",
+            "send": "RecordBest",
+            "fields": {
+              "name": "songScore",
+              "lowerIsBetter": false,
+              "for": "p1",
+              "key": "escape-expert"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "song-return-menu",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "menu"
+            },
+            "on": "ScopeEnded"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "EntitySpawned",
+          "TallyChanged",
+          "TimelineStarted",
+          "TimeScaled",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "ScoreChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "ScoreChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "ScoreChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "ScoreChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "ScoreChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "ScoreChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "OutcomeReached",
+          "TimeScaled",
+          "TallyChanged",
+          "ScopeEnded",
+          "NewBest",
+          "LevelLoaded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Missed note sweep, bad cut, bomb hit, and fail at 0 energy: starting mid-song at 30 energy and 4x multiplier, a missed note is swept by SweepNotes (30 -> 15 energy, 4x -> 2x), a wrong-direction cut is judged bad (15 -> 5, 2x -> 1x), and slicing a bomb drops energy to 0, killing saberPlayer and losing via win-lives-out before closing the round without saving TallyBests",
+        "sent": [
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 2
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "amount": 1,
+              "name": "misses"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "ApplyEffect",
+            "fields": {
+              "source": "note",
+              "effectId": "missDrain",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n2",
+              "dir": "down",
+              "lane": 2,
+              "hand": "right"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "amount": 1,
+              "name": "badCuts"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "ApplyEffect",
+            "fields": {
+              "source": "note",
+              "effectId": "badCutDrain",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "b1",
+              "dir": "down",
+              "lane": 1,
+              "hand": "left"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "amount": 1,
+              "name": "badCuts"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "ApplyEffect",
+            "fields": {
+              "source": "note",
+              "effectId": "bombDrain",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "zero-energy-kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "health",
+              "entityId": "saberPlayer#1",
+              "by": "note"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "vitals.death-costs-life",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "game",
+              "count": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-lives-out",
+            "send": "DeclareOutcome",
+            "fields": {
+              "loser": "player",
+              "reason": "out of lives"
+            },
+            "on": "LivesOut"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "timeline"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "round"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "wallDrain"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "songSpeed",
+              "scale": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "out of lives"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-return-menu",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "menu"
+            },
+            "on": "ScopeEnded"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "LivesOut",
+          "OutcomeReached",
+          "TimeScaled",
+          "ScopeEnded",
+          "LevelLoaded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Obstacle wall continuous drain and exit: TriggerEntered on wall applies wallInside (-15 energy 60 -> 45, grantsTag InWall), breaks combo (4 -> 0), halves multiplier (4x -> 2x), and starts repeating 0.25 s wallDrain timer; waiting 0.6 s fires two ticks (45 -> 35 -> 25); TriggerExited removes wallInside (removing InWall tag) and cancels wallDrain so waiting another 0.5 s drains nothing further",
+        "sent": [
+          {
+            "link": "wall-enter",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "wallInside",
+              "target": "saberPlayer#1",
+              "source": "wall"
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "wall-enter",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "wall-enter",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 2
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "wall-enter",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "wall-enter",
+            "send": "StartTimer",
+            "fields": {
+              "name": "wallDrain",
+              "for": "saberPlayer#1",
+              "data": "wall",
+              "seconds": 0.25,
+              "every": 0.25
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "saberPlayer#1",
+              "tag": "InWall"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "wall-tick",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "wallTickDrain",
+              "source": "wall",
+              "target": "saberPlayer#1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "wall-tick",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "wallTickDrain",
+              "source": "wall",
+              "target": "saberPlayer#1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "wall-exit",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "wallInside",
+              "target": "saberPlayer#1"
+            },
+            "on": "TriggerExited"
+          },
+          {
+            "link": "wall-exit",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "wallDrain",
+              "for": "saberPlayer#1"
+            },
+            "on": "TriggerExited"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "saberPlayer#1",
+              "tag": "InWall"
+            },
+            "on": "EffectRemoved"
+          }
+        ],
+        "events": [
+          "TriggerEntered",
+          "AttributeChanged",
+          "EffectApplied",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TagChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "EffectApplied",
+          "TimerExpired",
+          "AttributeChanged",
+          "EffectApplied",
+          "TriggerExited",
+          "EffectRemoved",
+          "TagChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Gameplay modifiers (fasterSong + noFail): fasterSong scales songSpeed to 1.2x (+8% score) and sets round timer at 5.0 game seconds; missing 4 notes drains energy 50 -> 0 and triggers no-fail-penalty (Flags.noFailTriggered = true) without failing; a subsequent perfect hit scores floor(115 * 1 * 0.5 * 1.08) = 62 and heals to 1; waiting 2.0 more real seconds reaches 5.0 game seconds, winning and saving TallyBests = 62",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "fast-test"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "fast-test"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "song-setup",
+            "send": "SetLives",
+            "fields": {
+              "pool": "game",
+              "left": 1
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "song-setup",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "saberPlayer",
+              "at": "0,0,0",
+              "owner": "p1",
+              "controlled": true
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "song-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "song-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 1
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "song-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "song-setup",
+            "send": "StartTimeline",
+            "fields": {
+              "chartId": "fast-test"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "song-start-clock-and-mods",
+            "send": "StartTimer",
+            "fields": {
+              "name": "round",
+              "seconds": 5
+            },
+            "on": "TimelineStarted"
+          },
+          {
+            "link": "song-start-clock-and-mods",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "songSpeed",
+              "scale": 1.2
+            },
+            "on": "TimelineStarted"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "amount": 1,
+              "name": "misses"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "ApplyEffect",
+            "fields": {
+              "source": "note",
+              "effectId": "missDrain",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "amount": 1,
+              "name": "misses"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "ApplyEffect",
+            "fields": {
+              "source": "note",
+              "effectId": "missDrain",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "amount": 1,
+              "name": "misses"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "ApplyEffect",
+            "fields": {
+              "source": "note",
+              "effectId": "missDrain",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "amount": 1,
+              "name": "misses"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "ApplyEffect",
+            "fields": {
+              "source": "note",
+              "effectId": "missDrain",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "no-fail-penalty",
+            "send": "SetFlag",
+            "fields": {
+              "key": "noFailTriggered",
+              "value": true
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "JudgeHit",
+            "fields": {
+              "playerId": "p1",
+              "noteId": "n5",
+              "dir": "up",
+              "lane": 2,
+              "hand": "right"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "goodCuts",
+              "amount": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-good",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "noteHeal",
+              "source": "note",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "game",
+              "points": 62
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "max-combo-track",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "maxCombo",
+              "value": 1
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:win-timer#1",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "time",
+              "winner": "player"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "timeline"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "round"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "wallDrain"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "songSpeed",
+              "scale": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-record",
+            "send": "SetTally",
+            "fields": {
+              "name": "songScore",
+              "for": "p1",
+              "key": "fast-test",
+              "value": 62
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "time"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-save-best",
+            "send": "RecordBest",
+            "fields": {
+              "name": "songScore",
+              "lowerIsBetter": false,
+              "for": "p1",
+              "key": "fast-test"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "song-return-menu",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "menu"
+            },
+            "on": "ScopeEnded"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "EntitySpawned",
+          "TallyChanged",
+          "TimelineStarted",
+          "TimeScaled",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "FlagChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "ScoreChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "OutcomeReached",
+          "TimeScaled",
+          "TallyChanged",
+          "ScopeEnded",
+          "NewBest",
+          "LevelLoaded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Pause and resume via AdvancePhase: SetTimeScale with seconds <= 0 is refused; pausing via AdvancePhase sets ClockState.scales.pause to 0 so waiting 60 real seconds leaves game time frozen at 0; resuming restores pause scale to 1 and waiting 2.0 s sweeps the missed note and completes the song",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "pause",
+              "scale": 0,
+              "seconds": 0
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "AdvancePhase",
+            "fields": {
+              "to": "paused",
+              "reason": "playerPause"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "pause-clock",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "pause",
+              "scale": 0
+            },
+            "on": "PhaseChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "AdvancePhase",
+            "fields": {
+              "to": "playing",
+              "reason": "playerResume"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "pause-clock",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "pause",
+              "scale": 1
+            },
+            "on": "PhaseChanged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplier",
+              "value": 1
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "multiplierProgress",
+              "value": 0
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "amount": 1,
+              "name": "misses"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "note-bad-or-miss",
+            "send": "ApplyEffect",
+            "fields": {
+              "source": "note",
+              "effectId": "missDrain",
+              "target": "saberPlayer#1"
+            },
+            "on": "NoteJudged"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "timeline.sweep",
+            "send": "SweepNotes",
+            "fields": {},
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:win-timer#1",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "time",
+              "winner": "player"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "timeline"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "round"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "wallDrain"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-cleanup",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "songSpeed",
+              "scale": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-record",
+            "send": "SetTally",
+            "fields": {
+              "name": "songScore",
+              "for": "p1",
+              "key": "pause-test",
+              "value": 0
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-over-close",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "time"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "song-save-best",
+            "send": "RecordBest",
+            "fields": {
+              "name": "songScore",
+              "lowerIsBetter": false,
+              "for": "p1",
+              "key": "pause-test"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "song-return-menu",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "menu"
+            },
+            "on": "ScopeEnded"
+          }
+        ],
+        "events": [
+          "PhaseChanged",
+          "TimeScaled",
+          "PhaseChanged",
+          "TimeScaled",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "NoteJudged",
+          "TallyChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "OutcomeReached",
+          "TimeScaled",
+          "ScopeEnded",
+          "NewBest",
+          "LevelLoaded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

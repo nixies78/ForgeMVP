@@ -124,6 +124,7 @@ test('catches round state that cannot be reset, and saved data that cannot be sa
 test('catches data nothing can ever change, and timed data nothing ticks', () => {
   const a = copy();
   sys(a, 'racing').listens = [];
+  sys(a, 'racing').handles = []; // v1.2: racing handles PassCheckpoint, so RaceState is only stuck without it
   sys(a, 'clock').ticks = false;
   const r = check(a, all);
   assert.equal(r.errors.filter((e) => e.rule === 'write-path').length, 2, say(r));
@@ -549,7 +550,7 @@ test('a refused command changes nothing; list effects edit a row\'s entries; opa
     { id: 'buy', on: 'LaneEnded', send: 'SpendCurrency', set: { playerId: 'p1', currency: 'gold', amount: 10 } },
     { id: 'loot', on: 'LaneEnded', send: 'AddItem', set: { containerId: 'p1', itemId: 'gem', count: 2 } },
     { id: 'use', on: 'LaneEnded', send: 'RemoveItem', set: { containerId: 'p1', itemId: 'gem', count: 1 } },
-    { id: 'path', on: 'LaneEnded', send: 'DropItem', set: { containerId: 'p1', itemId: 'gem' } }
+    { id: 'path', on: 'LaneEnded', send: 'SelectSlot', set: { containerId: 'p1', slot: 0 } }
   ] };
   const res = dryRun(arch, inst, { state: { Wallets: [{ playerId: 'p1', currency: 'gold', amount: 4 }] }, events: [{ id: 'LaneEnded', payload: {} }] });
   assert.deepEqual(res.problems, []);
@@ -557,7 +558,7 @@ test('a refused command changes nothing; list effects edit a row\'s entries; opa
   assert.equal(res.state.Wallets[0].amount, 4);
   assert.deepEqual(res.state.Inventories[0].slots, [{ itemId: 'gem', count: 1 }]);
   assert.deepEqual(res.events.map((e) => e.id), ['LaneEnded', 'ItemAdded', 'ItemRemoved']);
-  assert.ok(res.opaque.includes('DropItem'));
+  assert.ok(res.opaque.includes('SelectSlot'), 'v1.2: DropItem now has an effect, so SelectSlot stands in as the opaque one');
 });
 
 test('points by formula is a rule link with let steps; its formula is checked', async () => {
@@ -732,9 +733,11 @@ test('v0.9: triggers written in content run for whoever holds them', async () =>
   };
   const res = dryRun(arch, inst, { state, events: [{ id: 'TurnEnded', payload: {} }] });
   assert.deepEqual(res.problems, []);
-  assert.deepEqual(res.sent.map((x) => [x.link, x.send, x.fields.target, x.fields.magnitude]), [['trigger:EffectDefs.metallicize', 'ApplyEffect', 'hero', 3]]);
+  // v1.3: the end of a turn also ticks the effects (TickEffects); only the trigger is looked at here.
+  const fromTriggers = (r) => r.sent.filter((x) => x.link.startsWith('trigger:'));
+  assert.deepEqual(fromTriggers(res).map((x) => [x.link, x.send, x.fields.target, x.fields.magnitude]), [['trigger:EffectDefs.metallicize', 'ApplyEffect', 'hero', 3]]);
   const without = dryRun(arch, { ...inst, modules: ['attributes', 'turns'] }, { state, events: [{ id: 'TurnEnded', payload: {} }] });
-  assert.equal(without.sent.length, 0, 'only with the triggers module on');
+  assert.equal(fromTriggers(without).length, 0, 'only with the triggers module on');
 });
 
 test('v0.9: win rules send DeclareOutcome, and the first one decides', async () => {
@@ -745,7 +748,7 @@ test('v0.9: win rules send DeclareOutcome, and the first one decides', async () 
   assert.equal(links.find((l) => l.rule === 'win-final-level').if.test, "event.levelId == 'L9'", 'a value setting is quoted into the expression');
   const res = dryRun(arch, inst, { state: {}, events: [{ id: 'BoardFull', payload: {} }, { id: 'LevelCompleted', payload: { levelId: 'L9' } }] });
   assert.deepEqual(res.problems, []);
-  assert.deepEqual(res.state.Outcome, [{ winner: '', loser: 'player', reason: 'board full' }]);
+  assert.deepEqual(res.state.Outcome, [{ scope: '', for: '', winner: '', loser: 'player', reason: 'board full', players: [] }]); // v1.3: one outcome per scope
   assert.equal(res.sent.find((x) => x.link === 'rule:win-final-level').refused, true, 'the outcome is already decided');
   assert.equal(res.events.filter((e) => e.id === 'OutcomeReached').length, 1);
   const missing = ruleLinks(arch, { ...inst, ruleSettings: { 'win-any': { rules: ['win-final-level'] } } });
@@ -1023,10 +1026,10 @@ test('v1.1: the inputs work: use an item, buy, take turns, craft, transfer, inte
   ] });
   assert.deepEqual(res.problems, []);
   const refused = res.sent.filter((s) => s.link === 'scenario' && s.refused).map((s) => s.send);
-  assert.deepEqual(refused, ['UseItem', 'Purchase', 'Craft', 'EndTurn'], 'a second potion, a second sword, a second bar, and p2 ending p1\'s turn');
+  assert.deepEqual(refused, ['UseItem', 'Purchase', 'Craft', 'TransferItems', 'EndTurn'], 'a second potion, a second sword, a second bar, a sword nobody delivered (v1.2), and p2 ending p1\'s turn');
   assert.ok(res.sent.some((s) => s.link === 'inventory.use-effect' && s.send === 'ApplyEffect' && s.fields.target === 'hero'));
   const slots = (c) => res.state.Inventories.find((i) => i.containerId === c).slots;
-  assert.deepEqual(slots('chest'), [{ itemId: 'sword', count: 1 }]);
+  assert.deepEqual(slots('chest'), [], 'v1.2: TransferItems is refused when the source does not hold the item (no link delivered the sword here)');
   assert.deepEqual(slots('p1'), [{ itemId: 'bar', count: 1 }]);
   assert.equal(res.state.Wallets[0].amount, 20);
   assert.deepEqual([res.state.TurnState[0].current, res.state.TurnState[0].turnNumber], ['p1', 2], 'p1, then p2, then round to p1 on turn 2');

@@ -1,0 +1,1768 @@
+{
+  "id": "kerbal-space-program",
+  "name": "Kerbal Space Program",
+  "type": "Simulation: rocket building, orbital mechanics and career",
+  "preset": "sim_tycoon",
+  "engine": "unity",
+  "players": "1",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 2)"
+  },
+  "summary": "Single-player career: build a rocket from parts in the Vehicle Assembly Building, launch it, stage it, fly it under physics with gravity from the bodies of the Kerbol system (sphere-of-influence changes, time warp that puts the vessel on rails above 4x), then fulfil contracts for funds and spend science from experiments on a tech tree that unlocks parts.",
+  "settings": {
+    "view": "third-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": "realtime",
+    "players": "solo"
+  },
+  "modules": [
+    "motion",
+    "space",
+    "levels",
+    "interaction",
+    "objectives",
+    "economy",
+    "research",
+    "tallies",
+    "vitals"
+  ],
+  "strategies": [
+    "move-physics"
+  ],
+  "ruleSettings": {},
+  "needs": [
+    "physics-ball"
+  ],
+  "tags": {},
+  "links": [
+    {
+      "id": "launch-spawns-vessel",
+      "on": "DesignLaunched",
+      "send": "SpawnEntity",
+      "map": {
+        "defId": "'kerbal-vessel'",
+        "entityId": "event.vesselId",
+        "owner": "event.playerId",
+        "at": "'launch pad'"
+      },
+      "line": "A launched design becomes a vessel entity on the launch pad (the spawn is the pad's, not the design's)."
+    },
+    {
+      "id": "burnout-next-stage",
+      "on": "FuelEmpty",
+      "send": "ActivateStage",
+      "if": {
+        "reads": [
+          "EngineState"
+        ],
+        "test": "EngineState[event.entityId].stage > 0"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "line": "When the active stage runs dry, the next stage lights, if there is one left to light."
+    },
+    {
+      "id": "warp-puts-vessel-on-rails",
+      "on": "TimeScaled",
+      "send": "SetOnRails",
+      "if": {
+        "reads": [],
+        "test": "event.scale > 4"
+      },
+      "set": {
+        "entityId": "v1",
+        "on": "true"
+      },
+      "line": "Above 4x time warp the vessel is no longer simulated by the physics engine; its orbit is propagated instead (KSP rule). Only the one flying vessel in these scenarios is named."
+    },
+    {
+      "id": "warp-back-off-rails",
+      "on": "TimeScaled",
+      "send": "SetOnRails",
+      "if": {
+        "reads": [],
+        "test": "event.scale <= 4"
+      },
+      "set": {
+        "entityId": "v1",
+        "on": "false"
+      },
+      "line": "At 4x or less the vessel returns to physics."
+    },
+    {
+      "id": "contract-pays-funds",
+      "on": "ObjectiveCompleted",
+      "send": "GrantCurrency",
+      "map": {
+        "playerId": "event.playerId",
+        "amount": "ObjectiveDefs[event.objectiveId].reward"
+      },
+      "set": {
+        "currency": "funds"
+      },
+      "line": "A completed contract pays its reward in funds."
+    },
+    {
+      "id": "experiment-science",
+      "on": "InteractionCompleted",
+      "send": "FeedResearch",
+      "set": {
+        "team": "space-program"
+      },
+      "map": {
+        "items": "InteractionDefs[event.defId].result"
+      },
+      "line": "A finished in-situ experiment feeds science to the space program's research; the amount is the experiment's row."
+    },
+    {
+      "id": "crash-kills-vessel",
+      "on": "Landed",
+      "send": "Kill",
+      "if": {
+        "reads": [],
+        "test": "event.safe == false"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "set": {
+        "cause": "crash"
+      },
+      "line": "Touching down at speed (not safe) destroys the vessel. Real KSP grades the crash by part damage; this is one touch."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Build and launch: the VAB loads, and a launched design becomes a vessel on the pad through the spawn link (the attach commands have no effect in the model, so the design is not checked)",
+      "state": {
+        "EntityRegistry": [],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Commander",
+            "ready": true,
+            "connected": true,
+            "location": "vab",
+            "entityId": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "vab"
+          }
+        },
+        {
+          "id": "DesignLaunched",
+          "payload": {
+            "playerId": "p1",
+            "designId": "mk1-probe",
+            "vesselId": "v1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "vab"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "kerbal-vessel",
+            "entityId": "v1",
+            "owner": "p1",
+            "at": "launch pad"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "vab"
+          }
+        },
+        {
+          "id": "DesignLaunched",
+          "payload": {
+            "vesselId": "v1"
+          }
+        }
+      ],
+      "expectState": [
+        "count(EntityRegistry) == 1"
+      ]
+    },
+    {
+      "name": "Staging: when the active stage runs dry, the burnout link lights the next stage while one is left",
+      "state": {
+        "EngineState": [
+          {
+            "entityId": "v1",
+            "stage": 2,
+            "throttle": 1,
+            "fuel": 0,
+            "mass": 14.2,
+            "thrust": 215,
+            "ignited": true
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "v1",
+            "defId": "kerbal-vessel",
+            "owner": "p1"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "FuelEmpty",
+          "payload": {
+            "entityId": "v1",
+            "stage": 2
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateStage",
+          "fields": {
+            "entityId": "v1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "FuelEmpty",
+          "payload": {
+            "stage": 2
+          }
+        }
+      ],
+      "expectState": [
+        "EngineState['v1'].stage == 2"
+      ]
+    },
+    {
+      "name": "Time warp on rails: at 1000x the warp link puts the vessel on rails, and at 1x it goes back to physics",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "v1",
+            "defId": "kerbal-vessel",
+            "owner": "p1"
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "v1",
+            "position": [
+              0,
+              700000,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "velocity": [
+              2300,
+              0,
+              0
+            ],
+            "angularVelocity": [
+              0,
+              0,
+              0
+            ],
+            "grounded": false,
+            "moveState": "airborne",
+            "lastForce": [
+              0,
+              0,
+              0
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0
+        }
+      },
+      "events": [
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "flight",
+            "scale": 1000
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "flight",
+            "scale": 1
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "flight",
+            "scale": 1000
+          }
+        },
+        {
+          "send": "SetOnRails",
+          "fields": {
+            "entityId": "v1",
+            "on": "true"
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "flight",
+            "scale": 1
+          }
+        },
+        {
+          "send": "SetOnRails",
+          "fields": {
+            "entityId": "v1",
+            "on": "false"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimeScaled",
+          "payload": {
+            "layer": "flight",
+            "scale": 1000
+          }
+        }
+      ],
+      "expectState": [
+        "Motion['v1'].velocity[0] == 2300"
+      ]
+    },
+    {
+      "name": "Contract: completing the orbit contract pays its reward in funds through the contract link",
+      "state": {
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "reach-orbit",
+            "count": 0,
+            "done": false
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "funds",
+            "amount": 25000
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "reach-orbit",
+            "counts": {
+              "event": "OrbitReached",
+              "target": 1
+            },
+            "required": true,
+            "perPlayer": true,
+            "reward": 15000,
+            "lists": [
+              "early"
+            ],
+            "total": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "objectiveId": "reach-orbit",
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "objectiveId": "reach-orbit",
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "funds",
+            "amount": 15000
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "reach-orbit",
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expectState": [
+        "count(ObjectiveState) == 1"
+      ]
+    },
+    {
+      "name": "Experiment: a finished in-situ experiment feeds the space program research through the experiment link",
+      "state": {
+        "InteractionDefs": [
+          {
+            "defId": "goo-container",
+            "holdSeconds": 0,
+            "players": 1,
+            "range": 3,
+            "result": "FeedResearch"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "goo",
+            "defId": "goo-container",
+            "owner": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "goo",
+            "defId": "goo-container"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "FeedResearch",
+          "fields": {
+            "team": "space-program",
+            "items": "FeedResearch"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "defId": "goo-container"
+          }
+        }
+      ],
+      "expectState": [
+        "count(EntityRegistry) == 1"
+      ]
+    },
+    {
+      "name": "Crash: a vessel that touches down at speed is killed, and a safe landing is left alone",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "v1",
+            "defId": "kerbal-vessel",
+            "owner": "p1"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Landed",
+          "payload": {
+            "entityId": "v1",
+            "speed": 18,
+            "safe": false
+          }
+        },
+        {
+          "id": "Landed",
+          "payload": {
+            "entityId": "v1",
+            "speed": 1,
+            "safe": true
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "v1",
+            "cause": "crash"
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "Landed",
+          "payload": {
+            "safe": false
+          }
+        }
+      ],
+      "expectState": [
+        "count(EntityRegistry) == 1"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "BodyDefs",
+      "rows": "Kerbol (the Sun, no parent), Kerbin, Mun, Minmus and Duna: gravitational parameter mu, radius, sphere-of-influence radius, atmosphere height, rotation period and the body's orbit around its parent (semi-major axis, eccentricity). Read by the orbits extension for gravity and sphere-of-influence changes."
+    },
+    {
+      "table": "PartDefs",
+      "rows": "The parts the VAB can attach: command pod, small and large fuel tanks, two liquid engines, a decoupler and a solid booster. Mass in tonnes, thrust in kN, specific impulse in seconds, cost in funds, the tech that unlocks each, and how many attach nodes it has."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "The scenes the game moves between: Vehicle Assembly Building, Spaceplane Hangar, Flight (Kerbin), Tracking Station and Space Center. Read by LoadLevel."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Contracts: reach a stable orbit, land on the Mun, run an experiment, and an early-career safe return; each counts events and pays a reward in funds."
+    },
+    {
+      "table": "TechDefs",
+      "rows": "The tech tree: basic rocketry, fuel systems, propulsion, survivability and space exploration, each with a science cost, research time and the parts it unlocks."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "Funds: the career's money, starting at 25,000 and kept across sessions (saved)."
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "In-situ experiments: a goo container (instant) and a ground sample (held for two seconds), each within range and each feeding science."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Vessel flight physics (thrust, drag-free ballistic flight, landing)",
+      "to": "Motion (round, entity) with the move-physics strategy; ApplyForce from the propulsion and orbits extensions; Landed",
+      "how": "The engine's rigid body moves the vessel. ApplyForce records lastForce and the engine applies it. Landed reports speed and whether the touchdown was safe, which drives the crash link."
+    },
+    {
+      "concept": "Gravity from the bodies (Kerbol, Kerbin, Mun, Minmus, Duna)",
+      "to": "BodyDefs (content) and Orbits (round, entity), extension orbits",
+      "how": "The orbits system reads each body's mu and the vessel's position and sends ApplyForce each simulation step; ChangeSOI moves the vessel into another body's sphere of influence (SOIChanged)."
+    },
+    {
+      "concept": "Time warp and on-rails propagation",
+      "to": "SetTimeScale (clock) and SetOnRails (orbits extension)",
+      "how": "The TimeScaled event drives two links: above 4x the vessel goes on rails; at 4x or below it returns to physics."
+    },
+    {
+      "concept": "Vehicle Assembly Building (part-by-part design)",
+      "to": "VesselDesigns (saved, owner, keyed by player) and PartDefs (content), assembly extension; AttachPart, DetachPart",
+      "how": "A design is a tree of parts joined at attach nodes, not cells on a grid, so the building module (placement on plots) does not fit. Parts are taken from the unlocked list."
+    },
+    {
+      "concept": "Launch",
+      "to": "LaunchDesign (assembly) emits DesignLaunched; launch-spawns-vessel link sends SpawnEntity",
+      "how": "The design becomes an entity on the pad through the spawn command, so the registry and the vessel's owner are kept by the model."
+    },
+    {
+      "concept": "Staging and fuel burn",
+      "to": "EngineState (round, entity), propulsion extension: ActivateStage, SetThrottle, FuelEmpty",
+      "how": "Each stage burns its tanks; when the active stage is empty, burnout-next-stage activates the next one. Thrust is ApplyForce while the throttle is on."
+    },
+    {
+      "concept": "Career contracts and funds",
+      "to": "ObjectiveDefs, ObjectiveState (objectives), Wallets (economy)",
+      "how": "AssignObjectives deals contracts; CompleteObjective fires ObjectiveCompleted; contract-pays-funds grants the reward."
+    },
+    {
+      "concept": "Science and tech tree",
+      "to": "InteractionDefs (interaction), TechDefs and ResearchState (research)",
+      "how": "Experiments complete on Interact; experiment-science feeds research; QueueResearch and ResearchCompleted unlock the parts in each tech row."
+    },
+    {
+      "concept": "Crashing",
+      "to": "Landed (motion) and Kill (vitals)",
+      "how": "crash-kills-vessel sends Kill for an unsafe landing; Kill is refused for a vessel the registry does not have."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "data",
+      "id": "BodyDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "bodyId",
+        "parent",
+        "mu (gravitational parameter, m^3/s^2)",
+        "radius (m)",
+        "soi (sphere-of-influence radius, m; 0 for the Sun)",
+        "atmosphereTop (m; 0 if none)",
+        "rotationPeriod (s)",
+        "sma (orbit semi-major axis, m)",
+        "ecc (eccentricity)"
+      ],
+      "why": "The model has no celestial body, gravity field or orbit. A content table is the right shape for the bodies, but it needs an owner, which the orbits system provides."
+    },
+    {
+      "kind": "data",
+      "id": "Orbits",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "body",
+        "sma",
+        "ecc",
+        "apoapsis",
+        "periapsis",
+        "onRails"
+      ],
+      "why": "The current orbit of each vessel: which body it orbits, its shape, and whether it is on rails. Round data, so a reset clears it."
+    },
+    {
+      "kind": "data",
+      "id": "PartDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "partId",
+        "kind (pod | tank | engine | decoupler | booster)",
+        "dryMass (t)",
+        "fuelMass (t)",
+        "thrust (kN, vacuum)",
+        "isp (s, vacuum)",
+        "cost (funds)",
+        "unlockedBy (techId)",
+        "nodes (attach nodes)"
+      ],
+      "why": "Part catalogue. The model's ItemDefs has no mass, thrust or attach nodes, so parts need their own content table owned by the assembly system."
+    },
+    {
+      "kind": "data",
+      "id": "VesselDesigns",
+      "lifetime": "saved",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "designId",
+        "playerId",
+        "name",
+        "parts (partId, attachedTo, node)",
+        "stages (number, partIds)"
+      ],
+      "tags": [
+        "menu"
+      ],
+      "why": "A player's saved craft: a tree of parts joined at attach nodes, with stage groups. Saved between sessions and visible only to its owner."
+    },
+    {
+      "kind": "data",
+      "id": "EngineState",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "stage",
+        "throttle",
+        "fuel",
+        "mass (t)",
+        "thrust (kN)",
+        "ignited"
+      ],
+      "why": "Live propulsion of a vessel: the stage being burnt, throttle, fuel left, mass and thrust. Used by the propulsion system and the burnout link."
+    },
+    {
+      "kind": "system",
+      "id": "orbits",
+      "name": "Orbits and gravity",
+      "layer": "systems",
+      "pattern": "Observer",
+      "instance": "game",
+      "role": "service",
+      "phase": "simulation",
+      "ticks": true,
+      "owns": [
+        "Orbits"
+      ],
+      "handles": [
+        "ChangeSOI",
+        "SetOnRails"
+      ],
+      "listens": [
+        "EntityMoved",
+        "TimeScaled"
+      ],
+      "sends": [
+        "ApplyForce"
+      ],
+      "emits": [
+        "SOIChanged",
+        "OnRailsChanged",
+        "OrbitReached"
+      ],
+      "reads": [
+        "BodyDefs",
+        "Motion",
+        "Orbits"
+      ],
+      "uses": [
+        "clock"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Each step sends ApplyForce for the gravity of the body a vessel orbits; changes the body when the vessel leaves or enters a sphere of influence; puts the vessel on rails above 4x warp; announces OrbitReached when a stable orbit is held.",
+      "why": "The model has no gravity field, bodies or orbits. This is the one system that owns them."
+    },
+    {
+      "kind": "system",
+      "id": "assembly",
+      "name": "Vessel assembly",
+      "layer": "systems",
+      "pattern": "Command handler",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "commands",
+      "ticks": false,
+      "owns": [
+        "VesselDesigns"
+      ],
+      "handles": [
+        "AttachPart",
+        "DetachPart",
+        "LaunchDesign"
+      ],
+      "listens": [],
+      "sends": [],
+      "emits": [
+        "PartAttached",
+        "DesignLaunched"
+      ],
+      "reads": [
+        "PartDefs",
+        "VesselDesigns"
+      ],
+      "uses": [],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Attaches and detaches parts on the design's attach nodes, refuses a part that is not unlocked, and launches a design as a vessel.",
+      "why": "The building module places cells on plots; attach nodes are a graph, not a grid."
+    },
+    {
+      "kind": "system",
+      "id": "propulsion",
+      "name": "Staging and propulsion",
+      "layer": "systems",
+      "pattern": "Timer step",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "simulation",
+      "ticks": true,
+      "owns": [
+        "EngineState"
+      ],
+      "handles": [
+        "ActivateStage",
+        "SetThrottle"
+      ],
+      "listens": [
+        "DesignLaunched",
+        "TimeScaled"
+      ],
+      "sends": [
+        "ApplyForce"
+      ],
+      "emits": [
+        "StageActivated",
+        "FuelEmpty"
+      ],
+      "reads": [
+        "EngineState",
+        "PartDefs",
+        "VesselDesigns"
+      ],
+      "uses": [
+        "clock"
+      ],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Lights a stage, burns its fuel at the throttle, sends thrust as ApplyForce, and announces FuelEmpty when the active stage has no fuel left.",
+      "why": "The model has no staging, fuel or thrust. Bulk networks move many items, not one vessel's fuel through its tanks."
+    },
+    {
+      "kind": "command",
+      "id": "ChangeSOI",
+      "payload": [
+        "entityId",
+        "toBody"
+      ],
+      "why": "Moves a vessel into another body's sphere of influence."
+    },
+    {
+      "kind": "command",
+      "id": "SetOnRails",
+      "payload": [
+        "entityId",
+        "on"
+      ],
+      "why": "Puts a vessel on rails (propagated orbit) or back into physics."
+    },
+    {
+      "kind": "command",
+      "id": "AttachPart",
+      "payload": [
+        "playerId",
+        "designId",
+        "partId",
+        "attachTo",
+        "node"
+      ],
+      "why": "Joins a part to a design's attach node."
+    },
+    {
+      "kind": "command",
+      "id": "DetachPart",
+      "payload": [
+        "playerId",
+        "designId",
+        "partId"
+      ],
+      "why": "Removes a part and everything above it on the tree."
+    },
+    {
+      "kind": "command",
+      "id": "LaunchDesign",
+      "payload": [
+        "playerId",
+        "designId"
+      ],
+      "why": "Turns a design into a vessel on the pad."
+    },
+    {
+      "kind": "command",
+      "id": "ActivateStage",
+      "payload": [
+        "entityId"
+      ],
+      "why": "Lights the next stage of a vessel."
+    },
+    {
+      "kind": "command",
+      "id": "SetThrottle",
+      "payload": [
+        "entityId",
+        "throttle"
+      ],
+      "why": "Sets the engine throttle from 0 to 1."
+    },
+    {
+      "kind": "event",
+      "id": "SOIChanged",
+      "payload": [
+        "entityId",
+        "from",
+        "to"
+      ],
+      "why": "A vessel changed its sphere of influence."
+    },
+    {
+      "kind": "event",
+      "id": "OnRailsChanged",
+      "payload": [
+        "entityId",
+        "on"
+      ],
+      "why": "A vessel went on or off rails."
+    },
+    {
+      "kind": "event",
+      "id": "OrbitReached",
+      "payload": [
+        "entityId",
+        "body",
+        "periapsis"
+      ],
+      "why": "A stable orbit was held; counted by the orbit contracts."
+    },
+    {
+      "kind": "event",
+      "id": "PartAttached",
+      "payload": [
+        "designId",
+        "partId"
+      ],
+      "why": "A part was joined to a design."
+    },
+    {
+      "kind": "event",
+      "id": "DesignLaunched",
+      "payload": [
+        "playerId",
+        "designId",
+        "vesselId"
+      ],
+      "why": "A design was launched; the spawn link makes the vessel."
+    },
+    {
+      "kind": "event",
+      "id": "StageActivated",
+      "payload": [
+        "entityId",
+        "stage"
+      ],
+      "why": "A stage was lit."
+    },
+    {
+      "kind": "event",
+      "id": "FuelEmpty",
+      "payload": [
+        "entityId",
+        "stage"
+      ],
+      "why": "The active stage ran out of fuel."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Vessel body, gravity and thrust (Motion, ApplyForce)",
+      "home": "A Rigidbody on the vessel prefab, gravity disabled; the orbits and propulsion systems add forces each FixedUpdate. Rails mode turns the Rigidbody off and propagates Orbits."
+    },
+    {
+      "thing": "BodyDefs and the bodies",
+      "home": "ScriptableObjects, one per body, and an orbit manager (a server-only MonoBehaviour) that holds the Kerbol system's positions."
+    },
+    {
+      "thing": "Orbits (per vessel) and EngineState",
+      "home": "Plain C# classes in the flight scene's vessel manager, not NetworkVariables, since the game is single-player; saved only through the vessel's save state."
+    },
+    {
+      "thing": "VesselDesigns and PartDefs",
+      "home": "Designs as JSON in the save folder (Serialized JSON); PartDefs as ScriptableObjects, one per part, with the attach nodes as child transforms."
+    },
+    {
+      "thing": "Scenes (LevelDefs)",
+      "home": "Unity scenes (VAB, SPH, Flight, Tracking Station, Space Center), loaded with SceneManager; the game's manager persists across them with DontDestroyOnLoad."
+    },
+    {
+      "thing": "Time warp (SetTimeScale)",
+      "home": "Time.timeScale and a fixed-step accumulator. The engine's physics is not built for 1000x steps, so the orbit manager stands in for it above 4x."
+    }
+  ],
+  "review": {
+    "score": 4,
+    "fitPercent": 38,
+    "verdict": "strains",
+    "summary": "The model covers the career layer well: levels for scenes, objectives for contracts, economy for funds, research for the tech tree and science, interaction for experiments and a single touchdown test for crashes. It does not cover the game's core, which is a physics-driven vehicle built from parts and flown under gravity from several bodies. Gravity, orbits, the part graph and staging all had to be written as extensions (three systems, five data tables, a handful of commands and events), and the physics itself stays with the engine. The layout is honest about this: nearly every flight mechanic is a sent command or a recorded force, not a rule the model checks.",
+    "strengths": [
+      "Career layer fits the existing modules: levels, objectives (contracts), economy (funds), research (tech tree), interaction (experiments), tallies.",
+      "The time-warp rule (above 4x go on rails) is a plain link on TimeScaled, with the threshold in the expression.",
+      "The crash rule is one link on Landed with the safe flag, and Kill refuses a vessel the registry does not have.",
+      "Saved designs use the saved lifetime with owner authority, which matches a player's own craft library."
+    ],
+    "scenariosProve": [
+      "Build and launch: LaunchDesign's event becomes a SpawnEntity through a link, and the design stays with its owner.",
+      "Staging: a burnt-out stage sends ActivateStage only while stages remain.",
+      "Time warp on rails: 1000x sends SetOnRails true and 1x sends it false.",
+      "Contract: completing the orbit contract pays its reward in funds.",
+      "Experiment: an in-situ result feeds the space program's research.",
+      "Crash: an unsafe touchdown kills the vessel, a safe one does not."
+    ],
+    "gaps": [
+      "No celestial bodies, gravity or orbits in v1.2. Without the orbits extension, a vessel has no reason to fall toward Kerbin, and the sphere-of-influence change cannot happen. Shown by: time warp on rails, which needs the Orbits the model does not have.",
+      "No part graph. The building module places structures on plots and cells; a rocket is a tree of parts joined at attach nodes. The model has no command for attaching a part, so AttachPart and DetachPart are extension commands with no effect in the scenarios; the build scenario checks only the launch. Shown by: the build scenario.",
+      "No staging or fuel flow. Shown by: the staging scenario, where ActivateStage and FuelEmpty exist only because the propulsion extension says so; bulk networks are for many items, not one vessel's tanks.",
+      "The objectives counts(event, target) can only count events. A contract such as 'reach 100 km' or 'land on the Mun' needs an altitude or body event the model does not have; the scenario uses the extension's OrbitReached event instead. Shown by: the contract scenario.",
+      "Crash damage is one touch. The model's vitals is alive or dead, or health from an attribute; there is no per-part damage. Shown by: the crash scenario.",
+      "Engine mapping: the Unity home for the Motion record is a Rigidbody with the physics engine stepping it, so the model's 'the engine's physics moves it' only holds while the body is simulated. At time warp above 4x the physics engine does not run, and the capability fixed-step is only partial in Unity. The model has no rails mode that the ports know about."
+    ],
+    "recommendations": [
+      "Add a 'bodies' module (or a core service) with BodyDefs, a gravity field per body and a sphere-of-influence check, so that gravity is not an extension.",
+      "Add a 'rails' rule to the motion module: a vessel on rails is propagated by its orbit, and motion stops calling the engine's physics for it. A rails strategy with a ports entry for the engine's pause would be enough.",
+      "Add a parts-graph option to the building module (attach nodes, not cells), so that vehicle construction is not a separate extension.",
+      "Add a 'staging' or 'stacks' pattern: an ordered list of groups that the propulsion rules burn and drop, with a FuelEmpty event.",
+      "Give objectives a condition over events and data (an altitude or body test), not only counts of events.",
+      "Add a capability for patched-conic or n-body gravity, and a note that time warp needs the fixed-step capability at Unity's partial level."
+    ],
+    "extensions": 22,
+    "genrePattern": {
+      "genre": "Rocket building and orbital physics sandbox with a career layer",
+      "signatureMechanics": [
+        "Build a vehicle part by part, joined at attach nodes, then fly it",
+        "Stage the vehicle and burn fuel through each stage",
+        "Orbit the bodies under gravity; change the body you orbit at a sphere of influence",
+        "Time warp that puts the vessel on rails above a threshold",
+        "Career: contracts pay funds, experiments feed science, and science unlocks parts on a tech tree"
+      ],
+      "modulesThatMatter": [
+        "motion (move-physics strategy) and space: the vessel as a physics body",
+        "levels: the scenes (VAB, flight, tracking)",
+        "objectives and economy: contracts and funds",
+        "interaction and research: experiments and the tech tree",
+        "extensions orbits, assembly and propulsion: gravity, the part graph and staging"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do you build a vehicle from parts, and does it fly under real-looking physics?",
+        "Do you have to stage a rocket, dropping spent stages to keep flying?",
+        "Do you travel between planets and moons and change which body pulls you?",
+        "Can you speed up time, and does the game stop simulating the ship when you do?",
+        "Are there contracts that pay money, and experiments that pay science for a tech tree?",
+        "Is the game single-player with one save per career?"
+      ],
+      "missingSettings": [
+        "time model with warp that changes simulation fidelity (on-rails versus physics): the time catalogue has realtime and frame options but nothing for warp levels",
+        "a 'scene' setting: the game is a set of scenes with different rules (VAB, flight, tracking), and session and view do not describe that",
+        "a 'frame of reference' or 'body' setting for which celestial body the camera and physics are relative to",
+        "a 'build' input setting: part-by-part assembly with attach nodes, not placement on a grid"
+      ]
+    }
+  },
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerLeft (from Players).",
+        "ids": [
+          "players",
+          "PlayerLeft"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LivesOut (from Health and death).",
+        "ids": [
+          "vitals",
+          "LivesOut"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SOIChanged (from Orbits and gravity).",
+        "ids": [
+          "orbits",
+          "SOIChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to OnRailsChanged (from Orbits and gravity).",
+        "ids": [
+          "orbits",
+          "OnRailsChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to OrbitReached (from Orbits and gravity).",
+        "ids": [
+          "orbits",
+          "OrbitReached"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PartAttached (from Vessel assembly).",
+        "ids": [
+          "assembly",
+          "PartAttached"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to StageActivated (from Staging and propulsion).",
+        "ids": [
+          "propulsion",
+          "StageActivated"
+        ]
+      }
+    ],
+    "modules": [
+      "space",
+      "interaction",
+      "levels",
+      "motion",
+      "vitals",
+      "economy",
+      "objectives",
+      "tallies",
+      "research"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "space",
+      "interaction",
+      "levels",
+      "vitals",
+      "economy",
+      "objectives",
+      "motion",
+      "tallies",
+      "research",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "orbits",
+      "assembly",
+      "propulsion"
+    ],
+    "capabilities": [
+      {
+        "id": "physics-ball",
+        "name": "Responsive physics objects (balls, crates)",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 22,
+    "totalSystems": 81,
+    "usedPercent": 27,
+    "usedModules": 9,
+    "totalModules": 68,
+    "extensionCount": 22,
+    "extensionSystems": 3,
+    "scenarios": [
+      {
+        "name": "Build and launch: the VAB loads, and a launched design becomes a vessel on the pad through the spawn link (the attach commands have no effect in the model, so the design is not checked)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "vab"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "launch-spawns-vessel",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "kerbal-vessel",
+              "entityId": "v1",
+              "owner": "p1",
+              "at": "launch pad"
+            },
+            "on": "DesignLaunched"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "DesignLaunched",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Staging: when the active stage runs dry, the burnout link lights the next stage while one is left",
+        "sent": [
+          {
+            "link": "burnout-next-stage",
+            "send": "ActivateStage",
+            "fields": {
+              "entityId": "v1"
+            },
+            "on": "FuelEmpty"
+          }
+        ],
+        "events": [
+          "FuelEmpty"
+        ],
+        "opaque": [
+          "ActivateStage"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Time warp on rails: at 1000x the warp link puts the vessel on rails, and at 1x it goes back to physics",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "flight",
+              "scale": 1000
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "warp-puts-vessel-on-rails",
+            "send": "SetOnRails",
+            "fields": {
+              "entityId": "v1",
+              "on": "true"
+            },
+            "on": "TimeScaled"
+          },
+          {
+            "link": "scenario",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "flight",
+              "scale": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "warp-back-off-rails",
+            "send": "SetOnRails",
+            "fields": {
+              "entityId": "v1",
+              "on": "false"
+            },
+            "on": "TimeScaled"
+          }
+        ],
+        "events": [
+          "TimeScaled",
+          "TimeScaled"
+        ],
+        "opaque": [
+          "SetOnRails"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Contract: completing the orbit contract pays its reward in funds through the contract link",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "reach-orbit",
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "contract-pays-funds",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "funds",
+              "playerId": "p1",
+              "amount": 15000
+            },
+            "on": "ObjectiveCompleted"
+          }
+        ],
+        "events": [
+          "ObjectiveCompleted",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Experiment: a finished in-situ experiment feeds the space program research through the experiment link",
+        "sent": [
+          {
+            "link": "experiment-science",
+            "send": "FeedResearch",
+            "fields": {
+              "team": "space-program",
+              "items": "FeedResearch"
+            },
+            "on": "InteractionCompleted"
+          }
+        ],
+        "events": [
+          "InteractionCompleted"
+        ],
+        "opaque": [
+          "FeedResearch"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Crash: a vessel that touches down at speed is killed, and a safe landing is left alone",
+        "sent": [
+          {
+            "link": "crash-kills-vessel",
+            "send": "Kill",
+            "fields": {
+              "cause": "crash",
+              "entityId": "v1"
+            },
+            "on": "Landed"
+          }
+        ],
+        "events": [
+          "Landed",
+          "Died",
+          "Landed"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  },
+  "tuning": {
+    "BodyDefs": [
+      {
+        "bodyId": "kerbol",
+        "parent": "",
+        "mu": 1172332800000000000,
+        "radius": 261600000,
+        "soi": 0,
+        "atmosphereTop": 0,
+        "rotationPeriod": 432000,
+        "sma": 0,
+        "ecc": 0
+      },
+      {
+        "bodyId": "kerbin",
+        "parent": "kerbol",
+        "mu": 3531600000000,
+        "radius": 600000,
+        "soi": 84159286,
+        "atmosphereTop": 70000,
+        "rotationPeriod": 21600,
+        "sma": 13599840256,
+        "ecc": 0
+      },
+      {
+        "bodyId": "mun",
+        "parent": "kerbin",
+        "mu": 65138398000,
+        "radius": 200000,
+        "soi": 2429559,
+        "atmosphereTop": 0,
+        "rotationPeriod": 138984.38,
+        "sma": 12000000,
+        "ecc": 0
+      },
+      {
+        "bodyId": "minmus",
+        "parent": "kerbin",
+        "mu": 1765800000,
+        "radius": 60000,
+        "soi": 2247428,
+        "atmosphereTop": 0,
+        "rotationPeriod": 40400,
+        "sma": 47000000,
+        "ecc": 0
+      },
+      {
+        "bodyId": "duna",
+        "parent": "kerbol",
+        "mu": 301363215680,
+        "radius": 320000,
+        "soi": 47921949,
+        "atmosphereTop": 50000,
+        "rotationPeriod": 65517.86,
+        "sma": 20726155264,
+        "ecc": 0.05
+      }
+    ],
+    "PartDefs": [
+      {
+        "partId": "mk1-pod",
+        "kind": "pod",
+        "dryMass": 0.84,
+        "fuelMass": 0,
+        "thrust": 0,
+        "isp": 0,
+        "cost": 600,
+        "unlockedBy": "start",
+        "nodes": 1
+      },
+      {
+        "partId": "fl-t100",
+        "kind": "tank",
+        "dryMass": 0.25,
+        "fuelMass": 0.5,
+        "thrust": 0,
+        "isp": 0,
+        "cost": 500,
+        "unlockedBy": "basic-rocketry",
+        "nodes": 2
+      },
+      {
+        "partId": "fl-t400",
+        "kind": "tank",
+        "dryMass": 0.5,
+        "fuelMass": 2.25,
+        "thrust": 0,
+        "isp": 0,
+        "cost": 900,
+        "unlockedBy": "fuel-systems",
+        "nodes": 2
+      },
+      {
+        "partId": "lv-909",
+        "kind": "engine",
+        "dryMass": 0.5,
+        "fuelMass": 0,
+        "thrust": 50,
+        "isp": 390,
+        "cost": 900,
+        "unlockedBy": "basic-rocketry",
+        "nodes": 1
+      },
+      {
+        "partId": "lv-t30",
+        "kind": "engine",
+        "dryMass": 1.25,
+        "fuelMass": 0,
+        "thrust": 215,
+        "isp": 320,
+        "cost": 1100,
+        "unlockedBy": "propulsion",
+        "nodes": 1
+      },
+      {
+        "partId": "tt-38k",
+        "kind": "decoupler",
+        "dryMass": 0.05,
+        "fuelMass": 0,
+        "thrust": 0,
+        "isp": 0,
+        "cost": 150,
+        "unlockedBy": "basic-rocketry",
+        "nodes": 2
+      },
+      {
+        "partId": "rt-5",
+        "kind": "booster",
+        "dryMass": 0.8,
+        "fuelMass": 0.5,
+        "thrust": 200,
+        "isp": 170,
+        "cost": 700,
+        "unlockedBy": "basic-rocketry",
+        "nodes": 1
+      },
+      {
+        "partId": "stack-nose",
+        "kind": "pod",
+        "dryMass": 0.3,
+        "fuelMass": 0,
+        "thrust": 0,
+        "isp": 0,
+        "cost": 350,
+        "unlockedBy": "survivability",
+        "nodes": 1
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "vab",
+        "map": "Vehicle Assembly Building",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": "",
+        "encounter": "",
+        "tags": []
+      },
+      {
+        "levelId": "sph",
+        "map": "Spaceplane Hangar",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": "",
+        "encounter": "",
+        "tags": []
+      },
+      {
+        "levelId": "flight-kerbin",
+        "map": "Flight: Kerbin",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": "",
+        "encounter": "",
+        "tags": []
+      },
+      {
+        "levelId": "tracking",
+        "map": "Tracking Station",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": "",
+        "encounter": "",
+        "tags": []
+      },
+      {
+        "levelId": "ksc",
+        "map": "Space Center",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": "",
+        "encounter": "",
+        "tags": []
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "reach-orbit",
+        "counts": {
+          "event": "OrbitReached",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "reward": 15000,
+        "lists": [
+          "early"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "land-mun",
+        "counts": {
+          "event": "Landed",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": true,
+        "reward": 25000,
+        "lists": [
+          "early",
+          "mid"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "run-experiment",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": 3
+        },
+        "required": false,
+        "perPlayer": true,
+        "reward": 5000,
+        "lists": [
+          "early"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "safe-return",
+        "counts": {
+          "event": "Landed",
+          "target": 1
+        },
+        "required": false,
+        "perPlayer": true,
+        "reward": 8000,
+        "lists": [
+          "mid"
+        ],
+        "total": false
+      }
+    ],
+    "TechDefs": [
+      {
+        "techId": "basic-rocketry",
+        "requires": "",
+        "cost": "science 30",
+        "seconds": 120,
+        "unlocks": "lv-909, fl-t100, tt-38k, rt-5"
+      },
+      {
+        "techId": "fuel-systems",
+        "requires": "basic-rocketry",
+        "cost": "science 90",
+        "seconds": 300,
+        "unlocks": "fl-t400"
+      },
+      {
+        "techId": "propulsion",
+        "requires": "basic-rocketry",
+        "cost": "science 60",
+        "seconds": 240,
+        "unlocks": "lv-t30"
+      },
+      {
+        "techId": "survivability",
+        "requires": "basic-rocketry",
+        "cost": "science 45",
+        "seconds": 180,
+        "unlocks": "stack-nose"
+      },
+      {
+        "techId": "space-exploration",
+        "requires": "fuel-systems",
+        "cost": "science 150",
+        "seconds": 600,
+        "unlocks": ""
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "funds",
+        "start": 25000,
+        "max": 0,
+        "keptAcross": "saved"
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "goo-container",
+        "holdSeconds": 0,
+        "range": 3,
+        "result": "FeedResearch",
+        "players": 1
+      },
+      {
+        "defId": "ground-sample",
+        "holdSeconds": 2,
+        "range": 3,
+        "result": "FeedResearch",
+        "players": 1
+      }
+    ]
+  },
+  "tuningNote": "Body values (mu, radius, sphere-of-influence, atmosphere height, rotation period, orbit) are the KSP wiki figures as I recall them, not checked against a current source. Part masses, thrust, specific impulse and costs are approximate stock-style figures designed to fit the game, not published values. Contract rewards, science costs and research times are designed numbers. Units: mu in m^3/s^2, distances in metres, mass in tonnes, thrust in kN, time in seconds, money in funds.",
+  "tuningGaps": [
+    "Atmospheric drag and heating: no table holds a drag coefficient or heat limit per part, and no rule reads one.",
+    "Fuel crossfeed between tanks and engines (which tank feeds which engine): the part graph has nodes but no field for what flows where.",
+    "Per-part damage thresholds for crashes: the crash link is one touch with no tolerance field.",
+    "Science per situation and biome (diminishing returns for repeat experiments): InteractionDefs has no field for it."
+  ]
+}

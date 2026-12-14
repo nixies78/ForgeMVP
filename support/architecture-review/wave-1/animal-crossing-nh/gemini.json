@@ -1,0 +1,4427 @@
+{
+  "id": "animal-crossing-nh",
+  "name": "Animal Crossing: New Horizons",
+  "type": "Life sim: real-time island building, crafting, collecting and villager socializing",
+  "preset": "social_roleplay",
+  "engine": "godot",
+  "players": "1-8",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Real-time island life sim synced to the real-world clock and calendar: players gather resources, craft DIY tools and furniture, terraform and decorate a persistent tilemap island, donate specimens to the museum, earn Nook Miles, build daily friendships with AI villagers, and host online island visits.",
+  "settings": {
+    "view": "third-person",
+    "camera": "follow",
+    "platform": "console",
+    "input": "gamepad",
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": [
+      "real-world",
+      "calendar"
+    ],
+    "players": [
+      "solo",
+      "online-small"
+    ]
+  },
+  "modules": [
+    "space",
+    "motion",
+    "tilemap",
+    "building",
+    "interaction",
+    "inventory",
+    "pickups",
+    "production",
+    "economy",
+    "shop",
+    "dialogue",
+    "relationships",
+    "ai",
+    "pathfinding",
+    "calendar",
+    "weather",
+    "resets",
+    "objectives",
+    "tallies",
+    "progression",
+    "levels",
+    "procgen",
+    "online",
+    "communication",
+    "market",
+    "attributes"
+  ],
+  "strategies": [
+    "move-character",
+    "calc-add-multiply",
+    "net-authoritative"
+  ],
+  "lifetimes": {
+    "Inventories": "saved",
+    "Flags": "saved",
+    "ObjectiveState": "saved",
+    "Tallies": "saved",
+    "Calendar": "saved",
+    "Weather": "saved",
+    "ShopStock": {
+      "default": "daily",
+      "restock": "daily",
+      "never": "saved"
+    },
+    "Tiles": "saved",
+    "Structures": "saved",
+    "WorldUnlocks": "saved",
+    "AttributeState": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "GrantedAbilities": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "Tags": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "Conversations": "saved",
+    "EntityRegistry": {
+      "default": "round",
+      "player": "saved"
+    },
+    "Timers": "match"
+  },
+  "settleOrder": {
+    "daily": [
+      "tilemap"
+    ]
+  },
+  "needs": [],
+  "tags": {
+    "commands": {
+      "UseItem": [
+        "choice"
+      ],
+      "Craft": [
+        "choice"
+      ],
+      "PlaceStructure": [
+        "choice"
+      ]
+    },
+    "events": {
+      "DayStarted": [
+        "cue"
+      ],
+      "ObjectiveCompleted": [
+        "cue"
+      ]
+    },
+    "data": {
+      "Affinity": [
+        "hud"
+      ],
+      "Weather": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "daily-advance-calendar",
+      "on": "ScopeEnded",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'daily'"
+      },
+      "send": "SkipTo",
+      "expr": {
+        "day": "default(Calendar.day, 1) + 1"
+      },
+      "set": {
+        "timeOfDay": 5
+      },
+      "copy": false,
+      "order": 1,
+      "line": "When the real-world 5:00 AM daily reset closes the daily scope, advance the island calendar to the next day at 5:00 AM so DayStarted runs weather and crop growth."
+    },
+    {
+      "id": "morning-announcement",
+      "on": "DayStarted",
+      "forEach": "player",
+      "send": "StartDialogue",
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "set": {
+        "nodeId": "isabelle-morning"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Isabelle's morning island broadcast plays when a new day starts."
+    },
+    {
+      "id": "talk-villager",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'villager')"
+      },
+      "send": "StartDialogue",
+      "map": {
+        "playerId": "event.playerId",
+        "nodeId": "event.defId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Interacting with a villager opens their dialogue node."
+    },
+    {
+      "id": "harvest-tree-fruit",
+      "on": "CellActed",
+      "if": {
+        "reads": [
+          "TileDefs"
+        ],
+        "test": "event.state == 'ready' and exists(TileDefs[event.tileId].harvest)"
+      },
+      "sends": [
+        {
+          "send": "AddItem",
+          "map": {
+            "containerId": "event.playerId",
+            "itemId": "TileDefs[event.tileId].harvest.itemId",
+            "count": "default(TileDefs[event.tileId].harvest.count, 1)"
+          }
+        },
+        {
+          "send": "SetTileState",
+          "map": {
+            "map": "event.map",
+            "cell": "event.cell"
+          },
+          "set": {
+            "layer": "crop",
+            "state": "dry"
+          }
+        }
+      ],
+      "copy": false,
+      "order": 1,
+      "line": "Harvesting a ready fruit tree or crop adds the yield to pockets and resets the tile state."
+    },
+    {
+      "id": "dig-with-stamina",
+      "on": "ItemUsed",
+      "if": {
+        "reads": [
+          "ItemDefs",
+          "Players",
+          "AttributeState"
+        ],
+        "test": "default(ItemDefs[event.itemId].tileAction, '') == 'dig-tree' and default(AttributeState[Players[event.containerId].entityId]['stamina'].current, 0) >= 1"
+      },
+      "sends": [
+        {
+          "send": "ChangeAttribute",
+          "map": {
+            "entityId": "Players[event.containerId].entityId"
+          },
+          "set": {
+            "attribute": "stamina",
+            "by": -1
+          },
+          "expr": {
+            "source": "event.itemId"
+          }
+        },
+        {
+          "send": "SetTile",
+          "map": {
+            "cell": "event.target"
+          },
+          "set": {
+            "map": "island",
+            "tileId": "empty",
+            "layer": "crop"
+          }
+        }
+      ],
+      "copy": false,
+      "order": 1,
+      "line": "Using a shovel to uproot a whole tree spends 1 fruit stamina and clears the tile."
+    },
+    {
+      "id": "craft-progress",
+      "on": "ItemProduced",
+      "send": "AddTally",
+      "set": {
+        "name": "crafted",
+        "amount": 1,
+        "key": ""
+      },
+      "map": {
+        "for": "event.entityId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Crafting an item at a DIY workbench increments the player's crafted tally."
+    },
+    {
+      "id": "nook-miles-craft-goal",
+      "on": "TallyChanged",
+      "if": {
+        "reads": [
+          "ObjectiveState"
+        ],
+        "test": "event.name == 'crafted' and not default(ObjectiveState[event.for]['diy-tools'].done, false)"
+      },
+      "send": "AdvanceObjective",
+      "map": {
+        "playerId": "event.for"
+      },
+      "set": {
+        "objectiveId": "diy-tools",
+        "amount": 1
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Crafted tally advances the DIY Tools Nook Miles objective."
+    },
+    {
+      "id": "complete-nook-miles-goal",
+      "on": "ObjectiveUpdated",
+      "if": {
+        "reads": [
+          "ObjectiveDefs",
+          "ObjectiveState"
+        ],
+        "test": "exists(ObjectiveDefs[event.objectiveId]) and event.count >= ObjectiveDefs[event.objectiveId].required and not default(ObjectiveState[event.playerId][event.objectiveId].done, false)"
+      },
+      "send": "CompleteObjective",
+      "map": {
+        "objectiveId": "event.objectiveId",
+        "playerId": "event.playerId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "When a Nook Miles objective reaches its required count, mark it completed."
+    },
+    {
+      "id": "nook-miles-reward",
+      "on": "ObjectiveCompleted",
+      "if": {
+        "reads": [
+          "ObjectiveDefs"
+        ],
+        "test": "exists(ObjectiveDefs[event.objectiveId].reward)"
+      },
+      "send": "GrantCurrency",
+      "map": {
+        "playerId": "event.playerId",
+        "currency": "ObjectiveDefs[event.objectiveId].reward.currency",
+        "amount": "ObjectiveDefs[event.objectiveId].reward.amount"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Completing a Nook Miles objective grants its Nook Miles reward."
+    },
+    {
+      "id": "upgrade-house-paid",
+      "on": "Purchased",
+      "if": {
+        "reads": [
+          "Structures"
+        ],
+        "test": "event.offerId == 'house-upgrade-1' and exists(Structures['house-p1'])"
+      },
+      "send": "UpgradeStructure",
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "set": {
+        "entityId": "house-p1",
+        "to": "house-tier-2"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Paying off a house loan upgrade expands the player's house structure."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Real-world 5:00 AM daily reset, weather roll, crop growth and Isabelle's morning broadcast",
+      "random": 0.2,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Villager",
+            "ready": true,
+            "connected": true,
+            "location": "island",
+            "entityId": "res1"
+          }
+        ],
+        "Calendar": {
+          "day": 1,
+          "season": "spring",
+          "timeOfDay": 23,
+          "asleep": false,
+          "sleepers": []
+        },
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "ResetDefs": [
+          {
+            "resetId": "daily",
+            "scope": "daily",
+            "everySeconds": 86400
+          }
+        ],
+        "WeatherDefs": [
+          {
+            "season": "spring",
+            "kinds": [
+              {
+                "kind": "sunny",
+                "weight": 70
+              },
+              {
+                "kind": "rain",
+                "weight": 30
+              }
+            ]
+          }
+        ],
+        "TileDefs": [
+          {
+            "tileId": "peach-tree",
+            "layer": "crop",
+            "walkable": false,
+            "states": [
+              "growing",
+              "ready"
+            ],
+            "growth": 3,
+            "needsWater": false,
+            "harvest": {
+              "itemId": "peach",
+              "count": 3
+            }
+          },
+          {
+            "tileId": "turnip-patch",
+            "layer": "crop",
+            "walkable": true,
+            "states": [
+              "dry",
+              "watered",
+              "ready"
+            ],
+            "growth": 2,
+            "needsWater": true
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "island",
+            "layer": "crop",
+            "cell": "2,2",
+            "tileId": "peach-tree",
+            "state": "growing",
+            "age": 2
+          },
+          {
+            "map": "island",
+            "layer": "crop",
+            "cell": "3,3",
+            "tileId": "turnip-patch",
+            "state": "watered",
+            "age": 0
+          }
+        ],
+        "ShopStock": [
+          {
+            "offerId": "nook-chair",
+            "left": 0
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "isabelle-morning",
+            "speaker": "isabelle",
+            "line": "Good morning! Today is a new day on the island.",
+            "priority": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "StartResets",
+          "fields": {}
+        },
+        {
+          "wait": 86400
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartResets",
+          "fields": {}
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "daily",
+            "reason": "reset"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "daily"
+          }
+        },
+        {
+          "send": "SkipTo",
+          "fields": {
+            "day": 2,
+            "timeOfDay": 5
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "isabelle-morning"
+          }
+        },
+        {
+          "send": "GrowCrops",
+          "fields": {}
+        },
+        {
+          "send": "SetWeather",
+          "fields": {
+            "kind": "sunny",
+            "day": 2
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "reset:daily",
+            "data": "daily"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "daily",
+            "reason": "reset"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "daily"
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 2
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "isabelle-morning"
+          }
+        },
+        {
+          "id": "TileChanged",
+          "payload": {
+            "map": "island",
+            "cell": "2,2",
+            "tileId": "peach-tree",
+            "state": "ready"
+          }
+        },
+        {
+          "id": "TileChanged",
+          "payload": {
+            "map": "island",
+            "cell": "3,3",
+            "tileId": "turnip-patch",
+            "state": "dry"
+          }
+        },
+        {
+          "id": "WeatherChanged",
+          "payload": {
+            "today": "sunny"
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.realNow == 86400",
+        "Calendar.day == 2",
+        "Calendar.timeOfDay == 5",
+        "Weather.today == 'sunny'",
+        "count(ShopStock) == 0",
+        "first(where(where(Tiles, 'map', 'island'), 'cell', '2,2')).state == 'ready'",
+        "first(where(where(Tiles, 'map', 'island'), 'cell', '3,3')).age == 1",
+        "Conversations['p1'].nodeId == 'isabelle-morning'"
+      ]
+    },
+    {
+      "name": "Harvesting fruit, eating for stamina, and uprooting a tree with a shovel",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Villager",
+            "ready": true,
+            "connected": true,
+            "location": "island",
+            "entityId": "res1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "res1",
+            "defId": "resident",
+            "owner": "p1"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "stamina",
+            "min": 0,
+            "max": 10,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "res1",
+            "attribute": "stamina",
+            "base": 0,
+            "current": 0,
+            "max": 10
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "eatFruit",
+            "duration": "instant",
+            "attribute": "stamina",
+            "attributeChange": "add",
+            "amount": 1
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "peach",
+            "stack": 10,
+            "useEffect": "eatFruit",
+            "consumedOnUse": true
+          },
+          {
+            "itemId": "shovel",
+            "stack": 1,
+            "tileAction": "dig-tree",
+            "consumedOnUse": false
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "shovel",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "TileDefs": [
+          {
+            "tileId": "peach-tree",
+            "layer": "crop",
+            "walkable": false,
+            "states": [
+              "growing",
+              "ready"
+            ],
+            "growth": 3,
+            "needsWater": false,
+            "harvest": {
+              "itemId": "peach",
+              "count": 3
+            }
+          },
+          {
+            "tileId": "empty",
+            "layer": "crop",
+            "walkable": true
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "island",
+            "layer": "crop",
+            "cell": "5,5",
+            "tileId": "peach-tree",
+            "state": "ready",
+            "age": 3
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActOnCell",
+          "fields": {
+            "playerId": "p1",
+            "map": "island",
+            "cell": "5,5"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "shovel",
+            "target": "5,5"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "peach"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "shovel",
+            "target": "5,5"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActOnCell",
+          "fields": {
+            "playerId": "p1",
+            "cell": "5,5"
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "peach",
+            "count": 3
+          }
+        },
+        {
+          "send": "SetTileState",
+          "fields": {
+            "map": "island",
+            "cell": "5,5",
+            "state": "dry"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "shovel",
+            "target": "5,5"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "peach"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "eatFruit",
+            "target": "res1",
+            "source": "peach"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "shovel",
+            "target": "5,5"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "res1",
+            "attribute": "stamina",
+            "by": -1
+          }
+        },
+        {
+          "send": "SetTile",
+          "fields": {
+            "map": "island",
+            "cell": "5,5",
+            "tileId": "empty",
+            "layer": "crop"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CellActed",
+          "payload": {
+            "cell": "5,5",
+            "state": "ready"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "itemId": "peach",
+            "count": 3
+          }
+        },
+        {
+          "id": "TileChanged",
+          "payload": {
+            "cell": "5,5",
+            "state": "dry"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "res1",
+            "attribute": "stamina",
+            "from": 0,
+            "to": 1
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "res1",
+            "attribute": "stamina",
+            "from": 1,
+            "to": 0
+          }
+        },
+        {
+          "id": "TileChanged",
+          "payload": {
+            "cell": "5,5",
+            "tileId": "empty"
+          }
+        }
+      ],
+      "expectState": [
+        "sum(where(Inventories['p1'].slots, 'itemId', 'peach').count) == 2",
+        "AttributeState['res1']['stamina'].current == 0",
+        "first(where(where(Tiles, 'map', 'island'), 'cell', '5,5')).tileId == 'empty'"
+      ]
+    },
+    {
+      "name": "DIY crafting, Nook Miles objective completion and Nook Miles payout",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Villager",
+            "ready": true,
+            "connected": true,
+            "location": "island",
+            "entityId": "res1"
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "wooden-chair",
+            "inputs": [
+              {
+                "itemId": "wood",
+                "count": 6
+              }
+            ],
+            "outputs": [
+              {
+                "itemId": "wooden-chair",
+                "count": 1
+              }
+            ],
+            "seconds": 2,
+            "where": "workbench",
+            "requires": []
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "wood",
+                "count": 6
+              }
+            ]
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "crafted",
+            "key": "",
+            "value": 4
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "diy-tools",
+            "counts": {
+              "event": "ItemProduced",
+              "target": "crafted"
+            },
+            "required": 5,
+            "perPlayer": true,
+            "reward": {
+              "currency": "nookMiles",
+              "amount": 500
+            }
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "diy-tools",
+            "count": 4,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "nookMiles",
+            "amount": 100
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Craft",
+          "fields": {
+            "containerId": "p1",
+            "recipeId": "wooden-chair",
+            "count": 1
+          }
+        },
+        {
+          "send": "Craft",
+          "fields": {
+            "containerId": "p1",
+            "recipeId": "wooden-chair",
+            "count": 1
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Craft",
+          "fields": {
+            "containerId": "p1",
+            "recipeId": "wooden-chair"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "crafted",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "diy-tools",
+            "amount": 1
+          }
+        },
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "diy-tools"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "nookMiles",
+            "amount": 500
+          }
+        },
+        {
+          "send": "Craft",
+          "fields": {
+            "containerId": "p1",
+            "recipeId": "wooden-chair"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemProduced",
+          "payload": {
+            "entityId": "p1",
+            "itemId": "wooden-chair"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "crafted",
+            "value": 5
+          }
+        },
+        {
+          "id": "ObjectiveUpdated",
+          "payload": {
+            "playerId": "p1",
+            "objectiveId": "diy-tools",
+            "count": 5
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "playerId": "p1",
+            "objectiveId": "diy-tools"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "nookMiles",
+            "amount": 600,
+            "previous": 100
+          }
+        }
+      ],
+      "expectState": [
+        "sum(where(Inventories['p1'].slots, 'itemId', 'wooden-chair').count) == 1",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'wood').count) == 0",
+        "Tallies['p1']['crafted'].value == 5",
+        "ObjectiveState['p1']['diy-tools'].done == true",
+        "Wallets['p1']['nookMiles'].amount == 600"
+      ]
+    },
+    {
+      "name": "Placing furniture, shopping at Nook's Cranny and upgrading the player's house",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Villager",
+            "ready": true,
+            "connected": true,
+            "location": "island",
+            "entityId": "res1"
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "diy-workbench",
+            "footprint": [
+              "0,0"
+            ],
+            "cost": 0,
+            "currency": "bells",
+            "materials": [
+              {
+                "itemId": "wood",
+                "count": 5
+              }
+            ],
+            "entityDef": "workbench-ent",
+            "upgradesTo": []
+          },
+          {
+            "structureId": "house-tier-1",
+            "footprint": [
+              "0,0",
+              "1,0",
+              "0,1",
+              "1,1"
+            ],
+            "cost": 0,
+            "currency": "bells",
+            "upgradesTo": [
+              "house-tier-2"
+            ]
+          },
+          {
+            "structureId": "house-tier-2",
+            "footprint": [
+              "0,0",
+              "1,0",
+              "0,1",
+              "1,1"
+            ],
+            "cost": 0,
+            "currency": "bells",
+            "upgradesTo": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "workbench-ent",
+            "startTags": [
+              "workbench"
+            ]
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "house-p1",
+            "structureId": "house-tier-1",
+            "owner": "p1",
+            "at": "10,10",
+            "facing": "south",
+            "skillRanks": [],
+            "cells": [
+              "10,10",
+              "11,10",
+              "10,11",
+              "11,11"
+            ]
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "wood",
+                "count": 5
+              }
+            ]
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "bells",
+            "amount": 100000
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "buy-flimsy-axe",
+            "sells": "flimsy-axe",
+            "price": 800,
+            "currency": "bells",
+            "kind": "item",
+            "stock": 1,
+            "restocks": "daily"
+          },
+          {
+            "offerId": "house-upgrade-1",
+            "sells": "house-tier-2",
+            "price": 98000,
+            "currency": "bells",
+            "kind": "unlock",
+            "stock": 1,
+            "restocks": "never"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "diy-workbench",
+            "at": "2,2",
+            "facing": "south"
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "diy-workbench",
+            "at": "2,2",
+            "facing": "south"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "buy-flimsy-axe"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "house-upgrade-1"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "house-upgrade-1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "diy-workbench",
+            "at": "2,2"
+          },
+          "refused": false
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "workbench-ent",
+            "owner": "p1"
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "diy-workbench",
+            "at": "2,2"
+          },
+          "refused": true
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "buy-flimsy-axe"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "flimsy-axe"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "house-upgrade-1"
+          },
+          "refused": false
+        },
+        {
+          "send": "UpgradeStructure",
+          "fields": {
+            "entityId": "house-p1",
+            "to": "house-tier-2"
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "house-tier-2"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "house-upgrade-1"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "structureId": "diy-workbench"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "workbench-ent",
+            "owner": "p1"
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "buy-flimsy-axe"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "itemId": "flimsy-axe"
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "house-upgrade-1"
+          }
+        },
+        {
+          "id": "StructureUpgraded",
+          "payload": {
+            "entityId": "house-p1",
+            "to": "house-tier-2"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "house-tier-2"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Structures) == 2",
+        "Structures['house-p1'].structureId == 'house-tier-2'",
+        "Wallets['p1']['bells'].amount == 1200",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'flimsy-axe').count) == 1",
+        "has(Profile['p1'].unlocks, 'house-tier-2')"
+      ]
+    },
+    {
+      "name": "Villager dialogue gifting and Blathers museum specimen donation",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Villager",
+            "ready": true,
+            "connected": true,
+            "location": "island",
+            "entityId": "res1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "marshal",
+            "defId": "marshal",
+            "owner": ""
+          },
+          {
+            "entityId": "blathers",
+            "defId": "blathers",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "marshal",
+            "tags": [
+              "villager"
+            ]
+          },
+          {
+            "entityId": "blathers",
+            "tags": [
+              "villager"
+            ]
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "peach",
+                "count": 2
+              },
+              {
+                "itemId": "sea-bass",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "Affinity": [
+          {
+            "a": "p1",
+            "b": "marshal",
+            "value": 2,
+            "level": 1,
+            "todayCount": 0
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "marshal",
+            "speaker": "marshal",
+            "line": "Hey sulky! What's up?",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "give-gift",
+                "next": "marshal-gift"
+              },
+              {
+                "choiceId": "bye",
+                "next": ""
+              }
+            ]
+          },
+          {
+            "nodeId": "marshal-gift",
+            "speaker": "marshal",
+            "line": "A peach! Thanks!",
+            "priority": 1,
+            "sends": [
+              {
+                "send": "RemoveItem",
+                "set": {
+                  "containerId": "p1",
+                  "itemId": "peach",
+                  "count": 1
+                }
+              },
+              {
+                "send": "AdjustAffinity",
+                "set": {
+                  "a": "p1",
+                  "b": "marshal",
+                  "amount": 2,
+                  "reason": "gift"
+                }
+              }
+            ]
+          },
+          {
+            "nodeId": "blathers",
+            "speaker": "blathers",
+            "line": "Hoo! Have you a specimen to donate?",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "donate-seabass",
+                "next": "blathers-donate",
+                "setsFlag": "donatedSeaBass",
+                "value": true
+              }
+            ]
+          },
+          {
+            "nodeId": "blathers-donate",
+            "speaker": "blathers",
+            "line": "Splendid! A sea bass for the museum!",
+            "priority": 1,
+            "sends": [
+              {
+                "send": "RemoveItem",
+                "set": {
+                  "containerId": "p1",
+                  "itemId": "sea-bass",
+                  "count": 1
+                }
+              },
+              {
+                "send": "GrantUnlock",
+                "set": {
+                  "playerId": "p1",
+                  "unlockId": "museum-sea-bass",
+                  "for": "game"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "marshal",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "give-gift"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "blathers",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "donate-seabass"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "marshal"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "give-gift"
+          }
+        },
+        {
+          "send": "RemoveItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "peach",
+            "count": 1
+          }
+        },
+        {
+          "send": "AdjustAffinity",
+          "fields": {
+            "a": "p1",
+            "b": "marshal",
+            "amount": 2
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "blathers"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "donate-seabass"
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "donatedSeaBass",
+            "value": true
+          }
+        },
+        {
+          "send": "RemoveItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "sea-bass",
+            "count": 1
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "unlockId": "museum-sea-bass",
+            "for": "game"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "nodeId": "marshal"
+          }
+        },
+        {
+          "id": "LineChosen",
+          "payload": {
+            "choice": "give-gift"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "nodeId": "marshal-gift"
+          }
+        },
+        {
+          "id": "AffinityChanged",
+          "payload": {
+            "a": "p1",
+            "b": "marshal",
+            "value": 4
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "nodeId": "blathers"
+          }
+        },
+        {
+          "id": "WorldFlagChanged",
+          "payload": {
+            "flag": "donatedSeaBass",
+            "value": true
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "game",
+            "unlockId": "museum-sea-bass"
+          }
+        }
+      ],
+      "expectState": [
+        "sum(where(Inventories['p1'].slots, 'itemId', 'peach').count) == 1",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'sea-bass').count) == 0",
+        "Affinity['p1']['marshal'].value == 4",
+        "WorldFlags['donatedSeaBass'].value == true",
+        "has(WorldUnlocks['game'].unlocks, 'museum-sea-bass')"
+      ]
+    },
+    {
+      "name": "Online island visit, Dodo Airlines mail, item sharing and Mystery Island tour",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Host",
+            "ready": true,
+            "connected": true,
+            "location": "island",
+            "entityId": "res1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Visitor",
+            "ready": true,
+            "connected": true,
+            "location": "island",
+            "entityId": "res2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "res1",
+            "defId": "resident",
+            "owner": "p1",
+            "location": "island"
+          },
+          {
+            "entityId": "res2",
+            "defId": "resident",
+            "owner": "p2",
+            "location": "island"
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "island",
+            "map": "island_main"
+          },
+          {
+            "levelId": "mystery-island",
+            "map": "mystery_procgen"
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "apple",
+                "count": 3
+              }
+            ]
+          },
+          {
+            "containerId": "p2",
+            "slots": []
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p2",
+            "currency": "bells",
+            "amount": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SendMail",
+          "fields": {
+            "to": "p2",
+            "from": "p1",
+            "subject": "Welcome gift",
+            "itemId": "iron-nugget",
+            "count": 5,
+            "currency": "bells",
+            "amount": 1000
+          }
+        },
+        {
+          "send": "TakeMail",
+          "fields": {
+            "playerId": "p1",
+            "mailId": "mail#1"
+          }
+        },
+        {
+          "send": "TakeMail",
+          "fields": {
+            "playerId": "p2",
+            "mailId": "mail#1"
+          }
+        },
+        {
+          "send": "DropItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "apple",
+            "count": 1,
+            "at": "4,4"
+          }
+        },
+        {
+          "send": "PickUpItem",
+          "fields": {
+            "entityId": "item#1",
+            "containerId": "p2"
+          }
+        },
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "mystery-island",
+            "location": "tour"
+          }
+        },
+        {
+          "send": "MoveToLocation",
+          "fields": {
+            "entityId": "res1",
+            "location": "tour",
+            "at": "0,0"
+          }
+        },
+        {
+          "send": "Generate",
+          "fields": {
+            "seed": 42
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SendMail",
+          "fields": {
+            "to": "p2",
+            "from": "p1",
+            "itemId": "iron-nugget"
+          }
+        },
+        {
+          "send": "TakeMail",
+          "fields": {
+            "playerId": "p1",
+            "mailId": "mail#1"
+          },
+          "refused": true
+        },
+        {
+          "send": "TakeMail",
+          "fields": {
+            "playerId": "p2",
+            "mailId": "mail#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p2",
+            "itemId": "iron-nugget",
+            "count": 5
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p2",
+            "currency": "bells",
+            "amount": 1000
+          }
+        },
+        {
+          "send": "DropItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "apple",
+            "count": 1
+          }
+        },
+        {
+          "send": "PickUpItem",
+          "fields": {
+            "entityId": "item#1",
+            "containerId": "p2"
+          }
+        },
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "mystery-island",
+            "location": "tour"
+          }
+        },
+        {
+          "send": "MoveToLocation",
+          "fields": {
+            "entityId": "res1",
+            "location": "tour"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "MailArrived",
+          "payload": {
+            "mailId": "mail#1",
+            "to": "p2"
+          }
+        },
+        {
+          "id": "MailTaken",
+          "payload": {
+            "playerId": "p2",
+            "mailId": "mail#1"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p2",
+            "itemId": "iron-nugget",
+            "count": 5
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p2",
+            "currency": "bells",
+            "amount": 1000
+          }
+        },
+        {
+          "id": "ItemDropped",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "apple"
+          }
+        },
+        {
+          "id": "ItemPickedUp",
+          "payload": {
+            "containerId": "p2",
+            "itemId": "apple"
+          }
+        },
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "mystery-island"
+          }
+        },
+        {
+          "id": "LocationChanged",
+          "payload": {
+            "entityId": "res1",
+            "location": "tour"
+          }
+        }
+      ],
+      "expectState": [
+        "Mail['mail#1'].taken == true",
+        "Wallets['p2']['bells'].amount == 1000",
+        "sum(where(Inventories['p2'].slots, 'itemId', 'iron-nugget').count) == 5",
+        "sum(where(Inventories['p2'].slots, 'itemId', 'apple').count) == 1",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'apple').count) == 2",
+        "not exists(WorldItems['item#1'])",
+        "LevelState['tour'].levelId == 'mystery-island'",
+        "EntityRegistry['res1'].location == 'tour'"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: continuous; scopes: daily. Open-ended island simulation with no win/lose outcome; daily scope resets at 5:00 AM real time."
+    },
+    {
+      "table": "ResetDefs",
+      "rows": "daily (86400 s real-world clock for 5:00 AM island refresh) and weekly (604800 s for Daisy Mae / K.K. Slider)."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "bells (keptAcross saved) and nookMiles (keptAcross saved)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "stamina (min 0, max 10, default 0, atZero none) for fruit energy."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "eatFruit (instant, adds 1 stamina)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "resident (player character, movementProfile resident, startAttributes stamina 0), villagers (marshal, raymond, ankha, isabelle, tom-nook, blathers), and placed furniture/building entities."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "resident (walk, sprint, swim), villager-walk."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "player, villager, npc, tool, furniture, fish, bug, fossil."
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "villager-talk (instant), tree-shake (instant), workbench (instant)."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Tools (flimsy-axe, shovel, fishing-rod, net), materials (wood, hardwood, softwood, iron-nugget, stone), fruits (peach, apple, coconut; useEffect eatFruit, consumedOnUse true), DIY recipe cards, critters (sea-bass, tarantula), and furniture items."
+    },
+    {
+      "table": "LootTables",
+      "rows": "tree-shake-loot (wood, branches, bells, furniture leaf), rock-hit-loot (stone, iron-nugget, clay, bells), balloon-loot."
+    },
+    {
+      "table": "TileDefs",
+      "rows": "grass, sand, water, cliff, peach-tree (growth 3, needsWater false, harvest peach x3), turnip-patch, dug-hole."
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "tent, house-tier-1, house-tier-2, nooks-cranny, museum, wooden-bridge, diy-workbench, outdoor-chair."
+    },
+    {
+      "table": "RecipeDefs",
+      "rows": "flimsy-axe, shovel, wooden-chair, ironwood-dresser (where: workbench, requires learned DIY unlock ids)."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Nook's Cranny daily stock (flimsy-axe, wallpaper, outdoor-chair in bells, restocks round/daily), Nook Stop (nook-miles-ticket in nookMiles), and Tom Nook house-upgrade-1."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "diy-flimsy-axe, diy-ironwood-dresser, museum-sea-bass, museum-tarantula, island-3-stars."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "diy-tools (crafted x5, reward 500 nookMiles), island-welcomer, museum-curator."
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "isabelle-morning, tom-nook-loan, blathers-donate (with choices and DialogueDefs.sends to remove specimen and grant WorldUnlocks), and villager nodes (marshal, marshal-gift)."
+    },
+    {
+      "table": "RelationshipDefs",
+      "rows": "Per-villager affinity levels (1-6, true-friend at 5+), loved/liked gifts, dailyLimit 1 gift per day."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "villager-daily (schedule by Calendar.timeOfDay and Weather.today: plaza stroll, fishing, crafting at home, sleeping)."
+    },
+    {
+      "table": "WeatherDefs",
+      "rows": "spring, summer, autumn, winter weather weights (sunny, rain, snow, meteor-shower)."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "island (main overworld), player-house, nooks-cranny, museum, mystery-island (procgen)."
+    },
+    {
+      "table": "GenDefs",
+      "rows": "mystery-island layout rules (island perimeter, river, cliff tier, resource rocks and trees)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Real-world clock, 5:00 AM daily reset & offline time",
+      "to": "resets (StartResets, PlayerSeen, ResetDefs) + calendar (SkipTo, DayStarted) + weather",
+      "how": "Real-time reset:daily timer closes the daily scope, clears daily shop/gift counts, advances Calendar.day at 5:00 AM, rolls Weather, and triggers Isabelle's morning broadcast."
+    },
+    {
+      "concept": "Island terrain, trees, flowers, crops & terraforming",
+      "to": "tilemap (Tiles saved, TileDefs, SetTile, ActOnCell) + attributes (stamina)",
+      "how": "Persistent layered grid stores terrain, crops, and trees; shaking/harvesting ready fruit trees gives items via CellActed, while uprooting whole trees spends fruit stamina."
+    },
+    {
+      "concept": "Houses, bridges, inclines & outdoor furniture",
+      "to": "building (Structures saved, StructureDefs, PlaceStructure, UpgradeStructure)",
+      "how": "Placing checks footprint and currency/materials; paying off Tom Nook's loan triggers UpgradeStructure from tent/tier-1 to tier-2."
+    },
+    {
+      "concept": "Pockets, storage & dropped items",
+      "to": "inventory (Inventories saved, WorldItems, AddItem, UseItem, DropItem, PickUpItem) + pickups",
+      "how": "Player pockets and home storage are saved Inventories; tools and fruit use ItemDefs.useEffect or tileAction; shaking trees and hitting rocks roll LootTables."
+    },
+    {
+      "concept": "DIY crafting & learned recipes",
+      "to": "production (Craft, RecipeDefs) + progression (Profile.unlocks)",
+      "how": "Workbenches craft RecipeDefs from player pockets, incrementing the crafted tally and Nook Miles progress."
+    },
+    {
+      "concept": "Bells, Nook Miles, Nook's Cranny & Nook Stop",
+      "to": "economy (Wallets saved, CurrencyDefs) + shop (Purchase, Sell) + objectives (ObjectiveDefs)",
+      "how": "Nook Miles tasks pay into Wallets via ObjectiveCompleted; Nook's Cranny and Nook Stop sell daily rotating items and permanent upgrades."
+    },
+    {
+      "concept": "Villager friendships, gifts & daily schedules",
+      "to": "dialogue (DialogueDefs.sends) + relationships (Affinity saved) + ai + pathfinding",
+      "how": "Interacting starts villager dialogue; gifting inside dialogue removes the item and calls AdjustAffinity; AI schedules follow Calendar.timeOfDay and Weather."
+    },
+    {
+      "concept": "Museum donations & mystery islands",
+      "to": "progression (WorldUnlocks saved) + levels + procgen (Generate)",
+      "how": "Donating specimens to Blathers writes shared WorldUnlocks ('game'); flying to a mystery island generates a seeded layout via procgen."
+    },
+    {
+      "concept": "Online island visits & Dodo Airlines mail",
+      "to": "online (net-authoritative) + communication + market (SendMail, TakeMail, Mail)",
+      "how": "Host acts as authority for up to 7 visitors; players exchange letters and attached items/Bells via Mail."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Core services & schedulers (director, bus, flow, clock, links, resets)",
+      "home": "Autoload singletons (EventBus, GameFlow, RealClock, Links, ResetScheduler). rules-authority maps to the host's multiplayer authority so visitors cannot mutate island state directly."
+    },
+    {
+      "thing": "Island world, terrain & structures (Tiles, Structures, Calendar, Weather)",
+      "home": "Island.tscn root Node3D with MultiplayerSynchronizer; Tiles as a multi-layer GridMap + Dictionary saved to user://island_save.cfg; Structures as instanced PackedScenes."
+    },
+    {
+      "thing": "Player character, pockets, stamina & profile (Players, Inventories, Wallets, AttributeState, Profile)",
+      "home": "Resident.tscn (CharacterBody3D + Camera3D) owned by peer id; saved data serialized via FileAccess in user://resident_save.cfg."
+    },
+    {
+      "thing": "Villagers & AI schedules (AiState, Paths, Affinity)",
+      "home": "Villager.tscn (CharacterBody3D + NavigationAgent3D) reading Calendar.timeOfDay and Weather.today; Affinity stored as a Dictionary keyed by (playerId, villagerId) on the Save autoload."
+    },
+    {
+      "thing": "Menus & HUD (DialogueBox, NookShop, DIY Workbench, NookPhone, Mail)",
+      "home": "Control scenes on a CanvasLayer driven by menus (readsAny menu, sends choice) and hud (readsAny hud)."
+    },
+    {
+      "thing": "Content tables (ItemDefs, RecipeDefs, StructureDefs, DialogueDefs, ShopDefs, TileDefs, WeatherDefs)",
+      "home": "Custom Godot Resource (.tres) files loaded at startup by the Content autoload."
+    },
+    {
+      "thing": "Online visits (MultiplayerAPI, ENet/WebRTC)",
+      "home": "MultiplayerAPI with ENetMultiplayerPeer opened when Dodo Airlines gates open; MultiplayerSynchronizer replicates Tiles, Structures, Weather and Players."
+    }
+  ],
+  "review": {
+    "score": 8,
+    "fitPercent": 85,
+    "verdict": "fits",
+    "summary": "Animal Crossing: New Horizons maps cleanly onto Forge v1.2 using 26 modules and 0 extensions, with all 6 core gameplay scenarios passing and all 23 content tables tuned. The v1.2 additions—especially resets, DialogueDefs.sends, WorldFlags, WorldUnlocks, market mail, and per-player/per-entity lifetimes—cover the island life-sim loop without custom systems, though several content-table fields (shop stock, villager daily gift limits, AI schedules, and tool durability) are not yet enforced by command effects.",
+    "strengths": [
+      "The resets, calendar, weather, and tilemap modules compose cleanly to express the 5:00 AM real-time island refresh, daily weather roll, crop/tree growth, and Isabelle's morning broadcast.",
+      "DialogueDefs.sends and SetWorldFlag allow villager gifting (RemoveItem + AdjustAffinity) and Blathers museum donations (RemoveItem + shared WorldUnlocks for 'game') to run directly from dialogue without bespoke links.",
+      "Per-scope and per-holder lifetimes (saved Inventories, Tiles, Structures, Affinity, WorldUnlocks, and daily/never ShopStock) match ACNH's persistent island and resident progression.",
+      "The market module (SendMail, TakeMail) and online/levels/procgen modules express Dodo Airlines mail, item dropping/picking up, and Mystery Island tours using standard commands.",
+      "Command refuse checks cleanly validate crafting inputs, structure footprints, wallet balances, and mail recipient ownership."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves the 86400s real-world reset timer closes the daily scope (clearing ShopStock), advances Calendar.day to 5:00 AM via SkipTo, grows watered crops/trees, rolls sunny weather, and starts Isabelle's morning dialogue.",
+      "Scenario 2 proves ActOnCell harvests ready peach trees into Inventories, eating a peach applies eatFruit to raise stamina, and using a shovel with the dig-with-stamina link spends 1 stamina and clears the tree tile.",
+      "Scenario 3 proves Craft consumes wood, produces a wooden chair, increments the crafted tally, advances and completes the Nook Miles objective, grants 500 Nook Miles, and refuses a second craft once wood is exhausted.",
+      "Scenario 4 proves PlaceStructure spawns a workbench and refuses overlapping placement on the same cell, Purchase buys a flimsy axe and house-tier-2 unlock (triggering UpgradeStructure to house-tier-2), and refuses a repeat purchase when Bells are insufficient.",
+      "Scenario 5 proves interacting with Marshal and Blathers opens DialogueDefs trees, where choosing give-gift removes a peach and raises Affinity, and choosing donate-seabass sets a WorldFlag and grants a shared museum unlock.",
+      "Scenario 6 proves Dodo Airlines mail delivery (including refusing TakeMail by the wrong player), DropItem/PickUpItem sharing between host and visitor, and LoadLevel/MoveToLocation/Generate for a Mystery Island tour."
+    ],
+    "gaps": [
+      "Real-world calendar catch-up and local clock mismatch (Scenario 1 / resets & calendar): StartResets only ticks inside an active session, and OfflineTimePassed only reports elapsed seconds without advancing Calendar to the real-world date or running missed 5:00 AM resets. Also, resets requires the persistent-backend capability even though ACNH uses the console's local clock.",
+      "ShopDefs.stock is not enforced or decremented (Scenario 4 / shop): Purchase checks Wallets and materials but never checks or decrements ShopStock.left, and shop has no reaction on ScopeStarted to restock daily/round offers. In Scenario 4, the second house-upgrade-1 purchase was refused only due to insufficient Bells, not exhausted stock.",
+      "RelationshipDefs.dailyLimit and gift preferences are not enforced (Scenario 5 / relationships): AdjustAffinity increments todayCount but has no refuse check against RelationshipDefs.dailyLimit or weeklyLimit, and does not read RelationshipDefs.gifts to scale affinity by loved/liked/disliked items.",
+      "AiDefs.schedule is not automated (Villager AI mechanic / ai): AiDefs defines a schedule by time of day and weather, but the ai system does not listen to TimeAdvanced or DayStarted to update AiState via SetAiGoal.",
+      "Opaque Mystery Island generation and unvalidated recipe unlocks (Scenario 6 & Scenario 3 / procgen & production): Generate has no effect (so Mystery Island layout generation is opaque in dry runs), and Craft only checks RecipeDefs.inputs in its refuse rule without checking RecipeDefs.requires unlocks (unlike SetRecipe).",
+      "Missing content fields for life-sim tuning (tuningGaps): ItemDefs lacks tool durability/maxUses, Inventories lacks maxSlots pocket capacity, TileDefs lacks cliff elevation/water-carving for terraforming, StructureDefs lacks multi-room interior expansion, and ShopDefs lacks a rotating daily-slot pool.",
+      "Godot engine-mapping problems (ports, roles & homes): Godot's hidden-info capability is marked 'partial', raising a warning on ChatLog (authority 'group') even though island visit chat is visible to all visitors; resets forces persistent-backend on Godot despite using local FileAccess + OS clock; roles.board maps to 2D TileMapLayer/Node2D rather than 3D GridMap; and homes.location maps to SubViewport rather than swapping Node3D scenes via SceneTree."
+    ],
+    "recommendations": [
+      "In shop (Purchase and ShopStock), check ShopStock[cmd.offerId].left > 0 in Purchase.refuse, decrement ShopStock.left in Purchase.effect, and add a shop reaction on ScopeStarted/DayStarted to reset ShopStock for offers matching restocks.",
+      "In relationships (AdjustAffinity), add a refuse condition checking Affinity[cmd.a][cmd.b].todayCount < RelationshipDefs[cmd.b].dailyLimit (when defined) and clear todayCount on daily ScopeEnded.",
+      "In ai, add a reaction on TimeAdvanced and DayStarted that reads AiDefs.schedule against Calendar.timeOfDay and Weather.today and sends SetAiGoal.",
+      "In resets, allow local-clock mode without requiring persistent-backend, and add a reaction or command helper on OfflineTimePassed to fast-forward Calendar days and missed daily resets.",
+      "In production, have Craft.refuse check RecipeDefs[cmd.recipeId].requires against Profile.unlocks and WorldUnlocks (matching SetRecipe), and give procgen's Generate a minimal effect writing Layout.seed.",
+      "Add optional fields to core data tables: ItemDefs.maxUses, Inventories.maxSlots, and TileDefs.elevation."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Real-time social life sim",
+      "signatureMechanics": [
+        "Real-world clock and calendar syncing with daily 5:00 AM resets, weather, and seasonal events",
+        "Persistent editable island tilemap with crops, fruit trees, terraforming, and outdoor structure placement",
+        "Resource gathering, DIY recipe crafting, and tool/stamina interactions",
+        "Dual-currency economy with rotating daily shops, home loan upgrades, and milestone objectives",
+        "Villager friendships with daily gift limits, branching dialogue, and scheduled AI routines",
+        "Shared museum unlocks and peer-hosted online island visits with mail and item sharing"
+      ],
+      "modulesThatMatter": [
+        "resets",
+        "calendar",
+        "weather",
+        "tilemap",
+        "building",
+        "inventory",
+        "production",
+        "economy",
+        "shop",
+        "objectives",
+        "progression",
+        "dialogue",
+        "relationships",
+        "ai",
+        "market",
+        "online",
+        "levels",
+        "procgen"
+      ],
+      "questionsThatWouldPickThis": [
+        "Does your game sync to the real-world clock and calendar, refreshing shops, weather, and daily tasks at a fixed hour even when the player is offline?",
+        "Do players customize a persistent island or town by placing buildings, furniture, crops, and paths on a grid?",
+        "Do players gather materials to craft tools and furniture from learned recipes, and spend earned currencies on rotating shop items and home upgrades?",
+        "Do players build friendships with AI villagers through daily conversations, gifts, and time-of-day routines?",
+        "Is progression open-ended with no win/lose state, driven by milestone objectives and shared collection unlocks?",
+        "Can a host invite a small group of friends to visit their saved world and exchange letters or items?"
+      ],
+      "missingSettings": [
+        "Clock sync authority (local device real-world clock vs. persistent server clock) under time.",
+        "Shared-island save ownership (multiple local resident profiles sharing one persistent world save) under save/world.",
+        "Peer-hosted visit multiplayer (drop-in visits to a player's saved world + async mail without a persistent backend server) under players/online."
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "continuous",
+        "scopes": [
+          "daily"
+        ],
+        "settleOrder": {
+          "daily": [
+            "tilemap"
+          ]
+        },
+        "phases": [
+          "playing"
+        ],
+        "roundsToPlay": 0,
+        "eventOrder": {}
+      }
+    ],
+    "ResetDefs": [
+      {
+        "resetId": "daily",
+        "scope": "daily",
+        "everySeconds": 86400
+      },
+      {
+        "resetId": "weekly",
+        "scope": "weekly",
+        "everySeconds": 604800
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "bells",
+        "start": 0,
+        "max": 999999999,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "nookMiles",
+        "start": 0,
+        "max": 9999999,
+        "keptAcross": "saved"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "stamina",
+        "min": 0,
+        "max": 10,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "eatFruit",
+        "duration": "instant",
+        "attribute": "stamina",
+        "attributeChange": "add",
+        "amount": 1
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "resident",
+        "prefab": "Resident.tscn",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "stamina": 0
+        },
+        "maxAttributes": {
+          "stamina": 10
+        },
+        "dataLifetime": "saved",
+        "movementProfile": "resident"
+      },
+      {
+        "defId": "marshal",
+        "prefab": "Villager.tscn",
+        "startTags": [
+          "villager"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "villager-walk"
+      },
+      {
+        "defId": "raymond",
+        "prefab": "Villager.tscn",
+        "startTags": [
+          "villager"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "villager-walk"
+      },
+      {
+        "defId": "ankha",
+        "prefab": "Villager.tscn",
+        "startTags": [
+          "villager"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "villager-walk"
+      },
+      {
+        "defId": "isabelle",
+        "prefab": "Villager.tscn",
+        "startTags": [
+          "npc",
+          "villager"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "villager-walk"
+      },
+      {
+        "defId": "tom-nook",
+        "prefab": "Villager.tscn",
+        "startTags": [
+          "npc",
+          "villager"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "villager-walk"
+      },
+      {
+        "defId": "blathers",
+        "prefab": "Villager.tscn",
+        "startTags": [
+          "npc",
+          "villager"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "villager-walk"
+      },
+      {
+        "defId": "workbench-ent",
+        "prefab": "Workbench.tscn",
+        "startTags": [
+          "workbench",
+          "furniture"
+        ],
+        "dataLifetime": "saved"
+      },
+      {
+        "defId": "house-ent",
+        "prefab": "PlayerHouse.tscn",
+        "startTags": [
+          "furniture"
+        ],
+        "dataLifetime": "saved"
+      },
+      {
+        "defId": "nooks-cranny-ent",
+        "prefab": "NooksCranny.tscn",
+        "startTags": [
+          "furniture"
+        ],
+        "dataLifetime": "saved"
+      },
+      {
+        "defId": "museum-ent",
+        "prefab": "Museum.tscn",
+        "startTags": [
+          "furniture"
+        ],
+        "dataLifetime": "saved"
+      },
+      {
+        "defId": "bridge-ent",
+        "prefab": "WoodenBridge.tscn",
+        "startTags": [
+          "furniture"
+        ],
+        "dataLifetime": "saved"
+      },
+      {
+        "defId": "chair-ent",
+        "prefab": "OutdoorChair.tscn",
+        "startTags": [
+          "furniture"
+        ],
+        "dataLifetime": "saved"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "resident",
+        "rule": "move-character",
+        "speed": 3.5,
+        "accel": 18,
+        "jump": 0,
+        "dash": 0,
+        "actions": {
+          "sprint": {
+            "speedMultiplier": 1.6
+          },
+          "swim": {
+            "speedMultiplier": 0.6
+          }
+        },
+        "tuning": {
+          "sprintSpeed": 5.6,
+          "swimSpeed": 2.1
+        }
+      },
+      {
+        "profileId": "villager-walk",
+        "rule": "move-character",
+        "speed": 2,
+        "accel": 10,
+        "jump": 0,
+        "dash": 0
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "player"
+      },
+      {
+        "tag": "villager"
+      },
+      {
+        "tag": "npc",
+        "parent": "villager"
+      },
+      {
+        "tag": "tool"
+      },
+      {
+        "tag": "furniture"
+      },
+      {
+        "tag": "workbench",
+        "parent": "furniture"
+      },
+      {
+        "tag": "fish"
+      },
+      {
+        "tag": "bug"
+      },
+      {
+        "tag": "fossil"
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "villager-talk",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 2
+      },
+      {
+        "defId": "tree-shake",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 1.5
+      },
+      {
+        "defId": "workbench",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 2
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "flimsy-axe",
+        "stack": 1,
+        "price": 800,
+        "sellPrice": 200,
+        "consumedOnUse": false,
+        "states": [
+          "intact",
+          "broken"
+        ]
+      },
+      {
+        "itemId": "shovel",
+        "stack": 1,
+        "price": 800,
+        "sellPrice": 200,
+        "tileAction": "dig-tree",
+        "consumedOnUse": false
+      },
+      {
+        "itemId": "fishing-rod",
+        "stack": 1,
+        "price": 800,
+        "sellPrice": 200,
+        "consumedOnUse": false
+      },
+      {
+        "itemId": "net",
+        "stack": 1,
+        "price": 800,
+        "sellPrice": 200,
+        "consumedOnUse": false
+      },
+      {
+        "itemId": "wood",
+        "stack": 30,
+        "sellPrice": 60
+      },
+      {
+        "itemId": "hardwood",
+        "stack": 30,
+        "sellPrice": 60
+      },
+      {
+        "itemId": "softwood",
+        "stack": 30,
+        "sellPrice": 60
+      },
+      {
+        "itemId": "iron-nugget",
+        "stack": 30,
+        "sellPrice": 375
+      },
+      {
+        "itemId": "stone",
+        "stack": 30,
+        "sellPrice": 75
+      },
+      {
+        "itemId": "clay",
+        "stack": 30,
+        "sellPrice": 100
+      },
+      {
+        "itemId": "branch",
+        "stack": 30,
+        "sellPrice": 5
+      },
+      {
+        "itemId": "peach",
+        "stack": 10,
+        "useEffect": "eatFruit",
+        "consumedOnUse": true,
+        "sellPrice": 100
+      },
+      {
+        "itemId": "apple",
+        "stack": 10,
+        "useEffect": "eatFruit",
+        "consumedOnUse": true,
+        "sellPrice": 500
+      },
+      {
+        "itemId": "coconut",
+        "stack": 10,
+        "useEffect": "eatFruit",
+        "consumedOnUse": true,
+        "sellPrice": 250
+      },
+      {
+        "itemId": "wooden-chair",
+        "stack": 1,
+        "sellPrice": 720,
+        "worldEntity": "chair-ent"
+      },
+      {
+        "itemId": "ironwood-dresser",
+        "stack": 1,
+        "sellPrice": 3675
+      },
+      {
+        "itemId": "outdoor-chair",
+        "stack": 1,
+        "price": 1200,
+        "sellPrice": 300,
+        "worldEntity": "chair-ent"
+      },
+      {
+        "itemId": "sea-bass",
+        "stack": 1,
+        "sellPrice": 400
+      },
+      {
+        "itemId": "tarantula",
+        "stack": 1,
+        "sellPrice": 8000
+      },
+      {
+        "itemId": "nook-miles-ticket",
+        "stack": 10,
+        "sellPrice": 10000
+      }
+    ],
+    "LootTables": [
+      {
+        "tableId": "tree-shake-loot",
+        "entries": [
+          {
+            "itemId": "branch",
+            "weight": 70,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "wood",
+            "weight": 20,
+            "chance": 0.5,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "outdoor-chair",
+            "weight": 10,
+            "chance": 0.1,
+            "min": 1,
+            "max": 1
+          }
+        ]
+      },
+      {
+        "tableId": "rock-hit-loot",
+        "entries": [
+          {
+            "itemId": "stone",
+            "weight": 45,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "clay",
+            "weight": 30,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "iron-nugget",
+            "weight": 25,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          }
+        ]
+      },
+      {
+        "tableId": "balloon-loot",
+        "entries": [
+          {
+            "itemId": "iron-nugget",
+            "weight": 40,
+            "chance": 1,
+            "min": 5,
+            "max": 5
+          },
+          {
+            "itemId": "outdoor-chair",
+            "weight": 40,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "clay",
+            "weight": 20,
+            "chance": 1,
+            "min": 5,
+            "max": 5
+          }
+        ]
+      }
+    ],
+    "TileDefs": [
+      {
+        "tileId": "grass",
+        "layer": "ground",
+        "walkable": true
+      },
+      {
+        "tileId": "sand",
+        "layer": "ground",
+        "walkable": true
+      },
+      {
+        "tileId": "water",
+        "layer": "ground",
+        "walkable": false
+      },
+      {
+        "tileId": "cliff",
+        "layer": "ground",
+        "walkable": false
+      },
+      {
+        "tileId": "peach-tree",
+        "layer": "crop",
+        "walkable": false,
+        "states": [
+          "growing",
+          "ready"
+        ],
+        "growth": 3,
+        "needsWater": false,
+        "harvest": {
+          "itemId": "peach",
+          "count": 3
+        }
+      },
+      {
+        "tileId": "turnip-patch",
+        "layer": "crop",
+        "walkable": true,
+        "states": [
+          "dry",
+          "watered",
+          "ready"
+        ],
+        "growth": 2,
+        "needsWater": true
+      },
+      {
+        "tileId": "dug-hole",
+        "layer": "crop",
+        "walkable": false
+      },
+      {
+        "tileId": "empty",
+        "layer": "crop",
+        "walkable": true
+      }
+    ],
+    "StructureDefs": [
+      {
+        "structureId": "tent",
+        "footprint": [
+          "0,0",
+          "1,0",
+          "0,1",
+          "1,1"
+        ],
+        "cost": 0,
+        "currency": "bells",
+        "entityDef": "house-ent",
+        "upgradesTo": [
+          "house-tier-1"
+        ]
+      },
+      {
+        "structureId": "house-tier-1",
+        "footprint": [
+          "0,0",
+          "1,0",
+          "0,1",
+          "1,1"
+        ],
+        "cost": 0,
+        "currency": "bells",
+        "entityDef": "house-ent",
+        "upgradesTo": [
+          "house-tier-2"
+        ]
+      },
+      {
+        "structureId": "house-tier-2",
+        "footprint": [
+          "0,0",
+          "1,0",
+          "0,1",
+          "1,1"
+        ],
+        "cost": 0,
+        "currency": "bells",
+        "entityDef": "house-ent",
+        "upgradesTo": []
+      },
+      {
+        "structureId": "nooks-cranny",
+        "footprint": "4x3",
+        "cost": 0,
+        "currency": "bells",
+        "entityDef": "nooks-cranny-ent",
+        "upgradesTo": []
+      },
+      {
+        "structureId": "museum",
+        "footprint": "5x4",
+        "cost": 0,
+        "currency": "bells",
+        "entityDef": "museum-ent",
+        "upgradesTo": []
+      },
+      {
+        "structureId": "wooden-bridge",
+        "footprint": "4x2",
+        "cost": 98000,
+        "currency": "bells",
+        "entityDef": "bridge-ent",
+        "upgradesTo": []
+      },
+      {
+        "structureId": "diy-workbench",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 0,
+        "currency": "bells",
+        "materials": [
+          {
+            "itemId": "wood",
+            "count": 5
+          }
+        ],
+        "entityDef": "workbench-ent",
+        "upgradesTo": []
+      },
+      {
+        "structureId": "outdoor-chair",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 1200,
+        "currency": "bells",
+        "refund": 300,
+        "entityDef": "chair-ent",
+        "upgradesTo": []
+      }
+    ],
+    "RecipeDefs": [
+      {
+        "recipeId": "flimsy-axe",
+        "inputs": [
+          {
+            "itemId": "branch",
+            "count": 5
+          },
+          {
+            "itemId": "stone",
+            "count": 1
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "flimsy-axe",
+            "count": 1
+          }
+        ],
+        "seconds": 2,
+        "where": "workbench",
+        "requires": [
+          "diy-flimsy-axe"
+        ]
+      },
+      {
+        "recipeId": "shovel",
+        "inputs": [
+          {
+            "itemId": "hardwood",
+            "count": 5
+          },
+          {
+            "itemId": "iron-nugget",
+            "count": 1
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "shovel",
+            "count": 1
+          }
+        ],
+        "seconds": 2,
+        "where": "workbench",
+        "requires": []
+      },
+      {
+        "recipeId": "wooden-chair",
+        "inputs": [
+          {
+            "itemId": "wood",
+            "count": 6
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "wooden-chair",
+            "count": 1
+          }
+        ],
+        "seconds": 2,
+        "where": "workbench",
+        "requires": []
+      },
+      {
+        "recipeId": "ironwood-dresser",
+        "inputs": [
+          {
+            "itemId": "wood",
+            "count": 7
+          },
+          {
+            "itemId": "iron-nugget",
+            "count": 4
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "ironwood-dresser",
+            "count": 1
+          }
+        ],
+        "seconds": 3,
+        "where": "workbench",
+        "requires": [
+          "diy-ironwood-dresser"
+        ]
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "buy-flimsy-axe",
+        "sells": "flimsy-axe",
+        "price": 800,
+        "currency": "bells",
+        "kind": "item",
+        "stock": 1,
+        "restocks": "daily"
+      },
+      {
+        "offerId": "buy-outdoor-chair",
+        "sells": "outdoor-chair",
+        "price": 1200,
+        "currency": "bells",
+        "kind": "item",
+        "stock": 1,
+        "restocks": "daily"
+      },
+      {
+        "offerId": "nook-miles-ticket",
+        "sells": "nook-miles-ticket",
+        "price": 2000,
+        "currency": "nookMiles",
+        "kind": "item",
+        "stock": 99,
+        "restocks": "daily"
+      },
+      {
+        "offerId": "house-upgrade-1",
+        "sells": "house-tier-2",
+        "price": 98000,
+        "currency": "bells",
+        "kind": "unlock",
+        "stock": 1,
+        "restocks": "never"
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "diy-flimsy-axe",
+        "requires": [],
+        "grants": [
+          "flimsy-axe"
+        ]
+      },
+      {
+        "unlockId": "diy-ironwood-dresser",
+        "requires": [],
+        "grants": [
+          "ironwood-dresser"
+        ]
+      },
+      {
+        "unlockId": "museum-sea-bass",
+        "requires": [],
+        "grants": [
+          "museum-sea-bass"
+        ]
+      },
+      {
+        "unlockId": "museum-tarantula",
+        "requires": [],
+        "grants": [
+          "museum-tarantula"
+        ]
+      },
+      {
+        "unlockId": "island-3-star",
+        "requires": [],
+        "grants": [
+          "kk-slider-concert"
+        ]
+      },
+      {
+        "unlockId": "house-tier-2",
+        "requires": [],
+        "grants": [
+          "house-tier-2"
+        ]
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "diy-tools",
+        "counts": {
+          "event": "ItemProduced",
+          "target": "crafted"
+        },
+        "required": 5,
+        "perPlayer": true,
+        "reward": {
+          "currency": "nookMiles",
+          "amount": 500
+        },
+        "lists": [
+          "nook-miles"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "island-welcomer",
+        "counts": {
+          "event": "DayStarted",
+          "target": "days"
+        },
+        "required": 3,
+        "perPlayer": true,
+        "reward": {
+          "currency": "nookMiles",
+          "amount": 300
+        },
+        "lists": [
+          "nook-miles"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "museum-curator",
+        "counts": {
+          "event": "Unlocked",
+          "target": "museum"
+        },
+        "required": 10,
+        "perPlayer": false,
+        "reward": {
+          "currency": "nookMiles",
+          "amount": 1000
+        },
+        "lists": [
+          "nook-miles"
+        ],
+        "total": true
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "isabelle-morning",
+        "speaker": "isabelle",
+        "line": "Good morning! Today is a new day on the island.",
+        "priority": 1
+      },
+      {
+        "nodeId": "tom-nook-loan",
+        "speaker": "tom-nook",
+        "line": "Yes, yes! Ready to talk about your home loan?",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "pay-loan",
+            "next": ""
+          }
+        ]
+      },
+      {
+        "nodeId": "blathers",
+        "speaker": "blathers",
+        "line": "Hoo! Have you a specimen to donate?",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "donate-seabass",
+            "next": "blathers-donate",
+            "setsFlag": "donatedSeaBass",
+            "value": true
+          }
+        ]
+      },
+      {
+        "nodeId": "blathers-donate",
+        "speaker": "blathers",
+        "line": "Splendid! A sea bass for the museum!",
+        "priority": 1,
+        "sends": [
+          {
+            "send": "RemoveItem",
+            "set": {
+              "containerId": "p1",
+              "itemId": "sea-bass",
+              "count": 1
+            }
+          },
+          {
+            "send": "GrantUnlock",
+            "set": {
+              "playerId": "p1",
+              "unlockId": "museum-sea-bass",
+              "for": "game"
+            }
+          }
+        ]
+      },
+      {
+        "nodeId": "marshal",
+        "speaker": "marshal",
+        "line": "Hey sulky! What's up?",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "give-gift",
+            "next": "marshal-gift"
+          },
+          {
+            "choiceId": "bye",
+            "next": ""
+          }
+        ]
+      },
+      {
+        "nodeId": "marshal-gift",
+        "speaker": "marshal",
+        "line": "A peach! Thanks!",
+        "priority": 1,
+        "sends": [
+          {
+            "send": "RemoveItem",
+            "set": {
+              "containerId": "p1",
+              "itemId": "peach",
+              "count": 1
+            }
+          },
+          {
+            "send": "AdjustAffinity",
+            "set": {
+              "a": "p1",
+              "b": "marshal",
+              "amount": 2,
+              "reason": "gift"
+            }
+          }
+        ]
+      }
+    ],
+    "RelationshipDefs": [
+      {
+        "with": "marshal",
+        "levels": [
+          0,
+          30,
+          60,
+          100,
+          150,
+          200
+        ],
+        "gifts": {
+          "loved": [
+            "peach",
+            "wooden-chair"
+          ],
+          "liked": [
+            "apple",
+            "coconut"
+          ],
+          "disliked": [
+            "branch"
+          ]
+        },
+        "dailyLimit": 1,
+        "weeklyLimit": 7,
+        "decay": 0,
+        "birthday": "09-29"
+      },
+      {
+        "with": "raymond",
+        "levels": [
+          0,
+          30,
+          60,
+          100,
+          150,
+          200
+        ],
+        "gifts": {
+          "loved": [
+            "ironwood-dresser"
+          ],
+          "liked": [
+            "peach",
+            "apple"
+          ],
+          "disliked": [
+            "branch"
+          ]
+        },
+        "dailyLimit": 1,
+        "weeklyLimit": 7,
+        "decay": 0,
+        "birthday": "10-01"
+      },
+      {
+        "with": "ankha",
+        "levels": [
+          0,
+          30,
+          60,
+          100,
+          150,
+          200
+        ],
+        "gifts": {
+          "loved": [
+            "coconut"
+          ],
+          "liked": [
+            "peach",
+            "apple"
+          ],
+          "disliked": [
+            "branch"
+          ]
+        },
+        "dailyLimit": 1,
+        "weeklyLimit": 7,
+        "decay": 0,
+        "birthday": "09-22"
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "villager-daily",
+        "behaviour": "schedule-utility",
+        "senses": [
+          "vision"
+        ],
+        "abilities": [],
+        "schedule": [
+          {
+            "fromHour": 6,
+            "toHour": 10,
+            "goal": "stroll-plaza",
+            "weather": "sunny"
+          },
+          {
+            "fromHour": 10,
+            "toHour": 17,
+            "goal": "fish-river",
+            "weather": "any"
+          },
+          {
+            "fromHour": 17,
+            "toHour": 22,
+            "goal": "craft-home",
+            "weather": "any"
+          },
+          {
+            "fromHour": 22,
+            "toHour": 6,
+            "goal": "sleep",
+            "weather": "any"
+          }
+        ]
+      }
+    ],
+    "WeatherDefs": [
+      {
+        "season": "spring",
+        "kinds": [
+          {
+            "kind": "sunny",
+            "weight": 70
+          },
+          {
+            "kind": "rain",
+            "weight": 25
+          },
+          {
+            "kind": "meteor-shower",
+            "weight": 5
+          }
+        ],
+        "forcedDays": []
+      },
+      {
+        "season": "summer",
+        "kinds": [
+          {
+            "kind": "sunny",
+            "weight": 65
+          },
+          {
+            "kind": "rain",
+            "weight": 30
+          },
+          {
+            "kind": "meteor-shower",
+            "weight": 5
+          }
+        ],
+        "forcedDays": []
+      },
+      {
+        "season": "autumn",
+        "kinds": [
+          {
+            "kind": "sunny",
+            "weight": 60
+          },
+          {
+            "kind": "rain",
+            "weight": 35
+          },
+          {
+            "kind": "meteor-shower",
+            "weight": 5
+          }
+        ],
+        "forcedDays": []
+      },
+      {
+        "season": "winter",
+        "kinds": [
+          {
+            "kind": "sunny",
+            "weight": 55
+          },
+          {
+            "kind": "snow",
+            "weight": 40
+          },
+          {
+            "kind": "meteor-shower",
+            "weight": 5
+          }
+        ],
+        "forcedDays": []
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "island",
+        "map": "island_main",
+        "tags": [
+          "overworld"
+        ]
+      },
+      {
+        "levelId": "player-house",
+        "map": "house_interior",
+        "tags": [
+          "interior"
+        ]
+      },
+      {
+        "levelId": "nooks-cranny",
+        "map": "shop_interior",
+        "tags": [
+          "shop",
+          "interior"
+        ]
+      },
+      {
+        "levelId": "museum",
+        "map": "museum_interior",
+        "tags": [
+          "interior"
+        ]
+      },
+      {
+        "levelId": "mystery-island",
+        "map": "mystery_procgen",
+        "tags": [
+          "procgen"
+        ]
+      }
+    ],
+    "GenDefs": [
+      {
+        "pieces": [
+          "beach-perimeter",
+          "river-mouth",
+          "cliff-tier",
+          "rock-node",
+          "fruit-tree"
+        ],
+        "rules": [
+          "single-island-loop",
+          "4-rocks",
+          "1-message-bottle"
+        ],
+        "size": "64x64",
+        "chunkSize": 16,
+        "generateAhead": 1,
+        "resources": {
+          "rock": [
+            "stone",
+            "clay",
+            "iron-nugget"
+          ],
+          "tree": [
+            "wood",
+            "hardwood",
+            "softwood",
+            "peach"
+          ]
+        }
+      }
+    ]
+  },
+  "tuningNote": "Values such as Bell prices, sell prices, Nook Miles rewards, villager birthdays and daily gift limits come from Animal Crossing: New Horizons; movement speeds (tiles per second), stamina cap (10) and craft durations (seconds) are designed to fit the model.",
+  "tuningGaps": [
+    "ItemDefs has no tool durability or maxUses field (flimsy tools break after a set number of uses in ACNH).",
+    "Inventories has no maxSlots capacity field (ACNH pockets are capped at 20-40 slots).",
+    "StructureDefs has no interior room grid or multi-room expansion layout (house upgrades add rooms, not just exterior tier swaps).",
+    "TileDefs has no elevation/cliff-tier or water-carving property for Island Designer terraforming.",
+    "ShopDefs has no rotating daily-slot pool (Nook's Cranny picks random furniture/wallpaper per day from a pool)."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Godot can only partly do data only one player may see (needed by ChatLog (seen by a group only)). Check the limits before building.",
+        "ids": [
+          "hidden-info"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerLeft (from Players).",
+        "ids": [
+          "players",
+          "PlayerLeft"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldFlagChanged (from Dialogue).",
+        "ids": [
+          "dialogue",
+          "WorldFlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkGenerated (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkGenerated"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkLoaded (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkUnloaded (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkUnloaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PickupSpawned (from Pickups and loot).",
+        "ids": [
+          "pickups",
+          "PickupSpawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to OfflineTimePassed (from Resets).",
+        "ids": [
+          "resets",
+          "OfflineTimePassed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to MailArrived (from Market and mail).",
+        "ids": [
+          "market",
+          "MailArrived"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in voice and proximity chat you control; Forge's adapter has to provide it (needed by Chat and pings).",
+        "ids": [
+          "voice-chat"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in persistent server world and database; Forge's adapter has to provide it (needed by Real-world resets).",
+        "ids": [
+          "persistent-backend"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "communication",
+      "relationships",
+      "dialogue",
+      "space",
+      "interaction",
+      "tilemap",
+      "levels",
+      "procgen",
+      "building",
+      "weather",
+      "calendar",
+      "motion",
+      "attributes",
+      "ai",
+      "pathfinding",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "production",
+      "objectives",
+      "tallies",
+      "progression",
+      "resets",
+      "market"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "communication",
+      "dialogue",
+      "space",
+      "interaction",
+      "levels",
+      "procgen",
+      "building",
+      "calendar",
+      "attributes",
+      "ai",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "production",
+      "objectives",
+      "progression",
+      "motion",
+      "pathfinding",
+      "tilemap",
+      "relationships",
+      "tallies",
+      "weather",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "resets",
+      "market"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "voice-chat",
+        "name": "Voice and proximity chat you control",
+        "by": "Chat and pings",
+        "support": "build"
+      },
+      {
+        "id": "text-input",
+        "name": "Typing free text",
+        "by": "Chat and pings",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "persistent-backend",
+        "name": "Persistent server world and database",
+        "by": "Real-world resets",
+        "support": "build"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "ChatLog (seen by a group only)",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 39,
+    "totalSystems": 81,
+    "usedPercent": 48,
+    "usedModules": 26,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Real-world 5:00 AM daily reset, weather roll, crop growth and Isabelle's morning broadcast",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "StartResets",
+            "fields": {},
+            "on": "(scenario)"
+          },
+          {
+            "link": "resets.reset",
+            "send": "EndScope",
+            "fields": {
+              "scope": "daily",
+              "reason": "reset"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "resets.reset",
+            "send": "StartScope",
+            "fields": {
+              "scope": "daily",
+              "id": "reset:daily@86400"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "daily-advance-calendar",
+            "send": "SkipTo",
+            "fields": {
+              "timeOfDay": 5,
+              "day": 2
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "morning-announcement",
+            "send": "StartDialogue",
+            "fields": {
+              "nodeId": "isabelle-morning",
+              "playerId": "p1"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "tilemap.grow",
+            "send": "GrowCrops",
+            "fields": {},
+            "on": "DayStarted"
+          },
+          {
+            "link": "weather.roll",
+            "send": "SetWeather",
+            "fields": {
+              "kind": "sunny",
+              "day": 2
+            },
+            "on": "DayStarted"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "ScopeEnded",
+          "ScopeStarted",
+          "DayStarted",
+          "DialogueLine",
+          "TileChanged",
+          "TileChanged",
+          "WeatherChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Harvesting fruit, eating for stamina, and uprooting a tree with a shovel",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActOnCell",
+            "fields": {
+              "playerId": "p1",
+              "map": "island",
+              "cell": "5,5"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "harvest-tree-fruit",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "peach",
+              "count": 3
+            },
+            "on": "CellActed"
+          },
+          {
+            "link": "harvest-tree-fruit",
+            "send": "SetTileState",
+            "fields": {
+              "layer": "crop",
+              "state": "dry",
+              "map": "island",
+              "cell": "5,5"
+            },
+            "on": "CellActed"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "shovel",
+              "target": "5,5"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "peach"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.use-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "eatFruit",
+              "target": "res1",
+              "source": "peach"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "shovel",
+              "target": "5,5"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dig-with-stamina",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "stamina",
+              "by": -1,
+              "entityId": "res1",
+              "source": "shovel"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "dig-with-stamina",
+            "send": "SetTile",
+            "fields": {
+              "map": "island",
+              "tileId": "empty",
+              "layer": "crop",
+              "cell": "5,5"
+            },
+            "on": "ItemUsed"
+          }
+        ],
+        "events": [
+          "CellActed",
+          "ItemAdded",
+          "TileChanged",
+          "ItemUsed",
+          "ItemUsed",
+          "AttributeChanged",
+          "EffectApplied",
+          "ItemUsed",
+          "AttributeChanged",
+          "TileChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "DIY crafting, Nook Miles objective completion and Nook Miles payout",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Craft",
+            "fields": {
+              "containerId": "p1",
+              "recipeId": "wooden-chair",
+              "count": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "craft-progress",
+            "send": "AddTally",
+            "fields": {
+              "name": "crafted",
+              "amount": 1,
+              "key": "",
+              "for": "p1"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "nook-miles-craft-goal",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "diy-tools",
+              "amount": 1,
+              "playerId": "p1"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "complete-nook-miles-goal",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "diy-tools",
+              "playerId": "p1"
+            },
+            "on": "ObjectiveUpdated"
+          },
+          {
+            "link": "nook-miles-reward",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "nookMiles",
+              "amount": 500
+            },
+            "on": "ObjectiveCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "Craft",
+            "fields": {
+              "containerId": "p1",
+              "recipeId": "wooden-chair",
+              "count": 1
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "ItemProduced",
+          "TallyChanged",
+          "ObjectiveUpdated",
+          "ObjectiveCompleted",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Placing furniture, shopping at Nook's Cranny and upgrading the player's house",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "diy-workbench",
+              "at": "2,2",
+              "facing": "south"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "building.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "workbench-ent",
+              "entityId": "diy-workbench#1",
+              "owner": "p1",
+              "at": "2,2"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "diy-workbench",
+              "at": "2,2",
+              "facing": "south"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "buy-flimsy-axe"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "flimsy-axe",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "house-upgrade-1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "upgrade-house-paid",
+            "send": "UpgradeStructure",
+            "fields": {
+              "entityId": "house-p1",
+              "to": "house-tier-2",
+              "playerId": "p1"
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "shop.deliver-unlock",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "house-tier-2"
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "house-upgrade-1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "StructurePlaced",
+          "EntitySpawned",
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded",
+          "CurrencyChanged",
+          "Purchased",
+          "StructureUpgraded",
+          "Unlocked"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Villager dialogue gifting and Blathers museum specimen donation",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "marshal",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "talk-villager",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "marshal"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "give-gift"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:DialogueDefs.marshal-gift#1",
+            "send": "RemoveItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "peach",
+              "count": 1
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "trigger:DialogueDefs.marshal-gift#2",
+            "send": "AdjustAffinity",
+            "fields": {
+              "a": "p1",
+              "b": "marshal",
+              "amount": 2,
+              "reason": "gift"
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "blathers",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "talk-villager",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "blathers"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "donate-seabass"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dialogue.set-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "donatedSeaBass",
+              "value": true
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "trigger:DialogueDefs.blathers-donate#1",
+            "send": "RemoveItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "sea-bass",
+              "count": 1
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "trigger:DialogueDefs.blathers-donate#2",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "museum-sea-bass",
+              "for": "game"
+            },
+            "on": "DialogueLine"
+          }
+        ],
+        "events": [
+          "Interacted",
+          "InteractionCompleted",
+          "DialogueLine",
+          "LineChosen",
+          "DialogueLine",
+          "ItemRemoved",
+          "AffinityChanged",
+          "Interacted",
+          "InteractionCompleted",
+          "DialogueLine",
+          "LineChosen",
+          "DialogueLine",
+          "WorldFlagChanged",
+          "ItemRemoved",
+          "Unlocked"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Online island visit, Dodo Airlines mail, item sharing and Mystery Island tour",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SendMail",
+            "fields": {
+              "to": "p2",
+              "from": "p1",
+              "subject": "Welcome gift",
+              "itemId": "iron-nugget",
+              "count": 5,
+              "currency": "bells",
+              "amount": 1000
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "TakeMail",
+            "fields": {
+              "playerId": "p1",
+              "mailId": "mail#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "TakeMail",
+            "fields": {
+              "playerId": "p2",
+              "mailId": "mail#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "market.take-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p2",
+              "itemId": "iron-nugget",
+              "count": 5
+            },
+            "on": "MailTaken"
+          },
+          {
+            "link": "market.take-money",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p2",
+              "currency": "bells",
+              "amount": 1000
+            },
+            "on": "MailTaken"
+          },
+          {
+            "link": "scenario",
+            "send": "DropItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "apple",
+              "count": 1,
+              "at": "4,4"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PickUpItem",
+            "fields": {
+              "entityId": "item#1",
+              "containerId": "p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.picked-up",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "item#1"
+            },
+            "on": "ItemPickedUp"
+          },
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "mystery-island",
+              "location": "tour"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveToLocation",
+            "fields": {
+              "entityId": "res1",
+              "location": "tour",
+              "at": "0,0"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "Generate",
+            "fields": {
+              "seed": 42
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "MailArrived",
+          "MailTaken",
+          "ItemAdded",
+          "CurrencyChanged",
+          "ItemDropped",
+          "ItemPickedUp",
+          "LevelLoaded",
+          "LocationChanged"
+        ],
+        "opaque": [
+          "Generate"
+        ],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

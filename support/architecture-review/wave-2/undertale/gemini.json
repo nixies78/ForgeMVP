@@ -1,0 +1,4677 @@
+{
+  "id": "undertale",
+  "name": "Undertale",
+  "type": "Story RPG with bullet-hell turn battles and spare-or-kill choices",
+  "preset": "adventure_rpg",
+  "engine": "godot",
+  "players": "1",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Single-player story RPG where Frisk explores the Underground, talks to characters, solves room puzzles, shops, and enters turn-based bullet-hell encounters where every monster can be fought and killed for EXP/LOVE or pacified through ACTs and spared via MERCY, with WorldFlags and kill/spare tallies branching the story toward Pacifist, Neutral, or Genocide endings.",
+  "settings": {
+    "view": [
+      "top-down",
+      "fixed-screen"
+    ],
+    "camera": [
+      "follow",
+      "room"
+    ],
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": [
+      "run",
+      "open"
+    ],
+    "save": "checkpoint",
+    "world": "save",
+    "time": [
+      "realtime",
+      "turns"
+    ],
+    "players": "solo"
+  },
+  "modules": [
+    "motion",
+    "space",
+    "interaction",
+    "levels",
+    "dialogue",
+    "encounters",
+    "turns",
+    "ai",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "hazards",
+    "spawning",
+    "inventory",
+    "economy",
+    "shop",
+    "tallies",
+    "triggers",
+    "progression",
+    "win"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "move-character",
+    "spawn-fixed",
+    "turns-player-then-world",
+    "win-any",
+    "win-final-level",
+    "win-lives-out"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-final-level",
+        "win-lives-out"
+      ]
+    },
+    "win-final-level": {
+      "finalLevel": "barrier-end",
+      "side": "player"
+    },
+    "win-lives-out": {
+      "side": "player"
+    }
+  },
+  "lifetimes": {
+    "Wallets": "saved",
+    "Inventories": "saved",
+    "Flags": "saved",
+    "Conversations": "saved",
+    "LevelState": "saved",
+    "Tallies": "saved",
+    "AttributeState": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "ActiveEffects": {
+      "default": "entity",
+      "player": "match"
+    },
+    "GrantedAbilities": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "LifeState": {
+      "default": "entity",
+      "player": "match"
+    },
+    "Tags": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "Motion": {
+      "default": "entity",
+      "player": "match"
+    },
+    "EntityRegistry": {
+      "default": "round",
+      "player": "match"
+    }
+  },
+  "needs": [
+    "two-d",
+    "saved-per-player"
+  ],
+  "tags": {
+    "commands": {
+      "EquipWeapon": [
+        "choice"
+      ],
+      "EndTurn": [
+        "choice"
+      ],
+      "UseItem": [
+        "choice"
+      ]
+    },
+    "events": {
+      "Hit": [
+        "trigger"
+      ],
+      "EncounterCleared": [
+        "savepoint"
+      ]
+    },
+    "data": {
+      "Tallies": [
+        "hud"
+      ],
+      "WorldFlags": [
+        "save"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "if": {
+        "reads": [],
+        "test": "event.levelId != 'title'"
+      },
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "use": "levels.start-encounter",
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "event.scope == 'round' and default(LevelDefs[event.id].encounter, '') != ''"
+      },
+      "map": {
+        "encounterId": "LevelDefs[event.id].encounter"
+      },
+      "on": "ScopeStarted",
+      "order": 1
+    },
+    {
+      "id": "battle-start-turns",
+      "on": "EncounterStarted",
+      "send": "StartTurns",
+      "set": {
+        "participants": [
+          "frisk",
+          "enemy"
+        ],
+        "mode": "alternate"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "use": "encounters.clear-level",
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "order": 1
+    },
+    {
+      "id": "enemy-turn-timer",
+      "on": "TurnStarted",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.playerId == 'enemy'"
+      },
+      "send": "StartTimer",
+      "set": {
+        "name": "bulletPhase",
+        "for": "enemy"
+      },
+      "expr": {
+        "seconds": "default(GameRules.tuning.bulletPhaseSeconds, 5)"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "enemy-turn-end",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'bulletPhase'"
+      },
+      "send": "EndTurn",
+      "set": {
+        "playerId": "enemy"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "weapon-damage",
+      "on": "Hit",
+      "if": {
+        "reads": [
+          "WeaponDefs"
+        ],
+        "test": "exists(WeaponDefs[event.weaponId].damageEffect)"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "WeaponDefs[event.weaponId].damageEffect",
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "mercy-threshold-tag",
+      "on": "AttributeChanged",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.attribute == 'mercy' and event.to >= 100 and not hasTag(event.entityId, 'Spareable')"
+      },
+      "send": "AddTag",
+      "set": {
+        "tag": "Spareable"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "spare-enemy",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.abilityId == 'spare' and hasTag(event.target, 'Spareable')"
+      },
+      "sends": [
+        {
+          "send": "MarkDefeated",
+          "map": {
+            "entityId": "event.target"
+          },
+          "copy": false
+        },
+        {
+          "send": "DespawnEntity",
+          "map": {
+            "entityId": "event.target"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "p1",
+            "name": "spares",
+            "amount": 1
+          },
+          "copy": false
+        }
+      ],
+      "order": 1
+    },
+    {
+      "use": "economy.bounty",
+      "if": {
+        "reads": [
+          "EntityDefs"
+        ],
+        "test": "event.by == 'frisk' and default(EntityDefs[event.defId].bounty, 0) > 0"
+      },
+      "set": {
+        "playerId": "p1",
+        "currency": "gold"
+      },
+      "map": {
+        "amount": "EntityDefs[event.defId].bounty"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "kill-count-and-exp",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "EntityDefs"
+        ],
+        "test": "event.by == 'frisk'"
+      },
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "p1",
+            "name": "kills",
+            "amount": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "GrantXP",
+          "set": {
+            "playerId": "p1",
+            "reason": "kill"
+          },
+          "expr": {
+            "amount": "default(EntityDefs[event.defId].tuning.exp, 10)"
+          },
+          "copy": false
+        }
+      ],
+      "order": 2
+    },
+    {
+      "use": "vitals.death-costs-life",
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'frisk'"
+      },
+      "set": {
+        "pool": "game",
+        "count": 1
+      },
+      "copy": false,
+      "order": 3
+    },
+    {
+      "id": "frisk-death-tally",
+      "on": "Died",
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'frisk'"
+      },
+      "send": "AddTally",
+      "set": {
+        "for": "p1",
+        "name": "deaths",
+        "amount": 1
+      },
+      "copy": false,
+      "order": 4
+    },
+    {
+      "id": "save-point-interact",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags",
+          "AttributeState"
+        ],
+        "test": "hasTag(event.entityId, 'savePoint')"
+      },
+      "sends": [
+        {
+          "send": "ChangeAttribute",
+          "set": {
+            "entityId": "frisk",
+            "attribute": "health",
+            "source": "savePoint"
+          },
+          "expr": {
+            "to": "default(AttributeState['frisk']['health'].max, 20)"
+          },
+          "copy": false
+        },
+        {
+          "send": "SaveNow",
+          "map": {
+            "playerId": "event.playerId"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1
+    },
+    {
+      "id": "talk-npc",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags",
+          "EntityRegistry"
+        ],
+        "test": "hasTag(event.entityId, 'npc')"
+      },
+      "send": "StartDialogue",
+      "map": {
+        "playerId": "event.playerId",
+        "nodeId": "EntityRegistry[event.entityId].defId"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "battle-end-scope",
+      "on": "LevelCompleted",
+      "send": "EndScope",
+      "set": {
+        "scope": "round",
+        "reason": "cleared"
+      },
+      "copy": false,
+      "order": 1
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Overworld room, SAVE point heal, and NPC dialogue with WorldFlags and item gift: LoadLevel opens the room's round scope; interacting with a SAVE point restores Frisk's health to max (12 -> 20) and sends SaveNow; interacting with Toriel starts her dialogue, ChooseLine sets WorldFlags.pieFlavor and moves narrative time, and the next line's content sends grant the Butterscotch Pie; an unoffered choice is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Frisk",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "frisk"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "frisk",
+            "defId": "frisk",
+            "owner": "p1"
+          },
+          {
+            "entityId": "save-1",
+            "defId": "savePoint",
+            "owner": ""
+          },
+          {
+            "entityId": "toriel-npc",
+            "defId": "toriel",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "frisk",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "save-1",
+            "tags": [
+              "savePoint"
+            ]
+          },
+          {
+            "entityId": "toriel-npc",
+            "tags": [
+              "npc"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 99,
+            "default": 20,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "frisk",
+            "attribute": "health",
+            "base": 20,
+            "current": 12,
+            "max": 20
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "ruins-home",
+            "map": "ruins_home",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "overworld"
+            ]
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "toriel",
+            "speaker": "toriel",
+            "line": "Do you prefer butterscotch or cinnamon?",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "butterscotch",
+                "next": "toriel-pie",
+                "setsFlag": "pieFlavor",
+                "value": "butterscotch",
+                "minutes": 5
+              }
+            ]
+          },
+          {
+            "nodeId": "toriel-pie",
+            "speaker": "toriel",
+            "line": "Here is a slice of butterscotch-cinnamon pie.",
+            "priority": 1,
+            "sends": [
+              {
+                "send": "AddItem",
+                "set": {
+                  "containerId": "p1",
+                  "itemId": "butterscotch-pie",
+                  "count": 1
+                }
+              }
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "ruins-home",
+            "location": "main"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "save-1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "toriel-npc",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "butterscotch"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "butterscotch"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "ruins-home"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "ruins-home"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "entityId": "save-1"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "frisk",
+            "attribute": "health",
+            "to": 20,
+            "source": "savePoint"
+          }
+        },
+        {
+          "send": "SaveNow",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "entityId": "toriel-npc"
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "toriel"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "butterscotch"
+          },
+          "refused": false
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "pieFlavor",
+            "value": "butterscotch"
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 5,
+            "reason": "dialogue"
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "butterscotch-pie",
+            "count": 1
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "butterscotch"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "ruins-home"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "ruins-home"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "save-1"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "frisk",
+            "attribute": "health",
+            "from": 12,
+            "to": 20
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "toriel"
+          }
+        },
+        {
+          "id": "LineChosen",
+          "payload": {
+            "playerId": "p1",
+            "choice": "butterscotch",
+            "flag": "pieFlavor"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "toriel-pie"
+          }
+        },
+        {
+          "id": "WorldFlagChanged",
+          "payload": {
+            "flag": "pieFlavor",
+            "value": "butterscotch"
+          }
+        },
+        {
+          "id": "TimeAdvanced",
+          "payload": {
+            "minutes": 5,
+            "reason": "dialogue"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "butterscotch-pie",
+            "count": 1
+          }
+        }
+      ],
+      "expectState": [
+        "LevelState['main'].levelId == 'ruins-home'",
+        "AttributeState['frisk']['health'].current == 20",
+        "WorldFlags['pieFlavor'].value == 'butterscotch'",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'butterscotch-pie').count) == 1",
+        "Conversations['p1'].nodeId == 'toriel-pie'"
+      ]
+    },
+    {
+      "name": "Turn-based battle loop and FIGHT kill (EXP, gold, kills tally): loading ruins-01 opens the round, starts encounter ruins-froggit, spawns froggit#1 (30 HP), and starts alternate turns; Frisk attacks (15 dmg), ends turn, enemy bulletPhase timer runs for 5 s and settles into Turn 2; an out-of-turn EndTurn is refused; Frisk's second hit drops Froggit to 0 HP, triggering Kill, Died, gold bounty (+20 G), kills tally (+1), GrantXP (+10 EXP), EncounterCleared, LevelCompleted, and round EndScope",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Frisk",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "frisk"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "frisk",
+            "defId": "frisk",
+            "owner": "p1"
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "frisk",
+            "abilityId": "fight",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "fight",
+            "cost": 0,
+            "cooldown": 0,
+            "tags": [
+              "attack",
+              "player"
+            ]
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "toy-knife",
+            "ability": "fight",
+            "damageEffect": "knifeSlash",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "knifeSlash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 15,
+            "damageType": "physical"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 99,
+            "default": 20,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "mercy",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "frisk",
+            "startTags": [
+              "player"
+            ],
+            "dataLifetime": "saved"
+          },
+          {
+            "defId": "froggit",
+            "startTags": [
+              "enemy"
+            ],
+            "dataLifetime": "entity",
+            "startAttributes": {
+              "health": 30,
+              "mercy": 0
+            },
+            "bounty": 20,
+            "tuning": {
+              "exp": 10
+            }
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "ruins-01",
+            "map": "ruins_01",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "ruins-froggit",
+            "tags": [
+              "combat"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "ruins-froggit",
+            "groups": [
+              [
+                "froggit"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "ruins"
+            ]
+          }
+        ],
+        "GameRules": {
+          "lives": 1,
+          "tuning": {
+            "bulletPhaseSeconds": 5
+          }
+        },
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "ruins-01",
+            "location": "main"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "frisk",
+            "abilityId": "fight",
+            "target": "froggit#1"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "frisk",
+            "target": "froggit#1",
+            "weaponId": "toy-knife",
+            "abilityId": "fight"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "enemy"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "frisk"
+          }
+        },
+        {
+          "wait": 5
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "frisk",
+            "abilityId": "fight",
+            "target": "froggit#1"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "frisk",
+            "target": "froggit#1",
+            "weaponId": "toy-knife",
+            "abilityId": "fight"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "ruins-01"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "ruins-01"
+          }
+        },
+        {
+          "send": "StartEncounter",
+          "fields": {
+            "encounterId": "ruins-froggit"
+          }
+        },
+        {
+          "send": "StartTurns",
+          "fields": {
+            "participants": [
+              "frisk",
+              "enemy"
+            ],
+            "mode": "alternate"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "froggit",
+            "owner": "ruins-froggit"
+          }
+        },
+        {
+          "send": "JoinEncounter",
+          "fields": {
+            "encounterId": "ruins-froggit",
+            "entityId": "froggit#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "knifeSlash",
+            "target": "froggit#1",
+            "source": "frisk"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "enemy"
+          },
+          "refused": true
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "frisk"
+          },
+          "refused": false
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "bulletPhase",
+            "for": "enemy",
+            "seconds": 5
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "enemy"
+          }
+        },
+        {
+          "send": "StartNextRound",
+          "fields": {}
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "knifeSlash",
+            "target": "froggit#1",
+            "source": "frisk"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "froggit#1",
+            "cause": "health",
+            "by": "frisk"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 20
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "kills",
+            "amount": 1
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 10,
+            "reason": "kill"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "froggit#1"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "ruins-01"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "cleared"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EncounterStarted",
+          "payload": {
+            "encounterId": "ruins-froggit"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "frisk",
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "froggit#1",
+            "defId": "froggit"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "froggit#1",
+            "attribute": "health",
+            "from": 30,
+            "to": 15
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "enemy",
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "bulletPhase",
+            "for": "enemy"
+          }
+        },
+        {
+          "id": "RoundSettling",
+          "payload": {
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "frisk",
+            "turnNumber": 2
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "froggit#1",
+            "attribute": "health",
+            "from": 15,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "froggit#1",
+            "by": "frisk",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 20
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "kills",
+            "value": 1
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "ruins-froggit"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "ruins-01"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "cleared"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 20",
+        "Tallies['p1']['kills'].value == 1",
+        "Profile['p1'].xp == 10",
+        "LevelState['main'].completed == true",
+        "not exists(EntityRegistry['froggit#1'])",
+        "exists(EntityRegistry['frisk'])"
+      ]
+    },
+    {
+      "name": "ACT & MERCY (Spare without killing): Frisk activates act-compliment on Whimsun; the ability's content trigger applies complimentMercy (+100 mercy), mercy-threshold-tag adds Spareable; activating spare triggers spare-enemy, which sends MarkDefeated, DespawnEntity, and AddTally(spares +1), clearing the encounter and completing the level with 0 kills and 0 EXP",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Frisk",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "frisk"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "frisk",
+            "defId": "frisk",
+            "owner": "p1"
+          },
+          {
+            "entityId": "whimsun#1",
+            "defId": "whimsun",
+            "owner": "ruins-whimsun"
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "ruins-02",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "EncounterState": [
+          {
+            "encounterId": "ruins-whimsun",
+            "alive": [
+              "whimsun#1"
+            ],
+            "cleared": false,
+            "group": 1
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "ruins-whimsun",
+            "groups": [
+              [
+                "whimsun"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "ruins"
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "frisk",
+            "abilityId": "act-compliment",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "frisk",
+            "abilityId": "spare",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "act-compliment",
+            "cost": 0,
+            "cooldown": 0,
+            "tags": [
+              "act",
+              "player"
+            ],
+            "triggers": [
+              {
+                "on": "AbilityActivated",
+                "match": "event.abilityId == def.abilityId",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "complimentMercy"
+                },
+                "map": {
+                  "target": "event.target",
+                  "source": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "abilityId": "spare",
+            "cost": 0,
+            "cooldown": 0,
+            "tags": [
+              "mercy",
+              "player"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "complimentMercy",
+            "duration": "instant",
+            "attribute": "mercy",
+            "attributeChange": "add",
+            "amount": 100
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 99,
+            "default": 20,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "mercy",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "whimsun#1",
+            "attribute": "health",
+            "base": 10,
+            "current": 10,
+            "max": 10
+          },
+          {
+            "entityId": "whimsun#1",
+            "attribute": "mercy",
+            "base": 0,
+            "current": 0,
+            "max": 100
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 0,
+            "unlocks": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "frisk",
+            "abilityId": "act-compliment",
+            "target": "whimsun#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "frisk",
+            "abilityId": "spare",
+            "target": "whimsun#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "frisk",
+            "abilityId": "act-compliment",
+            "target": "whimsun#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "complimentMercy",
+            "target": "whimsun#1",
+            "source": "frisk"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "whimsun#1",
+            "tag": "Spareable"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "frisk",
+            "abilityId": "spare",
+            "target": "whimsun#1"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "whimsun#1"
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "whimsun#1"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "spares",
+            "amount": 1
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "ruins-02"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "cleared"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "frisk",
+            "abilityId": "act-compliment",
+            "target": "whimsun#1"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "whimsun#1",
+            "attribute": "mercy",
+            "from": 0,
+            "to": 100
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "whimsun#1",
+            "tag": "Spareable",
+            "added": true
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "frisk",
+            "abilityId": "spare",
+            "target": "whimsun#1"
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "ruins-whimsun"
+          }
+        },
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "whimsun#1"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "spares",
+            "value": 1
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "ruins-02"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "cleared"
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['p1']['spares'].value == 1",
+        "not exists(Tallies['p1']['kills'])",
+        "Profile['p1'].xp == 0",
+        "not exists(EntityRegistry['whimsun#1'])",
+        "LevelState['main'].completed == true"
+      ],
+      "exact": true
+    },
+    {
+      "name": "Shop purchase, bullet-hell damage resisted by defense, and healing item consumption: buying temmie-armor (1000 G) with 100 G is refused; buying snowdin-cinnabun (25 G) succeeds and adds cinnamon-bunny to inventory; Papyrus's bone hit (10 dmg) is reduced by Frisk's 20 defense to 8 dmg (15 -> 7); UseItem consumes cinnamon-bunny and heals +22 clamped to max 20; reusing the empty item is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Frisk",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "frisk"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "frisk",
+            "defId": "frisk",
+            "owner": "p1"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 100
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "temmie-armor",
+            "sells": "temmie-armor",
+            "price": 1000,
+            "currency": "gold",
+            "kind": "item",
+            "stock": 1,
+            "restocks": "never"
+          },
+          {
+            "offerId": "snowdin-cinnabun",
+            "sells": "cinnamon-bunny",
+            "price": 25,
+            "currency": "gold",
+            "kind": "item",
+            "stock": 4,
+            "restocks": "never"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "cinnamon-bunny",
+            "stack": 1,
+            "consumedOnUse": true,
+            "useEffect": "cinnamonBunnyHeal"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 99,
+            "default": 20,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "defense",
+            "min": 0,
+            "max": 99,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "frisk",
+            "attribute": "health",
+            "base": 20,
+            "current": 15,
+            "max": 20
+          },
+          {
+            "entityId": "frisk",
+            "attribute": "defense",
+            "base": 20,
+            "current": 20,
+            "max": 99
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "papyrusBoneHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 10,
+            "resistedBy": "defense"
+          },
+          {
+            "effectId": "cinnamonBunnyHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 22
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "temmie-armor"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "snowdin-cinnabun"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "papyrusBoneHit",
+            "target": "frisk",
+            "source": "papyrus"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "cinnamon-bunny"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "cinnamon-bunny"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "temmie-armor"
+          },
+          "refused": true
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "snowdin-cinnabun"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "cinnamon-bunny",
+            "count": 1
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "papyrusBoneHit",
+            "target": "frisk",
+            "source": "papyrus"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "cinnamon-bunny"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "cinnamonBunnyHeal",
+            "target": "frisk",
+            "source": "cinnamon-bunny"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "cinnamon-bunny"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 75,
+            "previous": 100
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "snowdin-cinnabun"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "cinnamon-bunny",
+            "count": 1
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "frisk",
+            "attribute": "health",
+            "from": 15,
+            "to": 7,
+            "source": "papyrus"
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "cinnamon-bunny",
+            "consumed": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "frisk",
+            "attribute": "health",
+            "from": 7,
+            "to": 20,
+            "source": "cinnamon-bunny"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 75",
+        "AttributeState['frisk']['health'].current == 20",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'cinnamon-bunny').count) == 0"
+      ],
+      "exact": true
+    },
+    {
+      "name": "Game Over (Determined): Sans's Gaster Blaster hits Frisk from 5 to 0 HP; attributes.zero-health sends Kill (by sans), Died triggers vitals.death-costs-life (Lives 1 -> 0) and frisk-death-tally (deaths +1), LivesOut triggers win-lives-out to declare Outcome (loser player, reason 'out of lives')",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Frisk",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "frisk"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "frisk",
+            "defId": "frisk",
+            "owner": "p1"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "frisk",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "game",
+            "left": 1
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 99,
+            "default": 20,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "frisk",
+            "attribute": "health",
+            "base": 20,
+            "current": 5,
+            "max": 20
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "gasterBlasterHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 10
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "gasterBlasterHit",
+            "target": "frisk",
+            "source": "sans"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "gasterBlasterHit",
+            "target": "frisk",
+            "source": "sans"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "frisk",
+            "cause": "health",
+            "by": "sans"
+          }
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "game",
+            "count": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "deaths",
+            "amount": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "player",
+            "reason": "out of lives"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "frisk",
+            "attribute": "health",
+            "from": 5,
+            "to": 0,
+            "source": "sans"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "frisk",
+            "by": "sans",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "LivesOut",
+          "payload": {
+            "pool": "game"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "deaths",
+            "value": 1
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "player",
+            "reason": "out of lives"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['frisk'].alive == false",
+        "Lives['game'].left == 0",
+        "Tallies['p1']['deaths'].value == 1",
+        "Outcome.loser == 'player'",
+        "Outcome.reason == 'out of lives'"
+      ],
+      "exact": true
+    },
+    {
+      "name": "Final Barrier victory (win-final-level): in barrier-end, Frisk's Real Knife slash reduces Asgore from 10 to 0 HP; Kill -> Died -> MarkDefeated -> EncounterCleared -> CompleteLevel(barrier-end) -> win-final-level declares Outcome (winner player, reason 'final level') and battle-end-scope closes the round",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Frisk",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "frisk"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "frisk",
+            "defId": "frisk",
+            "owner": "p1"
+          },
+          {
+            "entityId": "asgore",
+            "defId": "asgore",
+            "owner": "barrier-asgore"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "asgore",
+            "startTags": [
+              "enemy",
+              "boss"
+            ],
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "tuning": {
+              "exp": 0
+            }
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "barrier-end",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "EncounterState": [
+          {
+            "encounterId": "barrier-asgore",
+            "alive": [
+              "asgore"
+            ],
+            "cleared": false,
+            "group": 1
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "barrier-asgore",
+            "groups": [
+              [
+                "asgore"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "final"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 5000,
+            "default": 20,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "asgore",
+            "attribute": "health",
+            "base": 3500,
+            "current": 10,
+            "max": 3500
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "real-knife",
+            "ability": "fight",
+            "damageEffect": "realKnifeSlash",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "realKnifeSlash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 99,
+            "damageType": "physical"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "frisk",
+            "target": "asgore",
+            "weaponId": "real-knife",
+            "abilityId": "fight"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "realKnifeSlash",
+            "target": "asgore",
+            "source": "frisk"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "asgore",
+            "cause": "health",
+            "by": "frisk"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "kills",
+            "amount": 1
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 0,
+            "reason": "kill"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "asgore"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "barrier-end"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "cleared"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "final level"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "asgore",
+            "attribute": "health",
+            "from": 10,
+            "to": 0,
+            "source": "frisk"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "asgore",
+            "by": "frisk",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "barrier-asgore"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "barrier-end"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "loser": "",
+            "reason": "final level"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "cleared"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.winner == 'player'",
+        "Outcome.reason == 'final level'",
+        "LevelState['main'].completed == true",
+        "Tallies['p1']['kills'].value == 1"
+      ],
+      "exact": true
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: runs; scopes: round. One round = one room or battle encounter; saving at a SAVE point persists Wallets, Inventories, Profile, WorldFlags, Tallies, and Frisk's stats."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold (G): starts at 0, keptAcross saved; earned from monster bounties (killed or spared) and spent in Underground shops."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (0..99, default 20, atZero kill), defense (0..99, default 0, atZero none), mercy (0..100, default 0, atZero none — reaching 100 marks a monster Spareable)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "frisk (dataLifetime saved, startTags [player], startAttributes { health: 20, defense: 0 }, maxAttributes { health: 20 }, startAbilities [fight, act, spare]); Ruins/Snowdin/Waterfall/Hotland/New Home monsters and bosses (Froggit, Whimsun, Toriel, Papyrus, Undyne, Muffet, Mettaton, Asgore, Sans) with startAttributes { health, defense, mercy }, bounty, and tuning.exp."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "frisk-overworld (move-character, 4-way walk), soul-red (free 2D movement inside the bullet box), soul-blue (gravity jump mode for Papyrus and Sans)."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Overworld rooms and boss/encounter rooms across Ruins, Snowdin, Waterfall, Hotland, New Home, and barrier-end (final)."
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "One row per battle (ruins-froggit, boss-toriel, boss-papyrus, boss-undyne, boss-sans) listing enemy groups."
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "Stick, Toy Knife, Tough Glove, Ballet Shoes, Torn Notebook, Burnt Pan, Empty Gun, Worn Dagger, Real Knife — each naming its damageEffect."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "fight (player attack), spare (pacifies Spareable target), act-check, act-compliment, act-flirt, act-plead, and monster bullet-pattern abilities."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Weapon strike effects (stickStrike, knifeSlash), monster bulletHit (resistedBy defense), ACT mercy gains (add mercy), and item heals (butterscotchPieHeal, monsterCandyHeal)."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "player, enemy, boss, npc, savePoint, Spareable."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Monster Candy, Spider Donut, Butterscotch Pie, Cinnamon Bunny, Snowman Piece, Legendary Hero (consumedOnUse: true, useEffect heals health)."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Snowdin Shop, Temmie Shop, Bratty & Catty, MTT Resort (selling healing items and gear in gold)."
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "NPC conversations, SAVE point narration, and boss mercy/kill story branches with choices setting WorldFlags and starting encounters."
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "Bullet-hell attack hazards (froggit-flies, toriel-fireballs, papyrus-bones, sans-gaster-blaster) and overworld spike/laser traps."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Monster battle AI choosing bullet patterns on their turn and reacting to Spareable state."
+    },
+    {
+      "table": "GameRules",
+      "rows": "lives: 1 (0 lives = Game Over), tuning.bulletPhaseSeconds: 5, tuning.expPerLv: [0, 10, 30, 70, 120, 200]."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Overworld exploration & rooms",
+      "to": "levels + motion + space + interaction",
+      "how": "Frisk walks through rooms in top-down 2D; LoadLevel opens each room's round scope and InteractionCompleted triggers NPC dialogue or SAVE points."
+    },
+    {
+      "concept": "SAVE points & persistent story state",
+      "to": "interaction + save + WorldFlags + saved lifetimes",
+      "how": "Interacting with a savePoint entity restores Frisk's health to max and sends SaveNow; WorldFlags and Tallies persist across saves."
+    },
+    {
+      "concept": "Turn-based battle loop (Player vs Enemy)",
+      "to": "encounters + turns (turns-player-then-world) + clock",
+      "how": "EncounterStarted starts alternate turns between frisk and enemy; enemy TurnStarted starts a bulletPhase timer whose TimerExpired ends the enemy turn."
+    },
+    {
+      "concept": "FIGHT & Weapon damage",
+      "to": "combat + abilities + attributes + vitals",
+      "how": "Player activates fight ability -> Hit -> weapon-damage applies WeaponDefs.damageEffect -> enemy health reaches 0 -> Kill -> Died."
+    },
+    {
+      "concept": "ACT & MERCY (Spare without killing)",
+      "to": "attributes (mercy) + tags (Spareable) + spare-enemy link",
+      "how": "ACT abilities apply mercy-raising effects; at 100 mercy, mercy-threshold-tag adds Spareable; activating spare on a Spareable enemy sends MarkDefeated + DespawnEntity + AddTally(spares) without Kill."
+    },
+    {
+      "concept": "Bullet-hell dodge phase",
+      "to": "motion + space + hazards + attributes (resistedBy defense)",
+      "how": "During enemy turn, Frisk's SOUL moves inside the battle box; bullet hazards or hits apply bulletHit reduced by defense."
+    },
+    {
+      "concept": "EXP, LOVE, and Genocide vs Pacifist tracking",
+      "to": "tallies (kills, spares, deaths) + progression (GrantXP) + WorldFlags",
+      "how": "Killing an enemy grants EXP via GrantXP and increments kills; sparing increments spares; DialogueDefs and endings branch on WorldFlags and Tallies."
+    },
+    {
+      "concept": "Items & Underground Shops",
+      "to": "inventory + shop + economy (gold)",
+      "how": "Purchase spends gold and adds items; UseItem in or out of battle consumes the item and applies its healing useEffect."
+    },
+    {
+      "concept": "Game Over (Determined)",
+      "to": "vitals (Lives 1) + win-any (win-lives-out)",
+      "how": "Frisk reaching 0 health triggers Kill -> LoseLife -> LivesOut -> DeclareOutcome(loser: player)."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Core director, bus, flow, clock, save",
+      "home": "Autoload singletons (Director, EventBus, Flow, Clock, Save) writing user://save.cfg via ConfigFile. Note: core.json homes map rules-authority and match-state to multiplayer authority/MultiplayerSynchronizer, which is unnecessary overhead for solo Undertale."
+    },
+    {
+      "thing": "Overworld & Battle Box",
+      "home": "Main.tscn switching room PackedScenes (Node2D + TileMapLayer) and a BattleBox.tscn overlay (Node2D + Control menu for FIGHT/ACT/ITEM/MERCY)."
+    },
+    {
+      "thing": "Frisk & SOUL movement",
+      "home": "CharacterBody2D with Sprite2D/AnimatedSprite2D and CollisionShape2D; swaps MovementDefs profile between top-down walk and battle-box SOUL (red free / blue gravity)."
+    },
+    {
+      "thing": "Monsters, bullets & hazards",
+      "home": "PackedScene instances per EncounterDefs enemy; bullet patterns spawned as Area2D nodes inside BattleBox using HazardDefs."
+    },
+    {
+      "thing": "Attributes, Abilities, Inventory, Wallets",
+      "home": "Custom Resource/Node components on the persistent Player autoload (saved) and transient Child Nodes on enemy instances (entity lifetime)."
+    },
+    {
+      "thing": "Dialogue & UI",
+      "home": "CanvasLayer Control scenes for the typewriter dialogue box, battle menu, shop screen, and HUD (HP, LV, G)."
+    },
+    {
+      "thing": "Content tables",
+      "home": "Custom .tres Resource files for EntityDefs, ItemDefs, WeaponDefs, DialogueDefs, EncounterDefs, and LevelDefs."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 75,
+    "verdict": "fits with extensions",
+    "summary": "Forge v1.2 captures Undertale's RPG backbone—room scopes, SAVE points, branching NPC dialogue with WorldFlags, turn-based encounter flow, weapon/item/shop economies, and kill-vs-spare tallies—cleanly across 21 modules and 34 systems with 0 checker errors and all 6 scenarios passing. However, Undertale's signature real-time bullet-hell dodge patterns inside an enemy turn, the FIGHT timing-bar minigame, and runtime switching between overworld and SOUL movement profiles must live outside the model in Godot.",
+    "strengths": [
+      "DialogueDefs with WorldFlags, narrative time (AdvanceTime), and content sends cleanly express branching NPC conversations and item gifts without custom glue links.",
+      "AttributeDefs, Tags, AbilityDefs.triggers, and EncounterDefs let FIGHT kills and ACT/MERCY spares coexist in the same encounter loop, branching cleanly into kills vs. spares tallies and XP.",
+      "EffectDefs.resistedBy, ItemDefs.useEffect, ShopDefs, and CurrencyDefs handle Undertale's defense mitigation, consumable healing, and gold economy out of the box.",
+      "Per-holder lifetimes (saved for Frisk, entity for monsters, round for rooms/encounters) accurately separate persistent RPG progression from transient battle state."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves room round-scope opening (LoadLevel -> StartScope), SAVE point full-heal + SaveNow, branching Toriel dialogue setting WorldFlags.pieFlavor, narrative time advancing, content-triggered item granting, and refusal of unoffered dialogue choices.",
+      "Scenario 2 proves the full turn-based battle loop (EncounterStarted -> StartTurns alternate -> bulletPhase TimerExpired -> RoundSettling -> StartNextRound), out-of-turn EndTurn refusal, and FIGHT kill rewards (bounty gold, kills tally, GrantXP, EncounterCleared, LevelCompleted).",
+      "Scenario 3 proves non-lethal ACT & MERCY resolution: act-compliment's content trigger raises mercy to 100, mercy-threshold-tag adds Spareable, and spare-enemy marks the monster defeated, despawns it, and increments spares with 0 kills and 0 EXP.",
+      "Scenario 4 proves shop affordability refusal and purchase delivery, defense-mitigated bullet damage (resistedBy defense), consumable healing clamped to max HP, and refusal when reusing a consumed item.",
+      "Scenario 5 proves Game Over (Determined) from 0 HP: attributes.zero-health -> Kill -> LoseLife (1 -> 0) + deaths tally -> LivesOut -> win-lives-out declaring player loss.",
+      "Scenario 6 proves Final Barrier victory: Asgore reaching 0 HP clears the boss encounter, completes barrier-end, and triggers win-final-level to declare player victory."
+    ],
+    "gaps": [
+      "No bullet-hell emitter or arena-box system (Scenarios 2 & 4): turns (turns-player-then-world) and clock timers model the enemy turn window, and hazards/Hit model damage, but v1.2 has no projectile-pattern spawner or battle-box boundary for real-time dodging.",
+      "No timing-bar attack minigame in combat (Scenarios 2 & 6): WeaponDefs and AbilityDefs apply fixed/rolled EffectDefs amounts and cannot express Undertale's reticle timing-bar multiplier or multi-bar strikes.",
+      "No runtime MovementDefs profile switching (Scenarios 1 & 2): EntityDefs holds a single movementProfile string, so swapping Frisk between top-down overworld walking and red/blue SOUL movement in the battle box is not modelled.",
+      "No first-class Spare or Flee encounter resolution (Scenario 3): MarkDefeated only removes an entity from EncounterState.alive; sparing requires pairing MarkDefeated with DespawnEntity and a manual spares tally so pacifist clears can be distinguished from kills.",
+      "No LV/EXP threshold table or Karma tick-rate/i-frame bypass (Scenarios 2 & 5, tuningGaps): progression tracks raw Profile.xp without level-up stat growth, and EffectDefs lacks tick-rate or invulnerability-frame bypass for Sans's KR poison.",
+      "No meta-save / cross-reset memory (Scenarios 1 & 5): save and WorldFlags persist checkpoint state, but Undertale's meta-narrative memory across reloads and true resets has no separate immutable meta-save layer.",
+      "Godot engine-mapping problems (engineLayout): core.json homes map rules-authority and match-state to multiplayer authority and MultiplayerSynchronizer even for solo games; keyedBy: location maps to SubViewports instead of Godot's standard PackedScene room switching; and Godot lacks a built-in ability-system, requiring custom Nodes/Resources for attributes, effects, and abilities."
+    ],
+    "recommendations": [
+      "Add an optional timingMultiplier or minigame hook on WeaponDefs / AbilityDefs (or integrate with timeline windows) so turn-based attacks can scale damage by player timing.",
+      "Allow MovementDefs profile swapping via a command (e.g. SetMovementProfile) so characters can switch between overworld and battle-arena physics.",
+      "Add a resolution/outcome field (e.g. defeated | spared | fled) to MarkDefeated and EncounterCleared so non-violent encounter clears are first-class without manual DespawnEntity + tally workarounds.",
+      "Add an optional levelThresholds / statGrowth table to progression (or LevelUp rules) and an ignoresInvulnerability / tickRate field to EffectDefs.",
+      "Scope core.json homes and roles by settings.players so solo Godot games map to local Autoloads and PackedScene room swaps rather than MultiplayerSynchronizer and SubViewports."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Story RPG with bullet-hell turn combat",
+      "signatureMechanics": [
+        "Overworld room exploration with SAVE checkpoints and persistent story flags",
+        "Branching NPC dialogue with narrative consequences and item/encounter triggers",
+        "Turn-based battles alternating player menu actions with real-time bullet-hell dodge phases",
+        "Dual kill-or-spare resolution (FIGHT for EXP/gold vs. ACT/MERCY to pacify without killing)",
+        "Consumable inventory and NPC shops supporting both overworld and mid-battle use"
+      ],
+      "modulesThatMatter": [
+        "levels",
+        "dialogue",
+        "encounters",
+        "turns (turns-player-then-world)",
+        "combat",
+        "attributes",
+        "abilities",
+        "vitals",
+        "hazards",
+        "tallies",
+        "triggers",
+        "inventory",
+        "shop",
+        "economy",
+        "progression",
+        "win (win-any, win-final-level, win-lives-out)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do you explore rooms or areas and save progress at checkpoints?",
+        "Do NPC conversations branch based on past choices and remember flags across the whole story?",
+        "Do fights take turns where the player picks an action and then dodges real-time enemy attacks?",
+        "Can enemies be defeated either by reducing their HP to zero or by pacifying and sparing them?",
+        "Do your choices (such as killing vs. sparing) change dialogue, encounters, and the final ending?",
+        "Can the player buy healing items in shops and use them in or out of battle?"
+      ],
+      "missingSettings": [
+        "Hybrid turn/real-time combat mode (turns with real-time dodge or timing-bar phases)",
+        "Meta-save persistence across resets/reloads",
+        "Moral/route branching model (e.g. pacifist vs. lethal progression)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "runs",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {},
+        "phases": [
+          "overworld",
+          "battle",
+          "results"
+        ],
+        "roundsToPlay": 1,
+        "eventOrder": {}
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 0,
+        "max": 99999,
+        "keptAcross": "saved"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 99,
+        "default": 20,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "defense",
+        "min": 0,
+        "max": 99,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "mercy",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "frisk",
+        "prefab": "res://scenes/frisk.tscn",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 20,
+          "defense": 0
+        },
+        "maxAttributes": {
+          "health": 20,
+          "defense": 99
+        },
+        "startAbilities": [
+          "fight",
+          "act-check",
+          "act-compliment",
+          "act-flirt",
+          "act-plead",
+          "spare"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "frisk-overworld",
+        "bounty": 0,
+        "livesCost": 1,
+        "tuning": {
+          "exp": 0
+        }
+      },
+      {
+        "defId": "froggit",
+        "prefab": "res://scenes/monsters/froggit.tscn",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 30,
+          "defense": 4,
+          "mercy": 0
+        },
+        "maxAttributes": {
+          "health": 30,
+          "mercy": 100
+        },
+        "startAbilities": [
+          "froggit-leap"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "soul-red",
+        "bounty": 20,
+        "tuning": {
+          "exp": 10
+        }
+      },
+      {
+        "defId": "whimsun",
+        "prefab": "res://scenes/monsters/whimsun.tscn",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 10,
+          "defense": 0,
+          "mercy": 0
+        },
+        "maxAttributes": {
+          "health": 10,
+          "mercy": 100
+        },
+        "startAbilities": [
+          "whimsun-butterflies"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "soul-red",
+        "bounty": 2,
+        "tuning": {
+          "exp": 2
+        }
+      },
+      {
+        "defId": "toriel",
+        "prefab": "res://scenes/monsters/toriel.tscn",
+        "startTags": [
+          "enemy",
+          "boss",
+          "npc"
+        ],
+        "startAttributes": {
+          "health": 440,
+          "defense": 1,
+          "mercy": 0
+        },
+        "maxAttributes": {
+          "health": 440,
+          "mercy": 100
+        },
+        "startAbilities": [
+          "toriel-fire"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "soul-red",
+        "bounty": 0,
+        "tuning": {
+          "exp": 0
+        }
+      },
+      {
+        "defId": "papyrus",
+        "prefab": "res://scenes/monsters/papyrus.tscn",
+        "startTags": [
+          "enemy",
+          "boss",
+          "npc"
+        ],
+        "startAttributes": {
+          "health": 680,
+          "defense": 2,
+          "mercy": 0
+        },
+        "maxAttributes": {
+          "health": 680,
+          "mercy": 100
+        },
+        "startAbilities": [
+          "papyrus-bones"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "soul-blue",
+        "bounty": 0,
+        "tuning": {
+          "exp": 0
+        }
+      },
+      {
+        "defId": "undyne",
+        "prefab": "res://scenes/monsters/undyne.tscn",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 1500,
+          "defense": 0,
+          "mercy": 0
+        },
+        "maxAttributes": {
+          "health": 1500,
+          "mercy": 100
+        },
+        "startAbilities": [
+          "undyne-spears"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "soul-red",
+        "bounty": 0,
+        "tuning": {
+          "exp": 0
+        }
+      },
+      {
+        "defId": "muffet",
+        "prefab": "res://scenes/monsters/muffet.tscn",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 1250,
+          "defense": 0,
+          "mercy": 0
+        },
+        "maxAttributes": {
+          "health": 1250,
+          "mercy": 100
+        },
+        "startAbilities": [
+          "muffet-webs"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "soul-red",
+        "bounty": 0,
+        "tuning": {
+          "exp": 300
+        }
+      },
+      {
+        "defId": "mettaton",
+        "prefab": "res://scenes/monsters/mettaton.tscn",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 1600,
+          "defense": 47,
+          "mercy": 0
+        },
+        "maxAttributes": {
+          "health": 1600,
+          "mercy": 100
+        },
+        "startAbilities": [
+          "mettaton-bombs"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "soul-red",
+        "bounty": 0,
+        "tuning": {
+          "exp": 800
+        }
+      },
+      {
+        "defId": "asgore",
+        "prefab": "res://scenes/monsters/asgore.tscn",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 3500,
+          "defense": 0,
+          "mercy": 0
+        },
+        "maxAttributes": {
+          "health": 3500,
+          "mercy": 100
+        },
+        "startAbilities": [
+          "asgore-trident"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "soul-red",
+        "bounty": 0,
+        "tuning": {
+          "exp": 0
+        }
+      },
+      {
+        "defId": "sans",
+        "prefab": "res://scenes/monsters/sans.tscn",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 1,
+          "defense": 1,
+          "mercy": 0
+        },
+        "maxAttributes": {
+          "health": 1,
+          "mercy": 100
+        },
+        "startAbilities": [
+          "sans-blaster"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "soul-blue",
+        "bounty": 0,
+        "tuning": {
+          "exp": 0
+        }
+      },
+      {
+        "defId": "savePoint",
+        "prefab": "res://scenes/props/save_point.tscn",
+        "startTags": [
+          "savePoint"
+        ],
+        "dataLifetime": "round",
+        "bounty": 0
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "frisk-overworld",
+        "rule": "move-character",
+        "speed": 150,
+        "accel": 1500,
+        "jump": 0
+      },
+      {
+        "profileId": "soul-red",
+        "rule": "move-character",
+        "speed": 120,
+        "accel": 2000,
+        "jump": 0
+      },
+      {
+        "profileId": "soul-blue",
+        "rule": "move-character",
+        "speed": 120,
+        "accel": 1800,
+        "jump": 220,
+        "tuning": {
+          "gravity": 600
+        }
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "ruins-home",
+        "map": "ruins_home",
+        "next": "ruins-01",
+        "encounter": "",
+        "tags": [
+          "overworld"
+        ]
+      },
+      {
+        "levelId": "ruins-01",
+        "map": "ruins_01",
+        "next": "ruins-02",
+        "encounter": "ruins-froggit",
+        "tags": [
+          "combat"
+        ]
+      },
+      {
+        "levelId": "ruins-02",
+        "map": "ruins_02",
+        "next": "ruins-boss",
+        "encounter": "ruins-whimsun",
+        "tags": [
+          "combat"
+        ]
+      },
+      {
+        "levelId": "ruins-boss",
+        "map": "ruins_boss",
+        "next": "snowdin-town",
+        "encounter": "boss-toriel",
+        "tags": [
+          "boss"
+        ]
+      },
+      {
+        "levelId": "snowdin-town",
+        "map": "snowdin_town",
+        "next": "snowdin-boss",
+        "encounter": "",
+        "tags": [
+          "overworld",
+          "shop"
+        ]
+      },
+      {
+        "levelId": "snowdin-boss",
+        "map": "snowdin_boss",
+        "next": "waterfall-boss",
+        "encounter": "boss-papyrus",
+        "tags": [
+          "boss"
+        ]
+      },
+      {
+        "levelId": "waterfall-boss",
+        "map": "waterfall_boss",
+        "next": "hotland-boss",
+        "encounter": "boss-undyne",
+        "tags": [
+          "boss"
+        ]
+      },
+      {
+        "levelId": "hotland-boss",
+        "map": "hotland_boss",
+        "next": "new-home",
+        "encounter": "boss-muffet",
+        "tags": [
+          "boss"
+        ]
+      },
+      {
+        "levelId": "new-home",
+        "map": "new_home",
+        "next": "barrier-end",
+        "encounter": "boss-sans",
+        "tags": [
+          "boss"
+        ]
+      },
+      {
+        "levelId": "barrier-end",
+        "map": "barrier_end",
+        "next": "",
+        "encounter": "barrier-asgore",
+        "tags": [
+          "boss",
+          "final"
+        ]
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "ruins-froggit",
+        "groups": [
+          [
+            "froggit"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "ruins"
+        ]
+      },
+      {
+        "encounterId": "ruins-whimsun",
+        "groups": [
+          [
+            "whimsun"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "ruins"
+        ]
+      },
+      {
+        "encounterId": "boss-toriel",
+        "groups": [
+          [
+            "toriel"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "ruins"
+        ]
+      },
+      {
+        "encounterId": "boss-papyrus",
+        "groups": [
+          [
+            "papyrus"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "snowdin"
+        ]
+      },
+      {
+        "encounterId": "boss-undyne",
+        "groups": [
+          [
+            "undyne"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "waterfall"
+        ]
+      },
+      {
+        "encounterId": "boss-muffet",
+        "groups": [
+          [
+            "muffet"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "hotland"
+        ]
+      },
+      {
+        "encounterId": "boss-mettaton",
+        "groups": [
+          [
+            "mettaton"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "hotland"
+        ]
+      },
+      {
+        "encounterId": "boss-sans",
+        "groups": [
+          [
+            "sans"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "new-home"
+        ]
+      },
+      {
+        "encounterId": "barrier-asgore",
+        "groups": [
+          [
+            "asgore"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "final"
+        ]
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "stick",
+        "ability": "fight",
+        "damageEffect": "stickStrike",
+        "range": "melee"
+      },
+      {
+        "weaponId": "toy-knife",
+        "ability": "fight",
+        "damageEffect": "knifeSlash",
+        "range": "melee"
+      },
+      {
+        "weaponId": "tough-glove",
+        "ability": "fight",
+        "damageEffect": "glovePunch",
+        "range": "melee"
+      },
+      {
+        "weaponId": "ballet-shoes",
+        "ability": "fight",
+        "damageEffect": "shoeKick",
+        "range": "melee"
+      },
+      {
+        "weaponId": "torn-notebook",
+        "ability": "fight",
+        "damageEffect": "notebookHit",
+        "range": "melee"
+      },
+      {
+        "weaponId": "burnt-pan",
+        "ability": "fight",
+        "damageEffect": "panHit",
+        "range": "melee"
+      },
+      {
+        "weaponId": "empty-gun",
+        "ability": "fight",
+        "damageEffect": "gunShot",
+        "range": "ranged"
+      },
+      {
+        "weaponId": "worn-dagger",
+        "ability": "fight",
+        "damageEffect": "daggerSlash",
+        "range": "melee"
+      },
+      {
+        "weaponId": "real-knife",
+        "ability": "fight",
+        "damageEffect": "realKnifeSlash",
+        "range": "melee"
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "fight",
+        "cost": 0,
+        "cooldown": 0,
+        "tags": [
+          "attack",
+          "player"
+        ]
+      },
+      {
+        "abilityId": "spare",
+        "cost": 0,
+        "cooldown": 0,
+        "tags": [
+          "mercy",
+          "player"
+        ]
+      },
+      {
+        "abilityId": "act-check",
+        "cost": 0,
+        "cooldown": 0,
+        "tags": [
+          "act",
+          "player"
+        ]
+      },
+      {
+        "abilityId": "act-compliment",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "complimentMercy"
+        ],
+        "tags": [
+          "act",
+          "player"
+        ]
+      },
+      {
+        "abilityId": "act-flirt",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "flirtMercy"
+        ],
+        "tags": [
+          "act",
+          "player"
+        ]
+      },
+      {
+        "abilityId": "act-plead",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "pleadMercy"
+        ],
+        "tags": [
+          "act",
+          "player"
+        ]
+      },
+      {
+        "abilityId": "froggit-leap",
+        "cost": 0,
+        "cooldown": 1,
+        "effects": [
+          "froggitFlyHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      },
+      {
+        "abilityId": "whimsun-butterflies",
+        "cost": 0,
+        "cooldown": 1,
+        "effects": [
+          "whimsunHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      },
+      {
+        "abilityId": "toriel-fire",
+        "cost": 0,
+        "cooldown": 1,
+        "effects": [
+          "torielFireHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      },
+      {
+        "abilityId": "papyrus-bones",
+        "cost": 0,
+        "cooldown": 1,
+        "effects": [
+          "papyrusBoneHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      },
+      {
+        "abilityId": "undyne-spears",
+        "cost": 0,
+        "cooldown": 1,
+        "effects": [
+          "undyneSpearHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      },
+      {
+        "abilityId": "muffet-webs",
+        "cost": 0,
+        "cooldown": 1,
+        "effects": [
+          "muffetWebHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      },
+      {
+        "abilityId": "mettaton-bombs",
+        "cost": 0,
+        "cooldown": 1,
+        "effects": [
+          "mettatonBombHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      },
+      {
+        "abilityId": "asgore-trident",
+        "cost": 0,
+        "cooldown": 1,
+        "effects": [
+          "asgoreTridentHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      },
+      {
+        "abilityId": "sans-blaster",
+        "cost": 0,
+        "cooldown": 1,
+        "effects": [
+          "gasterBlasterHit"
+        ],
+        "tags": [
+          "enemy"
+        ]
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "stickStrike",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "knifeSlash",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 15,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "glovePunch",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 15,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "shoeKick",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 17,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "notebookHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 12,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "panHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 20,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "gunShot",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 22,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "daggerSlash",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 25,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "realKnifeSlash",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 99,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "froggitFlyHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 4,
+        "resistedBy": "defense"
+      },
+      {
+        "effectId": "whimsunHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 3,
+        "resistedBy": "defense"
+      },
+      {
+        "effectId": "torielFireHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 6,
+        "resistedBy": "defense"
+      },
+      {
+        "effectId": "papyrusBoneHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10,
+        "resistedBy": "defense"
+      },
+      {
+        "effectId": "undyneSpearHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 12,
+        "resistedBy": "defense"
+      },
+      {
+        "effectId": "muffetWebHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 11,
+        "resistedBy": "defense"
+      },
+      {
+        "effectId": "mettatonBombHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 14,
+        "resistedBy": "defense"
+      },
+      {
+        "effectId": "asgoreTridentHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 16,
+        "resistedBy": "defense"
+      },
+      {
+        "effectId": "gasterBlasterHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10
+      },
+      {
+        "effectId": "complimentMercy",
+        "duration": "instant",
+        "attribute": "mercy",
+        "attributeChange": "add",
+        "amount": 100
+      },
+      {
+        "effectId": "flirtMercy",
+        "duration": "instant",
+        "attribute": "mercy",
+        "attributeChange": "add",
+        "amount": 50
+      },
+      {
+        "effectId": "pleadMercy",
+        "duration": "instant",
+        "attribute": "mercy",
+        "attributeChange": "add",
+        "amount": 35
+      },
+      {
+        "effectId": "monsterCandyHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 10
+      },
+      {
+        "effectId": "spiderDonutHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 12
+      },
+      {
+        "effectId": "butterscotchPieHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 99
+      },
+      {
+        "effectId": "cinnamonBunnyHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 22
+      },
+      {
+        "effectId": "snowmanPieceHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 45
+      },
+      {
+        "effectId": "legendaryHeroHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 40
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "player"
+      },
+      {
+        "tag": "enemy"
+      },
+      {
+        "tag": "boss",
+        "parent": "enemy"
+      },
+      {
+        "tag": "npc"
+      },
+      {
+        "tag": "savePoint"
+      },
+      {
+        "tag": "Spareable"
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "monster-candy",
+        "stack": 1,
+        "consumedOnUse": true,
+        "useEffect": "monsterCandyHeal",
+        "price": 0,
+        "sellPrice": 5
+      },
+      {
+        "itemId": "spider-donut",
+        "stack": 1,
+        "consumedOnUse": true,
+        "useEffect": "spiderDonutHeal",
+        "price": 7,
+        "sellPrice": 3
+      },
+      {
+        "itemId": "butterscotch-pie",
+        "stack": 1,
+        "consumedOnUse": true,
+        "useEffect": "butterscotchPieHeal",
+        "price": 0,
+        "sellPrice": 180
+      },
+      {
+        "itemId": "cinnamon-bunny",
+        "stack": 1,
+        "consumedOnUse": true,
+        "useEffect": "cinnamonBunnyHeal",
+        "price": 25,
+        "sellPrice": 8
+      },
+      {
+        "itemId": "snowman-piece",
+        "stack": 1,
+        "consumedOnUse": true,
+        "useEffect": "snowmanPieceHeal",
+        "price": 0,
+        "sellPrice": 40
+      },
+      {
+        "itemId": "legendary-hero",
+        "stack": 1,
+        "consumedOnUse": true,
+        "useEffect": "legendaryHeroHeal",
+        "price": 300,
+        "sellPrice": 40
+      },
+      {
+        "itemId": "temmie-armor",
+        "stack": 1,
+        "consumedOnUse": false,
+        "price": 1000,
+        "sellPrice": 500
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "snowdin-cinnabun",
+        "sells": "cinnamon-bunny",
+        "price": 25,
+        "currency": "gold",
+        "kind": "item",
+        "stock": 4,
+        "restocks": "never"
+      },
+      {
+        "offerId": "temmie-armor",
+        "sells": "temmie-armor",
+        "price": 1000,
+        "currency": "gold",
+        "kind": "item",
+        "stock": 1,
+        "restocks": "never"
+      },
+      {
+        "offerId": "bratty-catty-gun",
+        "sells": "empty-gun",
+        "price": 350,
+        "currency": "gold",
+        "kind": "item",
+        "stock": 1,
+        "restocks": "never"
+      },
+      {
+        "offerId": "mtt-legendary-hero",
+        "sells": "legendary-hero",
+        "price": 300,
+        "currency": "gold",
+        "kind": "item",
+        "stock": 4,
+        "restocks": "never"
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "toriel",
+        "speaker": "toriel",
+        "line": "Do you prefer butterscotch or cinnamon?",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "butterscotch",
+            "next": "toriel-pie",
+            "setsFlag": "pieFlavor",
+            "value": "butterscotch",
+            "minutes": 5
+          },
+          {
+            "choiceId": "cinnamon",
+            "next": "toriel-pie",
+            "setsFlag": "pieFlavor",
+            "value": "cinnamon",
+            "minutes": 5
+          }
+        ]
+      },
+      {
+        "nodeId": "toriel-pie",
+        "speaker": "toriel",
+        "line": "Here is a slice of butterscotch-cinnamon pie.",
+        "priority": 1,
+        "sends": [
+          {
+            "send": "AddItem",
+            "set": {
+              "containerId": "p1",
+              "itemId": "butterscotch-pie",
+              "count": 1
+            }
+          }
+        ]
+      },
+      {
+        "nodeId": "sans-judgement",
+        "speaker": "sans",
+        "line": "you're gonna have a bad time.",
+        "conditions": "Tallies['p1']['kills'].value >= 20",
+        "priority": 2,
+        "sends": [
+          {
+            "send": "StartEncounter",
+            "set": {
+              "encounterId": "boss-sans"
+            }
+          }
+        ]
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "froggit-flies",
+        "effect": "froggitFlyHit",
+        "interval": 0.5
+      },
+      {
+        "hazardId": "toriel-fireballs",
+        "effect": "torielFireHit",
+        "interval": 0.5
+      },
+      {
+        "hazardId": "papyrus-bones",
+        "effect": "papyrusBoneHit",
+        "interval": 0.5
+      },
+      {
+        "hazardId": "sans-gaster-blaster",
+        "effect": "gasterBlasterHit",
+        "interval": 0.25
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "monster-basic",
+        "behaviour": "bullet-pattern-cycle",
+        "abilities": [
+          "froggit-leap",
+          "whimsun-butterflies"
+        ]
+      },
+      {
+        "aiId": "boss-ai",
+        "behaviour": "phase-pattern-and-spare-check",
+        "abilities": [
+          "toriel-fire",
+          "papyrus-bones",
+          "undyne-spears",
+          "asgore-trident",
+          "sans-blaster"
+        ]
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "lives": 1,
+        "tuning": {
+          "bulletPhaseSeconds": 5,
+          "expPerLv": [
+            0,
+            10,
+            30,
+            70,
+            120,
+            200
+          ]
+        }
+      }
+    ]
+  },
+  "tuningNote": "Monster HP, item heal/price values, and gold/EXP bounties come from Undertale's known values (Froggit 30 HP / 20 G / 10 EXP, Whimsun 10 HP, Toriel 440 HP, Papyrus 680 HP, Undyne 1500 HP, Asgore 3500 HP, Sans 1 HP, Cinnamon Bunny +22 HP / 25 G, Temmie Armor 1000 G), while base weapon strike amounts and bullet-pattern cooldowns are designed to fit the model. Units are seconds for timers/cooldowns, pixels per second for movement speed, and gold (G) for currency.",
+  "tuningGaps": [
+    "WeaponDefs and AbilityDefs have no fields for Undertale's timing-bar FIGHT minigame (reticle speed, sweet-spot damage multiplier curve, multi-bar inputs).",
+    "EffectDefs has no tick-rate or invulnerability-frame bypass fields to express Sans's Karma (KR) per-frame poison drain.",
+    "Progression has no LV-to-EXP threshold or stat-growth-per-level table, so expPerLv must live in GameRules.tuning."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldFlagChanged (from Dialogue).",
+        "ids": [
+          "dialogue",
+          "WorldFlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemsTransferred (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemsTransferred"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemDropped (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemDropped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Sold (from Shop).",
+        "ids": [
+          "shop",
+          "Sold"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "spawning",
+      "dialogue",
+      "space",
+      "interaction",
+      "levels",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "inventory",
+      "economy",
+      "shop",
+      "triggers",
+      "tallies",
+      "win",
+      "encounters",
+      "turns",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "spawning",
+      "dialogue",
+      "space",
+      "interaction",
+      "levels",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "inventory",
+      "economy",
+      "shop",
+      "win",
+      "turns",
+      "progression",
+      "motion",
+      "triggers",
+      "tallies",
+      "encounters",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 34,
+    "totalSystems": 81,
+    "usedPercent": 42,
+    "usedModules": 21,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Overworld room, SAVE point heal, and NPC dialogue with WorldFlags and item gift: LoadLevel opens the room's round scope; interacting with a SAVE point restores Frisk's health to max (12 -> 20) and sends SaveNow; interacting with Toriel starts her dialogue, ChooseLine sets WorldFlags.pieFlavor and moves narrative time, and the next line's content sends grant the Butterscotch Pie; an unoffered choice is refused",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "ruins-home",
+              "location": "main"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "ruins-home"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "save-1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "save-point-interact",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "frisk",
+              "attribute": "health",
+              "source": "savePoint",
+              "to": 20
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "save-point-interact",
+            "send": "SaveNow",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "toriel-npc",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "talk-npc",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "toriel"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "butterscotch"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dialogue.set-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "pieFlavor",
+              "value": "butterscotch"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 5,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "trigger:DialogueDefs.toriel-pie",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "butterscotch-pie",
+              "count": 1
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "butterscotch"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "Interacted",
+          "InteractionCompleted",
+          "AttributeChanged",
+          "Interacted",
+          "InteractionCompleted",
+          "DialogueLine",
+          "LineChosen",
+          "DialogueLine",
+          "WorldFlagChanged",
+          "TimeAdvanced",
+          "ItemAdded"
+        ],
+        "opaque": [
+          "SaveNow"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Turn-based battle loop and FIGHT kill (EXP, gold, kills tally): loading ruins-01 opens the round, starts encounter ruins-froggit, spawns froggit#1 (30 HP), and starts alternate turns; Frisk attacks (15 dmg), ends turn, enemy bulletPhase timer runs for 5 s and settles into Turn 2; an out-of-turn EndTurn is refused; Frisk's second hit drops Froggit to 0 HP, triggering Kill, Died, gold bounty (+20 G), kills tally (+1), GrantXP (+10 EXP), EncounterCleared, LevelCompleted, and round EndScope",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "ruins-01",
+              "location": "main"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "ruins-01"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "levels.start-encounter",
+            "send": "StartEncounter",
+            "fields": {
+              "encounterId": "ruins-froggit"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "battle-start-turns",
+            "send": "StartTurns",
+            "fields": {
+              "participants": [
+                "frisk",
+                "enemy"
+              ],
+              "mode": "alternate"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "froggit",
+              "owner": "ruins-froggit"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "ruins-froggit",
+              "entityId": "froggit#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "frisk",
+              "abilityId": "fight",
+              "target": "froggit#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "knifeSlash",
+              "target": "froggit#1",
+              "source": "frisk"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "enemy"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "frisk"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "enemy-turn-timer",
+            "send": "StartTimer",
+            "fields": {
+              "name": "bulletPhase",
+              "for": "enemy",
+              "seconds": 5
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "enemy-turn-end",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "enemy"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "turns.next-round",
+            "send": "StartNextRound",
+            "fields": {},
+            "on": "RoundSettling"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "frisk",
+              "abilityId": "fight",
+              "target": "froggit#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "knifeSlash",
+              "target": "froggit#1",
+              "source": "frisk"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "froggit#1",
+              "cause": "health",
+              "by": "frisk"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "economy.bounty",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "gold",
+              "amount": 20
+            },
+            "on": "Died"
+          },
+          {
+            "link": "kill-count-and-exp",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "kills",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "kill-count-and-exp",
+            "send": "GrantXP",
+            "fields": {
+              "playerId": "p1",
+              "reason": "kill",
+              "amount": 10
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "froggit#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "ruins-01"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "battle-end-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "cleared"
+            },
+            "on": "LevelCompleted"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "EncounterStarted",
+          "TurnStarted",
+          "EntitySpawned",
+          "AbilityActivated",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "TurnEnded",
+          "TurnStarted",
+          "TimerExpired",
+          "TurnEnded",
+          "RoundSettling",
+          "TurnStarted",
+          "AbilityActivated",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "CurrencyChanged",
+          "TallyChanged",
+          "EncounterCleared",
+          "LevelCompleted",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "ACT & MERCY (Spare without killing): Frisk activates act-compliment on Whimsun; the ability's content trigger applies complimentMercy (+100 mercy), mercy-threshold-tag adds Spareable; activating spare triggers spare-enemy, which sends MarkDefeated, DespawnEntity, and AddTally(spares +1), clearing the encounter and completing the level with 0 kills and 0 EXP",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "frisk",
+              "abilityId": "act-compliment",
+              "target": "whimsun#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:AbilityDefs.act-compliment",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "complimentMercy",
+              "target": "whimsun#1",
+              "source": "frisk"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "mercy-threshold-tag",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Spareable",
+              "entityId": "whimsun#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "frisk",
+              "abilityId": "spare",
+              "target": "whimsun#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "spare-enemy",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "whimsun#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "spare-enemy",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "whimsun#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "spare-enemy",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "spares",
+              "amount": 1
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "encounters.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "ruins-02"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "battle-end-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "cleared"
+            },
+            "on": "LevelCompleted"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "TagChanged",
+          "AbilityActivated",
+          "EncounterCleared",
+          "EntityDespawned",
+          "TallyChanged",
+          "LevelCompleted",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Shop purchase, bullet-hell damage resisted by defense, and healing item consumption: buying temmie-armor (1000 G) with 100 G is refused; buying snowdin-cinnabun (25 G) succeeds and adds cinnamon-bunny to inventory; Papyrus's bone hit (10 dmg) is reduced by Frisk's 20 defense to 8 dmg (15 -> 7); UseItem consumes cinnamon-bunny and heals +22 clamped to max 20; reusing the empty item is refused",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "temmie-armor"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "snowdin-cinnabun"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "cinnamon-bunny",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "papyrusBoneHit",
+              "target": "frisk",
+              "source": "papyrus"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "cinnamon-bunny"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.use-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "cinnamonBunnyHeal",
+              "target": "frisk",
+              "source": "cinnamon-bunny"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "cinnamon-bunny"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded",
+          "AttributeChanged",
+          "EffectApplied",
+          "ItemUsed",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Game Over (Determined): Sans's Gaster Blaster hits Frisk from 5 to 0 HP; attributes.zero-health sends Kill (by sans), Died triggers vitals.death-costs-life (Lives 1 -> 0) and frisk-death-tally (deaths +1), LivesOut triggers win-lives-out to declare Outcome (loser player, reason 'out of lives')",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "gasterBlasterHit",
+              "target": "frisk",
+              "source": "sans"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "frisk",
+              "cause": "health",
+              "by": "sans"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "vitals.death-costs-life",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "game",
+              "count": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "frisk-death-tally",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "deaths",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-lives-out",
+            "send": "DeclareOutcome",
+            "fields": {
+              "loser": "player",
+              "reason": "out of lives"
+            },
+            "on": "LivesOut"
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "LivesOut",
+          "TallyChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Final Barrier victory (win-final-level): in barrier-end, Frisk's Real Knife slash reduces Asgore from 10 to 0 HP; Kill -> Died -> MarkDefeated -> EncounterCleared -> CompleteLevel(barrier-end) -> win-final-level declares Outcome (winner player, reason 'final level') and battle-end-scope closes the round",
+        "sent": [
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "realKnifeSlash",
+              "target": "asgore",
+              "source": "frisk"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "asgore",
+              "cause": "health",
+              "by": "frisk"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "kill-count-and-exp",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "kills",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "kill-count-and-exp",
+            "send": "GrantXP",
+            "fields": {
+              "playerId": "p1",
+              "reason": "kill",
+              "amount": 0
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "asgore"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "barrier-end"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "battle-end-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "cleared"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "rule:win-final-level",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "final level"
+            },
+            "on": "LevelCompleted"
+          }
+        ],
+        "events": [
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "TallyChanged",
+          "EncounterCleared",
+          "LevelCompleted",
+          "OutcomeReached",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

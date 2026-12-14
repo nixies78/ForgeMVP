@@ -1,0 +1,3623 @@
+{
+  "id": "xcom-2",
+  "name": "XCOM 2",
+  "type": "Turn-based squad tactics with a strategy layer: missions on a tactical map, a base and a Geoscape between them",
+  "preset": "strategy_defense",
+  "engine": "ue",
+  "players": "1",
+  "summary": "One Commander leads a squad across a campaign run: on the Geoscape they pick missions, build and research at the base, and on each tactical mission the squad moves and shoots in alternating turns against an alien force that acts after them; a soldier who reaches zero health is knocked down and, if hit again, dies, and the death is permanent for the run.",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 1)"
+  },
+  "round": "wave-1",
+  "settings": {
+    "view": "isometric",
+    "camera": "free",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "run",
+    "save": "checkpoint",
+    "world": [
+      "run",
+      "save"
+    ],
+    "time": [
+      "turns",
+      "calendar"
+    ],
+    "players": "solo"
+  },
+  "modules": [
+    "motion",
+    "abilities",
+    "attributes",
+    "vitals",
+    "combat",
+    "checks",
+    "vision",
+    "tilemap",
+    "turns",
+    "teams",
+    "spawning",
+    "pathfinding",
+    "ai",
+    "perception",
+    "director",
+    "hazards",
+    "interaction",
+    "encounters",
+    "levels",
+    "objectives",
+    "win",
+    "calendar",
+    "runmap",
+    "research",
+    "queues",
+    "economy",
+    "progression",
+    "groups",
+    "difficulty",
+    "building",
+    "tallies"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "move-steps",
+    "teams-solo",
+    "spawn-fixed",
+    "turns-player-then-world",
+    "win-any",
+    "payout-formula"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-last-team",
+        "win-objectives"
+      ]
+    },
+    "payout-formula": {
+      "reads": [
+        "Outcome",
+        "LifeState"
+      ],
+      "currency": "supplies",
+      "let": {
+        "alive": "count(where(LifeState, 'alive', true))"
+      },
+      "amount": "if(event.winner == 'xcom', 10 + 5 * alive, 0)"
+    }
+  },
+  "lifetimes": {
+    "Wallets": "run",
+    "Loadouts": "run",
+    "Inventories": "run",
+    "AttributeState": {
+      "default": "entity",
+      "player": "run"
+    },
+    "ActiveEffects": {
+      "default": "entity",
+      "player": "run"
+    },
+    "GrantedAbilities": {
+      "default": "entity",
+      "player": "run"
+    },
+    "LifeState": {
+      "default": "entity",
+      "player": "run"
+    },
+    "Tags": {
+      "default": "entity",
+      "player": "run"
+    },
+    "Motion": {
+      "default": "entity",
+      "player": "run"
+    },
+    "EntityRegistry": {
+      "default": "round",
+      "player": "run"
+    },
+    "Structures": "run",
+    "Queues": "run",
+    "Groups": "run",
+    "RunMap": "run",
+    "Difficulty": "run",
+    "Tallies": "run",
+    "Profile": "saved"
+  },
+  "needs": [],
+  "tags": {
+    "commands": {
+      "ActivateAbility": [
+        "choice"
+      ],
+      "MoveEntity": [
+        "choice"
+      ]
+    },
+    "events": {
+      "Knocked": [
+        "trigger"
+      ],
+      "Died": [
+        "trigger"
+      ]
+    },
+    "data": {
+      "Structures": [
+        "hud"
+      ],
+      "Queues": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "use": "levels.start-encounter",
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "event.scope == 'round' and default(LevelDefs[event.id].encounter, '') != ''"
+      },
+      "map": {
+        "poolId": "LevelDefs[event.id].encounter",
+        "depth": "0"
+      },
+      "order": 1,
+      "on": "ScopeStarted"
+    },
+    {
+      "use": "encounters.clear-level"
+    },
+    {
+      "id": "mission-turns-start",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'round'"
+      },
+      "send": "StartTurns",
+      "set": {
+        "participants": [
+          "p1",
+          "aliens"
+        ],
+        "mode": "alternate"
+      },
+      "order": 2
+    },
+    {
+      "id": "node-loads-level",
+      "on": "NodeChosen",
+      "if": {
+        "reads": [
+          "RunMap"
+        ],
+        "test": "default(first(where(RunMap.nodes, 'nodeId', event.nodeId)).kind, '') == 'mission'"
+      },
+      "send": "LoadLevel",
+      "expr": {
+        "levelId": "first(where(RunMap.nodes, 'nodeId', event.nodeId)).level"
+      },
+      "set": {
+        "location": "mission"
+      },
+      "order": 1
+    },
+    {
+      "id": "ability-effects-apply",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "not has(default(AbilityDefs[event.abilityId].tags, []), 'attack')"
+      },
+      "forEach": "default(AbilityDefs[event.abilityId].effects, [])",
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "item",
+        "target": "event.entityId",
+        "source": "event.entityId"
+      },
+      "order": 2
+    },
+    {
+      "id": "overwatch-fires",
+      "on": "EntityMoved",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'alien')"
+      },
+      "forEach": "whereHas(Tags, 'tags', 'overwatch')",
+      "send": "ActivateAbility",
+      "map": {
+        "entityId": "row.entityId",
+        "abilityId": "'shoot'",
+        "target": "event.entityId"
+      },
+      "order": 4
+    },
+    {
+      "id": "knocked-bleeds-out",
+      "on": "Knocked",
+      "if": {
+        "reads": [],
+        "test": "hasTag(event.entityId, 'xcom')"
+      },
+      "send": "AddTag",
+      "set": {
+        "tag": "bleeding"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "order": 3
+    },
+    {
+      "id": "fallen-soldier-is-lost",
+      "on": "Died",
+      "if": {
+        "reads": [],
+        "test": "hasTag(event.entityId, 'xcom')"
+      },
+      "send": "DespawnEntity",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "order": 3
+    },
+    {
+      "id": "mission-complete-day",
+      "on": "OutcomeReached",
+      "if": {
+        "reads": [],
+        "test": "event.winner == 'xcom'"
+      },
+      "send": "AdvanceTime",
+      "set": {
+        "minutes": 1440,
+        "reason": "mission complete"
+      },
+      "order": 5
+    },
+    {
+      "id": "construction-advances-daily",
+      "on": "DayStarted",
+      "send": "AdvanceQueue",
+      "set": {
+        "holder": "base",
+        "queue": "construction",
+        "amount": 1
+      },
+      "order": 2
+    },
+    {
+      "id": "facility-built-tally",
+      "on": "QueueItemDone",
+      "if": {
+        "reads": [],
+        "test": "event.queue == 'construction'"
+      },
+      "send": "SetTally",
+      "set": {
+        "for": "base",
+        "name": "built",
+        "value": 1
+      },
+      "map": {
+        "key": "event.defId"
+      },
+      "order": 2
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Mission start: the squad loads the abduction mission, the pod encounter starts, and the Commander's side moves first in alternating turns",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Commander",
+            "ready": true,
+            "connected": true,
+            "location": "base",
+            "entityId": ""
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "xcom"
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "mission-abduction",
+            "map": "abduction",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "abduction-pod",
+            "tags": [
+              "mission"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "abduction-pod",
+            "groups": [
+              "sectoid"
+            ],
+            "kind": "normal",
+            "tags": [
+              "mission"
+            ],
+            "rewardPool": ""
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "spring",
+            "timeOfDay": 8,
+            "asleep": false,
+            "sleepers": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "mission-abduction",
+            "location": "mission"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "mission-abduction"
+          }
+        },
+        {
+          "send": "StartTurns",
+          "fields": {
+            "mode": "alternate"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "mission-abduction"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 1
+          }
+        }
+      ],
+      "expectState": [
+        "TurnState.current == 'p1'"
+      ]
+    },
+    {
+      "name": "Shots: the ranger's shots use its two action points; the first hit takes the sectoid's health to zero and knocks it, the second kills it, and a third shot with no action points left is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Commander",
+            "ready": true,
+            "connected": true,
+            "location": "mission",
+            "entityId": "ranger1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ranger1",
+            "defId": "ranger",
+            "owner": "p1"
+          },
+          {
+            "entityId": "sectoid1",
+            "defId": "sectoid",
+            "owner": "aliens"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "ranger1",
+            "tags": [
+              "character",
+              "xcom"
+            ]
+          },
+          {
+            "entityId": "sectoid1",
+            "tags": [
+              "alien"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 12,
+            "default": 12,
+            "atZero": "down"
+          },
+          {
+            "attribute": "actionPoints",
+            "min": 0,
+            "max": 2,
+            "default": 2,
+            "atZero": "none"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shoot",
+            "cost": 1,
+            "cooldown": 0,
+            "blockedBy": "Downed",
+            "effects": [
+              "shot-hit"
+            ],
+            "tags": [
+              "attack"
+            ],
+            "modifiedBy": "",
+            "triggers": "",
+            "spawns": "",
+            "targets": "enemy, range 12",
+            "costAttribute": "actionPoints"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "shot-hit",
+            "duration": "instant",
+            "modifiers": "",
+            "grantsTags": "",
+            "stacking": "none",
+            "cue": "rifle-hit",
+            "triggers": "",
+            "damageType": "ballistic",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 3
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ranger1",
+            "attribute": "health",
+            "base": 12,
+            "current": 12,
+            "max": 12
+          },
+          {
+            "entityId": "ranger1",
+            "attribute": "actionPoints",
+            "base": 2,
+            "current": 2,
+            "max": 2
+          },
+          {
+            "entityId": "sectoid1",
+            "attribute": "health",
+            "base": 3,
+            "current": 3,
+            "max": 3
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "ranger1",
+            "abilityId": "shoot",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "ranger1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "sectoid1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ranger1",
+            "abilityId": "shoot",
+            "target": "sectoid1",
+            "frame": 1
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "shot-hit",
+            "target": "sectoid1",
+            "source": "ranger1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ranger1",
+            "abilityId": "shoot",
+            "target": "sectoid1",
+            "frame": 2
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "shot-hit",
+            "target": "sectoid1",
+            "source": "ranger1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ranger1",
+            "abilityId": "shoot",
+            "target": "sectoid1",
+            "frame": 3
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "sectoid1",
+            "cause": "finishing shot",
+            "by": "ranger1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ranger1",
+            "abilityId": "shoot"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ranger1",
+            "abilityId": "shoot"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ranger1",
+            "abilityId": "shoot"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "sectoid1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "sectoid1"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['ranger1']['actionPoints'].current == 0"
+      ]
+    },
+    {
+      "name": "Knocked and killed: a plasma hit takes the ranger to zero, so it is knocked and tagged bleeding; a second hit while knocked kills it, and the soldier is despawned for the run",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Commander",
+            "ready": true,
+            "connected": true,
+            "location": "mission",
+            "entityId": "ranger1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ranger1",
+            "defId": "ranger",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "ranger1",
+            "tags": [
+              "character",
+              "xcom"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 12,
+            "default": 12,
+            "atZero": "down"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "plasma-hit",
+            "duration": "instant",
+            "modifiers": "",
+            "grantsTags": "",
+            "stacking": "none",
+            "cue": "plasma-hit",
+            "triggers": "",
+            "damageType": "plasma",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 4
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ranger1",
+            "attribute": "health",
+            "base": 4,
+            "current": 4,
+            "max": 12
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "ranger1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "plasma-hit",
+            "target": "ranger1",
+            "source": "sectoid1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "ranger1",
+            "cause": "bleed-out",
+            "by": "bleeding"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "plasma-hit",
+            "target": "ranger1"
+          }
+        },
+        {
+          "send": "Knock",
+          "fields": {
+            "entityId": "ranger1"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "ranger1",
+            "tag": "bleeding"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "ranger1"
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "ranger1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "ranger1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "ranger1"
+          }
+        },
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "ranger1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Overwatch: the ranger takes overwatch; when a sectoid moves, the overwatching ranger shoots it, and a second overwatch is refused once the action points are spent",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Commander",
+            "ready": true,
+            "connected": true,
+            "location": "mission",
+            "entityId": "ranger1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ranger1",
+            "defId": "ranger",
+            "owner": "p1"
+          },
+          {
+            "entityId": "sectoid1",
+            "defId": "sectoid",
+            "owner": "aliens"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "ranger1",
+            "tags": [
+              "character",
+              "xcom"
+            ]
+          },
+          {
+            "entityId": "sectoid1",
+            "tags": [
+              "alien"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 12,
+            "default": 12,
+            "atZero": "down"
+          },
+          {
+            "attribute": "actionPoints",
+            "min": 0,
+            "max": 2,
+            "default": 2,
+            "atZero": "none"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shoot",
+            "cost": 1,
+            "cooldown": 0,
+            "blockedBy": "Downed",
+            "effects": [
+              "shot-hit"
+            ],
+            "tags": [
+              "attack"
+            ],
+            "modifiedBy": "",
+            "triggers": "",
+            "spawns": "",
+            "targets": "enemy, range 12",
+            "costAttribute": "actionPoints"
+          },
+          {
+            "abilityId": "overwatch",
+            "cost": 1,
+            "cooldown": 0,
+            "blockedBy": "Downed",
+            "effects": [
+              "overwatch-on"
+            ],
+            "tags": [
+              "reaction"
+            ],
+            "modifiedBy": "",
+            "triggers": "",
+            "spawns": "",
+            "targets": "self",
+            "costAttribute": "actionPoints"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "shot-hit",
+            "duration": "instant",
+            "modifiers": "",
+            "grantsTags": "",
+            "stacking": "none",
+            "cue": "rifle-hit",
+            "triggers": "",
+            "damageType": "ballistic",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 3
+          },
+          {
+            "effectId": "overwatch-on",
+            "duration": "turns",
+            "modifiers": "",
+            "grantsTags": "overwatch",
+            "stacking": "none",
+            "cue": "",
+            "triggers": "",
+            "damageType": "",
+            "attribute": "",
+            "attributeChange": "",
+            "amount": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ranger1",
+            "attribute": "health",
+            "base": 12,
+            "current": 12,
+            "max": 12
+          },
+          {
+            "entityId": "ranger1",
+            "attribute": "actionPoints",
+            "base": 2,
+            "current": 2,
+            "max": 2
+          },
+          {
+            "entityId": "sectoid1",
+            "attribute": "health",
+            "base": 3,
+            "current": 3,
+            "max": 3
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "ranger1",
+            "abilityId": "shoot",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "ranger1",
+            "abilityId": "overwatch",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "ranger1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "sectoid1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ranger1",
+            "abilityId": "overwatch",
+            "frame": 1
+          }
+        },
+        {
+          "send": "MoveEntity",
+          "fields": {
+            "entityId": "sectoid1",
+            "to": "6,4",
+            "frame": 2
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ranger1",
+            "abilityId": "overwatch",
+            "frame": 3
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ranger1",
+            "abilityId": "overwatch"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ranger1",
+            "abilityId": "shoot",
+            "target": "sectoid1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ranger1",
+            "abilityId": "overwatch"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EntityMoved",
+          "payload": {
+            "entityId": "sectoid1"
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "ranger1",
+            "abilityId": "shoot"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Base: a laboratory is refused while supplies are short, is placed once they are there, and the construction queue finishes it after a day, leaving a built tally",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Commander",
+            "ready": true,
+            "connected": true,
+            "location": "base",
+            "entityId": ""
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "supplies",
+            "amount": 40
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "laboratory",
+            "footprint": "2x2",
+            "cost": 50,
+            "entityDef": "lab-room",
+            "upgradesTo": "",
+            "refund": 0,
+            "skills": "",
+            "currency": "supplies",
+            "materials": []
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "spring",
+            "timeOfDay": 8,
+            "asleep": false,
+            "sleepers": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "laboratory",
+            "at": "2,2",
+            "facing": "south",
+            "frame": 1
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "supplies",
+            "amount": 20
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "laboratory",
+            "at": "2,2",
+            "facing": "south",
+            "frame": 2
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "base",
+            "queue": "construction",
+            "defId": "laboratory",
+            "cost": 1,
+            "front": false
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 1440,
+            "reason": "a day passes"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "laboratory"
+          },
+          "refused": true
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "laboratory"
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "queue": "construction"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "structureId": "laboratory"
+          }
+        },
+        {
+          "id": "DayStarted"
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "base",
+            "queue": "construction",
+            "defId": "laboratory"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['supplies'].amount == 10",
+        "Tallies['base']['built'].value == 1"
+      ]
+    },
+    {
+      "name": "Geoscape: from the base node the Commander can only choose a mission on a visible edge; a node with no edge is refused, and the chosen mission loads its level",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Commander",
+            "ready": true,
+            "connected": true,
+            "location": "base",
+            "entityId": ""
+          }
+        ],
+        "RunMap": [
+          {
+            "nodes": [
+              {
+                "nodeId": "base",
+                "kind": "base",
+                "level": "base",
+                "row": 0
+              },
+              {
+                "nodeId": "abduction",
+                "kind": "mission",
+                "level": "mission-abduction",
+                "row": 1
+              },
+              {
+                "nodeId": "scan",
+                "kind": "scan",
+                "level": "",
+                "row": 2
+              }
+            ],
+            "edges": [
+              {
+                "from": "base",
+                "to": "abduction"
+              }
+            ],
+            "current": "base",
+            "visited": [
+              "base"
+            ]
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "mission-abduction",
+            "map": "abduction",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "abduction-pod",
+            "tags": [
+              "mission"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ChooseNode",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "scan"
+          }
+        },
+        {
+          "send": "ChooseNode",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "abduction"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ChooseNode",
+          "fields": {
+            "nodeId": "scan"
+          },
+          "refused": true
+        },
+        {
+          "send": "ChooseNode",
+          "fields": {
+            "nodeId": "abduction"
+          }
+        },
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "mission-abduction"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "NodeChosen",
+          "payload": {
+            "nodeId": "abduction",
+            "kind": "mission"
+          }
+        },
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "mission-abduction"
+          }
+        }
+      ],
+      "expectState": [
+        "RunMap.current == 'abduction'"
+      ]
+    },
+    {
+      "name": "Mission won: the last sectoid is knocked and then killed, so the Commander's side has someone standing and wins; the survivors pay supplies and the day advances",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Commander",
+            "ready": true,
+            "connected": true,
+            "location": "mission",
+            "entityId": "ranger1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "xcom"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ranger1",
+            "defId": "ranger",
+            "owner": "p1"
+          },
+          {
+            "entityId": "sectoid1",
+            "defId": "sectoid",
+            "owner": "aliens"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "ranger1",
+            "tags": [
+              "character",
+              "xcom"
+            ]
+          },
+          {
+            "entityId": "sectoid1",
+            "tags": [
+              "alien"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 12,
+            "default": 12,
+            "atZero": "down"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "plasma-hit",
+            "duration": "instant",
+            "modifiers": "",
+            "grantsTags": "",
+            "stacking": "none",
+            "cue": "plasma-hit",
+            "triggers": "",
+            "damageType": "plasma",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 4
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "ranger1",
+            "attribute": "health",
+            "base": 9,
+            "current": 9,
+            "max": 12
+          },
+          {
+            "entityId": "sectoid1",
+            "attribute": "health",
+            "base": 3,
+            "current": 3,
+            "max": 3
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "ranger1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "sectoid1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "supplies",
+            "amount": 0
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 3,
+            "season": "spring",
+            "timeOfDay": 16,
+            "asleep": false,
+            "sleepers": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "plasma-hit",
+            "target": "sectoid1",
+            "source": "ranger1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "sectoid1",
+            "cause": "finishing shot",
+            "by": "ranger1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "xcom"
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 1440
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "supplies"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "sectoid1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "sectoid1"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "xcom"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "supplies"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['supplies'].amount > 0"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "One row: teamCount 2 (Commander and aliens), respawnSeconds 0 (no respawn), lives 0, roundSeconds 0 (turn-based), seed 0 (random per run), tuning for the squad size and the bleed-out turns"
+    },
+    {
+      "table": "FlowDef",
+      "rows": "mode runs; scopes run (one campaign attempt) and round (one tactical mission); one settle order per scope"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "supplies, intel, alloys and elerium, each kept across the run"
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (atZero down: knocked first, dies if already knocked), actionPoints (per turn, atZero none), aim, mobility, will and defense"
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Shot hit (ballistic damage), plasma hit (heavier alien damage), a bleed over turns, Overwatch (grants the overwatch tag for a turn), a burn over turns for fire"
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Shoot (one action point; targets an enemy in range); Overwatch (one action point; grants the overwatch effect); plasma shot for aliens"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Ranger and Grenadier (player soldiers), Sectoid, Muton and ADVENT trooper (aliens), each with startAttributes, startAbilities, movementProfile and dataLifetime"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "soldier-steps (move-steps, speed in tiles per move) and alien-steps"
+    },
+    {
+      "table": "CheckDefs",
+      "rows": "shot-hit: skill aim against difficulty 100, one die of 100, passive (the shot's hit chance)"
+    },
+    {
+      "table": "TagDefs",
+      "rows": "character, xcom, alien, downed, bleeding, overwatch, burning, with parents and blocks"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Missions: abduction, retaliation; and the base; each with its map, its encounter and tags such as mission or base"
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "The pods of each mission: sectoid groups, a muton elite, an ADVENT patrol"
+    },
+    {
+      "table": "EncounterPools",
+      "rows": "Encounter pools by depth for the mission types"
+    },
+    {
+      "table": "RunMapDefs",
+      "rows": "The Geoscape: rows of mission, supply, research and scan nodes; one edge per adjacent node"
+    },
+    {
+      "table": "TechDefs",
+      "rows": "Plasma rifle, Medkit and Elerium cores, each with a cost in intel or alloys and a time in days"
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "Laboratory, Power Core and Workshop (each with a footprint, a cost in supplies and an entity)"
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Mission objectives: recover the cargo, rescue the VIP, defeat the pod"
+    },
+    {
+      "table": "DifficultyDefs",
+      "rows": "Commander difficulty modifiers: alien strength and an extra pod"
+    },
+    {
+      "table": "TileDefs",
+      "rows": "Ground, half cover, full cover, a car and a fire tile, with walkable and states"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Sectoid, Muton and ADVENT trooper behaviours: senses, abilities, and when they move"
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "A burning tile, dealing a small amount each turn"
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "Hacking a console and opening a door: holdSeconds, range and the result each sends"
+    },
+    {
+      "table": "SquadDefs",
+      "rows": "The alien pod: members of sectoid and muton types, size and respawnSeconds"
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "Assault rifle, Shotgun and Plasma rifle, each with its ability and range"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "The Geoscape and the campaign run",
+      "to": "runmap (RunMap, RunMapDefs), flow run scope, calendar (Calendar)",
+      "how": "The Commander ChooseNode on the globe; an edge must lead from the current node; node-loads-level loads a mission node's level. The run holds Wallets, Queues, Structures and the squad."
+    },
+    {
+      "concept": "A tactical mission",
+      "to": "levels (LevelState) with a round scope, encounters (EncounterState), objectives (ObjectiveState)",
+      "how": "The mission loads its map; the round scope opens on LevelLoaded and closes on completion; the pod encounter spawns its alien groups."
+    },
+    {
+      "concept": "Alternating turns: Commander, then aliens",
+      "to": "turns (TurnState), turns-player-then-world strategy",
+      "how": "StartTurns on the round scope with participants p1 and aliens; EndTurn passes the turn and the turn number rises when play comes round."
+    },
+    {
+      "concept": "Soldier movement by tiles",
+      "to": "motion (Motion, MovementDefs) with move-steps; pathfinding for the aliens",
+      "how": "MoveEntity moves a unit to a tile; the movement profile names its speed in tiles."
+    },
+    {
+      "concept": "Shooting",
+      "to": "abilities (AbilityDefs, GrantedAbilities), combat, effects (EffectDefs)",
+      "how": "ActivateAbility Shoot is refused without action points; the ability applies a damage effect to health."
+    },
+    {
+      "concept": "Overwatch",
+      "to": "abilities, effects (overwatch grants a tag), link overwatch-fires on EntityMoved",
+      "how": "Overwatch spends an action point and grants the overwatch tag for a turn; when an alien moves, each overwatching unit sends Shoot at it."
+    },
+    {
+      "concept": "Cover and fog of war",
+      "to": "tilemap (Tiles, TileDefs states), vision (Visibility), RevealCells",
+      "how": "Cover is a tile state; each soldier reveals cells within its sight; cells seen once stay explored."
+    },
+    {
+      "concept": "Knocked down and permanent loss",
+      "to": "vitals (LifeState), attributes atZero down, links knocked-bleeds-out and fallen-soldier-is-lost",
+      "how": "Health at zero knocks the soldier (Knocked, tag bleeding); a hit while knocked kills it (Died), and the soldier is despawned from the run."
+    },
+    {
+      "concept": "Base construction and research",
+      "to": "building (StructureDefs, Structures), queues (Queues, Enqueue, AdvanceQueue), tallies (built facilities), research (ResearchState, QueueResearch)",
+      "how": "PlaceStructure costs supplies up front; the construction queue advances each day and finishes a facility, which sets a built tally; the research queue is fed items."
+    },
+    {
+      "concept": "Mission outcome and rewards",
+      "to": "win (win-any), economy (Wallets), payout-formula",
+      "how": "Last team standing, or objectives done, declares the outcome; the payout pays supplies for each soldier alive."
+    },
+    {
+      "concept": "Commander difficulty",
+      "to": "difficulty (Difficulty, DifficultyDefs)",
+      "how": "Chosen once at the start of the run; modifiers change the numbers of the aliens and the pods."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Geoscape, campaign run and calendar (RunMap, Calendar, Wallets)",
+      "home": "A saved world subsystem (USaveGame-backed) in a persistent Geoscape level, with the run's data in the GameMode's run scope"
+    },
+    {
+      "thing": "Tactical mission (turns, levels, encounters, objectives)",
+      "home": "AGameModeBase for the rules; mission maps as streamed level instances so the squad's run data survives"
+    },
+    {
+      "thing": "Soldiers and aliens (EntityRegistry, AttributeState, LifeState, Motion)",
+      "home": "Pawns with an AbilityComponent for abilities and effects; per-entity data on the pawn"
+    },
+    {
+      "thing": "Tactical grid and cover (Tiles, TileDefs, Visibility)",
+      "home": "A tile map actor per mission with cover flags; fog via a per-player visibility component"
+    },
+    {
+      "thing": "Shots, hit rolls and effects (CheckDefs, EffectDefs)",
+      "home": "Gameplay abilities and gameplay effects in the Gameplay Ability System"
+    },
+    {
+      "thing": "Base construction and research queues (Queues, Structures, ResearchState)",
+      "home": "Base level actors plus a queue component on the base subsystem"
+    }
+  ],
+  "review": {
+    "score": 5,
+    "fitPercent": 55,
+    "verdict": "strains",
+    "extensions": 0,
+    "summary": "The campaign skeleton fits: a Geoscape node map, a run and mission scopes, alternating Commander and alien turns, a build queue and research at the base, and win-last-team with a payout. The core of the tactical layer strains. Every alien is zero-health knocked, not killed, because atZero is set per attribute. A hit that changes nothing sends no AttributeChanged, so a second blow never kills a knocked soldier. An ability's own effects (Overwatch) are never applied, and the hit roll is not connected to the shot. Eight of the twelve faults were bridged with game links rather than extensions, which is why extensions is 0 and the score is still low.",
+    "strengths": [
+      "Mission scopes and encounters: LoadLevel opens a round scope, the encounter spawns its pod, and the scope closes on completion, with no extension.",
+      "Turns: StartTurns with mode alternate and TurnStarted for the Commander's side, plus turns-player-then-world as the turn rule.",
+      "Commands with refusals: ActivateAbility is refused without action points, PlaceStructure without supplies, and ChooseNode off the edges, each proved in a scenario.",
+      "The strategy layer: runmap, calendar, research, queues and building cover the Geoscape, the day and the base without extensions.",
+      "Permanent loss: a Died soldier is despawned through a link, so the run keeps no record of it."
+    ],
+    "scenariosProve": [
+      "Mission start: LoadLevel opens the round scope, starts the sectoid pod and StartTurns puts the Commander first.",
+      "Shots: two shots spend the two action points, a third is refused, and a Kill is needed to end a knocked sectoid.",
+      "Knocked and killed: zero health knocks the ranger and a Kill despawns it for the run.",
+      "Overwatch: the ranger's overwatch tag fires a shot when a sectoid moves, and a second overwatch is refused.",
+      "Base: a laboratory is refused below cost, placed once funded, and finished by the construction queue after a day, setting a built tally.",
+      "Geoscape: a node with no edge is refused; the chosen mission node loads its level.",
+      "Mission won: a knocked and then killed last alien gives win-last-team, the payout and the day advance."
+    ],
+    "gaps": [
+      "Per-attribute zero rule: AttributeDefs.atZero applies to every entity with that attribute, so aliens on health are knocked, not killed, at zero. Shots scenario: the sectoid is knocked by the first hit and needs a Kill.",
+      "A hit that changes nothing sends no AttributeChanged, so a second blow at zero health never kills a knocked soldier (zero-health only fires on a change). Knocked and killed scenario: the second plasma hit did nothing, so the scenario sends a Kill instead.",
+      "Abilities do not apply their own effects: AbilityDefs.effects is only applied through the combat trace for attacks. A non-attack ability such as Overwatch never grants its tag, though the abilities system says it applies effects. Overwatch scenario: needed the ability-effects-apply link.",
+      "The hit roll is not wired to the shot: CheckDefs.shot-hit is a passive check that nothing connects to Shoot, and the combat trace (the hit) is outside the model. Shots scenario: the hit is an explicit ApplyEffect for the trace's result, so the aim roll is not proved.",
+      "Effect triggers only fire for events about their own target, so an overwatch effect on the ranger cannot see an alien's move. Overwatch scenario: needed a link with forEach over whereHas(Tags, 'tags', 'overwatch').",
+      "Geoscape: runmap says it loads the node's level but the dry run sends only NodeChosen. Geoscape scenario: needed the node-loads-level link.",
+      "SetWorldFlag has no handler unless the dialogue module is on, so a facility-built flag needed a tally instead. Base scenario: the checker reports the flag as unhandled.",
+      "economy.payout sends a GrantCurrency with no fields alongside the payout rule's grant. Mission won scenario: the module link was removed so the payout rule pays once.",
+      "Action points do not refill: AttributeDefs has a default and a max, but no turn start restores an attribute. Not tested in a scenario; listed in tuningGaps.",
+      "Fog of war on Unreal Engine is partial (checker warning on Line of sight): a per-soldier view of the tactical map is a limit of the engine port, not only of the model.",
+      "Turn side ids: StartTurns takes participants p1 and a side string 'aliens'. The world phase depends on ai listening to TurnStarted, and the dry run does not play the alien turn, so the turn-player-then-world rule is only partly proved (Mission start shows the Commander's turn).",
+      "Realtime and turns in one game: the Geoscape flies in real time and the tactical map runs in turns, but time offers either turns or realtime for a whole game, so the setting is a mix of two entries."
+    ],
+    "recommendations": [
+      "EntityDefs: an optional atZero field (kill | down | none) that overrides AttributeDefs.atZero for that entity, so aliens die at zero health and soldiers are knocked.",
+      "AttributeChanged (or a separate HitLanded event) should still fire when a hit lands on a downed unit at zero, so the second blow kills; the zero-health reaction then reads the hit, not only the change.",
+      "abilities: apply AbilityDefs.effects on activation for abilities that are not attacks (self-buffs, heals, Overwatch), and say so in the abilities purpose; the combat trace keeps applying effects to hits.",
+      "turns: a refresh field on AttributeDefs (turn | never) that restores an attribute to its max when a side's turn starts, for action points.",
+      "combat or checks: an attack ability can send RollCheck with the attacker's skill and the target's defence plus cover (from TileDefs states), and the damage effect runs only on a pass; EffectDefs.chance should accept an expression.",
+      "Effects: a trigger may listen to events about other entities, with forEach over the holders (whereHas on Tags), so reaction abilities such as Overwatch need no link.",
+      "runmap: send LoadLevel for mission nodes on ChooseNode, as the purpose says, using the node's level.",
+      "SetWorldFlag: handled by the core flags system, not only by dialogue, so any game can set a flag.",
+      "economy.payout: send GrantCurrency only when the outcome has results, or leave payouts to the payout rule alone.",
+      "Time: allow a mixed time setting (realtime strategy, turns in the encounter) so one game can declare both."
+    ],
+    "genrePattern": {
+      "genre": "Turn-based squad tactics with a strategy layer (single player campaign)",
+      "signatureMechanics": [
+        "Alternating turns: the Commander's squad acts, then the aliens act, with a turn number",
+        "Action points: each unit spends points on moving and shooting, and the points refill each turn",
+        "Percentage hit chance that cover and distance change, with knocked-down and killed soldiers",
+        "Overwatch: a unit spends a turn waiting and shoots the first enemy that moves into view",
+        "A permanent soldier roster across missions, with missions chosen on a Geoscape map between them",
+        "A base where facilities are built and research is queued between missions"
+      ],
+      "modulesThatMatter": [
+        "turns (StartTurns, turns-player-then-world) and teams (teams-solo)",
+        "motion (move-steps, MoveEntity) and tilemap, vision for cover and fog",
+        "abilities, attributes, vitals, combat for shooting, action points and knock or kill",
+        "checks for the aim roll (not connected to the shot in v1.2)",
+        "ai, perception, pathfinding, director for the aliens",
+        "encounters, levels, objectives, win for missions and outcome",
+        "runmap, calendar, research, queues, building, economy for the strategy layer",
+        "groups and progression for the squad and soldier advancement; difficulty for Commander"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do you control a small squad of named soldiers, moving them one at a time on a map of tiles?",
+        "Does the enemy take its turn only after you have finished yours?",
+        "Do your soldiers have a fixed number of action points a turn, spent on moving and shooting?",
+        "Do shots hit by a percentage chance that cover and distance change?",
+        "Can a soldier be knocked down, and is a second hit or a bleed-out a permanent loss for the campaign?",
+        "Do you pick missions on a map between missions, and build and research at a base?",
+        "Can you set a soldier to wait and shoot the first enemy that moves into view?",
+        "Do you choose a difficulty at the start of a campaign that changes how strong the enemy is?"
+      ],
+      "missingSettings": [
+        "Ironman or permadeath: no save or session option says a campaign cannot be reloaded after a soldier dies",
+        "A tactical grid view: view has isometric and fixed-screen, but no option says the play area is a tile grid",
+        "A per-unit action economy: time says turns, but nothing says a unit has a fixed number of actions a turn",
+        "Mixed time: a realtime Geoscape with turn-based missions has no time option for both"
+      ]
+    }
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 0,
+        "teamCount": 2,
+        "seed": 0,
+        "respawnSeconds": 0,
+        "vote": "",
+        "defaultRole": "",
+        "tuning": {
+          "squadSize": 4,
+          "maxSquad": 6,
+          "bleedOutTurns": 2,
+          "startingSupplies": 80
+        }
+      }
+    ],
+    "FlowDef": [
+      {
+        "mode": "runs",
+        "phases": "base, mission",
+        "roundsToPlay": 0,
+        "eventOrder": "OutcomeReached before ScopeEnded",
+        "scopes": "run, round",
+        "settleOrder": "round: effects, then turns; run: none"
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "supplies",
+        "start": 80,
+        "max": 999,
+        "keptAcross": "run"
+      },
+      {
+        "currency": "intel",
+        "start": 0,
+        "max": 999,
+        "keptAcross": "run"
+      },
+      {
+        "currency": "alloys",
+        "start": 0,
+        "max": 999,
+        "keptAcross": "run"
+      },
+      {
+        "currency": "elerium",
+        "start": 0,
+        "max": 999,
+        "keptAcross": "run"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 12,
+        "default": 12,
+        "atZero": "down"
+      },
+      {
+        "attribute": "actionPoints",
+        "min": 0,
+        "max": 2,
+        "default": 2,
+        "atZero": "none"
+      },
+      {
+        "attribute": "aim",
+        "min": 0,
+        "max": 100,
+        "default": 70,
+        "atZero": "none"
+      },
+      {
+        "attribute": "mobility",
+        "min": 0,
+        "max": 12,
+        "default": 6,
+        "atZero": "none"
+      },
+      {
+        "attribute": "will",
+        "min": 0,
+        "max": 100,
+        "default": 50,
+        "atZero": "none"
+      },
+      {
+        "attribute": "defense",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "shot-hit",
+        "duration": "instant",
+        "modifiers": "",
+        "grantsTags": "",
+        "stacking": "none",
+        "cue": "rifle-hit",
+        "triggers": "",
+        "damageType": "ballistic",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 3
+      },
+      {
+        "effectId": "plasma-hit",
+        "duration": "instant",
+        "modifiers": "",
+        "grantsTags": "",
+        "stacking": "none",
+        "cue": "plasma-hit",
+        "triggers": "",
+        "damageType": "plasma",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 4
+      },
+      {
+        "effectId": "overwatch-on",
+        "duration": "turns",
+        "modifiers": "",
+        "grantsTags": "overwatch",
+        "stacking": "none",
+        "cue": "",
+        "triggers": "",
+        "damageType": "",
+        "attribute": "",
+        "attributeChange": "",
+        "amount": 0
+      },
+      {
+        "effectId": "bleed",
+        "duration": "turns",
+        "modifiers": "",
+        "grantsTags": "bleeding",
+        "stacking": "none",
+        "cue": "",
+        "triggers": "",
+        "damageType": "bleed",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1
+      },
+      {
+        "effectId": "burn",
+        "duration": "turns",
+        "modifiers": "",
+        "grantsTags": "burning",
+        "stacking": "none",
+        "cue": "fire",
+        "triggers": "",
+        "damageType": "fire",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "shoot",
+        "cost": 1,
+        "cooldown": 0,
+        "blockedBy": "Downed",
+        "effects": [
+          "shot-hit"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "modifiedBy": "",
+        "triggers": "",
+        "spawns": "",
+        "targets": "enemy, range 12",
+        "costAttribute": "actionPoints"
+      },
+      {
+        "abilityId": "overwatch",
+        "cost": 1,
+        "cooldown": 0,
+        "blockedBy": "Downed",
+        "effects": [
+          "overwatch-on"
+        ],
+        "tags": [
+          "reaction"
+        ],
+        "modifiedBy": "",
+        "triggers": "",
+        "spawns": "",
+        "targets": "self",
+        "costAttribute": "actionPoints"
+      },
+      {
+        "abilityId": "plasma-shot",
+        "cost": 1,
+        "cooldown": 0,
+        "blockedBy": "Downed",
+        "effects": [
+          "plasma-hit"
+        ],
+        "tags": [
+          "attack"
+        ],
+        "modifiedBy": "",
+        "triggers": "",
+        "spawns": "",
+        "targets": "enemy, range 8",
+        "costAttribute": "actionPoints"
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "ranger",
+        "prefab": "soldier",
+        "startTags": [
+          "character",
+          "xcom"
+        ],
+        "startAttributes": {
+          "health": 12,
+          "actionPoints": 2,
+          "aim": 70,
+          "mobility": 6,
+          "will": 50,
+          "defense": 0
+        },
+        "startAbilities": [
+          "shoot",
+          "overwatch"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "run",
+        "movementProfile": "soldier-steps",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [
+          "assault-rifle"
+        ],
+        "lifespan": 0
+      },
+      {
+        "defId": "grenadier",
+        "prefab": "soldier",
+        "startTags": [
+          "character",
+          "xcom"
+        ],
+        "startAttributes": {
+          "health": 11,
+          "actionPoints": 2,
+          "aim": 65,
+          "mobility": 5,
+          "will": 50,
+          "defense": 0
+        },
+        "startAbilities": [
+          "shoot",
+          "overwatch"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "run",
+        "movementProfile": "soldier-steps",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [
+          "assault-rifle"
+        ],
+        "lifespan": 0
+      },
+      {
+        "defId": "sectoid",
+        "prefab": "alien",
+        "startTags": [
+          "character",
+          "alien"
+        ],
+        "startAttributes": {
+          "health": 3,
+          "actionPoints": 2,
+          "aim": 60,
+          "mobility": 5,
+          "will": 40,
+          "defense": 0
+        },
+        "startAbilities": [
+          "plasma-shot"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "alien-steps",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0
+      },
+      {
+        "defId": "muton",
+        "prefab": "alien",
+        "startTags": [
+          "character",
+          "alien"
+        ],
+        "startAttributes": {
+          "health": 10,
+          "actionPoints": 2,
+          "aim": 70,
+          "mobility": 5,
+          "will": 50,
+          "defense": 0
+        },
+        "startAbilities": [
+          "plasma-shot"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "alien-steps",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0
+      },
+      {
+        "defId": "advent-trooper",
+        "prefab": "alien",
+        "startTags": [
+          "character",
+          "alien"
+        ],
+        "startAttributes": {
+          "health": 9,
+          "actionPoints": 2,
+          "aim": 65,
+          "mobility": 6,
+          "will": 45,
+          "defense": 0
+        },
+        "startAbilities": [
+          "plasma-shot"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "alien-steps",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0
+      },
+      {
+        "defId": "lab-room",
+        "prefab": "facility",
+        "startTags": [],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 0,
+        "dataLifetime": "run",
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0
+      },
+      {
+        "defId": "power-room",
+        "prefab": "facility",
+        "startTags": [],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 0,
+        "dataLifetime": "run",
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0
+      },
+      {
+        "defId": "workshop-room",
+        "prefab": "facility",
+        "startTags": [],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 0,
+        "dataLifetime": "run",
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "soldier-steps",
+        "rule": "move-steps",
+        "speed": 6,
+        "accel": 0,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": {},
+        "tuning": {}
+      },
+      {
+        "profileId": "alien-steps",
+        "rule": "move-steps",
+        "speed": 5,
+        "accel": 0,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": {},
+        "tuning": {}
+      }
+    ],
+    "CheckDefs": [
+      {
+        "checkId": "shot-hit",
+        "skill": "aim",
+        "difficulty": 100,
+        "kind": "passive",
+        "dice": 1,
+        "sides": 100,
+        "critOn": {
+          "pass": 100,
+          "fail": 1
+        }
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "character",
+        "parent": "",
+        "blocks": ""
+      },
+      {
+        "tag": "xcom",
+        "parent": "character",
+        "blocks": ""
+      },
+      {
+        "tag": "alien",
+        "parent": "character",
+        "blocks": ""
+      },
+      {
+        "tag": "Downed",
+        "parent": "",
+        "blocks": "attack, move, reaction"
+      },
+      {
+        "tag": "bleeding",
+        "parent": "Downed",
+        "blocks": ""
+      },
+      {
+        "tag": "overwatch",
+        "parent": "",
+        "blocks": ""
+      },
+      {
+        "tag": "burning",
+        "parent": "",
+        "blocks": ""
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "base",
+        "map": "avenger",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "base"
+        ]
+      },
+      {
+        "levelId": "mission-abduction",
+        "map": "abduction",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "abduction-pod",
+        "tags": [
+          "mission"
+        ]
+      },
+      {
+        "levelId": "mission-retaliation",
+        "map": "retaliation",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "retaliation-pod",
+        "tags": [
+          "mission"
+        ]
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "abduction-pod",
+        "groups": [
+          "sectoid"
+        ],
+        "kind": "normal",
+        "tags": [
+          "mission"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "retaliation-pod",
+        "groups": [
+          "sectoid",
+          "muton"
+        ],
+        "kind": "normal",
+        "tags": [
+          "mission"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "advent-patrol",
+        "groups": [
+          "advent-trooper"
+        ],
+        "kind": "normal",
+        "tags": [
+          "mission"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "muton-elite",
+        "groups": [
+          "muton"
+        ],
+        "kind": "elite",
+        "tags": [
+          "mission"
+        ],
+        "rewardPool": ""
+      }
+    ],
+    "EncounterPools": [
+      {
+        "poolId": "mission-pods",
+        "entries": [
+          {
+            "encounterId": "abduction-pod",
+            "weight": 2,
+            "minDepth": 0,
+            "maxDepth": 2,
+            "tags": [
+              "mission"
+            ]
+          },
+          {
+            "encounterId": "retaliation-pod",
+            "weight": 2,
+            "minDepth": 1,
+            "maxDepth": 4,
+            "tags": [
+              "mission"
+            ]
+          },
+          {
+            "encounterId": "advent-patrol",
+            "weight": 1,
+            "minDepth": 0,
+            "maxDepth": 4,
+            "tags": [
+              "mission"
+            ]
+          },
+          {
+            "encounterId": "muton-elite",
+            "weight": 1,
+            "minDepth": 3,
+            "maxDepth": 6,
+            "tags": [
+              "mission"
+            ]
+          }
+        ],
+        "noRepeat": 1
+      }
+    ],
+    "RunMapDefs": [
+      {
+        "rows": 3,
+        "width": 3,
+        "rules": "the base row first; an edge to each adjacent node of the next row",
+        "node": "mission 6, supply 2, research 1, scan 1"
+      }
+    ],
+    "TechDefs": [
+      {
+        "techId": "plasma-rifle",
+        "requires": "",
+        "cost": "intel 40",
+        "seconds": 6,
+        "unlocks": "weapon plasma-rifle"
+      },
+      {
+        "techId": "medkit",
+        "requires": "",
+        "cost": "alloys 20",
+        "seconds": 4,
+        "unlocks": "ability heal"
+      },
+      {
+        "techId": "elerium-core",
+        "requires": "plasma-rifle",
+        "cost": "elerium 10",
+        "seconds": 8,
+        "unlocks": "structure power-core"
+      }
+    ],
+    "StructureDefs": [
+      {
+        "structureId": "laboratory",
+        "footprint": "2x2",
+        "cost": 50,
+        "entityDef": "lab-room",
+        "upgradesTo": "",
+        "refund": 0,
+        "skills": "",
+        "currency": "supplies",
+        "materials": [],
+        "tuning": {}
+      },
+      {
+        "structureId": "power-core",
+        "footprint": "2x2",
+        "cost": 60,
+        "entityDef": "power-room",
+        "upgradesTo": "",
+        "refund": 0,
+        "skills": "",
+        "currency": "supplies",
+        "materials": [],
+        "tuning": {}
+      },
+      {
+        "structureId": "workshop",
+        "footprint": "3x2",
+        "cost": 70,
+        "entityDef": "workshop-room",
+        "upgradesTo": "",
+        "refund": 0,
+        "skills": "",
+        "currency": "supplies",
+        "materials": [],
+        "tuning": {}
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "recover-cargo",
+        "counts": "event ItemPickedUp, target 1",
+        "required": 1,
+        "perPlayer": 0,
+        "reward": "supplies 10",
+        "lists": "short",
+        "total": 0
+      },
+      {
+        "objectiveId": "rescue-vip",
+        "counts": "event EntityMoved, target 1",
+        "required": 1,
+        "perPlayer": 0,
+        "reward": "supplies 15",
+        "lists": "long",
+        "total": 0
+      },
+      {
+        "objectiveId": "defeat-pod",
+        "counts": "event Died, target 3",
+        "required": 3,
+        "perPlayer": 0,
+        "reward": "",
+        "lists": "common",
+        "total": 0
+      }
+    ],
+    "DifficultyDefs": [
+      {
+        "modifierId": "alien-strength",
+        "ranks": 3,
+        "costPerRank": 0,
+        "effect": "alien health +1 per rank"
+      },
+      {
+        "modifierId": "extra-pod",
+        "ranks": 2,
+        "costPerRank": 0,
+        "effect": "one more pod per rank"
+      }
+    ],
+    "TileDefs": [
+      {
+        "tileId": "ground",
+        "layer": "ground",
+        "walkable": true,
+        "states": "",
+        "growth": 0,
+        "harvest": "",
+        "area": "",
+        "needsWater": false
+      },
+      {
+        "tileId": "half-cover",
+        "layer": "ground",
+        "walkable": true,
+        "states": "cover 25",
+        "growth": 0,
+        "harvest": "",
+        "area": "",
+        "needsWater": false
+      },
+      {
+        "tileId": "full-cover",
+        "layer": "ground",
+        "walkable": false,
+        "states": "cover 50",
+        "growth": 0,
+        "harvest": "",
+        "area": "",
+        "needsWater": false
+      },
+      {
+        "tileId": "car",
+        "layer": "ground",
+        "walkable": false,
+        "states": "explodes",
+        "growth": 0,
+        "harvest": "",
+        "area": "",
+        "needsWater": false
+      },
+      {
+        "tileId": "fire",
+        "layer": "ground",
+        "walkable": true,
+        "states": "burning",
+        "growth": 0,
+        "harvest": "",
+        "area": "",
+        "needsWater": false
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "sectoid",
+        "behaviour": "take cover, then shoot the nearest soldier",
+        "senses": "sight 12, hearing 6",
+        "abilities": [
+          "plasma-shot"
+        ],
+        "schedule": "acts once per alien turn"
+      },
+      {
+        "aiId": "muton",
+        "behaviour": "advance on the nearest soldier, then shoot",
+        "senses": "sight 10, hearing 6",
+        "abilities": [
+          "plasma-shot"
+        ],
+        "schedule": "acts once per alien turn"
+      },
+      {
+        "aiId": "advent-trooper",
+        "behaviour": "hold a patrol route, then shoot whatever it sees",
+        "senses": "sight 12, hearing 8",
+        "abilities": [
+          "plasma-shot"
+        ],
+        "schedule": "acts once per alien turn"
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "fire",
+        "effect": "burn",
+        "interval": 1
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "hack-console",
+        "holdSeconds": 3,
+        "range": 1,
+        "result": "SetFixture open",
+        "players": 1
+      },
+      {
+        "defId": "open-door",
+        "holdSeconds": 0,
+        "range": 1,
+        "result": "SetFixture open",
+        "players": 1
+      }
+    ],
+    "SquadDefs": [
+      {
+        "squadDef": "sectoid-pod",
+        "member": "sectoid",
+        "size": 3,
+        "respawnSeconds": 0,
+        "rallyRange": 4
+      },
+      {
+        "squadDef": "muton-pod",
+        "member": "muton",
+        "size": 2,
+        "respawnSeconds": 0,
+        "rallyRange": 4
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "assault-rifle",
+        "ability": "shoot",
+        "damageEffect": "shot-hit",
+        "range": 12
+      },
+      {
+        "weaponId": "shotgun",
+        "ability": "shoot",
+        "damageEffect": "shot-hit",
+        "range": 6
+      },
+      {
+        "weaponId": "plasma-rifle",
+        "ability": "shoot",
+        "damageEffect": "plasma-hit",
+        "range": 14
+      }
+    ]
+  },
+  "tuningNote": "Figures are designed for the early-game feel of the game, not published values. The only ones I am sure of are two action points a turn and a hit roll of one d100 against aim. Soldier health 12, aim 70 and six tiles of movement; aliens about 3 to 10 health and five tiles; the scenario figures (shot 3, plasma 4, sectoid 3 health) are the same numbers. Units: health in points, aim and skills in percent, speed in tiles per move action, costs in action points, research and Geoscape times in days, currency in supplies unless named.",
+  "tuningGaps": [
+    "A per-entity zero rule: AttributeDefs.atZero is set per attribute, so aliens on health are knocked first and only a second blow or a Kill ends them. A field on EntityDefs (kill or down at zero) would fix it.",
+    "Action points refill each turn: AttributeDefs has default and max, but no field says actionPoints is restored at the start of a side's turn.",
+    "Cover and flanking on the hit roll: TileDefs states can say cover 25 or 50, but no field tells CheckDefs or EffectDefs how much a cover state lowers the hit chance.",
+    "Overwatch and reaction order: no field gives a reaction's priority over the shot it answers, or says a reaction ends when the overwatching unit is hit.",
+    "Knocked soldiers recover or bleed out over several turns: no field gives a recovery time in days after a knock, and the bleeding effect has no timer on the knock.",
+    "Shot crits: EffectDefs.critChance exists, but the hit itself is the passive check, so a critical hit cannot be tied to the aim roll.",
+    "Squad morale and the Avenger fatigue, which change soldier numbers outside any table: no field."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do different view of the world per player (fog of war) (needed by Line of sight). Check the limits before building.",
+        "ids": [
+          "per-player-vision"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Movement needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to StructureRemoved (from Building).",
+        "ids": [
+          "building",
+          "StructureRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CellsRevealed (from Line of sight).",
+        "ids": [
+          "vision",
+          "CellsRevealed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CheckRolled (from Skill checks).",
+        "ids": [
+          "checks",
+          "CheckRolled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to QueueChanged (from Queues).",
+        "ids": [
+          "queues",
+          "QueueChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to GroupChanged (from Groups).",
+        "ids": [
+          "groups",
+          "GroupChanged"
+        ]
+      }
+    ],
+    "modules": [
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "tilemap",
+      "levels",
+      "runmap",
+      "building",
+      "calendar",
+      "motion",
+      "vision",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "pathfinding",
+      "director",
+      "perception",
+      "economy",
+      "objectives",
+      "tallies",
+      "win",
+      "encounters",
+      "difficulty",
+      "turns",
+      "research",
+      "progression",
+      "checks",
+      "queues",
+      "groups"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "levels",
+      "building",
+      "calendar",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "perception",
+      "economy",
+      "objectives",
+      "win",
+      "turns",
+      "progression",
+      "motion",
+      "vision",
+      "pathfinding",
+      "tilemap",
+      "tallies",
+      "encounters",
+      "runmap",
+      "pacing",
+      "difficulty",
+      "research",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "checks",
+      "queues",
+      "groups"
+    ],
+    "capabilities": [
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "per-player-vision",
+        "name": "Different view of the world per player (fog of war)",
+        "by": "Line of sight",
+        "support": "partial"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 45,
+    "totalSystems": 81,
+    "usedPercent": 56,
+    "usedModules": 32,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Mission start: the squad loads the abduction mission, the pod encounter starts, and the Commander's side moves first in alternating turns",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "mission-abduction",
+              "location": "mission"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "mission-abduction"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "levels.start-encounter",
+            "send": "StartEncounter",
+            "fields": {
+              "poolId": "abduction-pod",
+              "depth": 0
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "mission-turns-start",
+            "send": "StartTurns",
+            "fields": {
+              "participants": [
+                "p1",
+                "aliens"
+              ],
+              "mode": "alternate"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "sectoid",
+              "owner": "abduction-pod"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "abduction-pod",
+              "entityId": "sectoid#1"
+            },
+            "on": "EntitySpawned"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "EncounterStarted",
+          "TurnStarted",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Shots: the ranger's shots use its two action points; the first hit takes the sectoid's health to zero and knocks it, the second kills it, and a third shot with no action points left is refused",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "ranger1",
+              "abilityId": "shoot",
+              "target": "sectoid1",
+              "frame": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "ranger1",
+              "attribute": "actionPoints",
+              "by": -1,
+              "source": "shoot"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "shot-hit",
+              "target": "sectoid1",
+              "source": "ranger1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "sectoid1",
+              "by": "ranger1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "sectoid1",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "ranger1",
+              "abilityId": "shoot",
+              "target": "sectoid1",
+              "frame": 2
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "ranger1",
+              "attribute": "actionPoints",
+              "by": -1,
+              "source": "shoot"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "shot-hit",
+              "target": "sectoid1",
+              "source": "ranger1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "ranger1",
+              "abilityId": "shoot",
+              "target": "sectoid1",
+              "frame": 3
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "sectoid1",
+              "cause": "finishing shot",
+              "by": "ranger1"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Knocked and killed: a plasma hit takes the ranger to zero, so it is knocked and tagged bleeding; a second hit while knocked kills it, and the soldier is despawned for the run",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "plasma-hit",
+              "target": "ranger1",
+              "source": "sectoid1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "ranger1",
+              "by": "sectoid1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "knocked-bleeds-out",
+            "send": "AddTag",
+            "fields": {
+              "tag": "bleeding",
+              "entityId": "ranger1"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "ranger1",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "ranger1",
+              "cause": "bleed-out",
+              "by": "bleeding"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "fallen-soldier-is-lost",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "ranger1"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "TagChanged",
+          "Died",
+          "EntityDespawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Overwatch: the ranger takes overwatch; when a sectoid moves, the overwatching ranger shoots it, and a second overwatch is refused once the action points are spent",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "ranger1",
+              "abilityId": "overwatch",
+              "frame": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-effects-apply",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "overwatch-on",
+              "target": "ranger1",
+              "source": "ranger1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "ranger1",
+              "attribute": "actionPoints",
+              "by": -1,
+              "source": "overwatch"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "ranger1",
+              "tag": "overwatch"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveEntity",
+            "fields": {
+              "entityId": "sectoid1",
+              "to": "6,4",
+              "frame": 2
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "overwatch-fires",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "ranger1",
+              "abilityId": "shoot",
+              "target": "sectoid1"
+            },
+            "on": "EntityMoved"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "ranger1",
+              "attribute": "actionPoints",
+              "by": -1,
+              "source": "shoot"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "ranger1",
+              "abilityId": "overwatch",
+              "frame": 3
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "EffectApplied",
+          "AttributeChanged",
+          "TagChanged",
+          "EntityMoved",
+          "AbilityActivated",
+          "AttributeChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Base: a laboratory is refused while supplies are short, is placed once they are there, and the construction queue finishes it after a day, leaving a built tally",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "laboratory",
+              "at": "2,2",
+              "facing": "south",
+              "frame": 1
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "supplies",
+              "amount": 20
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "laboratory",
+              "at": "2,2",
+              "facing": "south",
+              "frame": 2
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "building.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "lab-room",
+              "entityId": "laboratory#1",
+              "owner": "p1",
+              "at": "2,2"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "base",
+              "queue": "construction",
+              "defId": "laboratory",
+              "cost": 1,
+              "front": false
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1440,
+              "reason": "a day passes"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "construction-advances-daily",
+            "send": "AdvanceQueue",
+            "fields": {
+              "holder": "base",
+              "queue": "construction",
+              "amount": 1
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "facility-built-tally",
+            "send": "SetTally",
+            "fields": {
+              "for": "base",
+              "name": "built",
+              "value": 1,
+              "key": "laboratory"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "base",
+              "queue": "construction"
+            },
+            "on": "QueueItemDone"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "StructurePlaced",
+          "CurrencyChanged",
+          "EntitySpawned",
+          "QueueChanged",
+          "TimeAdvanced",
+          "DayStarted",
+          "QueueItemDone",
+          "TallyChanged",
+          "QueueChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Geoscape: from the base node the Commander can only choose a mission on a visible edge; a node with no edge is refused, and the chosen mission loads its level",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ChooseNode",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "scan"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseNode",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "abduction"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "node-loads-level",
+            "send": "LoadLevel",
+            "fields": {
+              "location": "mission",
+              "levelId": "mission-abduction"
+            },
+            "on": "NodeChosen"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "mission-abduction"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "levels.start-encounter",
+            "send": "StartEncounter",
+            "fields": {
+              "poolId": "abduction-pod",
+              "depth": 0
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "mission-turns-start",
+            "send": "StartTurns",
+            "fields": {
+              "participants": [
+                "p1",
+                "aliens"
+              ],
+              "mode": "alternate"
+            },
+            "on": "ScopeStarted"
+          }
+        ],
+        "events": [
+          "NodeChosen",
+          "LevelLoaded",
+          "ScopeStarted",
+          "EncounterStarted",
+          "TurnStarted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Mission won: the last sectoid is knocked and then killed, so the Commander's side has someone standing and wins; the survivors pay supplies and the day advances",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "plasma-hit",
+              "target": "sectoid1",
+              "source": "ranger1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "sectoid1",
+              "by": "ranger1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "sectoid1",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "sectoid1",
+              "cause": "finishing shot",
+              "by": "ranger1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "rule:win-last-team",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "last team standing",
+              "winner": "xcom"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "mission-complete-day",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1440,
+              "reason": "mission complete"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "supplies",
+              "playerId": "p1",
+              "amount": 15
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "construction-advances-daily",
+            "send": "AdvanceQueue",
+            "fields": {
+              "holder": "base",
+              "queue": "construction",
+              "amount": 1
+            },
+            "on": "DayStarted"
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "Died",
+          "OutcomeReached",
+          "TimeAdvanced",
+          "DayStarted",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

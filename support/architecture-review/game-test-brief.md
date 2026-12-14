@@ -1,6 +1,105 @@
 # Game test brief: does Forge's architecture generate this game?
 
-## Re-run on v1.1 (read this first)
+## v1.3 notes (read before laying out a game on v1.3)
+
+The model is 1.3.0-draft. Some behaviour now has to be asked for. State it in the layout, or the dry run will not do it:
+- `AbilityDefs.appliesOn: 'activate'` applies an ability's effects on activation. The default is on hit, through your links.
+- `GameRules.cardsResolve: true` makes PlayCard pay and apply its effects.
+- `CreateInstance.lockout: true` locks players out of a cleared level until the reset.
+- `GameRules.outcomeScope` gives one outcome per round or leg, not per game. DeclareOutcome takes `scope`, `for` and `players`.
+- `CheckDefs.repeat` lets a check roll again. `EffectDefs.changes: 'max'` changes a maximum. `turns`, `tick` and `every` give per-turn and ticking effects.
+- `perPlayer: false` objectives are one shared row (playerId empty) once AssignObjectives deals them.
+- Queues keep each item's cost; don't add links to feed costs by hand.
+- SaveWorld and LoadWorld really save and restore.
+
+New warnings to clear: duplicate link ids; a link that repeats a core reaction (set `repeats: true` if you mean it); a scenario step that is refused without `expect: [{ send, refused: true }]`.
+Details: `support/architecture-review/v1.3-results.md`.
+
+## Re-run on v1.2
+The model is now **v1.2**. It answers the round-2 findings (ten very different games: rhythm, fighting, MMO, 4X,
+narrative RPG, life sim, voxel sandbox, kart racing, battle royale, team sports) in
+`support/architecture-review/round-2-results.md` and the guide question breakdown in
+`support/architecture-review/question-breakdown.md`. The v1.1 model and every game's v1.1 result are kept in
+`support/architecture-review/v1.1-results/`. The upgrade is `tools/architecture-upgrades/to-v12.mjs`. The sections
+below still apply unless this one changes them.
+
+**What changed:**
+
+- **Game settings.** core.json has a `gameSettings` catalogue: `view`, `camera`, `platform`, `input`, `session`, `save`,
+  `world`, `time` and `players`. Give your game's in a new top-level `"settings"` object, one option id each (a list
+  where more than one fits, such as `"platform": ["pc", "console"]`). The checker refuses an unknown option, notes a core
+  setting you leave out, and checks each option's `needs` against your engine (a VR view needs `vr-tracking`, a
+  server save needs `cloud-saves`).
+- **New capabilities:** vr-tracking, audio-sync, fixed-step, rollback, voxel-world, chunk-streaming,
+  persistent-backend, massive-scale, touch-input, motion-input.
+- **New modules** (each with its own system, data, commands and events; read them in core.json):
+  - **timeline:** a song clock, ChartDefs of notes, JudgeHit against timing windows (`judge`), SweepNotes for misses.
+  - **frames:** MoveDefs with startup, active and recovery frames; StartMove (cancels only after connecting), StepFrames,
+    ResolveHit (hit, counter, blocked, parried), RecordInput and `matchMotion` for motion inputs; the `net-rollback` netmodel.
+  - **checks:** CheckDefs and RollCheck (dice plus a skill against a difficulty; white checks retry once the skill has
+    risen, red checks are once only). Dialogue choices can name a `checkId`.
+  - **needs:** NeedDefs that decay, AdvertDefs that satisfy them, ChooseAction (utility AI with `bestFor`).
+  - **queues:** Enqueue, CancelQueued, AdvanceQueue and QueueItemDone, for build queues and action queues.
+  - **formations:** FormationDefs, SetTactics, AssignPositions (each AI member gets its slot as a goal).
+  - **instances:** private copies of a level (CreateInstance, EnterInstance) with weekly Lockouts.
+  - **resets:** daily and weekly resets on the real clock, and OfflineTimePassed when a player comes back.
+  - **market:** PostListing, BuyListing, SendMail and TakeMail between players.
+  - **groups:** parties, guilds and squads (CreateGroup, JoinGroup, LeaveGroup, SetGroupRank).
+  - **voxels:** a block world per chunk: PlaceBlock, BreakBlock, block updates (falling blocks built in; BlockDefs.triggers
+    for the rest). Chunks stay procgen's, which now handles LoadChunk and UnloadChunk.
+  - **safezone:** ZonePhaseDefs, StartZonePhase and ZoneTick, which reports OutsideZone.
+- **Also new:**
+  - **Knocked down:** AttributeDefs.atZero `down` knocks first (Knock, tag Downed) and kills if already knocked.
+  - **win-last-team:** the last team with anyone standing wins, without stand-in entities.
+  - **Racing works:** PassCheckpoint counts checkpoints in order, laps and places; win-race and points-race have links.
+  - **Dialogue works:** ChooseLine picks an offered choice; choices name `next`, `setsFlag`, `value`, `checkId` and
+    `minutes`; SetWorldFlag keeps saved WorldFlags (the blackboard's SetFlag and Flags are unchanged). AdvanceTime moves
+    the calendar for narrative time.
+  - **Turns:** StartTurns takes `mode: 'simultaneous'`. When a round comes round, EndTurn announces RoundSettling, and the
+    next round starts only after everything else has run (a `settle` reaction). Per-turn upkeep links can listen to
+    RoundSettling.
+  - **Fog:** RevealCells keeps what each player sees now and has ever seen.
+  - **ChangeAttribute** sets or changes one attribute directly. **SetAiGoal** has an effect. **SwitchControl** moves a player
+    to another body.
+- **Fixes to v1.1:**
+  - ActivateAbility is refused without AbilityDefs.costAttribute's cost, and spends it.
+  - EffectDefs.grantsTags are added and removed with the effect; an effect with `reverts` is undone by RemoveEffect.
+  - Item triggers fire for the last item of a stack.
+  - win-tally-target: two at the target at once is a draw.
+  - SetTimeScale with seconds of 0 or less is refused (empty seconds still lasts until changed, as a pause layer does).
+  - `footprintAt` and `shift` keep z; Tiles is keyed by map, layer and cell.
+  - DropItem puts the item into WorldItems (by itemId or slot). TransferItems is refused when a source lacks the item.
+    SpawnPickup rolls its loot table by weight.
+  - DespawnEntity `keep: 'saved'` keeps saved rows (a logout); tags, abilities and life state can be saved.
+  - Encounters are kept per instance copy (EncounterState.instanceId).
+  - Revive takes `health` (a number, or `max`). Kill is refused for an entity the registry does not have.
+    MoveAction `released` ends the action. SubmitGuess is refused after the outcome. A Purchase price may be
+    `{ amount, currency }`.
+  - Dry run: the event cap is `maxEvents` on a scenario (default 300, at most 3000); a zero-second timer started as a
+    wait ends now fires.
+- **New expression functions:** clamp, dot, bestFor, sortBy, indexOf, bottom, whereAtLeast, whereAtMost, distance,
+  nearest, within, neighbours (4, 8, 6, 26, hex), chunkOf, hexDistance, cellsWithin, beatTime, judge, dice, matchMotion,
+  mapAdd, canMove. `cellText` takes any number of coordinates.
+- **UEFN:** homes and roles now use Verse and Scene Graph (entities and components), not devices. Write UEFN layouts that
+  way; where only a device can do something today, say so in the gaps.
+
+**What to do:** the same as every round, plus:
+
+1. Re-lay out your game on v1.2, and add `"settings"`.
+2. Round-2 games: most of your extensions now have a model equivalent, often with the same name (the checker reports
+   "reuses a name the model already has"). Replace each with the model's module and drop the extension. Keep an
+   extension only where the model still cannot do it, and say why in its `line`.
+3. Fix every scenario the new behaviour changed (`node tools/arch-check.mjs public/data/architecture/tests/<id>.json`).
+   Where a scenario recorded a v1.1 fault that v1.2 fixes, make it prove the fix. Never run `--all`.
+4. Keep `tuning` complete: `node tools/arch-tuning.mjs <id>` must report 0 problems, with every content table tuned.
+5. Before changing `review`: append the current `previous` to the end of `history` (if there is one), then set
+   `"previous"` to the current review as `{ modelVersion: "1.1.0-draft", score, fitPercent, verdict, extensions }`.
+   Then update `review` for v1.2: score, fitPercent, verdict, summary, `fixed` (what v1.2 fixed for your game),
+   strengths, scenariosProve, gaps (faults in v1.2 itself, naming the scenario that shows each) and recommendations
+   (for v1.3). Keep `review.genrePattern` and update its `missingSettings` against the new catalogue.
+6. Finish with `node tools/arch-check.mjs public/data/architecture/tests/<id>.json --write`.
+
+## Re-run on v1.1 (earlier round)
 The model is now **v1.1**. It answers the v1.0 findings in `public/data/architecture/tests/summary.json` and the gaps
 the tuning pass found (`tuningGaps` in your file). The v1.0 results are kept in `support/architecture-review/v1.0-results/`.
 The sections below still apply unless this one changes them.

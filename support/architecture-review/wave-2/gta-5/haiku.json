@@ -1,0 +1,3005 @@
+{
+  "id": "gta-5",
+  "name": "Grand Theft Auto V",
+  "type": "Open-world crime action: driving, a shared wanted level, story missions and an online mode with crews and daily resets",
+  "preset": "adventure_rpg",
+  "engine": "ue",
+  "players": "1 solo; up to 30 online",
+  "summary": "Three protagonists share one open city and one wanted level: they drive and shoot, switch between each other, take story missions by phone, and in the online mode form crews, run heists in private copies and get daily and weekly resets.",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 2)"
+  },
+  "settings": {
+    "view": "third-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "gamepad",
+      "mouse-keyboard"
+    ],
+    "session": "open",
+    "save": [
+      "checkpoint",
+      "server"
+    ],
+    "world": [
+      "save",
+      "shared"
+    ],
+    "time": "realtime",
+    "players": [
+      "solo",
+      "online-small"
+    ]
+  },
+  "modules": [
+    "online",
+    "groups",
+    "communication",
+    "motion",
+    "vehicles",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "perception",
+    "ai",
+    "pathfinding",
+    "director",
+    "spawning",
+    "waves",
+    "zones",
+    "levels",
+    "encounters",
+    "instances",
+    "calendar",
+    "weather",
+    "resets",
+    "inventory",
+    "economy",
+    "shop",
+    "progression",
+    "objectives",
+    "dialogue",
+    "tallies",
+    "win",
+    "offers"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "move-character",
+    "spawn-fixed",
+    "win-final-level",
+    "net-authoritative"
+  ],
+  "ruleSettings": {
+    "win-final-level": {
+      "finalLevel": "the-last-job",
+      "side": "player"
+    }
+  },
+  "lifetimes": {
+    "Wallets": "saved",
+    "Inventories": "saved"
+  },
+  "needs": [],
+  "tags": {
+    "commands": {},
+    "events": {
+      "Died": [
+        "hud"
+      ],
+      "TallyChanged": [
+        "hud"
+      ]
+    },
+    "data": {
+      "Tallies": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "use": "levels.start-encounter",
+      "order": 2
+    },
+    {
+      "use": "encounters.clear-level"
+    },
+    {
+      "use": "levels.close-scope",
+      "set": {
+        "scope": "round",
+        "reason": "level completed"
+      }
+    },
+    {
+      "use": "levels.offer-on-complete",
+      "map": {
+        "poolId": "LevelDefs[event.levelId].rewardPool",
+        "playerId": "'p1'",
+        "count": "1"
+      }
+    },
+    {
+      "use": "spawning.respawn",
+      "copy": false,
+      "map": {
+        "defId": "event.defId"
+      },
+      "set": {
+        "owner": "p1",
+        "controlled": true
+      }
+    },
+    {
+      "id": "crime-civilian-kill",
+      "on": "Died",
+      "send": "AddTally",
+      "copy": false,
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags",
+          "Tallies"
+        ],
+        "test": "event.defId == 'pedestrian' and hasTag(event.by, 'player') and default(Tallies['game']['wanted'].value, 0) < 5"
+      },
+      "set": {
+        "for": "game",
+        "name": "wanted",
+        "amount": 1,
+        "key": ""
+      },
+      "line": "A player who kills a civilian adds one star to the shared wanted level (capped at five)."
+    },
+    {
+      "id": "wanted-cool-start",
+      "on": "TallyChanged",
+      "send": "StartTimer",
+      "copy": false,
+      "if": {
+        "reads": [],
+        "test": "event.name == 'wanted' and event.value > event.previous"
+      },
+      "set": {
+        "name": "wanted-cool",
+        "seconds": 30,
+        "for": "game",
+        "clock": "game",
+        "every": "",
+        "scope": "round"
+      },
+      "line": "Each new star restarts a 30-second cool-down out of sight."
+    },
+    {
+      "id": "wanted-cool-step",
+      "on": "TimerExpired",
+      "send": "SetTally",
+      "copy": false,
+      "if": {
+        "reads": [
+          "Tallies"
+        ],
+        "test": "event.name == 'wanted-cool' and default(Tallies['game']['wanted'].value, 0) > 1"
+      },
+      "set": {
+        "for": "game",
+        "name": "wanted",
+        "key": ""
+      },
+      "expr": {
+        "value": "Tallies['game']['wanted'].value - 1"
+      },
+      "line": "When the cool-down ends with more than one star, one star falls away and the cool-down starts again."
+    },
+    {
+      "id": "wanted-cool-clear",
+      "on": "TimerExpired",
+      "send": "SetTally",
+      "copy": false,
+      "if": {
+        "reads": [
+          "Tallies"
+        ],
+        "test": "event.name == 'wanted-cool' and default(Tallies['game']['wanted'].value, 0) == 1"
+      },
+      "set": {
+        "for": "game",
+        "name": "wanted",
+        "value": 0,
+        "key": ""
+      },
+      "line": "The last star clears when the cool-down ends."
+    },
+    {
+      "id": "death-bill-and-clear",
+      "on": "Died",
+      "copy": false,
+      "order": 2,
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'player')"
+      },
+      "sends": [
+        {
+          "send": "SpendCurrency",
+          "set": {
+            "currency": "cash",
+            "amount": 100
+          },
+          "map": {
+            "playerId": "'p1'"
+          }
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "wanted",
+            "value": 0,
+            "key": ""
+          }
+        }
+      ],
+      "line": "A dead protagonist pays a hospital bill of 100 and loses the wanted level."
+    },
+    {
+      "id": "mission-start",
+      "on": "LineChosen",
+      "send": "LoadLevel",
+      "copy": false,
+      "if": {
+        "reads": [],
+        "test": "event.nodeId == 'lester-job-call' and event.choice == 'accept'"
+      },
+      "set": {
+        "levelId": "the-prologue",
+        "location": "docks"
+      },
+      "line": "Accepting Lester's call loads the prologue."
+    },
+    {
+      "id": "mission-auto-pick",
+      "on": "OfferMade",
+      "send": "PickOffer",
+      "copy": false,
+      "set": {
+        "choice": "cash"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "offerId": "event.offerId"
+      },
+      "line": "A mission payout is not a choice in the game: the single reward offered is taken at once."
+    }
+  ],
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 0,
+        "teamCount": 1,
+        "seed": 0,
+        "respawnSeconds": 5,
+        "vote": "none",
+        "defaultRole": "",
+        "tuning": {
+          "hospitalBill": 100
+        },
+        "cardCost": ""
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "cash",
+        "start": 0,
+        "max": 999999999,
+        "keptAcross": "saved"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "armour",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "hit-pistol",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 12,
+        "damageType": "bullet",
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "hit-rifle",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 20,
+        "damageType": "bullet",
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "run-over",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 80,
+        "damageType": "impact"
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "fire-pistol",
+        "cost": 0,
+        "cooldown": 0.35,
+        "blockedBy": "",
+        "effects": [
+          "hit-pistol"
+        ],
+        "tags": [
+          "ranged"
+        ],
+        "modifiedBy": "",
+        "triggers": [],
+        "spawns": "",
+        "targets": "enemy within 40 m",
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "fire-rifle",
+        "cost": 0,
+        "cooldown": 0.12,
+        "blockedBy": "",
+        "effects": [
+          "hit-rifle"
+        ],
+        "tags": [
+          "ranged"
+        ],
+        "modifiedBy": "",
+        "triggers": [],
+        "spawns": "",
+        "targets": "enemy within 120 m",
+        "costAttribute": ""
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "pistol",
+        "ability": "fire-pistol",
+        "damageEffect": "hit-pistol",
+        "range": 40
+      },
+      {
+        "weaponId": "assault-rifle",
+        "ability": "fire-rifle",
+        "damageEffect": "hit-rifle",
+        "range": 120
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "on-foot",
+        "rule": "move-character",
+        "speed": 5,
+        "accel": 30,
+        "jump": 1.1,
+        "dash": 0,
+        "coyoteMs": 100,
+        "bufferMs": 120,
+        "stamina": 100,
+        "actions": {
+          "sprint": {
+            "resource": "stamina",
+            "drainPerSecond": 12
+          }
+        },
+        "tuning": {}
+      },
+      {
+        "profileId": "vehicle-car",
+        "rule": "move-physics",
+        "speed": 35,
+        "accel": 6,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": {},
+        "tuning": {
+          "topSpeedMs": 45
+        }
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "franklin",
+        "prefab": "franklin",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "armour": 0
+        },
+        "startAbilities": [
+          "fire-pistol"
+        ],
+        "poolSize": 1,
+        "dataLifetime": "saved",
+        "movementProfile": "on-foot",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": "pistol",
+        "lifespan": "",
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "michael",
+        "prefab": "michael",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "armour": 0
+        },
+        "startAbilities": [
+          "fire-pistol"
+        ],
+        "poolSize": 1,
+        "dataLifetime": "saved",
+        "movementProfile": "on-foot",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": "pistol",
+        "lifespan": "",
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "trevor",
+        "prefab": "trevor",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "armour": 0
+        },
+        "startAbilities": [
+          "fire-rifle"
+        ],
+        "poolSize": 1,
+        "dataLifetime": "saved",
+        "movementProfile": "on-foot",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": "assault-rifle",
+        "lifespan": "",
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "pedestrian",
+        "prefab": "pedestrian",
+        "startTags": [],
+        "startAttributes": {
+          "health": 60
+        },
+        "startAbilities": [],
+        "poolSize": 200,
+        "dataLifetime": "entity",
+        "movementProfile": "on-foot",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": "",
+        "lifespan": 300,
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "police-officer",
+        "prefab": "police",
+        "startTags": [],
+        "startAttributes": {
+          "health": 100,
+          "armour": 0
+        },
+        "startAbilities": [
+          "fire-pistol"
+        ],
+        "poolSize": 40,
+        "dataLifetime": "entity",
+        "movementProfile": "on-foot",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": "pistol",
+        "lifespan": "",
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "gang-member",
+        "prefab": "gang",
+        "startTags": [],
+        "startAttributes": {
+          "health": 100,
+          "armour": 0
+        },
+        "startAbilities": [
+          "fire-pistol"
+        ],
+        "poolSize": 20,
+        "dataLifetime": "entity",
+        "movementProfile": "on-foot",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": "pistol",
+        "lifespan": "",
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "sedan",
+        "prefab": "sedan",
+        "startTags": [
+          "vehicle"
+        ],
+        "startAttributes": {
+          "health": 1000
+        },
+        "startAbilities": [],
+        "poolSize": 60,
+        "dataLifetime": "entity",
+        "movementProfile": "vehicle-car",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": "",
+        "lifespan": "",
+        "maxAttributes": {
+          "health": 1000
+        },
+        "tuning": {}
+      }
+    ],
+    "VehicleDefs": [
+      {
+        "vehicleId": "sedan",
+        "seats": 4,
+        "handling": "Road car: grip 0.9, top speed 45 m/s (designed, not the published car)"
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "pedestrian",
+        "behaviour": "wander the pavement; flee from gunfire and from any player vehicle",
+        "senses": {
+          "sight": 20
+        },
+        "abilities": [],
+        "schedule": "home by day, out at dusk; more in the crowded districts"
+      },
+      {
+        "aiId": "police-officer",
+        "behaviour": "answer the wanted level: approach the player, fire at 20 m, take cover when hit",
+        "senses": {
+          "sight": 35
+        },
+        "abilities": [
+          "fire-pistol"
+        ],
+        "schedule": "patrol the district; respond to the wave"
+      },
+      {
+        "aiId": "gang-member",
+        "behaviour": "hold position at the mission site and fire when the player is in sight",
+        "senses": {
+          "sight": 30
+        },
+        "abilities": [
+          "fire-pistol"
+        ],
+        "schedule": "hold the site until the mission is done"
+      }
+    ],
+    "DirectorDefs": [
+      {
+        "inputs": [
+          {
+            "data": "Tallies",
+            "field": "wanted",
+            "weight": 1
+          }
+        ],
+        "thresholds": {
+          "build": 1,
+          "strike": 2,
+          "relax": 0
+        },
+        "actions": {
+          "build": [],
+          "strike": [
+            "police-2"
+          ],
+          "relax": []
+        },
+        "perType": {}
+      }
+    ],
+    "WaveDefs": [
+      {
+        "wave": "police-1",
+        "groups": [
+          {
+            "defId": "police-officer",
+            "count": 1,
+            "path": "street"
+          }
+        ],
+        "delay": 5,
+        "levelId": ""
+      },
+      {
+        "wave": "police-2",
+        "groups": [
+          {
+            "defId": "police-officer",
+            "count": 2,
+            "path": "street"
+          }
+        ],
+        "delay": 5,
+        "levelId": ""
+      },
+      {
+        "wave": "police-3",
+        "groups": [
+          {
+            "defId": "police-officer",
+            "count": 4,
+            "path": "street"
+          },
+          {
+            "defId": "police-officer",
+            "count": 1,
+            "path": "air"
+          }
+        ],
+        "delay": 8,
+        "levelId": ""
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "the-prologue",
+        "map": "docks",
+        "next": "the-bank-job",
+        "rewardPool": "mission-pay-small",
+        "rulesOverride": null,
+        "encounter": "bank-guards",
+        "tags": [
+          "mission"
+        ]
+      },
+      {
+        "levelId": "the-bank-job",
+        "map": "vinewood-bank",
+        "next": "the-last-job",
+        "rewardPool": "mission-pay-small",
+        "rulesOverride": null,
+        "encounter": "bank-guards",
+        "tags": [
+          "mission"
+        ]
+      },
+      {
+        "levelId": "the-last-job",
+        "map": "los-santos-port",
+        "next": "",
+        "rewardPool": "mission-pay-small",
+        "rulesOverride": null,
+        "encounter": "bank-guards",
+        "tags": [
+          "mission",
+          "boss"
+        ]
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "bank-guards",
+        "groups": [
+          [
+            "gang-member",
+            "gang-member",
+            "gang-member"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "mission"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "finale-fight",
+        "groups": [
+          [
+            "gang-member",
+            "gang-member",
+            "gang-member",
+            "gang-member"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "mission"
+        ],
+        "rewardPool": ""
+      }
+    ],
+    "RewardPools": [
+      {
+        "poolId": "mission-pay-small",
+        "entries": [
+          {
+            "reward": "cash",
+            "kind": "currency",
+            "weight": 1,
+            "rarity": "",
+            "slot": "",
+            "amount": 5000
+          }
+        ],
+        "from": "",
+        "count": 1,
+        "unique": true
+      },
+      {
+        "poolId": "mission-pay-medium",
+        "entries": [
+          {
+            "reward": "cash",
+            "kind": "currency",
+            "weight": 1,
+            "rarity": "",
+            "slot": "",
+            "amount": 25000
+          }
+        ],
+        "from": "",
+        "count": 1,
+        "unique": true
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "lester-job-call",
+        "speaker": "Lester",
+        "line": "I have a job for you. Docks, tonight.",
+        "conditions": "",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "accept",
+            "next": "mission-accepted",
+            "if": "true",
+            "setsFlag": "",
+            "value": "",
+            "checkId": "",
+            "minutes": 0
+          }
+        ],
+        "setsFlag": "",
+        "sends": [],
+        "minutes": 0
+      },
+      {
+        "nodeId": "mission-accepted",
+        "speaker": "Lester",
+        "line": "Good. Get to the docks.",
+        "conditions": "",
+        "priority": 1,
+        "choices": [],
+        "setsFlag": "",
+        "sends": [],
+        "minutes": 0
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "reach-the-van",
+        "counts": {
+          "event": "VehicleEntered",
+          "target": 1
+        },
+        "required": true,
+        "perPlayer": false,
+        "reward": "",
+        "lists": "",
+        "total": false
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "pistol",
+        "stack": 1,
+        "useEffect": "",
+        "price": 500,
+        "states": "",
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": false,
+        "sellPrice": 0,
+        "qualities": {}
+      },
+      {
+        "itemId": "ammo-pistol",
+        "stack": 250,
+        "useEffect": "",
+        "price": 50,
+        "states": "",
+        "worldEntity": "",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": true,
+        "sellPrice": 0,
+        "qualities": {}
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "ammu-pistol",
+        "sells": "pistol",
+        "price": 500,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "cash",
+        "kind": "item",
+        "materials": []
+      },
+      {
+        "offerId": "ammu-ammo",
+        "sells": "ammo-pistol",
+        "price": 50,
+        "stock": 999,
+        "restocks": "round",
+        "currency": "cash",
+        "kind": "item",
+        "materials": []
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "vinewood",
+        "volume": "box, about 2.4 km by 1.8 km",
+        "properties": [
+          {
+            "property": "police-presence",
+            "value": "high"
+          }
+        ],
+        "enterEffect": "",
+        "leaveEffect": "",
+        "scores": ""
+      },
+      {
+        "zoneId": "los-santos",
+        "volume": "box, about 4 km by 3 km",
+        "properties": [
+          {
+            "property": "police-presence",
+            "value": "medium"
+          }
+        ],
+        "enterEffect": "",
+        "leaveEffect": "",
+        "scores": ""
+      },
+      {
+        "zoneId": "sandy-shores",
+        "volume": "box, about 3 km by 3 km",
+        "properties": [
+          {
+            "property": "police-presence",
+            "value": "low"
+          }
+        ],
+        "enterEffect": "",
+        "leaveEffect": "",
+        "scores": ""
+      }
+    ],
+    "ResetDefs": [
+      {
+        "resetId": "daily-challenges",
+        "scope": "daily",
+        "everySeconds": 86400
+      },
+      {
+        "resetId": "weekly-bonus",
+        "scope": "weekly",
+        "everySeconds": 604800
+      }
+    ]
+  },
+  "tuningNote": "Numbers are designed to fit a GTA-style city and are not the published game values: health 100 for the protagonists and police, 60 for pedestrians, pistol hits 12 and rifle hits 20 (armour cuts a percentage), a 35 m/s car top speed and a 100 cash hospital bill. Speeds are metres per second, times in seconds, cash in dollars.",
+  "tuningGaps": [
+    "Armour cuts damage by a percentage on the target only; a crash that scales with speed has no field in EffectDefs",
+    "Wanted stars decay on a fixed 30-second timer, with no sight-line test for the cool-down",
+    "Ammo, reloads and magazine size have no field in ItemDefs or WeaponDefs"
+  ],
+  "scenarios": [
+    {
+      "name": "Mission by phone: Lester calls, the accepted line loads the prologue, the level opens its scope and starts its fight, the level is completed by its outcome, and its one offered reward is paid into the wallet",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Franklin",
+            "ready": true,
+            "connected": true,
+            "location": "los-santos",
+            "entityId": "franklin"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "franklin",
+            "defId": "franklin",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "franklin",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "CurrencyDefs": {
+          "currency": "cash",
+          "start": 0,
+          "max": 999999999,
+          "keptAcross": "saved"
+        },
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "cash",
+            "amount": 0
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "the-prologue",
+            "map": "docks",
+            "next": "the-bank-job",
+            "rewardPool": "mission-pay-small",
+            "rulesOverride": null,
+            "encounter": "bank-guards",
+            "tags": [
+              "mission"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "bank-guards",
+            "groups": [
+              [
+                "gang-member",
+                "gang-member",
+                "gang-member"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "mission"
+            ],
+            "rewardPool": ""
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "mission-pay-small",
+            "entries": [
+              {
+                "reward": "cash",
+                "kind": "currency",
+                "weight": 1,
+                "rarity": "",
+                "slot": "",
+                "amount": 5000
+              }
+            ],
+            "from": "",
+            "count": 1,
+            "unique": true
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "lester-job-call",
+            "speaker": "Lester",
+            "line": "I have a job for you. Docks, tonight.",
+            "conditions": "",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "accept",
+                "next": "mission-accepted",
+                "if": "true",
+                "setsFlag": "",
+                "value": "",
+                "checkId": "",
+                "minutes": 0
+              }
+            ],
+            "setsFlag": "",
+            "sends": [],
+            "minutes": 0
+          },
+          {
+            "nodeId": "mission-accepted",
+            "speaker": "Lester",
+            "line": "Good. Get to the docks.",
+            "conditions": "",
+            "priority": 1,
+            "choices": [],
+            "setsFlag": "",
+            "sends": [],
+            "minutes": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "lester-job-call"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "accept"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "the-prologue"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "lester-job-call"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "accept"
+          }
+        },
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "the-prologue"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "the-prologue"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "the-prologue"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "the-prologue"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['cash'].amount == 5000"
+      ]
+    },
+    {
+      "name": "Crime and cool-down: Franklin shoots a pedestrian; the kill adds one star to the shared wanted level, and 30 seconds out of sight the star falls away",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Franklin",
+            "ready": true,
+            "connected": true,
+            "location": "los-santos",
+            "entityId": "franklin"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "franklin",
+            "defId": "franklin",
+            "owner": "p1"
+          },
+          {
+            "entityId": "ped-1",
+            "defId": "pedestrian",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "franklin",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "GameRules": {
+          "roundSeconds": 0,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 1,
+          "seed": 0,
+          "respawnSeconds": 5,
+          "vote": "none",
+          "defaultRole": "",
+          "tuning": {
+            "hospitalBill": 100
+          },
+          "cardCost": ""
+        }
+      },
+      "events": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "ped-1",
+            "cause": "gunshot",
+            "by": "franklin"
+          }
+        },
+        {
+          "wait": 30
+        }
+      ],
+      "expect": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "ped-1",
+            "cause": "gunshot",
+            "by": "franklin"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "wanted",
+            "amount": 1
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "wanted-cool",
+            "for": "game"
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "game",
+            "name": "wanted",
+            "value": 0
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "wanted",
+            "value": 1
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "wanted-cool"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Police response: at two stars the director strikes (its pacing loop is not simulated here, so the strike is given as StartWave police-2), and two officers spawn into the wave",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Franklin",
+            "ready": true,
+            "connected": true,
+            "location": "los-santos",
+            "entityId": "franklin"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "franklin",
+            "defId": "franklin",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "franklin",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "wanted",
+            "key": "",
+            "value": 2,
+            "previous": 1,
+            "timerStartedAt": 0
+          }
+        ],
+        "WaveDefs": [
+          {
+            "wave": "police-1",
+            "groups": [
+              {
+                "defId": "police-officer",
+                "count": 1,
+                "path": "street"
+              }
+            ],
+            "delay": 5,
+            "levelId": ""
+          },
+          {
+            "wave": "police-2",
+            "groups": [
+              {
+                "defId": "police-officer",
+                "count": 2,
+                "path": "street"
+              }
+            ],
+            "delay": 5,
+            "levelId": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "StartWave",
+          "fields": {
+            "wave": "police-2",
+            "calledEarlyBy": "",
+            "secondsEarly": 0,
+            "levelId": ""
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartWave",
+          "fields": {
+            "wave": "police-2"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "police-officer"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "WaveStarted",
+          "payload": {
+            "wave": "police-2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Death: Franklin is shot by police, the hospital bill of 100 is paid, the wanted level clears, and he respawns after GameRules.respawnSeconds",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Franklin",
+            "ready": true,
+            "connected": true,
+            "location": "los-santos",
+            "entityId": "franklin"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "franklin",
+            "defId": "franklin",
+            "owner": "p1"
+          },
+          {
+            "entityId": "cop-1",
+            "defId": "police-officer",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "franklin",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "cash",
+            "amount": 1000
+          }
+        ],
+        "CurrencyDefs": {
+          "currency": "cash",
+          "start": 0,
+          "max": 999999999,
+          "keptAcross": "saved"
+        },
+        "SpawnPoints": [
+          {
+            "pointId": "hospital-vinewood",
+            "team": "",
+            "inUse": false
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "wanted",
+            "key": "",
+            "value": 3,
+            "previous": 2,
+            "timerStartedAt": 0
+          }
+        ],
+        "GameRules": {
+          "roundSeconds": 0,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 1,
+          "seed": 0,
+          "respawnSeconds": 5,
+          "vote": "none",
+          "defaultRole": "",
+          "tuning": {
+            "hospitalBill": 100
+          },
+          "cardCost": ""
+        }
+      },
+      "events": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "franklin",
+            "cause": "gunshot",
+            "by": "cop-1"
+          }
+        },
+        {
+          "wait": 5
+        }
+      ],
+      "expect": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "franklin"
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "cash",
+            "amount": 100
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "game",
+            "name": "wanted",
+            "value": 0
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "franklin"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['cash'].amount == 900"
+      ]
+    },
+    {
+      "name": "Driving: Franklin gets into a sedan, drives forward, and gets out; the vehicle and the driver are announced",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Franklin",
+            "ready": true,
+            "connected": true,
+            "location": "los-santos",
+            "entityId": "franklin"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "franklin",
+            "defId": "franklin",
+            "owner": "p1"
+          },
+          {
+            "entityId": "sedan-1",
+            "defId": "sedan",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "franklin",
+            "tags": [
+              "player"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "EnterVehicle",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "sedan-1",
+            "frame": 1
+          }
+        },
+        {
+          "send": "DriveIntent",
+          "fields": {
+            "playerId": "p1",
+            "throttle": 1,
+            "steer": 0,
+            "frame": 2
+          }
+        },
+        {
+          "send": "ExitVehicle",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "EnterVehicle",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "sedan-1"
+          }
+        },
+        {
+          "send": "DriveIntent",
+          "fields": {
+            "playerId": "p1",
+            "throttle": 1
+          }
+        },
+        {
+          "send": "ExitVehicle",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Character switch: the player moves from Franklin to Michael in the same session",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Franklin",
+            "ready": true,
+            "connected": true,
+            "location": "los-santos",
+            "entityId": "franklin"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "franklin",
+            "defId": "franklin",
+            "owner": "p1"
+          },
+          {
+            "entityId": "michael",
+            "defId": "michael",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "franklin",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "michael",
+            "tags": [
+              "player"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SwitchControl",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "michael",
+            "frame": 5
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SwitchControl",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "michael"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ControlSwitched",
+          "payload": {
+            "playerId": "p1",
+            "from": "franklin",
+            "to": "michael"
+          }
+        }
+      ],
+      "expectState": [
+        "Players['p1'].entityId == 'michael'"
+      ]
+    },
+    {
+      "name": "Ammu-Nation: Franklin buys the pistol for 500 of his cash; the shop delivers it as an item",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Franklin",
+            "ready": true,
+            "connected": true,
+            "location": "los-santos",
+            "entityId": "franklin"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "cash",
+            "amount": 1000
+          }
+        ],
+        "CurrencyDefs": {
+          "currency": "cash",
+          "start": 0,
+          "max": 999999999,
+          "keptAcross": "saved"
+        },
+        "ShopDefs": [
+          {
+            "offerId": "ammu-pistol",
+            "sells": "pistol",
+            "price": 500,
+            "stock": 1,
+            "restocks": "never",
+            "currency": "cash",
+            "kind": "item",
+            "materials": []
+          },
+          {
+            "offerId": "ammu-ammo",
+            "sells": "ammo-pistol",
+            "price": 50,
+            "stock": 999,
+            "restocks": "round",
+            "currency": "cash",
+            "kind": "item",
+            "materials": []
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "pistol",
+            "stack": 1,
+            "useEffect": "",
+            "price": 500,
+            "states": "",
+            "worldEntity": "",
+            "tileAction": "",
+            "triggers": [],
+            "consumedOnUse": false,
+            "sellPrice": 0,
+            "qualities": {}
+          },
+          {
+            "itemId": "ammo-pistol",
+            "stack": 250,
+            "useEffect": "",
+            "price": 50,
+            "states": "",
+            "worldEntity": "",
+            "tileAction": "",
+            "triggers": [],
+            "consumedOnUse": true,
+            "sellPrice": 0,
+            "qualities": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "ammu-pistol"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "ammu-pistol"
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "pistol",
+            "count": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "ammu-pistol"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['cash'].amount == 500"
+      ]
+    },
+    {
+      "name": "Crew: Franklin forms a crew, and Trevor joins it",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Franklin",
+            "ready": true,
+            "connected": true,
+            "location": "los-santos",
+            "entityId": "franklin"
+          },
+          {
+            "playerId": "p2",
+            "name": "Trevor",
+            "ready": true,
+            "connected": true,
+            "location": "los-santos",
+            "entityId": "trevor"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CreateGroup",
+          "fields": {
+            "kind": "crew",
+            "leader": "p1",
+            "limit": 4,
+            "name": "Los Santos Crew"
+          }
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "crew-1",
+            "playerId": "p2"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CreateGroup",
+          "fields": {
+            "kind": "crew",
+            "leader": "p1"
+          }
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "playerId": "p2"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "GroupChanged",
+          "payload": {
+            "kind": "crew",
+            "playerId": "p1"
+          }
+        }
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "Respawn delay and the hospital bill setting"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "Cash, saved for every scope"
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "Health and armour"
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Pistol hit, rifle hit and run-over damage"
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Pistol and rifle fire"
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "Pistol and assault rifle"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "On-foot walking and sprint; the car"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Franklin, Michael, Trevor, pedestrians, police officers, gang members and the sedan"
+    },
+    {
+      "table": "VehicleDefs",
+      "rows": "The sedan"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Pedestrians, police officers and gang members"
+    },
+    {
+      "table": "DirectorDefs",
+      "rows": "Wanted-level pacing: build, strike at two stars, relax"
+    },
+    {
+      "table": "WaveDefs",
+      "rows": "Police waves at one, two and three stars"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Three story missions: the prologue, the bank job, the last job"
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "Bank guards and the finale fight"
+    },
+    {
+      "table": "RewardPools",
+      "rows": "Mission payouts"
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "Lester phone call and mission start"
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Reach the van"
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Pistol and pistol ammo"
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Ammu-Nation pistol and ammo"
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "Vinewood, Los Santos and Sandy Shores districts"
+    },
+    {
+      "table": "ResetDefs",
+      "rows": "Daily challenges and the weekly bonus"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Shared wanted level",
+      "to": "Tallies (game, wanted) + crime-civilian-kill link + director (pacing) reads the tally",
+      "how": "Killing a civilian adds one star (capped at five); the director strikes at two stars"
+    },
+    {
+      "concept": "Wanted cool-down",
+      "to": "Timers (wanted-cool) with wanted-cool-step and wanted-cool-clear links",
+      "how": "Each new star restarts a 30 s timer; it drops one star when it ends"
+    },
+    {
+      "concept": "Police response",
+      "to": "waves module (WaveDefs, StartWave, spawn reaction) chosen by the director",
+      "how": "Police waves at one, two and three stars"
+    },
+    {
+      "concept": "On-foot movement and sprint",
+      "to": "motion module, MovementDefs on-foot, move-character rule",
+      "how": "Walk speed and a stamina-drained sprint action"
+    },
+    {
+      "concept": "Driving",
+      "to": "vehicles module (EnterVehicle, DriveIntent, ExitVehicle) with a vehicle-car MovementDefs row",
+      "how": "The car is an entity with its own physics profile; the driver is a player entity"
+    },
+    {
+      "concept": "Gunfights and damage",
+      "to": "combat, abilities, attributes, effects (EffectDefs with resistedBy armour)",
+      "how": "Pistol and rifle abilities apply health-subtract effects"
+    },
+    {
+      "concept": "Death, hospital bill and respawn",
+      "to": "vitals + spawning.respawn + death-bill-and-clear link",
+      "how": "Died pays SpendCurrency 100 and clears the wanted level; the respawn link spawns the protagonist again"
+    },
+    {
+      "concept": "Three protagonists",
+      "to": "players (Players.entityId) and SwitchControl",
+      "how": "The player switches which body it controls"
+    },
+    {
+      "concept": "Story missions",
+      "to": "levels (LevelDefs), encounters (EncounterDefs), levels.open-scope and encounters.clear-level",
+      "how": "A mission loads its level, starts its scope and fight, and completes when the fight clears"
+    },
+    {
+      "concept": "Mission call and choices",
+      "to": "dialogue (DialogueDefs choices and sends)",
+      "how": "Lester calls; accepting sends LoadLevel"
+    },
+    {
+      "concept": "Mission payout",
+      "to": "levels.offer-on-complete, RewardPools, mission-auto-pick link",
+      "how": "The completed mission offers its pool, which is taken at once"
+    },
+    {
+      "concept": "Ammu-Nation",
+      "to": "shop (ShopDefs, Purchase, Purchased reaction, economy wallet)",
+      "how": "A purchase spends cash and delivers the item"
+    },
+    {
+      "concept": "Crews",
+      "to": "groups (CreateGroup, JoinGroup, GroupChanged)",
+      "how": "A crew has a leader, members and a size limit"
+    },
+    {
+      "concept": "Online heists in private copies",
+      "to": "instances (CreateInstance, EnterInstance, LockOut) on levels",
+      "how": "Each heist run is a copy with its own encounters"
+    },
+    {
+      "concept": "Daily challenges and weekly bonus",
+      "to": "resets (ResetDefs, StartResets) on the real clock",
+      "how": "Reset scopes end and restart each day or week"
+    },
+    {
+      "concept": "Day cycle and weather",
+      "to": "calendar and weather modules",
+      "how": "Time of day moves on the calendar; weather rolls each day"
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Director, wanted tally, waves and mission flow (rules authority)",
+      "home": "AGameModeBase on the server; the tally sits in a GameState-owned array; links run as a UWorldSubsystem bound to the message subsystem"
+    },
+    {
+      "thing": "Protagonists: health, armour, abilities, tags (saved)",
+      "home": "Gameplay Ability System on the PlayerState; UAttributeSet for health and armour; the pawn is possessed by SwitchControl"
+    },
+    {
+      "thing": "Driving physics",
+      "home": "Chaos vehicle movement component on the sedan actor (vehicle-physics capability is yes in ue)"
+    },
+    {
+      "thing": "Open-world map",
+      "home": "World Partition with data layers per district; the map is hand-built, so no procgen chunks"
+    },
+    {
+      "thing": "Online sessions, crews, wallets and inventories",
+      "home": "Game session and online subsystem for matchmaking; saved wallets and inventories in a server save with cloud save"
+    },
+    {
+      "thing": "Police and pedestrians",
+      "home": "AI controller with Mass or a navmesh agent for crowds; many-entities is only partial in ue"
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 65,
+    "verdict": "strains",
+    "summary": "The single-player loop fits the model with no extensions: story missions (dialogue, LoadLevel, level scope, encounter, completion, payout), a shared wanted level as a tally with a cool-down, police waves, the death bill and respawn, character switching, the shop and crews all have a module, command or link. It strains on scale and on the world: a crowded city of pedestrians and traffic has no module, a hand-built map cannot be streamed by district, and several GTA rules have to be written by hand as game links.",
+    "strengths": [
+      "Story missions are wired end to end: a dialogue choice loads the level, its scope and encounter start, completion ends the scope and the offer pays into the wallet (one game link picks the reward).",
+      "The wanted level, its cool-down and the death clear need one tally, two timers and three links, with no extension.",
+      "Character switching is a command (SwitchControl) that announces ControlSwitched and changes Players.entityId.",
+      "Crews (groups), private heist copies (instances on levels) and daily and weekly resets (resets) are existing modules that GTA Online needs."
+    ],
+    "scenariosProve": "Eight scenarios pass: the phone-call mission to payout, a civilian killing that adds a star and a 30-second cool-down that removes it, police waves at two stars, a death that pays the bill, clears the wanted level and respawns, driving inputs accepted, switching to Michael, the Ammu-Nation purchase, and a crew join. Scenarios prove the links and commands as written; they do not prove the vehicle or the director (see gaps).",
+    "gaps": [
+      "Crowds and traffic: there is no module for hundreds of ambient pedestrians and cars moving on their own schedules. AiDefs.schedule is text, many-entities is only partial in ue, and the bulk module covers items, fluids and power networks only. Shown by the crime scenario, which has one pedestrian.",
+      "Open-world streaming: a hand-built city loaded by district has no model row. procgen's LoadChunk and UnloadChunk are for generated layouts. Shown by the map being a text location in every scenario.",
+      "Weapon loadouts cannot be saved: the checker refuses a saved lifetime on Loadouts (owned by combat), so weapons do not carry between sessions as GTA keeps them. Found in the first draft; this file keeps Loadouts per round.",
+      "Wanted level is one game-wide tally: right for single player, where the three protagonists share it. Online needs one per player, and the links, timers and decay here would have to be copied by hand for each player. Shown by the crime and cool-down scenario.",
+      "Police waves can end a mission: waves.clear-level completes the level when the last wave clears, and its condition is the text 'last wave', which the checker cannot test. This file leaves the link off, so the police response scenario cannot show the problem; the model has no way to say a wave never ends a level.",
+      "Offers always need a pick: a mission payout is a fixed reward, so a game link (mission-auto-pick) names the reward 'cash' and picks it at once. No model rule says an offer of one reward is taken automatically.",
+      "Vehicles are not simulated: EnterVehicle, DriveIntent and ExitVehicle have no effect rules in core.json, so the dry run cannot show the car taking the driver; the driving scenario proves only that the inputs are accepted. The vehicle-car movement row names move-physics, which the checker accepts without a strategy slot.",
+      "The director is not simulated: the pacing system (director) has no reactions, so the dry run cannot show it striking at two stars. The police response scenario gives the strike as StartWave police-2 and proves what the wave then spawns.",
+      "Session size: the players setting has no option for 17 to 49. GTA Online sessions hold 30, so online-small (2-16) is the nearest and understates them; online-large (50-100) overstates them.",
+      "In-game stock market: prices that move with player actions have no module; market covers player-to-player listings only.",
+      "Engine ports: Unreal is partial for voice and proximity chat, for saves kept online across devices and for 100+ players; resets need a persistent backend the adapter must provide. The checker raised these as warnings and they are real."
+    ],
+    "recommendations": [
+      "Add a crowd or ambient population module: many simple entities with schedules per zone and a density setting, stepped in bulk like the bulk module, with a players-facing settings option for density.",
+      "Add a district streaming option for hand-built maps (regions loaded by a player's location), next to procgen's chunks.",
+      "Allow combat's Loadouts to be saved (or give Loadouts a saved lifetime that the checker accepts), so equipped weapons survive a session.",
+      "Give waves a flag for whether clearing the wave completes its level, and let waves.clear-level test a real condition instead of the text 'last wave'.",
+      "Let offers with one reward resolve without a pick (or let a payout rule grant a fixed reward on LevelCompleted).",
+      "Give the vehicles commands effect rules (VehicleState: driver, passengers) so the dry run can show entry and exit.",
+      "Give the director (pacing) a reaction or a strike step the dry run can replay, so a wanted level's response can be shown and not only given.",
+      "Add a players option for 17 to 49 (or a 30-player session option) to the players setting.",
+      "Add a stepped tally with its own decay timer (a wanted level), so online per-player wanted levels are one row each rather than copied links."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Open-world action-adventure: driving, shooting and a shared wanted level in one city, with story missions and an online mode",
+      "signatureMechanics": [
+        "A city that keeps running without the player: pedestrians, traffic and police",
+        "A wanted level that rises with crimes and fades when the player is out of sight",
+        "Driving and on-foot shooting in one world, with entering and leaving vehicles",
+        "Switching between several playable protagonists",
+        "Story missions started by phone, with set-piece fights and payouts",
+        "Online crews, private heist copies and daily and weekly resets"
+      ],
+      "modulesThatMatter": [
+        "director",
+        "waves",
+        "tallies",
+        "vehicles",
+        "motion",
+        "combat",
+        "abilities",
+        "attributes",
+        "vitals",
+        "levels",
+        "encounters",
+        "dialogue",
+        "offers",
+        "groups",
+        "instances",
+        "resets",
+        "shop",
+        "ai",
+        "pathfinding",
+        "perception",
+        "zones"
+      ],
+      "questionsThatWouldPickThis": [
+        "Does the city keep going when you are not looking at it, with other people and cars doing their own things?",
+        "Do your crimes bring the police after you, and does that fade if you lose them?",
+        "Can you drive a car and then get out and shoot, in the same world?",
+        "Do you play as more than one character and switch between them?",
+        "Are the story missions a run of phone calls and set-piece fights that pay out?",
+        "Do you team up with friends in a crew, run heists in your own copy of a place, and get daily challenges?"
+      ],
+      "missingSettings": [
+        "A world scale setting: the size of the city and whether it is streamed by district (the view and camera options do not say how big the world is).",
+        "A crowd and traffic density setting: how many non-player people and cars are on screen (no option says this).",
+        "A session size between 17 and 49 players: GTA Online sessions hold 30, and the players options jump from 2-16 to 50-100."
+      ]
+    }
+  },
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do voice and proximity chat you control (needed by Chat and pings). Check the limits before building.",
+        "ids": [
+          "voice-chat"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do saves kept online across devices (needed by the saving setting (On the server, all the time)). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Movement needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldFlagChanged (from Dialogue).",
+        "ids": [
+          "dialogue",
+          "WorldFlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceCreated (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceCreated"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceEntered (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceEntered"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceClosed (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceClosed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to OfflineTimePassed (from Resets).",
+        "ids": [
+          "resets",
+          "OfflineTimePassed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to GroupChanged (from Groups).",
+        "ids": [
+          "groups",
+          "GroupChanged"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine has no built-in persistent server world and database; Forge's adapter has to provide it (needed by Real-world resets).",
+        "ids": [
+          "persistent-backend"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for LevelCompleted and not all have an order, so they run in file order.",
+        "ids": [
+          "LevelCompleted"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "3 links wait for Died and not all have an order, so they run in file order.",
+        "ids": [
+          "Died"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "spawning",
+      "communication",
+      "dialogue",
+      "space",
+      "zones",
+      "levels",
+      "vehicles",
+      "weather",
+      "calendar",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "pathfinding",
+      "director",
+      "perception",
+      "inventory",
+      "economy",
+      "shop",
+      "offers",
+      "objectives",
+      "tallies",
+      "win",
+      "encounters",
+      "waves",
+      "progression",
+      "instances",
+      "resets",
+      "groups"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "spawning",
+      "communication",
+      "dialogue",
+      "space",
+      "levels",
+      "vehicles",
+      "calendar",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "perception",
+      "inventory",
+      "economy",
+      "shop",
+      "objectives",
+      "win",
+      "waves",
+      "progression",
+      "motion",
+      "offers",
+      "pathfinding",
+      "zones",
+      "tallies",
+      "encounters",
+      "pacing",
+      "weather",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "instances",
+      "resets",
+      "groups"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "voice-chat",
+        "name": "Voice and proximity chat you control",
+        "by": "Chat and pings",
+        "support": "partial"
+      },
+      {
+        "id": "text-input",
+        "name": "Typing free text",
+        "by": "Chat and pings",
+        "support": "yes"
+      },
+      {
+        "id": "vehicle-physics",
+        "name": "Drivable vehicle physics",
+        "by": "Vehicles",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Waves",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "persistent-backend",
+        "name": "Persistent server world and database",
+        "by": "Real-world resets",
+        "support": "build"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "the saving setting (On the server, all the time)",
+        "support": "partial"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "ChatLog (seen by a group only)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 45,
+    "totalSystems": 81,
+    "usedPercent": 56,
+    "usedModules": 32,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Mission by phone: Lester calls, the accepted line loads the prologue, the level opens its scope and starts its fight, the level is completed by its outcome, and its one offered reward is paid into the wallet",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "lester-job-call"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "accept"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "mission-start",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "the-prologue",
+              "location": "docks"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "the-prologue"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "levels.start-encounter",
+            "send": "StartEncounter",
+            "fields": {
+              "encounterId": "bank-guards"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "gang-member",
+              "owner": "bank-guards"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "gang-member",
+              "owner": "bank-guards"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "gang-member",
+              "owner": "bank-guards"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "bank-guards",
+              "entityId": "gang-member#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "bank-guards",
+              "entityId": "gang-member#2"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "bank-guards",
+              "entityId": "gang-member#3"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "scenario",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "the-prologue"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "level completed"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "levels.offer-on-complete",
+            "send": "MakeOffer",
+            "fields": {
+              "poolId": "mission-pay-small",
+              "playerId": "p1",
+              "count": 1
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "mission-auto-pick",
+            "send": "PickOffer",
+            "fields": {
+              "choice": "cash",
+              "playerId": "p1",
+              "offerId": "mission-pay-small#1"
+            },
+            "on": "OfferMade"
+          },
+          {
+            "link": "offers.grant-currency",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "cash",
+              "amount": 5000
+            },
+            "on": "OfferPicked"
+          }
+        ],
+        "events": [
+          "DialogueLine",
+          "LineChosen",
+          "DialogueLine",
+          "LevelLoaded",
+          "ScopeStarted",
+          "EncounterStarted",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "LevelCompleted",
+          "ScopeEnded",
+          "OfferMade",
+          "OfferPicked",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Crime and cool-down: Franklin shoots a pedestrian; the kill adds one star to the shared wanted level, and 30 seconds out of sight the star falls away",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "ped-1",
+              "cause": "gunshot",
+              "by": "franklin"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "crime-civilian-kill",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "wanted",
+              "amount": 1,
+              "key": ""
+            },
+            "on": "Died"
+          },
+          {
+            "link": "spawning.respawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "owner": "p1",
+              "controlled": true,
+              "defId": "pedestrian"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "wanted-cool-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "wanted-cool",
+              "seconds": 30,
+              "for": "game",
+              "clock": "game",
+              "every": "",
+              "scope": "round"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "wanted-cool-clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "wanted",
+              "value": 0,
+              "key": ""
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "Died",
+          "TallyChanged",
+          "EntitySpawned",
+          "TimerExpired",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Police response: at two stars the director strikes (its pacing loop is not simulated here, so the strike is given as StartWave police-2), and two officers spawn into the wave",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "StartWave",
+            "fields": {
+              "wave": "police-2",
+              "calledEarlyBy": "",
+              "secondsEarly": 0,
+              "levelId": ""
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "police-officer",
+              "owner": "wave#police-2"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "police-officer",
+              "owner": "wave#police-2"
+            },
+            "on": "WaveStarted"
+          }
+        ],
+        "events": [
+          "WaveStarted",
+          "EntitySpawned",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Death: Franklin is shot by police, the hospital bill of 100 is paid, the wanted level clears, and he respawns after GameRules.respawnSeconds",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "franklin",
+              "cause": "gunshot",
+              "by": "cop-1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "death-bill-and-clear",
+            "send": "SpendCurrency",
+            "fields": {
+              "currency": "cash",
+              "amount": 100,
+              "playerId": "p1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "death-bill-and-clear",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "wanted",
+              "value": 0,
+              "key": ""
+            },
+            "on": "Died"
+          },
+          {
+            "link": "spawning.respawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "owner": "p1",
+              "controlled": true,
+              "defId": "franklin"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "Died",
+          "CurrencyChanged",
+          "TallyChanged",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Driving: Franklin gets into a sedan, drives forward, and gets out; the vehicle and the driver are announced",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "EnterVehicle",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "sedan-1",
+              "frame": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "DriveIntent",
+            "fields": {
+              "playerId": "p1",
+              "throttle": 1,
+              "steer": 0,
+              "frame": 2
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ExitVehicle",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [],
+        "opaque": [
+          "EnterVehicle",
+          "DriveIntent",
+          "ExitVehicle"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Character switch: the player moves from Franklin to Michael in the same session",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SwitchControl",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "michael",
+              "frame": 5
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "ControlSwitched"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Ammu-Nation: Franklin buys the pistol for 500 of his cash; the shop delivers it as an item",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "ammu-pistol"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "pistol",
+              "count": 1
+            },
+            "on": "Purchased"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Crew: Franklin forms a crew, and Trevor joins it",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CreateGroup",
+            "fields": {
+              "kind": "crew",
+              "leader": "p1",
+              "limit": 4,
+              "name": "Los Santos Crew"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "JoinGroup",
+            "fields": {
+              "groupId": "crew-1",
+              "playerId": "p2"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "GroupChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

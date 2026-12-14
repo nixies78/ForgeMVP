@@ -1,0 +1,225 @@
+{
+  "id": "rimworld",
+  "judge": "Claude Opus (Claude Code subagent)",
+  "inputs": {
+    "haiku": {
+      "errors": 0,
+      "warnings": 0,
+      "notes": 35,
+      "scenarios": "7/7 pass",
+      "opaque": [],
+      "tuning": "25 of 25 content tables tuned, 0 problems",
+      "modules": 26,
+      "systemsUsedPercent": 48,
+      "score": 4,
+      "fitPercent": 38,
+      "verdict": "strains",
+      "extensions": 3,
+      "scenarioNotes": "Three of seven scenarios start from an injected event (IntensityChanged, Died, ResearchCompleted), and two have no expectState. Scenario 5's weather roll falls back to 'sunny', a kind not in its WeatherDefs (kinds written as an object, not a list). Scenario 3 makes 2 meals but only 1 reaches the stores."
+    },
+    "gemini": {
+      "errors": 0,
+      "warnings": 0,
+      "notes": 32,
+      "scenarios": "6/6 pass",
+      "opaque": ["QueueResearch"],
+      "tuning": "30 of 30 content tables tuned, 0 problems",
+      "modules": 29,
+      "systemsUsedPercent": 52,
+      "score": 7,
+      "fitPercent": 75,
+      "verdict": "fits with extensions",
+      "extensions": 0,
+      "scenarioNotes": "Scenario 2 makes a simple meal on a stove with no raw rice anywhere (inputs never consumed), and nothing checks power. Scenario 4's raid works only because an EncounterDefs row is named like the pool. In scenario 4 the Downed tag stays after Revive. Scenario 5 sets the win flag by hand, because research is opaque."
+    }
+  },
+  "rubric": {
+    "haiku": {
+      "valid": 4,
+      "coverage": 3,
+      "modelUse": 3,
+      "gapAccuracy": 4,
+      "gapDepth": 4,
+      "settingsQuestions": 3,
+      "honestScore": 4,
+      "total": 25,
+      "note": "Clean checker run, but some scenarios do not do what their names say: the weather roll silently falls back to 'sunny', 'two meals into the stores' puts one meal there, and the ship win starts from an injected ResearchCompleted that the model can never emit (research has no effect, and this file never says so). The colonist is fed when she chooses the meal, and fed again when the queued job completes (scratch replay: hunger 96). That mistake also produced its one false gap ('satisfies is not read'): needs.satisfy reads it on QueueItemDone. Its gaps on the director (SetDirectorPhase has no effect, StartEncounter does not draw from a pool), production inputs, tally keys and the downed clamp are real and deep. Three extensions cover one mechanic (work priorities), and nothing reads it. Time setting has no realtime, and there is no speed or pause."
+    },
+    "gemini": {
+      "valid": 4,
+      "coverage": 4,
+      "modelUse": 4,
+      "gapAccuracy": 5,
+      "gapDepth": 3,
+      "settingsQuestions": 5,
+      "honestScore": 2,
+      "total": 27,
+      "note": "Wider and more faithful coverage with no extensions: pause and 1x/2x/3x speed, needs through the action queue (using needs.satisfy correctly), power and building, recipe unlocks, crops and a freezer zone, raid with armour and downed state, medicine, orbital trade, ship and colony loss. Every gap is true or partly true: the Revive bug, use-tool with no guard, research has no effect, no power maths, no need atZero reaction. But its mapping claims three things the model does not do: RunMachines consuming inputs (its own stove cooks with no rice), drawing raids from EncounterPools, and the pacing director emitting IntensityChanged. Its lose condition fires while a colonist without a LifeState row is still alive. It never noticed that the storyteller, the genre's signature, cannot be driven. Scoring 7/10, 75%, 'fits with extensions' with 0 extensions is not honest."
+    }
+  },
+  "better": "gemini",
+  "betterWhy": "Close (27 vs 25). Gemini laid out much more of the real game (speed controls, power, medicine, zones, trade, research) with zero extensions, used the needs queue the way the model intends, and every gap it lists is true or partly true. Haiku was the more honest scorer and found the deeper director and production faults. But several of its scenarios do not do what they claim, it hid the research gap behind an injected event, and its eat link feeds colonists twice.",
+  "claims": [
+    {"from": "haiku", "kind": "gap", "text": "StartEncounter with a poolId does not draw from the pool; it uses the pool id as the encounter id", "verdict": "true", "evidence": "StartEncounter effect: match encounterId = default(cmd.encounterId, cmd.poolId); encounters.spawn-group reads EncounterDefs[event.encounterId]. depth is never read. Gemini's raid only works because its EncounterDefs row is called 'raid-pirates'."},
+    {"from": "haiku", "kind": "cannot", "text": "SetDirectorPhase has no effect, so the storyteller cannot be driven to strike", "verdict": "true", "evidence": "SetDirectorPhase has a payload and no effect; the only director command with an effect is HoldDirector (sets relax). The pacing system has no reactions. Both layouts inject IntensityChanged."},
+    {"from": "haiku", "kind": "gap", "text": "A shot at a downed colonist at zero health changes nothing, so damage never finishes a downed colonist", "verdict": "partly", "evidence": "True with AttributeDefs.health min 0: ApplyEffect clamps to 0 and emits no AttributeChanged (scratch: third hit on Gemini's downed raider leaves him alive). With min below 0, attributes.zero-health has a clause for downed entities and does Kill (scratch: Haiku H4 with min -100, a third shot kills). That clause has its own bug: see the merged gap about heals."},
+    {"from": "haiku", "kind": "gap", "text": "AddTally/SetTally with no key write a separate row", "verdict": "true", "evidence": "AddTally match uses cmd.key; scratch: AddTally without key and with key '' leave two raidsCleared rows. Gemini's raid-cleared-tally link has no key."},
+    {"from": "both", "kind": "gap", "text": "ChooseAction hard-codes six need ids (hunger, energy, fun, social, hygiene, bladder)", "verdict": "true", "evidence": "ChooseAction let.weights is six nested mapAdd calls with literal need ids; comfort, beauty, outdoors, mood weigh 0."},
+    {"from": "haiku", "kind": "gap", "text": "The advert's satisfies table is not read; amounts must be typed in links", "verdict": "false", "evidence": "needs.satisfy sends SatisfyNeed for each key of AdvertDefs[event.defId].satisfies on QueueItemDone (Gemini's scenario 1 uses it). Haiku fires SatisfyNeed on ActionChosen instead, so the colonist is fed before the job and again when it completes (scratch: hunger 96)."},
+    {"from": "haiku", "kind": "gap", "text": "RunMachines makes output without consuming RecipeDefs.inputs", "verdict": "true", "evidence": "RunMachines effect only updates Machines.progress/made and emits ItemProduced; no Inventories step. Gemini's scenario 2 cooks a meal with no raw rice in any container. Craft does consume inputs, but it is not the machine path."},
+    {"from": "haiku", "kind": "gap", "text": "Mood is not a stored value; mental breaks cannot be written", "verdict": "true", "evidence": "No 'mood' anywhere in core.json; NeedState has no derived need; no break state or command."},
+    {"from": "haiku", "kind": "gap", "text": "No system picks a colonist's job from work priorities and skills", "verdict": "true", "evidence": "Queues hold items but have no picker; ChooseAction ranks only needs. Haiku's WorkPriorities extension is read by nothing."},
+    {"from": "haiku", "kind": "gap", "text": "Raid size comes from a pool or a link, not the storyteller's points budget", "verdict": "true", "evidence": "DirectorDefs fields are inputs/thresholds/actions/perType; EncounterDefs.groups are fixed lists; StartEncounter ignores depth."},
+    {"from": "both", "kind": "gap", "text": "Health is one scalar; no body parts, bleeding rates, capacities or scars", "verdict": "true", "evidence": "AttributeDefs/AttributeState are flat per entity; no parent part or derived capacity field."},
+    {"from": "haiku", "kind": "gap", "text": "Nothing spreads fire over the tile map", "verdict": "true", "evidence": "HazardDefs has hazardId/effect/interval only; the only spread in core is BlockDefs.flows (voxels) and Networks.emissions."},
+    {"from": "haiku", "kind": "gap", "text": "No room detection from walls and no temperature", "verdict": "true", "evidence": "ZoneDefs has volume/properties/effects only; 'temperature' appears in core only as a DeviceReading kind."},
+    {"from": "haiku", "kind": "gap", "text": "No world map, caravans or traders; shop left out", "verdict": "partly", "evidence": "No world-map travel or caravan module: true. Trade is not a model gap: Gemini's orbital trade works with the shop module (Purchase, shop.deliver-item)."},
+    {"from": "haiku", "kind": "gap", "text": "Stockpile zones and hauling are missing", "verdict": "true", "evidence": "Inventories has a filter field but no command reads it; no hauling job exists. Items land in containers at once."},
+    {"from": "haiku", "kind": "gap", "text": "Crafted quality: RollCheck is pass or fail; quality tiers have no field", "verdict": "partly", "evidence": "Inventories.slots carry a quality state and ItemDefs.qualities gives price per quality, so there is a field. What is missing is anything that rolls a tier when RunMachines/Craft makes an item."},
+    {"from": "both", "kind": "gap", "text": "Unity has no built-in ability system; Forge's adapter must provide it", "verdict": "true", "evidence": "Checker note [ports] on both files: capabilities.ability-system is 'build' on Unity."},
+    {"from": "haiku", "kind": "extension", "text": "WorkPriorities system, data and SetWorkPriority command", "verdict": "true", "evidence": "The model has no per-entity per-work-type priority. The extension is justified as storage, but nothing reads it: the picker is still missing, so it shows the gap rather than closing it."},
+    {"from": "gemini", "kind": "gap", "text": "Revive only emits Revived when old.alive is false, so a downed-but-alive pawn keeps its Downed tag", "verdict": "true", "evidence": "Revive emits Revived if old.alive == false; tags.up listens for Revived. Scratch replay of Gemini scenario 4: LifeState.downed false, Tags still has Downed."},
+    {"from": "gemini", "kind": "gap", "text": "tilemap.use-tool has no guard; any used item sends SetTileState", "verdict": "true", "evidence": "Module link tilemap.use-tool: on ItemUsed -> SetTileState with no if; scenario 4 sends SetTileState {} when medicine is used."},
+    {"from": "gemini", "kind": "gap", "text": "QueueResearch and FeedResearch have no effect; tech progress and unlocks cannot be simulated", "verdict": "true", "evidence": "Both commands have a payload and no effect (opaque in scenario 5). No command emits ResearchCompleted, so Haiku's ship scenario starts from an event the model never produces."},
+    {"from": "gemini", "kind": "gap", "text": "bulk has no power supply and demand maths, batteries or brownout", "verdict": "true", "evidence": "ConnectNetwork/DisconnectNetwork only edit members; Networks.satisfaction is never set; RunMachines ignores power (the stove cooks on any grid)."},
+    {"from": "gemini", "kind": "gap", "text": "Single-scalar health; and needs has no reaction to NeedDefs.atZero", "verdict": "true", "evidence": "The needs reactions are decay, satisfy, time-advances and chosen. None of them reads atZero, so starvation never kills."},
+    {"from": "gemini", "kind": "gap", "text": "Unity homes assume NetworkVariable even for solo; Tilemap homes do not fit a 250x250 grid", "verdict": "partly", "evidence": "True that homes have no solo variant: keyedBy game maps to 'NetworkVariable on the match object' on Unity. The Tilemap point is an engine-design preference, not a model fault."}
+  ],
+  "falseClaimsCaught": [
+    {"from": "haiku", "text": "Gap: AdvertDefs.satisfies is not read", "why": "needs.satisfy reads it on QueueItemDone"},
+    {"from": "haiku", "text": "Mapping: 'SetDirectorPhase strike emits IntensityChanged'", "why": "SetDirectorPhase has no effect (its own gap 2 says so)"},
+    {"from": "haiku", "text": "Mapping: 'The raids pool draws by colony age'", "why": "Its link picks the encounter by hand; the pool is never drawn"},
+    {"from": "haiku", "text": "Mapping: 'a shot at a knocked colonist kills'", "why": "With its health min 0 the shot is clamped away; scenario 4 has to send Kill"},
+    {"from": "haiku", "text": "Scenario 3: 'makes two meals into the stores'", "why": "Machines.made is 2 but RunMachines emits one ItemProduced, so 1 meal reaches the stores"},
+    {"from": "haiku", "text": "Scenario 5: 'the weather is rolled'", "why": "WeatherDefs.kinds is written as an object, so weather.roll falls back to 'sunny', a kind not in its table"},
+    {"from": "gemini", "text": "Mapping: RunMachines 'consuming RecipeDefs inputs'", "why": "No input is consumed; scenario 2 cooks with no rice"},
+    {"from": "gemini", "text": "Mapping: storyteller-raid 'starts an encounter from EncounterPools'", "why": "StartEncounter uses the pool id as an encounter id; it works only because an EncounterDefs row has that name"},
+    {"from": "gemini", "text": "Mapping: 'The pacing director monitors colony state and emits IntensityChanged'", "why": "Nothing in the model emits a strike; the scenario injects IntensityChanged"}
+  ],
+  "missPass": {
+    "checked": [
+      "Ordering: Gemini's tend-revive only saves the patient because game links run before reactions. Without it, attributes.zero-health kills a downed pawn on any health change, a heal included (scratch A). Haiku feeds a colonist on ActionChosen, before the queued job, then needs.satisfy feeds her again (scratch B, layout fault). Clock time and calendar time are not linked, and both decay needs (scratch I).",
+      "Values fixed at spawn: SpawnEntity creates no LifeState row. So Gemini's lose condition counts a living spawned colonist as dead and declares the loss (scratch F, G). Raid groups are fixed lists chosen at start; nothing scales them by colony wealth.",
+      "Clamps and refusals: health min 0 swallows hits on a downed pawn (scratch K). RunMachines adds 2 to made but emits one ItemProduced, so a cycle that finishes two items delivers one (scratch C). Purchase never decrements shop stock.",
+      "Fields that name the wrong thing: inventory.use-effect sets source to the item id. A medicine heal is credited to 'herbal-medicine', not the doctor, and the resulting Kill is 'by herbal-medicine' (scratch A).",
+      "Save and session rules: DirectorState, Timers and EncounterState default to round. Gemini starts its needs and machines timers on RoundStarted and does not save them, so they stop after a load. Haiku does not save EntityRegistry, Tags or Networks, so after a load colonists' needs and health rows outlive the colonists. No setting for a commitment (single-slot) save.",
+      "Dry-run limits: the storyteller strike, research completion and death are injected as events rather than caused. Raid choice, weather and crits are random. Seasons cannot be shown to change because no command changes Calendar.season (scratch H: day 31, still aprimay)."
+    ],
+    "found": 7
+  },
+  "merged": {
+    "score": 4,
+    "fitPercent": 45,
+    "verdict": "strains",
+    "summary": "v1.2 has every RimWorld building block by name: needs with a utility choice and action queue, a director, encounters, downed state, tiles with crops, building, production, power networks, zones, calendar, weather, research, shop and a win rule. Too many of them are hollow for this game. The storyteller cannot be made to strike. Pools are never drawn. Research never progresses. Machines cook without inputs or power. Seasons never change. Healing a downed colonist kills her unless the game adds its own revive link. The colony sim's own depth is missing: mood and mental breaks, work priorities, body parts, temperature, fire, hauling, construction work. A layout passes its scenarios only by injecting the events the model cannot produce.",
+    "settings": {
+      "view": "top-down",
+      "camera": "free",
+      "platform": ["pc", "console"],
+      "input": ["mouse-keyboard", "gamepad"],
+      "session": "open",
+      "save": "anytime",
+      "world": "save",
+      "time": ["realtime", "calendar"],
+      "players": "solo"
+    },
+    "gaps": [
+      {"text": "The storyteller cannot be driven: SetDirectorPhase has no effect, the pacing system has no reactions, and the only director command with an effect is HoldDirector (relax). Nothing ever emits IntensityChanged with phase strike.", "foundBy": ["haiku"], "severity": "high", "shownBy": "Both raid scenarios start from an injected IntensityChanged"},
+      {"text": "StartEncounter does not draw from EncounterPools: the pool id becomes the encounter id, and depth is never read.", "foundBy": ["haiku"], "severity": "high", "shownBy": "Haiku scenario 1 picks the raid in a link; Gemini scenario 4 works only because an EncounterDefs row is named after the pool"},
+      {"text": "Raid strength is a fixed group list, not a points budget from colony wealth and days survived.", "foundBy": ["haiku"], "severity": "medium", "shownBy": "DirectorDefs and EncounterDefs fields; StartEncounter effect"},
+      {"text": "Research cannot progress: QueueResearch and FeedResearch have no effect and nothing emits ResearchCompleted, so tech unlocks and the ship's research gate cannot be simulated.", "foundBy": ["gemini", "judge"], "severity": "high", "shownBy": "Gemini scenario 5 (QueueResearch opaque); Haiku scenario 7 injects ResearchCompleted"},
+      {"text": "RunMachines never consumes RecipeDefs.inputs, so bills make food and goods from nothing.", "foundBy": ["haiku"], "severity": "high", "shownBy": "Haiku scenario 3; Gemini scenario 2 cooks a meal with no raw rice"},
+      {"text": "RunMachines emits a single ItemProduced per update even when it completes several items, so a link that delivers on ItemProduced loses the rest.", "foundBy": ["judge"], "severity": "medium", "shownBy": "Scratch replay of Haiku scenario 3: Machines.made 2, stores hold 1 meal"},
+      {"text": "Power has no supply and demand: Networks.satisfaction is never computed, there are no batteries or brownouts, and machines run unpowered.", "foundBy": ["gemini"], "severity": "high", "shownBy": "Gemini scenario 2 (stove joins net#1; RunMachines ignores power)"},
+      {"text": "Healing a downed entity kills it: attributes.zero-health's downed clause fires on any change to a 'down' attribute of a downed entity, including a rise. Only a game link that runs Revive first, before the reaction, prevents it.", "foundBy": ["judge"], "severity": "high", "shownBy": "Scratch: Gemini scenario 4 without tend-revive. Herbal medicine raises col2 to 15 health, then Kill (cause health, by herbal-medicine)."},
+      {"text": "Revive emits Revived only when the entity was dead, so a downed-but-alive pawn keeps its Downed tag (and revive-health never runs).", "foundBy": ["gemini"], "severity": "medium", "shownBy": "Gemini scenario 4: LifeState.downed false, Tags still Downed"},
+      {"text": "A downed pawn at health min 0 absorbs further hits (no AttributeChanged), so raiders cannot finish downed colonists by damage. Lowering min below 0 makes damage kill, but it also exposes the heal-kills bug.", "foundBy": ["haiku"], "severity": "medium", "shownBy": "Haiku scenario 4 sends Kill; scratch: third hit leaves Gemini's raider at 0 and alive; with min -100 Haiku's third shot kills"},
+      {"text": "ChooseAction hard-codes six Sims need ids, so RimWorld needs (comfort, beauty, outdoors, chemical) weigh nothing.", "foundBy": ["haiku", "gemini"], "severity": "high", "shownBy": "ChooseAction let.weights; both needs scenarios"},
+      {"text": "NeedDefs.atZero (fail, die) has no reaction: starvation never downs or kills.", "foundBy": ["gemini"], "severity": "medium", "shownBy": "needs reactions (decay, satisfy, time-advances, chosen); Haiku sets hunger atZero 'die' to no effect"},
+      {"text": "No mood value, thresholds or mental-break state: the colony sim's central feedback loop cannot be written.", "foundBy": ["haiku"], "severity": "high", "shownBy": "No mood in core.json; mechanic"},
+      {"text": "No job picker from work priorities and skills: ChooseAction only serves needs, queues have no picker.", "foundBy": ["haiku", "gemini"], "severity": "high", "shownBy": "Haiku's WorkPriorities extension, which nothing reads"},
+      {"text": "Health is one scalar: no body parts, capacities, bleeding rate or permanent injuries.", "foundBy": ["haiku", "gemini"], "severity": "medium", "shownBy": "AttributeDefs; both combat scenarios"},
+      {"text": "Seasons never change: no command sets Calendar.season, so seasonal weather and the growing season never turn, and crop growth ignores season and temperature.", "foundBy": ["judge"], "severity": "medium", "shownBy": "Scratch: AdvanceTime 30 days, day 31, season still aprimay, rain rolled from the spring table"},
+      {"text": "No rooms from walls and no temperature, so heaters, coolers, freezers and heatstroke are fixed zone effects at best.", "foundBy": ["haiku"], "severity": "medium", "shownBy": "Gemini scenario 3 freezer is a zone with a fixed enter effect"},
+      {"text": "Fire cannot spread over the tile map.", "foundBy": ["haiku"], "severity": "medium", "shownBy": "HazardDefs fields; mechanic"},
+      {"text": "Construction is instant: PlaceStructure builds and charges at once, with no blueprint, construction work or build skill.", "foundBy": ["judge"], "severity": "medium", "shownBy": "PlaceStructure effect; both building scenarios"},
+      {"text": "No hauling and no stockpile rules: Inventories.filter exists but nothing enforces it, and items land in containers at once.", "foundBy": ["haiku"], "severity": "medium", "shownBy": "Haiku meal-to-stores link; Gemini harvest goes straight to p1"},
+      {"text": "Clock time and calendar time are separate. Nothing advances the calendar from the clock, and both needs.decay (timer) and needs.time-advances (calendar) are on by default, so a game that runs both decays needs twice.", "foundBy": ["judge"], "severity": "medium", "shownBy": "Scratch: one hour by Gemini's needs timer plus AdvanceTime 60 takes hunger 80 to 60 at decay 10/h"},
+      {"text": "SpawnEntity creates no LifeState row, so a rule over LifeState treats a newly spawned colonist as not alive.", "foundBy": ["judge"], "severity": "medium", "shownBy": "Scratch: a colonist spawns (wanderer joins), col1 dies, Gemini's lose condition declares the colony lost"},
+      {"text": "Save defaults do not fit a colony save. DirectorState, Timers and EncounterState are round by default, so storyteller memory, repeating timers and a raid in progress are lost on load. No gameSettings option exists for a commitment (single-slot) save.", "foundBy": ["judge"], "severity": "medium", "shownBy": "core.json data lifetimes; Gemini starts its needs and machines timers on RoundStarted and does not save Timers"},
+      {"text": "No world map, caravans or quests off the colony map (orbital trade itself works through the shop).", "foundBy": ["haiku"], "severity": "medium", "shownBy": "Mechanic; Gemini scenario 6 shows trade via Purchase"},
+      {"text": "Nothing rolls a quality tier when an item is made, though slots carry quality and ItemDefs.qualities prices it.", "foundBy": ["haiku"], "severity": "low", "shownBy": "RunMachines and Craft effects"},
+      {"text": "Purchase never decrements ShopDefs stock, so a trader's goods are unlimited.", "foundBy": ["judge"], "severity": "low", "shownBy": "Purchase effect; Gemini scenario 6 (stock 5)"},
+      {"text": "tilemap.use-tool has no guard: any used item sends SetTileState.", "foundBy": ["gemini"], "severity": "low", "shownBy": "Gemini scenario 4 (medicine use sends SetTileState {})"},
+      {"text": "inventory.use-effect names the item as the effect's source, so a heal or a resulting Kill is credited to the item, not the colonist using it.", "foundBy": ["judge"], "severity": "low", "shownBy": "Gemini scenario 4 (source herbal-medicine); scratch Kill by herbal-medicine"},
+      {"text": "AddTally and SetTally without a key write a separate row from key ''.", "foundBy": ["haiku"], "severity": "low", "shownBy": "Scratch: two raidsCleared rows; Gemini's raid-cleared-tally link has no key"},
+      {"text": "Engine: Unity needs the Forge adapter for attributes and effects, and its homes assume NetworkVariable even for a solo game.", "foundBy": ["haiku", "gemini"], "severity": "low", "shownBy": "Checker [ports] note; homes keyedBy game"},
+      {"text": "The dry run cannot prove the genre's signature: storyteller timing, raid choice, weather and crits are random or injected, so no scenario shows a raid caused by colony state.", "foundBy": ["judge"], "severity": "low", "shownBy": "Injected IntensityChanged, Died and ResearchCompleted across both files"}
+    ],
+    "extensionsNeeded": [
+      "Work priorities with a job picker (per colonist, per work type, by skill)",
+      "Mood as a derived need with thresholds and mental-break states",
+      "Body parts with derived capacities and bleeding",
+      "Room detection and temperature from walls, heaters and weather",
+      "Fire spreading over the tile map",
+      "Storyteller points budget that scales raids by colony wealth"
+    ],
+    "recommendations": [
+      "Give SetDirectorPhase (or the pacing system on a timer) an effect that moves DirectorState through its phases and emits IntensityChanged, so a storyteller can strike on its own.",
+      "Let StartEncounter draw a weighted entry from EncounterPools by depth when no encounterId is given, and allow a points budget to size the groups.",
+      "Fix attributes.zero-health so its downed clause needs event.to <= 0 and a fall (event.to < event.from), and make Revive emit Revived for a downed entity too.",
+      "Make RunMachines consume RecipeDefs.inputs from the machine's input container (refuse or stall without them), emit one ItemProduced per item made, and stall when its network's satisfaction is below 1.",
+      "Give QueueResearch and FeedResearch effects that advance ResearchState and emit ResearchCompleted and GrantUnlock.",
+      "Have ChooseAction weigh every NeedDefs row, and add a needs reaction for atZero (fail adds a tag, die sends Kill).",
+      "Let AdvanceTime turn Calendar.season from a season length, and offer one link from the game clock to the calendar, with only one need-decay reaction on.",
+      "Create a LifeState row at SpawnEntity, and make inventory.use-effect's source the container's entity rather than the item.",
+      "Default DirectorState, Timers and EncounterState to saved when world is 'save', and add a commitment-save option to gameSettings."
+    ],
+    "genrePattern": {
+      "genre": "Colony management sim with an AI storyteller",
+      "signatureMechanics": [
+        "Autonomous colonists choosing work by priority and needs by urgency",
+        "A storyteller that times and sizes raids and events from colony wealth",
+        "Mood from needs and surroundings, with mental breaks",
+        "Base building, bills, power and farming across seasons",
+        "Injuries: downed before death, tending, body parts"
+      ],
+      "modulesThatMatter": [
+        "needs and queues (adverts, ChooseAction, action queue)",
+        "director and encounters (pacing, pools)",
+        "attributes and vitals (atZero down, Knock, Revive)",
+        "building, production and bulk (bills, power)",
+        "tilemap, calendar and weather (crops, seasons)",
+        "zones (rooms, temperature)",
+        "research",
+        "shop (traders)",
+        "win (win-conditions)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do your characters act on their own, choosing what to do from their needs and the jobs you assign?",
+        "Does an unseen storyteller decide when raids and disasters arrive, and how big, based on how well you are doing?",
+        "Do your characters have a mood that can break, so they stop obeying when unhappy?",
+        "Do you design a base on a grid, with workbenches, power and farms that change with the seasons?",
+        "Can characters be knocked down and rescued, with injuries to particular body parts?",
+        "Can you pause the game and run it at different speeds?",
+        "Is your colony saved as one long game, possibly with only one save you cannot reload?"
+      ],
+      "missingSettings": [
+        "Real time with pause and speed multipliers as its own time mode",
+        "Storyteller and difficulty choice (threat frequency and scale)",
+        "Commitment or ironman save (one slot, no reload)",
+        "Map size, biome and starting scenario"
+      ]
+    }
+  },
+  "disagreements": [
+    {"topic": "Overall fit", "haiku": "4/10, 38%, strains", "gemini": "7/10, 75%, fits with extensions (with 0 extensions)", "resolved": "4/10, 45%, strains. Several core RimWorld systems exist by name but do nothing (director strike, research, recipe inputs, power, seasons)."},
+    {"topic": "Can the storyteller be driven?", "haiku": "No: SetDirectorPhase has no effect and pools are not drawn", "gemini": "Mapped as working: the pacing director emits IntensityChanged and raids come from EncounterPools", "resolved": "Haiku is right. Both scenarios inject IntensityChanged, and Gemini's pool works only by naming an encounter after it."},
+    {"topic": "Do bills consume ingredients?", "haiku": "No, RunMachines makes output from nothing", "gemini": "Mapping says RunMachines consumes RecipeDefs inputs", "resolved": "Haiku is right; Gemini's own stove cooks with no rice."},
+    {"topic": "Research", "haiku": "No gap listed; ship scenario starts from an injected ResearchCompleted", "gemini": "QueueResearch and FeedResearch have no effect", "resolved": "Gemini is right; the model never emits ResearchCompleted."},
+    {"topic": "Are advert satisfies amounts read?", "haiku": "No; amounts typed in links on ActionChosen", "gemini": "Yes, via needs.satisfy on QueueItemDone", "resolved": "Gemini is right. Haiku's links feed the colonist twice."},
+    {"topic": "Downed colonists", "haiku": "Damage cannot finish a downed colonist (clamp at 0)", "gemini": "Revive leaves the Downed tag", "resolved": "Both are true (Haiku's only with min 0). The judge found a worse bug: healing a downed pawn kills it unless a game link revives first."},
+    {"topic": "Time model", "haiku": "calendar only, no speed or pause", "gemini": "realtime and calendar with pause and 1x/2x/3x", "resolved": "Gemini matches the game. But clock and calendar are not linked, and its two decay paths would double-count."},
+    {"topic": "Trade", "haiku": "Traders are a model gap; shop left out", "gemini": "Orbital trade via shop", "resolved": "Gemini is right that trade fits the shop. Caravans and the world map are the real gap."}
+  ]
+}

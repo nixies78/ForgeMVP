@@ -1,0 +1,5350 @@
+{
+  "id": "baldurs-gate-3",
+  "name": "Baldur's Gate 3",
+  "type": "Party-based CRPG: real-time exploration with turn-based D&D 5e combat, skill checks and branching narrative",
+  "preset": "adventure_rpg",
+  "engine": "ue",
+  "players": "1-4",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "A party of up to four origin or custom characters explores three acts in real time, resolving conversations and world interactions through d20 skill checks and persistent world flags, and switching into turn-based D&D 5e combat with action/bonus-action/spell-slot economy, elemental surfaces, downed states and long-rest camp recovery.",
+  "settings": {
+    "view": "isometric",
+    "camera": [
+      "free",
+      "follow"
+    ],
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": [
+      "realtime",
+      "turns"
+    ],
+    "players": [
+      "solo",
+      "couch",
+      "online-small"
+    ]
+  },
+  "modules": [
+    "online",
+    "teams",
+    "groups",
+    "spawning",
+    "motion",
+    "space",
+    "pathfinding",
+    "ai",
+    "perception",
+    "vision",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "hazards",
+    "zones",
+    "turns",
+    "checks",
+    "dialogue",
+    "relationships",
+    "objectives",
+    "levels",
+    "interaction",
+    "inventory",
+    "pickups",
+    "economy",
+    "shop",
+    "triggers",
+    "encounters",
+    "calendar",
+    "progression",
+    "win"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "teams-chosen",
+    "spawn-fixed",
+    "move-character",
+    "calc-damage-types",
+    "turns-alternate",
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "calc-damage-types": {
+      "types": "slashing, piercing, bludgeoning, fire, cold, lightning, poison, necrotic, radiant, psychic; resisted by matching resistance attribute"
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "party",
+          "result": "lose",
+          "reason": "party wiped",
+          "reads": [
+            "Players",
+            "LifeState"
+          ],
+          "when": "count(Players) > 0 and count(whereIn(LifeState, 'entityId', Players.entityId)) > 0 and count(where(where(whereIn(LifeState, 'entityId', Players.entityId), 'alive', true), 'downed', false)) == 0"
+        },
+        {
+          "side": "party",
+          "result": "win",
+          "reason": "netherbrain defeated",
+          "reads": [
+            "WorldFlags"
+          ],
+          "when": "default(WorldFlags['netherbrain_defeated'].value, false) == true"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Wallets": "saved",
+    "Inventories": "saved",
+    "Flags": "encounter",
+    "Conversations": "saved",
+    "ObjectiveState": "saved",
+    "AttributeState": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "ActiveEffects": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "GrantedAbilities": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "LifeState": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "Tags": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "Motion": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "EntityRegistry": {
+      "default": "encounter",
+      "player": "saved"
+    },
+    "EncounterState": "encounter",
+    "TurnState": "encounter",
+    "ShopStock": "saved"
+  },
+  "settleOrder": {
+    "encounter": [
+      "encounters",
+      "turns"
+    ],
+    "day": [
+      "calendar",
+      "shop"
+    ]
+  },
+  "needs": [
+    "world-pointer"
+  ],
+  "tags": {
+    "commands": {
+      "EndTurn": [
+        "choice"
+      ],
+      "RollCheck": [
+        "choice"
+      ],
+      "ActivateAbility": [
+        "choice"
+      ],
+      "UseItem": [
+        "choice"
+      ]
+    },
+    "events": {
+      "Hit": [
+        "trigger"
+      ],
+      "CheckRolled": [
+        "hud",
+        "cue"
+      ],
+      "Knocked": [
+        "hud",
+        "cue"
+      ],
+      "TurnStarted": [
+        "cue"
+      ]
+    },
+    "data": {
+      "Affinity": [
+        "hud"
+      ],
+      "Groups": [
+        "hud",
+        "menu"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "turn-refresh-actions",
+      "on": "TurnStarted",
+      "order": 1,
+      "sends": [
+        {
+          "send": "ChangeAttribute",
+          "set": {
+            "attribute": "action",
+            "to": 1,
+            "source": "turn"
+          },
+          "map": {
+            "entityId": "event.playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "set": {
+            "attribute": "bonusAction",
+            "to": 1,
+            "source": "turn"
+          },
+          "map": {
+            "entityId": "event.playerId"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Each turn refreshes the acting character's 1 Action and 1 Bonus Action."
+    },
+    {
+      "id": "weapon-damage",
+      "on": "Hit",
+      "order": 1,
+      "if": {
+        "reads": [
+          "WeaponDefs"
+        ],
+        "test": "exists(WeaponDefs[event.weaponId].damageEffect)"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "WeaponDefs[event.weaponId].damageEffect",
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "copy": false,
+      "line": "A weapon hit applies the weapon's damage effect (slashing, piercing, fire, etc.) to the target."
+    },
+    {
+      "id": "check-outcome-flag",
+      "on": "CheckRolled",
+      "order": 1,
+      "send": "SetWorldFlag",
+      "expr": {
+        "flag": "event.checkId + if(event.passed, '_passed', '_failed')",
+        "value": "true"
+      },
+      "copy": false,
+      "line": "Dialogue and world skill checks record their pass/fail outcome in saved WorldFlags."
+    },
+    {
+      "id": "talk-to-npc",
+      "on": "InteractionCompleted",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags",
+          "EntityRegistry"
+        ],
+        "test": "hasTag(event.entityId, 'npc')"
+      },
+      "send": "StartDialogue",
+      "map": {
+        "playerId": "event.playerId",
+        "nodeId": "EntityRegistry[event.entityId].defId"
+      },
+      "copy": false,
+      "line": "Interacting with an NPC opens their root dialogue node."
+    },
+    {
+      "id": "encounter-end-scope",
+      "on": "EncounterCleared",
+      "order": 1,
+      "send": "EndScope",
+      "set": {
+        "scope": "encounter",
+        "reason": "cleared"
+      },
+      "copy": false,
+      "line": "Clearing an encounter closes the encounter scope so TurnState and enemy entities clean up."
+    },
+    {
+      "id": "long-rest-restore",
+      "on": "DayStarted",
+      "order": 1,
+      "forEach": "player",
+      "if": {
+        "reads": [
+          "Players",
+          "AttributeState"
+        ],
+        "test": "exists(row.entityId)"
+      },
+      "sends": [
+        {
+          "send": "ChangeAttribute",
+          "map": {
+            "entityId": "row.entityId",
+            "to": "default(AttributeState[row.entityId]['health'].max, 24)"
+          },
+          "set": {
+            "attribute": "health",
+            "source": "longRest"
+          },
+          "copy": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "map": {
+            "entityId": "row.entityId",
+            "to": "default(AttributeState[row.entityId]['spellSlot1'].max, 2)"
+          },
+          "set": {
+            "attribute": "spellSlot1",
+            "source": "longRest"
+          },
+          "copy": false
+        }
+      ],
+      "line": "A Long Rest (DayStarted) restores each party member's HP and level-1 spell slots to their maximum."
+    },
+    {
+      "id": "loot-on-death",
+      "on": "Died",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags",
+          "LootTables"
+        ],
+        "test": "hasTag(event.entityId, 'enemy') and exists(LootTables[event.defId])"
+      },
+      "send": "SpawnPickup",
+      "map": {
+        "tableId": "event.defId",
+        "at": "event.entityId"
+      },
+      "copy": false,
+      "line": "Dead enemies roll their loot table and drop pickups in the world."
+    },
+    {
+      "use": "zones.enter-effect",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "default(ZoneDefs[event.zoneId].enterEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "ZoneDefs[event.zoneId].enterEffect",
+        "target": "event.entityId",
+        "source": "event.zoneId"
+      },
+      "copy": false,
+      "line": "Entering an elemental surface or Darkness zone applies its enterEffect."
+    },
+    {
+      "use": "zones.leave-effect",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "default(ZoneDefs[event.zoneId].leaveEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "ZoneDefs[event.zoneId].leaveEffect",
+        "target": "event.entityId"
+      },
+      "copy": false,
+      "line": "Leaving a zone removes its zone effect."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Dialogue, d20 skill checks (red and white), companion approval and world flags: interacting with the Goblin Gate Guard opens dialogue; choosing the Persuasion option advances narrative time by 5 minutes, sets a world flag, and rolls a red d20 check (14 + 3 = 17 vs DC 12), which passes and records persuasion-gate_passed while the next node's content sends raise Shadowheart's affinity; a white lockpick check fails on 14 + 2 vs DC 18, a second try at the same skill is refused, and raising Sleight of Hand to 4 allows the retry to succeed",
+      "random": 0.7,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Tav",
+            "ready": true,
+            "connected": true,
+            "location": "goblin-camp",
+            "entityId": "tav"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "tav",
+            "defId": "tav-fighter",
+            "owner": "p1",
+            "location": "goblin-camp"
+          },
+          {
+            "entityId": "guard#1",
+            "defId": "goblin-guard",
+            "owner": "",
+            "location": "goblin-camp"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "guard#1",
+            "tags": [
+              "npc"
+            ]
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "tav",
+            "attribute": "persuasion",
+            "base": 3,
+            "current": 3,
+            "max": 20
+          },
+          {
+            "entityId": "tav",
+            "attribute": "sleightOfHand",
+            "base": 2,
+            "current": 2,
+            "max": 20
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "persuasion-gate",
+            "skill": "persuasion",
+            "difficulty": 12,
+            "kind": "red",
+            "dice": 1,
+            "sides": 20,
+            "critOn": {
+              "pass": 20,
+              "fail": 1
+            }
+          },
+          {
+            "checkId": "lockpick-chest",
+            "skill": "sleightOfHand",
+            "difficulty": 18,
+            "kind": "white",
+            "dice": 1,
+            "sides": 20,
+            "critOn": {
+              "pass": 20,
+              "fail": 1
+            }
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "goblin-guard",
+            "speaker": "Goblin Gate Guard",
+            "line": "Halt! Who goes there?",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "persuade",
+                "next": "goblin-guard-pass",
+                "setsFlag": "goblin_gate_approached",
+                "value": true,
+                "checkId": "persuasion-gate",
+                "minutes": 5
+              }
+            ]
+          },
+          {
+            "nodeId": "goblin-guard-pass",
+            "speaker": "Goblin Gate Guard",
+            "line": "Alright, move along.",
+            "priority": 1,
+            "choices": [],
+            "sends": [
+              {
+                "send": "AdjustAffinity",
+                "set": {
+                  "a": "p1",
+                  "b": "shadowheart",
+                  "amount": 1,
+                  "reason": "persuaded_guard"
+                }
+              }
+            ]
+          }
+        ],
+        "Calendar": {
+          "day": 1,
+          "season": "act1",
+          "timeOfDay": 10,
+          "asleep": false,
+          "sleepers": []
+        }
+      },
+      "events": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "guard#1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "persuade"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "lockpick-chest"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "lockpick-chest"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "tav",
+            "attribute": "sleightOfHand",
+            "to": 4,
+            "source": "guidance"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "lockpick-chest"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Interact",
+          "fields": {
+            "entityId": "guard#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "goblin-guard"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "persuade"
+          },
+          "refused": false
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "goblin_gate_approached",
+            "value": true
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 5,
+            "reason": "dialogue"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "persuasion-gate"
+          },
+          "refused": false
+        },
+        {
+          "send": "AdjustAffinity",
+          "fields": {
+            "a": "p1",
+            "b": "shadowheart",
+            "amount": 1
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "persuasion-gate_passed",
+            "value": true
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "lockpick-chest"
+          },
+          "refused": false
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "lockpick-chest"
+          },
+          "refused": true
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "tav",
+            "attribute": "sleightOfHand",
+            "to": 4
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "lockpick-chest"
+          },
+          "refused": false
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "guard#1"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "goblin-guard"
+          }
+        },
+        {
+          "id": "LineChosen",
+          "payload": {
+            "playerId": "p1",
+            "choice": "persuade",
+            "checkId": "persuasion-gate"
+          }
+        },
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "checkId": "persuasion-gate",
+            "natural": 14,
+            "total": 17,
+            "passed": true
+          }
+        },
+        {
+          "id": "AffinityChanged",
+          "payload": {
+            "a": "p1",
+            "b": "shadowheart",
+            "value": 1
+          }
+        },
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "checkId": "lockpick-chest",
+            "total": 16,
+            "passed": false
+          }
+        },
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "checkId": "lockpick-chest",
+            "total": 18,
+            "passed": true
+          }
+        }
+      ],
+      "expectState": [
+        "WorldFlags['goblin_gate_approached'].value == true",
+        "WorldFlags['persuasion-gate_passed'].value == true",
+        "CheckState['p1']['persuasion-gate'].passed == true",
+        "CheckState['p1']['lockpick-chest'].passed == true",
+        "CheckState['p1']['lockpick-chest'].attempts == 2",
+        "Affinity['p1']['shadowheart'].value == 1"
+      ]
+    },
+    {
+      "name": "Turn-based D&D combat, action economy, weapon hit, fire resistance and round settling: StartTurns opens round 1 for Tav and Goblin Pyro; TurnStarted refreshes Tav's 1 Action and 1 Bonus Action; Fire Bolt spends 1 Action and its content trigger applies 10 fire damage halved to 5 by Goblin Pyro's 50% fireResist; a second Action ability is refused; EndTurn passes to Goblin Pyro, and Goblin Pyro's EndTurn triggers RoundSettling then StartNextRound for round 2",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Tav",
+            "ready": true,
+            "connected": true,
+            "location": "grove-gate",
+            "entityId": "tav"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "tav",
+            "defId": "tav-fighter",
+            "owner": "p1",
+            "location": "grove-gate"
+          },
+          {
+            "entityId": "pyro#1",
+            "defId": "goblin-pyro",
+            "owner": "grove-gate-ambush",
+            "location": "grove-gate"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 20,
+            "atZero": "down"
+          },
+          {
+            "attribute": "action",
+            "min": 0,
+            "max": 1,
+            "default": 1
+          },
+          {
+            "attribute": "bonusAction",
+            "min": 0,
+            "max": 1,
+            "default": 1
+          },
+          {
+            "attribute": "fireResist",
+            "min": 0,
+            "max": 100,
+            "default": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "tav",
+            "attribute": "health",
+            "base": 24,
+            "current": 24,
+            "max": 24
+          },
+          {
+            "entityId": "tav",
+            "attribute": "action",
+            "base": 0,
+            "current": 0,
+            "max": 1
+          },
+          {
+            "entityId": "tav",
+            "attribute": "bonusAction",
+            "base": 0,
+            "current": 0,
+            "max": 1
+          },
+          {
+            "entityId": "pyro#1",
+            "attribute": "health",
+            "base": 20,
+            "current": 20,
+            "max": 20
+          },
+          {
+            "entityId": "pyro#1",
+            "attribute": "fireResist",
+            "base": 50,
+            "current": 50,
+            "max": 100
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "tav",
+            "abilityId": "fire-bolt",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "tav",
+            "abilityId": "melee-attack",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "fire-bolt",
+            "cost": 1,
+            "cooldown": 0,
+            "costAttribute": "action",
+            "blockedBy": [
+              "Downed",
+              "Stunned"
+            ],
+            "triggers": [
+              {
+                "on": "AbilityActivated",
+                "match": "event.abilityId == 'fire-bolt'",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "fireBoltBurn"
+                },
+                "map": {
+                  "target": "event.target",
+                  "source": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "abilityId": "melee-attack",
+            "cost": 1,
+            "cooldown": 0,
+            "costAttribute": "action",
+            "blockedBy": [
+              "Downed",
+              "Stunned"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "fireBoltBurn",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 10,
+            "damageType": "fire",
+            "resistedBy": "fireResist"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "StartTurns",
+          "fields": {
+            "participants": [
+              "tav",
+              "pyro#1"
+            ],
+            "mode": "alternate"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "tav",
+            "abilityId": "fire-bolt",
+            "target": "pyro#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "tav",
+            "abilityId": "melee-attack",
+            "target": "pyro#1"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "tav"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "pyro#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartTurns",
+          "fields": {
+            "mode": "alternate"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "tav",
+            "attribute": "action",
+            "to": 1
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "tav",
+            "attribute": "bonusAction",
+            "to": 1
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "tav",
+            "abilityId": "fire-bolt"
+          },
+          "refused": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "tav",
+            "attribute": "action",
+            "by": -1
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "fireBoltBurn",
+            "target": "pyro#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "tav",
+            "abilityId": "melee-attack"
+          },
+          "refused": true
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "tav"
+          },
+          "refused": false
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "pyro#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "StartNextRound",
+          "fields": {}
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "tav",
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "tav",
+            "abilityId": "fire-bolt"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "pyro#1",
+            "attribute": "health",
+            "from": 20,
+            "to": 15
+          }
+        },
+        {
+          "id": "TurnEnded",
+          "payload": {
+            "playerId": "tav"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "pyro#1",
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "TurnEnded",
+          "payload": {
+            "playerId": "pyro#1"
+          }
+        },
+        {
+          "id": "RoundSettling",
+          "payload": {
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "tav",
+            "turnNumber": 2
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['pyro#1']['health'].current == 15",
+        "TurnState.turnNumber == 2",
+        "TurnState.current == 'tav'",
+        "AttributeState['tav']['action'].current == 1"
+      ]
+    },
+    {
+      "name": "Downed state, Help/Revive, blocked actions and party wipe (TPK)",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Tav",
+            "ready": true,
+            "connected": true,
+            "location": "sanctum",
+            "entityId": "tav"
+          },
+          {
+            "playerId": "p2",
+            "name": "Shadowheart",
+            "ready": true,
+            "connected": true,
+            "location": "sanctum",
+            "entityId": "shadowheart"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "tav",
+            "defId": "tav-fighter",
+            "owner": "p1"
+          },
+          {
+            "entityId": "shadowheart",
+            "defId": "shadowheart-cleric",
+            "owner": "p2"
+          },
+          {
+            "entityId": "goblin#1",
+            "defId": "goblin-scout",
+            "owner": "sanctum-fight"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "tav",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "shadowheart",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 20,
+            "atZero": "down"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "tav",
+            "attribute": "health",
+            "base": 24,
+            "current": 10,
+            "max": 24
+          },
+          {
+            "entityId": "shadowheart",
+            "attribute": "health",
+            "base": 20,
+            "current": 20,
+            "max": 20
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "tav",
+            "abilityId": "melee-attack",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "melee-attack",
+            "cost": 0,
+            "cooldown": 0,
+            "blockedBy": [
+              "Downed",
+              "Stunned"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "goblinSlash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 10,
+            "damageType": "slashing"
+          },
+          {
+            "effectId": "bossSmash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 20,
+            "damageType": "bludgeoning"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "goblinSlash",
+            "target": "tav",
+            "source": "goblin#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "tav",
+            "abilityId": "melee-attack",
+            "target": "goblin#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "tav",
+            "cause": "coupDeGrace",
+            "by": "goblin#1"
+          }
+        },
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "tav",
+            "health": 5
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "bossSmash",
+            "target": "shadowheart",
+            "source": "goblin#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "goblinSlash",
+            "target": "tav",
+            "source": "goblin#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "goblinSlash",
+            "target": "tav"
+          }
+        },
+        {
+          "send": "Knock",
+          "fields": {
+            "entityId": "tav",
+            "by": "goblin#1"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "tav",
+            "tag": "Downed"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "tav",
+            "abilityId": "melee-attack"
+          },
+          "refused": true
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "tav",
+            "by": "goblin#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "tav",
+            "health": 5
+          },
+          "refused": false
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "tav",
+            "tag": "Downed"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "tav",
+            "attribute": "health",
+            "to": 5
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "bossSmash",
+            "target": "shadowheart"
+          }
+        },
+        {
+          "send": "Knock",
+          "fields": {
+            "entityId": "shadowheart"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "goblinSlash",
+            "target": "tav"
+          }
+        },
+        {
+          "send": "Knock",
+          "fields": {
+            "entityId": "tav"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "party",
+            "reason": "party wiped"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "tav",
+            "by": "goblin#1"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "tav",
+            "tag": "Downed",
+            "added": true
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "tav",
+            "by": "goblin#1"
+          }
+        },
+        {
+          "id": "Revived",
+          "payload": {
+            "entityId": "tav",
+            "health": 5
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "tav",
+            "tag": "Downed",
+            "added": false
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "tav",
+            "attribute": "health",
+            "from": 0,
+            "to": 5
+          }
+        },
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "shadowheart"
+          }
+        },
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "tav"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "party",
+            "reason": "party wiped"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.loser == 'party'",
+        "Outcome.reason == 'party wiped'",
+        "LifeState['tav'].downed == true",
+        "LifeState['shadowheart'].downed == true",
+        "has(Tags['tav'].tags, 'Downed')"
+      ]
+    },
+    {
+      "name": "Elemental surfaces and Darkness zones: stepping into a fireSurface applies burningSurface (4 fire damage + Burning tag + 6 s timer); waiting 6 seconds expires the timer and removes the effect and Burning tag; stepping into darknessZone applies darknessBlind (Blinded tag) and exiting removes it",
+      "state": {
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "EntityRegistry": [
+          {
+            "entityId": "tav",
+            "defId": "tav-fighter",
+            "owner": "p1"
+          },
+          {
+            "entityId": "astarion",
+            "defId": "astarion-rogue",
+            "owner": "p1"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 20,
+            "atZero": "down"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "tav",
+            "attribute": "health",
+            "base": 24,
+            "current": 24,
+            "max": 24
+          }
+        ],
+        "ZoneDefs": [
+          {
+            "zoneId": "fireSurface",
+            "volume": "box",
+            "properties": [
+              "burning"
+            ],
+            "enterEffect": "burningSurface",
+            "leaveEffect": ""
+          },
+          {
+            "zoneId": "darknessZone",
+            "volume": "sphere",
+            "properties": [
+              "dark"
+            ],
+            "enterEffect": "darknessBlind",
+            "leaveEffect": "darknessBlind"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "burningSurface",
+            "duration": "seconds",
+            "seconds": 6,
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 4,
+            "damageType": "fire",
+            "grantsTags": [
+              "Burning"
+            ]
+          },
+          {
+            "effectId": "darknessBlind",
+            "duration": "forever",
+            "grantsTags": [
+              "Blinded"
+            ],
+            "reverts": true
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "fireSurface",
+            "entityId": "tav"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "darknessZone",
+            "entityId": "astarion"
+          }
+        },
+        {
+          "wait": 6
+        },
+        {
+          "id": "ZoneLeft",
+          "payload": {
+            "zoneId": "darknessZone",
+            "entityId": "astarion"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "burningSurface",
+            "target": "tav"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "tav",
+            "tag": "Burning"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "darknessBlind",
+            "target": "astarion"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "astarion",
+            "tag": "Blinded"
+          }
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "burningSurface",
+            "target": "tav"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "tav",
+            "tag": "Burning"
+          }
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "darknessBlind",
+            "target": "astarion"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "astarion",
+            "tag": "Blinded"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "fireSurface",
+            "entityId": "tav"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "tav",
+            "attribute": "health",
+            "from": 24,
+            "to": 20
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "tav",
+            "tag": "Burning",
+            "added": true
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "darknessZone",
+            "entityId": "astarion"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "astarion",
+            "tag": "Blinded",
+            "added": true
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "effect:burningSurface",
+            "for": "tav"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "tav",
+            "tag": "Burning",
+            "added": false
+          }
+        },
+        {
+          "id": "ZoneLeft",
+          "payload": {
+            "zoneId": "darknessZone",
+            "entityId": "astarion"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "astarion",
+            "tag": "Blinded",
+            "added": false
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.now == 6",
+        "AttributeState['tav']['health'].current == 20",
+        "not has(Tags['tav'].tags, 'Burning')",
+        "not exists(ActiveEffects['burningSurface']['tav'])",
+        "not has(Tags['astarion'].tags, 'Blinded')",
+        "not exists(ActiveEffects['darknessBlind']['astarion'])"
+      ]
+    },
+    {
+      "name": "Merchant purchase, healing potion use and Camp Long Rest: buying a Potion of Healing from Dammon spends 50 of 100 gold and delivers it; buying a 100-gold +1 Longsword with 50 gold left is refused; using the potion heals Tav from 8 to 16 HP and consumes it; RequestSleep ends day 1 and DayStarted restores Tav's HP to 24 and level-1 spell slots to 2",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Tav",
+            "ready": true,
+            "connected": true,
+            "location": "grove",
+            "entityId": "tav"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "tav",
+            "defId": "tav-fighter",
+            "owner": "p1"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 100
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [],
+            "selected": null,
+            "filter": null
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "dammon-potion",
+            "sells": "potion-of-healing",
+            "price": 50,
+            "stock": 3,
+            "restocks": "round",
+            "currency": "gold",
+            "kind": "item"
+          },
+          {
+            "offerId": "dammon-sword",
+            "sells": "longsword-plus-1",
+            "price": 100,
+            "stock": 1,
+            "restocks": "never",
+            "currency": "gold",
+            "kind": "item"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "potion-of-healing",
+            "stack": 10,
+            "useEffect": "healingWordHeal",
+            "price": 50,
+            "consumedOnUse": true
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "healingWordHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 8
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 24,
+            "atZero": "down"
+          },
+          {
+            "attribute": "spellSlot1",
+            "min": 0,
+            "max": 4,
+            "default": 2
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "tav",
+            "attribute": "health",
+            "base": 24,
+            "current": 8,
+            "max": 24
+          },
+          {
+            "entityId": "tav",
+            "attribute": "spellSlot1",
+            "base": 2,
+            "current": 0,
+            "max": 2
+          }
+        ],
+        "Calendar": {
+          "day": 1,
+          "season": "act1",
+          "timeOfDay": 22,
+          "asleep": false,
+          "sleepers": []
+        }
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "dammon-potion"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "dammon-sword"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "potion-of-healing",
+            "target": "tav"
+          }
+        },
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "dammon-potion"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "potion-of-healing",
+            "count": 1
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "dammon-sword"
+          },
+          "refused": true
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "potion-of-healing",
+            "target": "tav"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "healingWordHeal",
+            "target": "tav"
+          }
+        },
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": false
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "day",
+            "reason": "slept"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "day",
+            "id": "day 2"
+          }
+        },
+        {
+          "send": "SkipTo",
+          "fields": {
+            "day": 2,
+            "timeOfDay": 6
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "tav",
+            "attribute": "health",
+            "to": 24,
+            "source": "longRest"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "tav",
+            "attribute": "spellSlot1",
+            "to": 2,
+            "source": "longRest"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 50,
+            "previous": 100
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "dammon-potion"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "potion-of-healing",
+            "count": 1
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "potion-of-healing",
+            "consumed": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "tav",
+            "attribute": "health",
+            "from": 8,
+            "to": 16
+          }
+        },
+        {
+          "id": "DayEnded",
+          "payload": {
+            "day": 1
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 2
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "tav",
+            "attribute": "health",
+            "from": 16,
+            "to": 24,
+            "source": "longRest"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "tav",
+            "attribute": "spellSlot1",
+            "from": 0,
+            "to": 2,
+            "source": "longRest"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 50",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'potion-of-healing').count) == 0",
+        "Calendar.day == 2",
+        "Calendar.timeOfDay == 6",
+        "AttributeState['tav']['health'].current == 24",
+        "AttributeState['tav']['spellSlot1'].current == 2"
+      ]
+    },
+    {
+      "name": "Co-op party, SwitchControl, encounter clear and boss loot drop: p1 forms a party and p2 joins; p1 switches control to Karlach, while switching to p2's Shadowheart is refused; Karlach hits Goblin Boss to 0 HP (Knocked) and finishes him (Kill); Died triggers loot-on-death (SpawnPickup from goblin-boss loot table) and MarkDefeated clears goblin-sanctum, closing the encounter scope and removing the boss entity while preserving the dropped pickup",
+      "random": 0.2,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Host",
+            "ready": true,
+            "connected": true,
+            "location": "sanctum",
+            "entityId": "tav"
+          },
+          {
+            "playerId": "p2",
+            "name": "Coop",
+            "ready": true,
+            "connected": true,
+            "location": "sanctum",
+            "entityId": "shadowheart"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "tav",
+            "defId": "tav-fighter",
+            "owner": "p1",
+            "location": "sanctum"
+          },
+          {
+            "entityId": "karlach",
+            "defId": "karlach-barbarian",
+            "owner": "p1",
+            "location": "sanctum"
+          },
+          {
+            "entityId": "shadowheart",
+            "defId": "shadowheart-cleric",
+            "owner": "p2",
+            "location": "sanctum"
+          },
+          {
+            "entityId": "goblin-boss#1",
+            "defId": "goblin-boss",
+            "owner": "goblin-sanctum",
+            "location": "sanctum"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "goblin-boss#1",
+            "tags": [
+              "enemy",
+              "boss"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "goblin-boss#1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 20,
+            "atZero": "down"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "goblin-boss#1",
+            "attribute": "health",
+            "base": 12,
+            "current": 12,
+            "max": 12
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "longsword",
+            "ability": "melee-attack",
+            "damageEffect": "longswordSlash",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "longswordSlash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 12,
+            "damageType": "slashing"
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "goblin-sanctum",
+            "groups": [
+              [
+                "goblin-boss"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "act1"
+            ]
+          }
+        ],
+        "EncounterState": [
+          {
+            "encounterId": "goblin-sanctum",
+            "alive": [
+              "goblin-boss#1"
+            ],
+            "cleared": false,
+            "group": 1,
+            "instanceId": ""
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "goblin-boss",
+            "entries": [
+              {
+                "itemId": "magic-greataxe",
+                "weight": 10,
+                "chance": 1,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CreateGroup",
+          "fields": {
+            "kind": "party",
+            "leader": "p1",
+            "limit": 4,
+            "name": "Camp Party"
+          }
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p2"
+          }
+        },
+        {
+          "send": "SwitchControl",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "karlach"
+          }
+        },
+        {
+          "send": "SwitchControl",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "shadowheart"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "karlach",
+            "target": "goblin-boss#1",
+            "weaponId": "longsword",
+            "abilityId": "melee-attack"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "goblin-boss#1",
+            "cause": "coupDeGrace",
+            "by": "karlach"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CreateGroup",
+          "fields": {
+            "leader": "p1"
+          },
+          "refused": false
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p2"
+          },
+          "refused": false
+        },
+        {
+          "send": "SwitchControl",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "karlach"
+          },
+          "refused": false
+        },
+        {
+          "send": "SwitchControl",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "shadowheart"
+          },
+          "refused": true
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "longswordSlash",
+            "target": "goblin-boss#1",
+            "source": "karlach"
+          }
+        },
+        {
+          "send": "Knock",
+          "fields": {
+            "entityId": "goblin-boss#1",
+            "by": "karlach"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "goblin-boss#1",
+            "by": "karlach"
+          },
+          "refused": false
+        },
+        {
+          "send": "SpawnPickup",
+          "fields": {
+            "tableId": "goblin-boss",
+            "at": "goblin-boss#1"
+          }
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "goblin-boss#1"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "encounter",
+            "reason": "cleared"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "GroupChanged",
+          "payload": {
+            "groupId": "party#1",
+            "playerId": "p1",
+            "change": "created"
+          }
+        },
+        {
+          "id": "GroupChanged",
+          "payload": {
+            "groupId": "party#1",
+            "playerId": "p2",
+            "change": "joined"
+          }
+        },
+        {
+          "id": "ControlSwitched",
+          "payload": {
+            "playerId": "p1",
+            "from": "tav",
+            "to": "karlach"
+          }
+        },
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "goblin-boss#1",
+            "by": "karlach"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "goblin-boss#1",
+            "by": "karlach"
+          }
+        },
+        {
+          "id": "PickupSpawned",
+          "payload": {
+            "itemId": "magic-greataxe",
+            "count": 1
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "goblin-sanctum"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "encounter",
+            "reason": "cleared"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Groups['party#1'].members) == 2",
+        "Players['p1'].entityId == 'karlach'",
+        "not exists(EntityRegistry['goblin-boss#1'])",
+        "not exists(EncounterState['goblin-sanctum'])",
+        "count(PickupState) == 1",
+        "first(PickupState).itemId == 'magic-greataxe'"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: continuous; scopes: day, encounter. Exploration runs in real time; combat opens an encounter scope with alternate turns; Long Rest at camp closes and reopens the day scope."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold (saved across all scopes, used for merchants, respecs and bribes)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Origin and custom party members (tav-fighter, shadowheart-cleric, gale-wizard, astarion-rogue) with saved player lifetime, startAttributes (health, action, bonusAction, spellSlot1, persuasion, sleightOfHand, fireResist), startAbilities and startTags [player, party]; enemies (goblin-scout, goblin-boss, mind-flayer, netherbrain) with entity lifetime and enemy/boss tags."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "crpg-walk (move-character, 9 m base movement per turn, jump/shove actions) and heavy-walker for armoured bosses."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (atZero: down, so reaching 0 knocks the character Downed first and kills on a second fatal hit), action (0-1), bonusAction (0-1), spellSlot1 (0-4), armourClass (0-30), fireResist (0-100), persuasion (-5 to 20), sleightOfHand (-5 to 20), perception (-5 to 20)."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Act 1 Nautiloid, Wilderness/Emerald Grove, Goblin Camp, Camp (safe rest area), Underdark, Act 2 Shadow-Cursed Lands, Act 3 Baldur's Gate & Netherbrain Finale."
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "Named combat encounters (grove-gate-ambush, goblin-sanctum, netherbrain-finale) with enemy groups."
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "longsword (slashing), shortbow (piercing), quarterstaff (bludgeoning), dagger (piercing), each naming its damageEffect."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "melee-attack (cost 1 action), offhand-strike (cost 1 bonusAction), fire-bolt (cost 1 action), magic-missile (cost 1 action, plus spellSlot1 via trigger or effect), healing-word (cost 1 bonusAction), help-revive (cost 1 action), shove (cost 1 bonusAction), sneak-attack (passive trigger); all blockedBy [Downed, Stunned]."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "longswordSlash, shortbowPierce, fireBoltBurn (fire, resistedBy fireResist), magicMissileHit (force), healingWordHeal (add health), burningSurface (seconds, fire, grantsTags [Burning]), darknessBlind (forever, reverts, grantsTags [Blinded])."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "player, party, npc, enemy, boss, Downed (blocks abilities), Stunned (blocks abilities and MoveAction), Burning, Blinded, Hidden."
+    },
+    {
+      "table": "CueDefs",
+      "rows": "swordSlash, fireBoltCast, diceRollSuccess, diceRollFail, downedAlert, healChime."
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "spikeTrap, poisonCloud, explosiveBarrel."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "fireSurface (applies burningSurface on enter, removes on leave), darknessZone (applies darknessBlind on enter, removes on leave), campSafeZone."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Dammon, Arron, Volo: selling healing potions, scroll of revivify, +1 longsword, thieves' tools, priced in gold."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "potion-of-healing (consumedOnUse, useEffect healingWordHeal), thieves-tools, camp-supplies, scroll-of-fire-bolt."
+    },
+    {
+      "table": "LootTables",
+      "rows": "goblin-scout (gold/arrows/potion), goblin-boss (magic weapon + gold)."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "melee-goblin, ranged-goblin, mind-flayer-caster (turn-based AI choosing abilities and targets)."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "escape-nautiloid, save-the-grove, cure-tadpole, defeat-netherbrain."
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "Branching conversations for Shadowheart, Astarion, Lae'zel, Goblin Gate Guard (with checkId persuasion-gate, setsFlag, and companion affinity sends)."
+    },
+    {
+      "table": "RelationshipDefs",
+      "rows": "Companion approval ledgers for Shadowheart, Astarion, Gale, Lae'zel (approval levels from Neutral to Exceptional)."
+    },
+    {
+      "table": "CheckDefs",
+      "rows": "persuasion-gate (1d20 + persuasion vs DC 12, red check), lockpick-chest (1d20 + sleightOfHand vs DC 10, white check), perception-trap (1d20 + perception vs DC 12, passive check)."
+    },
+    {
+      "table": "GameRules",
+      "rows": "partySize 4, longRestSuppliesCost 40, baseTurnMovementMetres 9."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Party of up to 4 + co-op control",
+      "to": "groups (Groups) + Players.entityId + SwitchControl",
+      "how": "CreateGroup/JoinGroup forms the 4-member party; each co-op player's Players.entityId points to the companion they control, and SwitchControl swaps control between party members."
+    },
+    {
+      "concept": "Turn-based D&D combat & Action economy",
+      "to": "turns (TurnState, StartTurns, EndTurn, StartNextRound) + abilities (costAttribute) + turn-refresh-actions link",
+      "how": "Combat starts alternate turns over party and enemy entityIds; TurnStarted refreshes action (1) and bonusAction (1); ActivateAbility checks and spends costAttribute (action, bonusAction, spellSlot1) and is blocked while Downed."
+    },
+    {
+      "concept": "Weapon & spell attacks, damage types, resistances",
+      "to": "combat (WeaponDefs, Hit) + attributes (EffectDefs, calc-damage-types) + weapon-damage link",
+      "how": "Hit triggers weapon-damage -> ApplyEffect; EffectDefs specifies damageType and resistedBy (e.g. fireResist cuts fire damage by percentage)."
+    },
+    {
+      "concept": "Downed state, Help/Revive, and Party Wipe (TPK)",
+      "to": "AttributeDefs.atZero 'down' + vitals (Knock, Revive, Kill) + tags (Downed) + win-conditions",
+      "how": "Health hitting 0 sends Knock (adding Downed tag, keeping alive: true); a second hit while Downed sends Kill; Revive clears Downed and restores HP; win-conditions declares lose when no party member is conscious."
+    },
+    {
+      "concept": "d20 Skill Checks & Branching Dialogue",
+      "to": "dialogue (DialogueDefs, StartDialogue, ChooseLine) + checks (CheckDefs, RollCheck) + WorldFlags + check-outcome-flag link",
+      "how": "Dialogue choices name a checkId; LineChosen triggers checks.line-check -> RollCheck (1d20 + skill vs DC, red once-only or white retry-after-skill-up); CheckRolled writes a saved WorldFlag for story branching."
+    },
+    {
+      "concept": "Companion approval & relationships",
+      "to": "relationships (Affinity, AdjustAffinity) + DialogueDefs.sends",
+      "how": "Dialogue lines and story choices send AdjustAffinity for the player/companion pair, tracked in saved Affinity."
+    },
+    {
+      "concept": "Elemental surfaces & hazards",
+      "to": "zones (ZoneDefs, ZoneEntered/Left) + hazards (HazardDefs) + space",
+      "how": "Stepping into fireSurface or darknessZone applies Burning or Blinded via zones.enter-effect and removes it on exit via zones.leave-effect."
+    },
+    {
+      "concept": "Camp & Long Rest",
+      "to": "calendar (RequestSleep, DayEnded, DayStarted) + long-rest-restore link",
+      "how": "Resting at camp sends RequestSleep -> DayEnded -> EndScope/StartScope day -> DayStarted, which restores party HP and spell slots."
+    },
+    {
+      "concept": "Exploration, loot, inventory & merchants",
+      "to": "interaction + inventory (UseItem, TransferItems) + pickups (LootTables) + shop + economy",
+      "how": "Interacting with NPCs opens dialogue; killing enemies rolls LootTables via SpawnPickup; merchants sell gear/potions in gold; UseItem consumes potions to heal."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Core flow, turns, encounters, dialogue, checks (rules authorities)",
+      "home": "AGameModeBase in persistent campaign controller with streamed sub-levels (World Partition / ULevelStreamingDynamic) for Act maps and Camp; rules authorities run on the host/server."
+    },
+    {
+      "thing": "Shared match, party, turn order, calendar, zones (match state)",
+      "home": "AGameStateBase (replicated to co-op clients) holding TurnState, Groups, Calendar, ZoneState and Outcome."
+    },
+    {
+      "thing": "Co-op player state, wallets, inventories, dialogue conversations",
+      "home": "APlayerState (owner-replicated) for each connected player, tracking controlled entityId (SwitchControl), Wallets and active Conversation."
+    },
+    {
+      "thing": "Party & enemy characters, attributes, abilities, tags, effects",
+      "home": "ACharacter with GAS (UAbilitySystemComponent + UAttributeSet for HP, action, bonusAction, spellSlots, skills, resistances + FGameplayTagContainer + UGameplayEffect + UGameplayAbility)."
+    },
+    {
+      "thing": "Content tables (DialogueDefs, CheckDefs, AbilityDefs, EffectDefs, ItemDefs, LevelDefs)",
+      "home": "UDataTable and UPrimaryDataAsset assets loaded by the Asset Manager; DialogueDefs rows store FInstancedStruct command payloads for side effects."
+    },
+    {
+      "thing": "Saved campaign state (WorldFlags, CheckState, Affinity, Inventories, party Attributes)",
+      "home": "USaveGame serialized on save/autosave via UGameInstanceSubsystem; note that homes maps 'player: saved' cleanly to USaveGame per campaign slot, though co-op shares one world save."
+    },
+    {
+      "thing": "AI, pathfinding & tactical perception",
+      "home": "AAIController with Behavior Trees / StateTree + NavMesh + UAIPerceptionComponent (sight cones and stealth checks)."
+    },
+    {
+      "thing": "Isometric tactical camera, world pointer, HUD & dialogue/dice UI",
+      "home": "Free-panning spring-arm CameraActor with follow toggle, Enhanced Input cursor raycast (world-pointer), and CommonUI widgets for hotbar, turn order, dialogue choices and 3D dice roll overlay."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 75,
+    "verdict": "fits with extensions",
+    "summary": "Model v1.2 covers Baldur's Gate 3's core CRPG loop remarkably well: branching dialogue with d20 red/white skill checks and saved WorldFlags, companion affinity, turn-based action economy with RoundSettling, elemental surfaces, downed states, camp long rests, and co-op party switching all run end-to-end with zero extensions. However, D&D 5e combat fidelity strains where EffectDefs lacks d20 attack-vs-AC and saving-throw resolution, and Scenarios 3 and 4 exposed two concrete v1.2 bugs in Revive and zones.",
+    "strengths": [
+      "Dialogue + checks + WorldFlags (v1.2): DialogueDefs choices natively trigger CheckDefs d20 rolls (with red once-only and white retry-after-skill-up enforcement), AdvanceTime for narrative minutes, SetWorldFlag for persistent story state, and DialogueDefs.sends for companion Affinity.",
+      "Turn-based action economy: turns (StartTurns, EndTurn, RoundSettling, StartNextRound) paired with attributes, AbilityDefs.costAttribute (action, bonusAction, spellSlot1), and ability content triggers express D&D 5e turn structure cleanly without custom code.",
+      "Downed and status lifecycle: AttributeDefs.atZero 'down', tags reactions (downed/up), AbilityDefs.blockedBy, and EffectDefs (seconds timers, grantsTags, reverts, resistedBy) handle Burning, Blinded, Downed, and elemental resistances directly.",
+      "Co-op party & encounter scoping: groups (CreateGroup/JoinGroup) plus Players.entityId + SwitchControl model drop-in co-op companion control, while nested lifetimes (saved vs encounter) clean up defeated enemies without wiping dropped PickupState or player progression."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves the full narrative chain: Interact -> StartDialogue -> ChooseLine -> AdvanceTime + SetWorldFlag + RollCheck (red d20 pass) -> DialogueDefs.sends AdjustAffinity, plus white check refusal until Sleight of Hand is raised.",
+      "Scenario 2 proves turn-based D&D combat: TurnStarted refreshes Action/Bonus Action, Fire Bolt spends 1 Action and applies 50%-resisted fire damage via its content trigger, a second Action ability is refused, and EndTurn cycles through RoundSettling into Round 2.",
+      "Scenario 3 proves Knock on 0 HP, Downed blocking abilities, Kill/Revive restoring HP and clearing Downed, and win-conditions declaring a party wipe when no conscious party member remains.",
+      "Scenario 4 proves elemental surfaces and Darkness: ZoneEntered applies timed burningSurface (cleared after wait: 6 via TimerExpired) and reverting darknessBlind (cleared on ZoneLeft).",
+      "Scenario 5 proves merchant Purchase (and insufficient-gold refusal), consumedOnUse healing potions via UseItem, and RequestSleep -> DayStarted restoring party HP and spell slots.",
+      "Scenario 6 proves co-op party creation, SwitchControl ownership enforcement (refusing control of another player's companion), Hit -> Kill -> loot-on-death SpawnPickup, and encounter scope cleanup."
+    ],
+    "gaps": [
+      "Revive bug for Knocked characters (Scenario 3): Revive's effect has if: 'old.alive == false', whereas Knock sets downed: true with alive: true. Calling Revive on a Knocked (0 HP, Downed) character does not emit Revived, leaving the Downed tag and 0 HP intact; Scenario 3 had to Kill before Revive to prove the Revived chain.",
+      "Missing TriggerEntered/TriggerExited -> ZoneEntered/ZoneLeft bridge (Scenario 4): the zones system declares listens: ['TriggerEntered', 'TriggerExited'] and emits ZoneEntered/ZoneLeft, but has no reacts entries translating space overlap events into zone events, forcing Scenario 4 to inject ZoneEntered/ZoneLeft directly.",
+      "No d20 attack-vs-AC or saving-throw resolution (combat/attributes): EffectDefs only supports flat chance (0-1) and resistedBy percentage reduction; it cannot roll 1d20 + attack bonus >= target.armourClass or let a target roll a saving throw against a spell DC.",
+      "No advantage/disadvantage or initiative ordering (checks/turns): RollCheck only supports fixed dice + skill (no roll-2-take-highest/lowest), and StartTurns takes a pre-ordered participants list rather than rolling 1d20 + DEX initiative at encounter start.",
+      "No multi-slot equipment, encumbrance, or out-of-turn reactions (inventory/combat): Loadouts only tracks a single equipped weapon string, with no armour/accessory slots or weight limits, and turns has no interrupt/reaction window for Opportunity Attacks.",
+      "Hybrid real-time exploration to turn-based combat transition (flow/turns): FlowDef.mode is a single static value ('continuous' or 'turns'), with no built-in trigger to freeze real-time movement and pull nearby entities into TurnState on aggro.",
+      "Unreal Engine mapping (vision & co-op saves): UE's per-player-vision capability is partial (checker warning on Line of sight), requiring custom render-target fog-of-war in isometric co-op; additionally, homes maps player: saved to per-player USaveGame, whereas BG3's drop-in co-op stores all party members in one host-owned campaign USaveGame."
+    ],
+    "recommendations": [
+      "Fix Revive in core.json so its emit condition is 'old.alive == false or old.downed == true', allowing Help/Revivify to restore Knocked characters directly.",
+      "Add reactions to the zones system in core.json (or a zoneId mapping on Volumes) so TriggerEntered/TriggerExited automatically emit ZoneEntered/ZoneLeft.",
+      "Extend EffectDefs / calc-damage-types with an optional contestedRoll / savingThrow check (e.g. rolling against target attribute armourClass or a spell save DC) and add an advantage/disadvantage flag to RollCheck.",
+      "Add an initiative expression or sort rule to StartTurns (e.g. turns-initiative strategy) so TurnState.order can be rolled from entity attributes at combat start.",
+      "Expand Loadouts from a single equipped field to a slot map (mainhand, offhand, armour, accessory) that automatically applies/removes reverts: true Equipment effects."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Party-based tactical CRPG",
+      "signatureMechanics": [
+        "Real-time exploration transitioning into turn-based tactical combat with action/bonus-action/spell-slot economy",
+        "Branching dialogue with d20 skill checks (retryable white, once-only red, passive) and persistent world flags",
+        "Companion approval ledgers and drop-in co-op control switching across a persistent 4-member party",
+        "Downed/knocked-out state before death, elemental surface zones, and camp long-rest resource recovery"
+      ],
+      "modulesThatMatter": [
+        "turns (turns-alternate, RoundSettling)",
+        "attributes (calc-damage-types, resistedBy, grantsTags, reverts)",
+        "abilities (costAttribute, blockedBy, content triggers)",
+        "vitals (atZero: down, Knock, Revive, Kill)",
+        "dialogue + checks (red/white/passive d20, WorldFlags, AdvanceTime)",
+        "relationships (Affinity)",
+        "groups (party) + SwitchControl",
+        "zones + hazards + calendar + encounters + inventory + shop + pickups"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do you explore the world freely in real time, then switch to turn-based combat when a fight starts?",
+        "Do conversations and world obstacles use dice-plus-skill checks that permanently branch the story?",
+        "Can players control a party of companions and swap between them (solo or in co-op)?",
+        "Do characters get knocked down at 0 HP so allies can help them up before they die?",
+        "Do abilities spend per-turn resources like Actions, Bonus Actions, or Spell Slots, and recover on a Long Rest?",
+        "Do companions track personal approval ratings based on your dialogue choices and actions?"
+      ],
+      "missingSettings": [
+        "partyControl (solo-party-swap vs single-character vs drop-in co-op)",
+        "hybridTime (real-time exploration with turn-based combat encounters; current time setting forces choosing realtime or turns independently without defining the transition)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "continuous",
+        "scopes": [
+          "day",
+          "encounter"
+        ],
+        "settleOrder": {
+          "encounter": [
+            "encounters",
+            "turns"
+          ],
+          "day": [
+            "calendar",
+            "shop"
+          ]
+        },
+        "phases": [
+          "explore",
+          "combat",
+          "dialogue",
+          "camp"
+        ],
+        "roundsToPlay": 0,
+        "eventOrder": {}
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 100,
+        "max": 999999,
+        "keptAcross": [
+          "saved"
+        ]
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 500,
+        "default": 20,
+        "atZero": "down"
+      },
+      {
+        "attribute": "action",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "bonusAction",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "spellSlot1",
+        "min": 0,
+        "max": 4,
+        "default": 2,
+        "atZero": "none"
+      },
+      {
+        "attribute": "armourClass",
+        "min": 0,
+        "max": 30,
+        "default": 10,
+        "atZero": "none"
+      },
+      {
+        "attribute": "fireResist",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "persuasion",
+        "min": -5,
+        "max": 20,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "sleightOfHand",
+        "min": -5,
+        "max": 20,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "perception",
+        "min": -5,
+        "max": 20,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "crpg-walk",
+        "rule": "move-character",
+        "speed": 9,
+        "accel": 45,
+        "jump": 4.5,
+        "dash": 18,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": {
+          "jump": {
+            "resource": "bonusAction",
+            "drainPerSecond": 0
+          },
+          "shove": {
+            "resource": "bonusAction",
+            "drainPerSecond": 0
+          }
+        },
+        "tuning": {
+          "turnMetres": 9
+        }
+      },
+      {
+        "profileId": "heavy-walker",
+        "rule": "move-character",
+        "speed": 7.5,
+        "accel": 30,
+        "jump": 3,
+        "dash": 15,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": {
+          "shove": {
+            "resource": "bonusAction",
+            "drainPerSecond": 0
+          }
+        },
+        "tuning": {
+          "turnMetres": 7.5
+        }
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "longswordSlash",
+        "duration": "instant",
+        "modifiers": [],
+        "grantsTags": [],
+        "stacking": "none",
+        "cue": "swordSlash",
+        "triggers": [],
+        "damageType": "slashing",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 5,
+        "seconds": 0,
+        "amountMax": 12,
+        "critChance": 0.05,
+        "critMultiplier": 2,
+        "absorbedBy": "",
+        "resistedBy": "",
+        "chance": 1,
+        "radius": 0,
+        "reverts": false
+      },
+      {
+        "effectId": "shortbowPierce",
+        "duration": "instant",
+        "modifiers": [],
+        "grantsTags": [],
+        "stacking": "none",
+        "cue": "swordSlash",
+        "triggers": [],
+        "damageType": "piercing",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 4,
+        "seconds": 0,
+        "amountMax": 9,
+        "critChance": 0.05,
+        "critMultiplier": 2,
+        "absorbedBy": "",
+        "resistedBy": "",
+        "chance": 1,
+        "radius": 0,
+        "reverts": false
+      },
+      {
+        "effectId": "fireBoltBurn",
+        "duration": "instant",
+        "modifiers": [],
+        "grantsTags": [],
+        "stacking": "none",
+        "cue": "fireBoltCast",
+        "triggers": [],
+        "damageType": "fire",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "seconds": 0,
+        "amountMax": 10,
+        "critChance": 0.05,
+        "critMultiplier": 2,
+        "absorbedBy": "",
+        "resistedBy": "fireResist",
+        "chance": 1,
+        "radius": 0,
+        "reverts": false
+      },
+      {
+        "effectId": "magicMissileHit",
+        "duration": "instant",
+        "modifiers": [],
+        "grantsTags": [],
+        "stacking": "none",
+        "cue": "fireBoltCast",
+        "triggers": [],
+        "damageType": "force",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 6,
+        "seconds": 0,
+        "amountMax": 15,
+        "critChance": 0,
+        "critMultiplier": 2,
+        "absorbedBy": "",
+        "resistedBy": "",
+        "chance": 1,
+        "radius": 0,
+        "reverts": false
+      },
+      {
+        "effectId": "healingWordHeal",
+        "duration": "instant",
+        "modifiers": [],
+        "grantsTags": [],
+        "stacking": "none",
+        "cue": "healChime",
+        "triggers": [],
+        "damageType": "none",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 4,
+        "seconds": 0,
+        "amountMax": 10,
+        "critChance": 0,
+        "critMultiplier": 1,
+        "absorbedBy": "",
+        "resistedBy": "",
+        "chance": 1,
+        "radius": 0,
+        "reverts": false
+      },
+      {
+        "effectId": "burningSurface",
+        "duration": "seconds",
+        "modifiers": [],
+        "grantsTags": [
+          "Burning"
+        ],
+        "stacking": "refresh",
+        "cue": "fireBoltCast",
+        "triggers": [],
+        "damageType": "fire",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 4,
+        "seconds": 6,
+        "amountMax": 4,
+        "critChance": 0,
+        "critMultiplier": 1,
+        "absorbedBy": "",
+        "resistedBy": "fireResist",
+        "chance": 1,
+        "radius": 0,
+        "reverts": false
+      },
+      {
+        "effectId": "darknessBlind",
+        "duration": "forever",
+        "modifiers": [],
+        "grantsTags": [
+          "Blinded"
+        ],
+        "stacking": "none",
+        "cue": "",
+        "triggers": [],
+        "damageType": "none",
+        "attribute": "",
+        "attributeChange": "",
+        "amount": 0,
+        "seconds": 0,
+        "amountMax": 0,
+        "critChance": 0,
+        "critMultiplier": 1,
+        "absorbedBy": "",
+        "resistedBy": "",
+        "chance": 1,
+        "radius": 0,
+        "reverts": true
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "melee-attack",
+        "cost": 1,
+        "cooldown": 0,
+        "blockedBy": [
+          "Downed",
+          "Stunned"
+        ],
+        "effects": [
+          "longswordSlash"
+        ],
+        "tags": [
+          "weapon",
+          "melee"
+        ],
+        "modifiedBy": [],
+        "triggers": [
+          {
+            "on": "AbilityActivated",
+            "match": "event.abilityId == 'melee-attack'",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "longswordSlash"
+            },
+            "map": {
+              "target": "event.target",
+              "source": "holder"
+            }
+          }
+        ],
+        "spawns": [],
+        "targets": {
+          "team": "enemy",
+          "range": 1.5
+        },
+        "costAttribute": "action"
+      },
+      {
+        "abilityId": "offhand-strike",
+        "cost": 1,
+        "cooldown": 0,
+        "blockedBy": [
+          "Downed",
+          "Stunned"
+        ],
+        "effects": [
+          "shortbowPierce"
+        ],
+        "tags": [
+          "weapon",
+          "melee"
+        ],
+        "modifiedBy": [],
+        "triggers": [
+          {
+            "on": "AbilityActivated",
+            "match": "event.abilityId == 'offhand-strike'",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "shortbowPierce"
+            },
+            "map": {
+              "target": "event.target",
+              "source": "holder"
+            }
+          }
+        ],
+        "spawns": [],
+        "targets": {
+          "team": "enemy",
+          "range": 1.5
+        },
+        "costAttribute": "bonusAction"
+      },
+      {
+        "abilityId": "fire-bolt",
+        "cost": 1,
+        "cooldown": 0,
+        "blockedBy": [
+          "Downed",
+          "Stunned"
+        ],
+        "effects": [
+          "fireBoltBurn"
+        ],
+        "tags": [
+          "cantrip",
+          "fire"
+        ],
+        "modifiedBy": [],
+        "triggers": [
+          {
+            "on": "AbilityActivated",
+            "match": "event.abilityId == 'fire-bolt'",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "fireBoltBurn"
+            },
+            "map": {
+              "target": "event.target",
+              "source": "holder"
+            }
+          }
+        ],
+        "spawns": [],
+        "targets": {
+          "team": "enemy",
+          "range": 18
+        },
+        "costAttribute": "action"
+      },
+      {
+        "abilityId": "magic-missile",
+        "cost": 1,
+        "cooldown": 0,
+        "blockedBy": [
+          "Downed",
+          "Stunned"
+        ],
+        "effects": [
+          "magicMissileHit"
+        ],
+        "tags": [
+          "spell",
+          "level1"
+        ],
+        "modifiedBy": [],
+        "triggers": [
+          {
+            "on": "AbilityActivated",
+            "match": "event.abilityId == 'magic-missile'",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "magicMissileHit"
+            },
+            "map": {
+              "target": "event.target",
+              "source": "holder"
+            }
+          }
+        ],
+        "spawns": [],
+        "targets": {
+          "team": "enemy",
+          "range": 18
+        },
+        "costAttribute": "action"
+      },
+      {
+        "abilityId": "healing-word",
+        "cost": 1,
+        "cooldown": 0,
+        "blockedBy": [
+          "Downed",
+          "Stunned"
+        ],
+        "effects": [
+          "healingWordHeal"
+        ],
+        "tags": [
+          "spell",
+          "heal"
+        ],
+        "modifiedBy": [],
+        "triggers": [
+          {
+            "on": "AbilityActivated",
+            "match": "event.abilityId == 'healing-word'",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "healingWordHeal"
+            },
+            "map": {
+              "target": "event.target",
+              "source": "holder"
+            }
+          }
+        ],
+        "spawns": [],
+        "targets": {
+          "team": "ally",
+          "range": 18
+        },
+        "costAttribute": "bonusAction"
+      },
+      {
+        "abilityId": "help-revive",
+        "cost": 1,
+        "cooldown": 0,
+        "blockedBy": [
+          "Downed",
+          "Stunned"
+        ],
+        "effects": [],
+        "tags": [
+          "support"
+        ],
+        "modifiedBy": [],
+        "triggers": [],
+        "spawns": [],
+        "targets": {
+          "team": "ally",
+          "range": 1.5
+        },
+        "costAttribute": "action"
+      },
+      {
+        "abilityId": "shove",
+        "cost": 1,
+        "cooldown": 0,
+        "blockedBy": [
+          "Downed",
+          "Stunned"
+        ],
+        "effects": [],
+        "tags": [
+          "movement"
+        ],
+        "modifiedBy": [],
+        "triggers": [],
+        "spawns": [],
+        "targets": {
+          "team": "any",
+          "range": 1.5
+        },
+        "costAttribute": "bonusAction"
+      },
+      {
+        "abilityId": "sneak-attack",
+        "cost": 0,
+        "cooldown": 0,
+        "blockedBy": [
+          "Downed",
+          "Stunned"
+        ],
+        "effects": [
+          "shortbowPierce"
+        ],
+        "tags": [
+          "passive"
+        ],
+        "modifiedBy": [
+          "Hidden"
+        ],
+        "triggers": [],
+        "spawns": [],
+        "targets": {
+          "team": "enemy",
+          "range": 18
+        },
+        "costAttribute": ""
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "longsword",
+        "ability": "melee-attack",
+        "damageEffect": "longswordSlash",
+        "range": 1.5
+      },
+      {
+        "weaponId": "shortbow",
+        "ability": "offhand-strike",
+        "damageEffect": "shortbowPierce",
+        "range": 18
+      },
+      {
+        "weaponId": "quarterstaff",
+        "ability": "melee-attack",
+        "damageEffect": "longswordSlash",
+        "range": 1.5
+      },
+      {
+        "weaponId": "dagger",
+        "ability": "offhand-strike",
+        "damageEffect": "shortbowPierce",
+        "range": 1.5
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "tav-fighter",
+        "prefab": "BP_Origin_Tav",
+        "startTags": [
+          "player",
+          "party"
+        ],
+        "startAttributes": {
+          "health": 24,
+          "action": 1,
+          "bonusAction": 1,
+          "spellSlot1": 2,
+          "armourClass": 16,
+          "fireResist": 0,
+          "persuasion": 3,
+          "sleightOfHand": 2,
+          "perception": 2
+        },
+        "startAbilities": [
+          "melee-attack",
+          "help-revive",
+          "shove"
+        ],
+        "poolSize": 1,
+        "dataLifetime": "saved",
+        "movementProfile": "crpg-walk",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [
+          "potion-of-healing"
+        ],
+        "lifespan": 0,
+        "maxAttributes": {
+          "health": 24,
+          "spellSlot1": 2
+        },
+        "tuning": {
+          "level": 3
+        }
+      },
+      {
+        "defId": "shadowheart-cleric",
+        "prefab": "BP_Origin_Shadowheart",
+        "startTags": [
+          "player",
+          "party"
+        ],
+        "startAttributes": {
+          "health": 20,
+          "action": 1,
+          "bonusAction": 1,
+          "spellSlot1": 3,
+          "armourClass": 17,
+          "fireResist": 0,
+          "persuasion": 1,
+          "sleightOfHand": 0,
+          "perception": 4
+        },
+        "startAbilities": [
+          "melee-attack",
+          "healing-word",
+          "help-revive"
+        ],
+        "poolSize": 1,
+        "dataLifetime": "saved",
+        "movementProfile": "crpg-walk",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [
+          "potion-of-healing"
+        ],
+        "lifespan": 0,
+        "maxAttributes": {
+          "health": 20,
+          "spellSlot1": 3
+        },
+        "tuning": {
+          "level": 3
+        }
+      },
+      {
+        "defId": "gale-wizard",
+        "prefab": "BP_Origin_Gale",
+        "startTags": [
+          "player",
+          "party"
+        ],
+        "startAttributes": {
+          "health": 16,
+          "action": 1,
+          "bonusAction": 1,
+          "spellSlot1": 4,
+          "armourClass": 12,
+          "fireResist": 0,
+          "persuasion": 2,
+          "sleightOfHand": 0,
+          "perception": 2
+        },
+        "startAbilities": [
+          "fire-bolt",
+          "magic-missile",
+          "help-revive"
+        ],
+        "poolSize": 1,
+        "dataLifetime": "saved",
+        "movementProfile": "crpg-walk",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [
+          "scroll-of-fire-bolt"
+        ],
+        "lifespan": 0,
+        "maxAttributes": {
+          "health": 16,
+          "spellSlot1": 4
+        },
+        "tuning": {
+          "level": 3
+        }
+      },
+      {
+        "defId": "astarion-rogue",
+        "prefab": "BP_Origin_Astarion",
+        "startTags": [
+          "player",
+          "party"
+        ],
+        "startAttributes": {
+          "health": 20,
+          "action": 1,
+          "bonusAction": 1,
+          "spellSlot1": 0,
+          "armourClass": 15,
+          "fireResist": 0,
+          "persuasion": 2,
+          "sleightOfHand": 6,
+          "perception": 3
+        },
+        "startAbilities": [
+          "melee-attack",
+          "offhand-strike",
+          "sneak-attack"
+        ],
+        "poolSize": 1,
+        "dataLifetime": "saved",
+        "movementProfile": "crpg-walk",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [
+          "thieves-tools"
+        ],
+        "lifespan": 0,
+        "maxAttributes": {
+          "health": 20
+        },
+        "tuning": {
+          "level": 3
+        }
+      },
+      {
+        "defId": "goblin-scout",
+        "prefab": "BP_Enemy_GoblinScout",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 14,
+          "action": 1,
+          "bonusAction": 1,
+          "armourClass": 13,
+          "fireResist": 0
+        },
+        "startAbilities": [
+          "melee-attack"
+        ],
+        "poolSize": 16,
+        "dataLifetime": "encounter",
+        "movementProfile": "crpg-walk",
+        "bounty": 15,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {
+          "health": 14
+        },
+        "tuning": {
+          "challengeRating": 0.25
+        }
+      },
+      {
+        "defId": "goblin-pyro",
+        "prefab": "BP_Enemy_GoblinPyro",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 20,
+          "action": 1,
+          "bonusAction": 1,
+          "armourClass": 13,
+          "fireResist": 50
+        },
+        "startAbilities": [
+          "fire-bolt"
+        ],
+        "poolSize": 8,
+        "dataLifetime": "encounter",
+        "movementProfile": "crpg-walk",
+        "bounty": 25,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {
+          "health": 20
+        },
+        "tuning": {
+          "challengeRating": 0.5
+        }
+      },
+      {
+        "defId": "goblin-boss",
+        "prefab": "BP_Boss_DrorRagzlin",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 52,
+          "action": 1,
+          "bonusAction": 1,
+          "armourClass": 16,
+          "fireResist": 0
+        },
+        "startAbilities": [
+          "melee-attack"
+        ],
+        "poolSize": 1,
+        "dataLifetime": "encounter",
+        "movementProfile": "heavy-walker",
+        "bounty": 100,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {
+          "health": 52
+        },
+        "tuning": {
+          "challengeRating": 3
+        }
+      },
+      {
+        "defId": "mind-flayer",
+        "prefab": "BP_Enemy_MindFlayer",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 71,
+          "action": 1,
+          "bonusAction": 1,
+          "spellSlot1": 4,
+          "armourClass": 15,
+          "fireResist": 0
+        },
+        "startAbilities": [
+          "magic-missile"
+        ],
+        "poolSize": 4,
+        "dataLifetime": "encounter",
+        "movementProfile": "crpg-walk",
+        "bounty": 150,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {
+          "health": 71
+        },
+        "tuning": {
+          "challengeRating": 7
+        }
+      },
+      {
+        "defId": "netherbrain",
+        "prefab": "BP_Boss_Netherbrain",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 450,
+          "action": 1,
+          "bonusAction": 1,
+          "spellSlot1": 4,
+          "armourClass": 18,
+          "fireResist": 25
+        },
+        "startAbilities": [
+          "magic-missile"
+        ],
+        "poolSize": 1,
+        "dataLifetime": "encounter",
+        "movementProfile": "heavy-walker",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {
+          "health": 450
+        },
+        "tuning": {
+          "challengeRating": 20
+        }
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "act1-nautiloid",
+        "map": "Map_Nautiloid",
+        "next": [
+          "act1-wilderness"
+        ],
+        "rewardPool": "",
+        "rulesOverride": {},
+        "encounter": "",
+        "tags": [
+          "act1"
+        ]
+      },
+      {
+        "levelId": "act1-wilderness",
+        "map": "Map_Wilderness",
+        "next": [
+          "goblin-camp",
+          "underdark"
+        ],
+        "rewardPool": "",
+        "rulesOverride": {},
+        "encounter": "grove-gate-ambush",
+        "tags": [
+          "act1"
+        ]
+      },
+      {
+        "levelId": "goblin-camp",
+        "map": "Map_GoblinCamp",
+        "next": [
+          "underdark",
+          "act2-shadowlands"
+        ],
+        "rewardPool": "",
+        "rulesOverride": {},
+        "encounter": "goblin-sanctum",
+        "tags": [
+          "act1",
+          "boss"
+        ]
+      },
+      {
+        "levelId": "camp",
+        "map": "Map_Camp",
+        "next": [],
+        "rewardPool": "",
+        "rulesOverride": {},
+        "encounter": "",
+        "tags": [
+          "rest",
+          "safe"
+        ]
+      },
+      {
+        "levelId": "underdark",
+        "map": "Map_Underdark",
+        "next": [
+          "act2-shadowlands"
+        ],
+        "rewardPool": "",
+        "rulesOverride": {},
+        "encounter": "",
+        "tags": [
+          "act1"
+        ]
+      },
+      {
+        "levelId": "act2-shadowlands",
+        "map": "Map_ShadowCursed",
+        "next": [
+          "act3-baldurs-gate"
+        ],
+        "rewardPool": "",
+        "rulesOverride": {},
+        "encounter": "",
+        "tags": [
+          "act2"
+        ]
+      },
+      {
+        "levelId": "act3-baldurs-gate",
+        "map": "Map_BaldursGate",
+        "next": [],
+        "rewardPool": "",
+        "rulesOverride": {},
+        "encounter": "netherbrain-finale",
+        "tags": [
+          "act3",
+          "boss"
+        ]
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "grove-gate-ambush",
+        "groups": [
+          [
+            "goblin-scout",
+            "goblin-scout",
+            "goblin-pyro"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "goblin-sanctum",
+        "groups": [
+          [
+            "goblin-scout",
+            "goblin-pyro",
+            "goblin-boss"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "act1"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "netherbrain-finale",
+        "groups": [
+          [
+            "mind-flayer",
+            "mind-flayer",
+            "netherbrain"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "act3"
+        ],
+        "rewardPool": ""
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "player",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "party",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "npc",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "enemy",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "boss",
+        "parent": "enemy",
+        "blocks": []
+      },
+      {
+        "tag": "Downed",
+        "parent": "",
+        "blocks": [
+          "abilities"
+        ]
+      },
+      {
+        "tag": "Stunned",
+        "parent": "",
+        "blocks": [
+          "abilities",
+          "MoveAction"
+        ]
+      },
+      {
+        "tag": "Burning",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Blinded",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Hidden",
+        "parent": "",
+        "blocks": []
+      }
+    ],
+    "CueDefs": [
+      {
+        "cue": "swordSlash",
+        "sound": "SFX_Weapon_SwordSlash",
+        "visual": "NS_SlashArc"
+      },
+      {
+        "cue": "fireBoltCast",
+        "sound": "SFX_Spell_FireBolt",
+        "visual": "NS_FireBolt"
+      },
+      {
+        "cue": "diceRollSuccess",
+        "sound": "SFX_UI_DiceSuccess",
+        "visual": "VFX_DiceGoldBurst"
+      },
+      {
+        "cue": "diceRollFail",
+        "sound": "SFX_UI_DiceFail",
+        "visual": "VFX_DiceRedFlash"
+      },
+      {
+        "cue": "downedAlert",
+        "sound": "SFX_Combat_Downed",
+        "visual": "VFX_DownedPulse"
+      },
+      {
+        "cue": "healChime",
+        "sound": "SFX_Spell_Heal",
+        "visual": "NS_HealMotes"
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "spikeTrap",
+        "effect": "shortbowPierce",
+        "interval": 0
+      },
+      {
+        "hazardId": "poisonCloud",
+        "effect": "burningSurface",
+        "interval": 6
+      },
+      {
+        "hazardId": "explosiveBarrel",
+        "effect": "fireBoltBurn",
+        "interval": 0
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "fireSurface",
+        "volume": "box",
+        "properties": [
+          "burning"
+        ],
+        "enterEffect": "burningSurface",
+        "leaveEffect": "",
+        "scores": ""
+      },
+      {
+        "zoneId": "darknessZone",
+        "volume": "sphere",
+        "properties": [
+          "dark"
+        ],
+        "enterEffect": "darknessBlind",
+        "leaveEffect": "darknessBlind",
+        "scores": ""
+      },
+      {
+        "zoneId": "campSafeZone",
+        "volume": "sphere",
+        "properties": [
+          "safe"
+        ],
+        "enterEffect": "",
+        "leaveEffect": "",
+        "scores": ""
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "potion-of-healing",
+        "stack": 10,
+        "useEffect": "healingWordHeal",
+        "price": 50,
+        "states": [],
+        "worldEntity": "BP_Item_Potion",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": true,
+        "sellPrice": 20,
+        "qualities": {}
+      },
+      {
+        "itemId": "thieves-tools",
+        "stack": 10,
+        "useEffect": "",
+        "price": 30,
+        "states": [],
+        "worldEntity": "BP_Item_ThievesTools",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": false,
+        "sellPrice": 12,
+        "qualities": {}
+      },
+      {
+        "itemId": "camp-supplies",
+        "stack": 20,
+        "useEffect": "",
+        "price": 40,
+        "states": [],
+        "worldEntity": "BP_Item_CampSupplies",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": true,
+        "sellPrice": 15,
+        "qualities": {}
+      },
+      {
+        "itemId": "scroll-of-fire-bolt",
+        "stack": 5,
+        "useEffect": "fireBoltBurn",
+        "price": 60,
+        "states": [],
+        "worldEntity": "BP_Item_Scroll",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": true,
+        "sellPrice": 25,
+        "qualities": {}
+      },
+      {
+        "itemId": "longsword-plus-1",
+        "stack": 1,
+        "useEffect": "",
+        "price": 100,
+        "states": [],
+        "worldEntity": "BP_Item_Longsword",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": false,
+        "sellPrice": 45,
+        "qualities": {}
+      },
+      {
+        "itemId": "magic-greataxe",
+        "stack": 1,
+        "useEffect": "",
+        "price": 250,
+        "states": [],
+        "worldEntity": "BP_Item_Greataxe",
+        "tileAction": "",
+        "triggers": [],
+        "consumedOnUse": false,
+        "sellPrice": 110,
+        "qualities": {}
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "dammon-potion",
+        "sells": "potion-of-healing",
+        "price": 50,
+        "stock": 3,
+        "restocks": "round",
+        "requires": [],
+        "currency": "gold",
+        "kind": "item",
+        "materials": []
+      },
+      {
+        "offerId": "dammon-sword",
+        "sells": "longsword-plus-1",
+        "price": 100,
+        "stock": 1,
+        "restocks": "never",
+        "requires": [],
+        "currency": "gold",
+        "kind": "item",
+        "materials": []
+      },
+      {
+        "offerId": "arron-tools",
+        "sells": "thieves-tools",
+        "price": 30,
+        "stock": 4,
+        "restocks": "round",
+        "requires": [],
+        "currency": "gold",
+        "kind": "item",
+        "materials": []
+      },
+      {
+        "offerId": "volo-supplies",
+        "sells": "camp-supplies",
+        "price": 40,
+        "stock": 5,
+        "restocks": "round",
+        "requires": [],
+        "currency": "gold",
+        "kind": "item",
+        "materials": []
+      }
+    ],
+    "LootTables": [
+      {
+        "tableId": "goblin-scout",
+        "entries": [
+          {
+            "itemId": "potion-of-healing",
+            "weight": 3,
+            "chance": 0.4,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "thieves-tools",
+            "weight": 2,
+            "chance": 0.25,
+            "min": 1,
+            "max": 1
+          }
+        ]
+      },
+      {
+        "tableId": "goblin-boss",
+        "entries": [
+          {
+            "itemId": "magic-greataxe",
+            "weight": 10,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "potion-of-healing",
+            "weight": 5,
+            "chance": 0.75,
+            "min": 1,
+            "max": 2
+          }
+        ]
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "melee-goblin",
+        "behaviour": "rush-nearest-enemy",
+        "senses": [
+          "sight",
+          "hearing"
+        ],
+        "abilities": [
+          "melee-attack",
+          "shove"
+        ],
+        "schedule": {}
+      },
+      {
+        "aiId": "ranged-goblin",
+        "behaviour": "keep-high-ground-ranged",
+        "senses": [
+          "sight",
+          "hearing"
+        ],
+        "abilities": [
+          "fire-bolt",
+          "offhand-strike"
+        ],
+        "schedule": {}
+      },
+      {
+        "aiId": "mind-flayer-caster",
+        "behaviour": "focus-low-ac-caster",
+        "senses": [
+          "sight",
+          "telepathy"
+        ],
+        "abilities": [
+          "magic-missile"
+        ],
+        "schedule": {}
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "escape-nautiloid",
+        "counts": {
+          "event": "LevelExited",
+          "target": "act1-nautiloid"
+        },
+        "required": 1,
+        "perPlayer": false,
+        "reward": 100,
+        "lists": [
+          "main"
+        ],
+        "total": 1
+      },
+      {
+        "objectiveId": "save-the-grove",
+        "counts": {
+          "event": "EncounterCleared",
+          "target": "goblin-sanctum"
+        },
+        "required": 1,
+        "perPlayer": false,
+        "reward": 300,
+        "lists": [
+          "main"
+        ],
+        "total": 1
+      },
+      {
+        "objectiveId": "cure-tadpole",
+        "counts": {
+          "event": "WorldFlagChanged",
+          "target": "tadpole_resolved"
+        },
+        "required": 1,
+        "perPlayer": false,
+        "reward": 500,
+        "lists": [
+          "main"
+        ],
+        "total": 1
+      },
+      {
+        "objectiveId": "defeat-netherbrain",
+        "counts": {
+          "event": "EncounterCleared",
+          "target": "netherbrain-finale"
+        },
+        "required": 1,
+        "perPlayer": false,
+        "reward": 1000,
+        "lists": [
+          "main"
+        ],
+        "total": 1
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "goblin-guard",
+        "speaker": "Goblin Gate Guard",
+        "line": "Halt! Who goes there?",
+        "conditions": "",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "persuade",
+            "next": "goblin-guard-pass",
+            "setsFlag": "goblin_gate_approached",
+            "value": true,
+            "checkId": "persuasion-gate",
+            "minutes": 5
+          }
+        ],
+        "setsFlag": "",
+        "sends": [],
+        "minutes": 1
+      },
+      {
+        "nodeId": "goblin-guard-pass",
+        "speaker": "Goblin Gate Guard",
+        "line": "Alright, move along.",
+        "conditions": "",
+        "priority": 1,
+        "choices": [],
+        "setsFlag": "",
+        "sends": [
+          {
+            "send": "AdjustAffinity",
+            "set": {
+              "a": "p1",
+              "b": "shadowheart",
+              "amount": 1,
+              "reason": "persuaded_guard"
+            }
+          }
+        ],
+        "minutes": 1
+      }
+    ],
+    "RelationshipDefs": [
+      {
+        "with": "shadowheart",
+        "levels": [
+          "Neutral",
+          "Medium",
+          "High",
+          "VeryHigh",
+          "Exceptional"
+        ],
+        "gifts": {},
+        "dailyLimit": 10,
+        "weeklyLimit": 50,
+        "decay": 0,
+        "birthday": ""
+      },
+      {
+        "with": "astarion",
+        "levels": [
+          "Neutral",
+          "Medium",
+          "High",
+          "VeryHigh",
+          "Exceptional"
+        ],
+        "gifts": {},
+        "dailyLimit": 10,
+        "weeklyLimit": 50,
+        "decay": 0,
+        "birthday": ""
+      },
+      {
+        "with": "gale",
+        "levels": [
+          "Neutral",
+          "Medium",
+          "High",
+          "VeryHigh",
+          "Exceptional"
+        ],
+        "gifts": {},
+        "dailyLimit": 10,
+        "weeklyLimit": 50,
+        "decay": 0,
+        "birthday": ""
+      },
+      {
+        "with": "laezel",
+        "levels": [
+          "Neutral",
+          "Medium",
+          "High",
+          "VeryHigh",
+          "Exceptional"
+        ],
+        "gifts": {},
+        "dailyLimit": 10,
+        "weeklyLimit": 50,
+        "decay": 0,
+        "birthday": ""
+      }
+    ],
+    "CheckDefs": [
+      {
+        "checkId": "persuasion-gate",
+        "skill": "persuasion",
+        "difficulty": 12,
+        "kind": "red",
+        "dice": 1,
+        "sides": 20,
+        "critOn": {
+          "pass": 20,
+          "fail": 1
+        }
+      },
+      {
+        "checkId": "lockpick-chest",
+        "skill": "sleightOfHand",
+        "difficulty": 10,
+        "kind": "white",
+        "dice": 1,
+        "sides": 20,
+        "critOn": {
+          "pass": 20,
+          "fail": 1
+        }
+      },
+      {
+        "checkId": "perception-trap",
+        "skill": "perception",
+        "difficulty": 12,
+        "kind": "passive",
+        "dice": 1,
+        "sides": 20,
+        "critOn": {
+          "pass": 20,
+          "fail": 1
+        }
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 0,
+        "teamCount": 1,
+        "seed": 42,
+        "respawnSeconds": 0,
+        "vote": {},
+        "defaultRole": "party",
+        "tuning": {
+          "partySize": 4,
+          "longRestSuppliesCost": 40,
+          "baseTurnMovementMetres": 9
+        },
+        "cardCost": ""
+      }
+    ]
+  },
+  "tuningNote": "Health, movement speed (9 m per turn = 9 m/s normalised for turn-based step), d20 check DCs, and early-act weapon/spell damage ranges are grounded in D&D 5e / Baldur's Gate 3 Act 1 values; gold prices, loot weights, and boss HP for late-act encounters are designed to fit the early-to-late-game progression.",
+  "tuningGaps": [
+    "D&D 5e six ability scores (STR, DEX, CON, INT, WIS, CHA) and proficiency bonus scaling by character level (1-12) for attack rolls, saving throws, and AC calculation.",
+    "Attack roll vs armourClass resolution (1d20 + attack modifier >= target AC) and spell saving throw DCs; EffectDefs only has flat chance (0-1).",
+    "Multi-tier spell slot economy (levels 1-6) and upcasting per caster class; only spellSlot1 is represented as an AttributeDefs row.",
+    "Initiative roll formula (1d20 + DEX modifier) for TurnState participant ordering at combat start.",
+    "Item weight / encumbrance limits and equipment slot types (head, chest, gloves, boots, mainhand, offhand) on ItemDefs."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do different view of the world per player (fog of war) (needed by Line of sight). Check the limits before building.",
+        "ids": [
+          "per-player-vision"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldFlagChanged (from Dialogue).",
+        "ids": [
+          "dialogue",
+          "WorldFlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PickupSpawned (from Pickups and loot).",
+        "ids": [
+          "pickups",
+          "PickupSpawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CellsRevealed (from Line of sight).",
+        "ids": [
+          "vision",
+          "CellsRevealed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to GroupChanged (from Groups).",
+        "ids": [
+          "groups",
+          "GroupChanged"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "relationships",
+      "dialogue",
+      "space",
+      "interaction",
+      "zones",
+      "levels",
+      "calendar",
+      "motion",
+      "vision",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "pathfinding",
+      "perception",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "triggers",
+      "objectives",
+      "win",
+      "encounters",
+      "turns",
+      "progression",
+      "checks",
+      "groups"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "dialogue",
+      "space",
+      "interaction",
+      "levels",
+      "calendar",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "perception",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "objectives",
+      "win",
+      "turns",
+      "progression",
+      "motion",
+      "vision",
+      "pathfinding",
+      "zones",
+      "triggers",
+      "relationships",
+      "encounters",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "checks",
+      "groups"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "per-player-vision",
+        "name": "Different view of the world per player (fog of war)",
+        "by": "Line of sight",
+        "support": "partial"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Pickups and loot",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 45,
+    "totalSystems": 81,
+    "usedPercent": 56,
+    "usedModules": 32,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Dialogue, d20 skill checks (red and white), companion approval and world flags: interacting with the Goblin Gate Guard opens dialogue; choosing the Persuasion option advances narrative time by 5 minutes, sets a world flag, and rolls a red d20 check (14 + 3 = 17 vs DC 12), which passes and records persuasion-gate_passed while the next node's content sends raise Shadowheart's affinity; a white lockpick check fails on 14 + 2 vs DC 18, a second try at the same skill is refused, and raising Sleight of Hand to 4 allows the retry to succeed",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "guard#1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "talk-to-npc",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "goblin-guard"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "persuade"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dialogue.set-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "goblin_gate_approached",
+              "value": true
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 5,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "checks.line-check",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "persuasion-gate"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "trigger:DialogueDefs.goblin-guard-pass",
+            "send": "AdjustAffinity",
+            "fields": {
+              "a": "p1",
+              "b": "shadowheart",
+              "amount": 1,
+              "reason": "persuaded_guard"
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "check-outcome-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "persuasion-gate_passed",
+              "value": true
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "scenario",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "lockpick-chest"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "check-outcome-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "lockpick-chest_failed",
+              "value": true
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "scenario",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "lockpick-chest"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "tav",
+              "attribute": "sleightOfHand",
+              "to": 4,
+              "source": "guidance"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "lockpick-chest"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "check-outcome-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "lockpick-chest_passed",
+              "value": true
+            },
+            "on": "CheckRolled"
+          }
+        ],
+        "events": [
+          "Interacted",
+          "InteractionCompleted",
+          "DialogueLine",
+          "LineChosen",
+          "DialogueLine",
+          "WorldFlagChanged",
+          "TimeAdvanced",
+          "CheckRolled",
+          "AffinityChanged",
+          "WorldFlagChanged",
+          "CheckRolled",
+          "WorldFlagChanged",
+          "AttributeChanged",
+          "CheckRolled",
+          "WorldFlagChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Turn-based D&D combat, action economy, weapon hit, fire resistance and round settling: StartTurns opens round 1 for Tav and Goblin Pyro; TurnStarted refreshes Tav's 1 Action and 1 Bonus Action; Fire Bolt spends 1 Action and its content trigger applies 10 fire damage halved to 5 by Goblin Pyro's 50% fireResist; a second Action ability is refused; EndTurn passes to Goblin Pyro, and Goblin Pyro's EndTurn triggers RoundSettling then StartNextRound for round 2",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "StartTurns",
+            "fields": {
+              "participants": [
+                "tav",
+                "pyro#1"
+              ],
+              "mode": "alternate"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "turn-refresh-actions",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "action",
+              "to": 1,
+              "source": "turn",
+              "entityId": "tav"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-refresh-actions",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "bonusAction",
+              "to": 1,
+              "source": "turn",
+              "entityId": "tav"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "tav",
+              "abilityId": "fire-bolt",
+              "target": "pyro#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "tav",
+              "attribute": "action",
+              "by": -1,
+              "source": "fire-bolt"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "trigger:AbilityDefs.fire-bolt",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "fireBoltBurn",
+              "target": "pyro#1",
+              "source": "tav"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "tav",
+              "abilityId": "melee-attack",
+              "target": "pyro#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "tav"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "turn-refresh-actions",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "action",
+              "to": 1,
+              "source": "turn",
+              "entityId": "pyro#1"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-refresh-actions",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "bonusAction",
+              "to": 1,
+              "source": "turn",
+              "entityId": "pyro#1"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "pyro#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "turns.next-round",
+            "send": "StartNextRound",
+            "fields": {},
+            "on": "RoundSettling"
+          },
+          {
+            "link": "turn-refresh-actions",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "action",
+              "to": 1,
+              "source": "turn",
+              "entityId": "tav"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-refresh-actions",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "bonusAction",
+              "to": 1,
+              "source": "turn",
+              "entityId": "tav"
+            },
+            "on": "TurnStarted"
+          }
+        ],
+        "events": [
+          "TurnStarted",
+          "AttributeChanged",
+          "AttributeChanged",
+          "AbilityActivated",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "TurnEnded",
+          "TurnStarted",
+          "TurnEnded",
+          "RoundSettling",
+          "TurnStarted",
+          "AttributeChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Downed state, Help/Revive, blocked actions and party wipe (TPK)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "goblinSlash",
+              "target": "tav",
+              "source": "goblin#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "tav",
+              "by": "goblin#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "tav",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "tav",
+              "abilityId": "melee-attack",
+              "target": "goblin#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "tav",
+              "cause": "coupDeGrace",
+              "by": "goblin#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "Revive",
+            "fields": {
+              "entityId": "tav",
+              "health": 5
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "tags.up",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "tav",
+              "tag": "Downed"
+            },
+            "on": "Revived"
+          },
+          {
+            "link": "attributes.revive-health",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "tav",
+              "attribute": "health",
+              "to": 5,
+              "source": "revive"
+            },
+            "on": "Revived"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "bossSmash",
+              "target": "shadowheart",
+              "source": "goblin#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "shadowheart",
+              "by": "goblin#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "shadowheart",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "goblinSlash",
+              "target": "tav",
+              "source": "goblin#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "tav",
+              "by": "goblin#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "tav",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "party",
+              "reason": "party wiped"
+            },
+            "on": "AttributeChanged"
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "Died",
+          "Revived",
+          "TagChanged",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Elemental surfaces and Darkness zones: stepping into a fireSurface applies burningSurface (4 fire damage + Burning tag + 6 s timer); waiting 6 seconds expires the timer and removes the effect and Burning tag; stepping into darknessZone applies darknessBlind (Blinded tag) and exiting removes it",
+        "sent": [
+          {
+            "link": "zones.enter-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "burningSurface",
+              "target": "tav",
+              "source": "fireSurface"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "tav",
+              "tag": "Burning"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "zones.enter-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "darknessBlind",
+              "target": "astarion",
+              "source": "darknessZone"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "astarion",
+              "tag": "Blinded"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "attributes.effect-ends",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "burningSurface",
+              "target": "tav"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "tav",
+              "tag": "Burning"
+            },
+            "on": "EffectRemoved"
+          },
+          {
+            "link": "zones.leave-effect",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "darknessBlind",
+              "target": "astarion"
+            },
+            "on": "ZoneLeft"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "astarion",
+              "tag": "Blinded"
+            },
+            "on": "EffectRemoved"
+          }
+        ],
+        "events": [
+          "ZoneEntered",
+          "AttributeChanged",
+          "EffectApplied",
+          "TagChanged",
+          "ZoneEntered",
+          "EffectApplied",
+          "TagChanged",
+          "TimerExpired",
+          "EffectRemoved",
+          "TagChanged",
+          "ZoneLeft",
+          "EffectRemoved",
+          "TagChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Merchant purchase, healing potion use and Camp Long Rest: buying a Potion of Healing from Dammon spends 50 of 100 gold and delivers it; buying a 100-gold +1 Longsword with 50 gold left is refused; using the potion heals Tav from 8 to 16 HP and consumes it; RequestSleep ends day 1 and DayStarted restores Tav's HP to 24 and level-1 spell slots to 2",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "dammon-potion"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "potion-of-healing",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "dammon-sword"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "potion-of-healing",
+              "target": "tav"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.use-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "healingWordHeal",
+              "target": "tav",
+              "source": "potion-of-healing"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "scenario",
+            "send": "RequestSleep",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "EndScope",
+            "fields": {
+              "scope": "day",
+              "reason": "slept"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "StartScope",
+            "fields": {
+              "scope": "day",
+              "id": "day 2"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "SkipTo",
+            "fields": {
+              "timeOfDay": 6,
+              "day": 2
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "long-rest-restore",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "health",
+              "source": "longRest",
+              "entityId": "tav",
+              "to": 24
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "long-rest-restore",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "spellSlot1",
+              "source": "longRest",
+              "entityId": "tav",
+              "to": 2
+            },
+            "on": "DayStarted"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded",
+          "ItemUsed",
+          "AttributeChanged",
+          "EffectApplied",
+          "DayEnded",
+          "ScopeEnded",
+          "ScopeStarted",
+          "DayStarted",
+          "AttributeChanged",
+          "AttributeChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Co-op party, SwitchControl, encounter clear and boss loot drop: p1 forms a party and p2 joins; p1 switches control to Karlach, while switching to p2's Shadowheart is refused; Karlach hits Goblin Boss to 0 HP (Knocked) and finishes him (Kill); Died triggers loot-on-death (SpawnPickup from goblin-boss loot table) and MarkDefeated clears goblin-sanctum, closing the encounter scope and removing the boss entity while preserving the dropped pickup",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CreateGroup",
+            "fields": {
+              "kind": "party",
+              "leader": "p1",
+              "limit": 4,
+              "name": "Camp Party"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "JoinGroup",
+            "fields": {
+              "groupId": "party#1",
+              "playerId": "p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SwitchControl",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "karlach"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SwitchControl",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "shadowheart"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "longswordSlash",
+              "target": "goblin-boss#1",
+              "source": "karlach"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "goblin-boss#1",
+              "by": "karlach"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "goblin-boss#1",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "goblin-boss#1",
+              "cause": "coupDeGrace",
+              "by": "karlach"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "loot-on-death",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "goblin-boss",
+              "at": "goblin-boss#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "goblin-boss#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounter-end-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "reason": "cleared"
+            },
+            "on": "EncounterCleared"
+          }
+        ],
+        "events": [
+          "GroupChanged",
+          "GroupChanged",
+          "ControlSwitched",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "Died",
+          "PickupSpawned",
+          "EncounterCleared",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

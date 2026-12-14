@@ -1,0 +1,190 @@
+{
+  "id": "hearthstone",
+  "judge": "Claude Opus (Claude Code subagent)",
+  "inputs": {
+    "haiku": {
+      "errors": 0,
+      "warnings": 1,
+      "notes": 17,
+      "scenarios": "10/10 pass",
+      "tuning": "7 of 7 content tables tuned, 0 problems",
+      "modules": "10/68",
+      "systems": "23/81 (28%)",
+      "score": 6,
+      "fitPercent": 55,
+      "verdict": "strains",
+      "extensions": 0
+    },
+    "gemini": {
+      "errors": 0,
+      "warnings": 1,
+      "notes": 16,
+      "scenarios": "5/5 pass",
+      "tuning": "14 of 14 content tables tuned, 0 problems",
+      "modules": "16/68",
+      "systems": "29/81 (36%)",
+      "score": 7,
+      "fitPercent": 75,
+      "verdict": "fits",
+      "extensions": 0
+    }
+  },
+  "rubric": {
+    "haiku": {
+      "valid": 5,
+      "coverage": 4,
+      "modelUse": 4,
+      "gapAccuracy": 4,
+      "gapDepth": 4,
+      "settingsQuestions": 3,
+      "honestScore": 4,
+      "total": 28,
+      "note": "Ten small, honest scenarios over the match loop: mana ramp, play, attack and counterattack, sickness, hero power, spell kill, deathrattle (ordered before despawn), battlecry, last hero. Its gaps are all true or partly true, and it found the deep ones: PlayCard never spends its cost, targets are not enforced, no board cap, win-last-standing names an entity. Faults: the Discover scenario picks from a pre-seeded offer, not the one MakeOffer made, and offers.grant-card is left on, so every Discover pick is also added to DeckList (visible in its own replay). The Coin's spell-effects link sends ApplyEffect to an empty target, so the Coin gives no mana (judge replay H2). A mutual kill makes p1 lose instead of a draw (judge replay H1). Settings wrongly add console, web and gamepad. No meta layer (quests, gold, packs)."
+    },
+    "gemini": {
+      "valid": 5,
+      "coverage": 4,
+      "modelUse": 4,
+      "gapAccuracy": 3,
+      "gapDepth": 3,
+      "settingsQuestions": 4,
+      "honestScore": 2,
+      "total": 25,
+      "note": "Wider coverage: the 75 s rope through Timers, the turns RoundSettling cycle, armour soak, Divine Shield as a tag popped by links, fatigue, a draw condition for mutual kills, payout, quests, shop and daily resets, and offers.grant-card correctly switched off with reactionsOff. But several scenarios prove less than they claim: the daily reset only shows ScopeEnded/ScopeStarted while ObjectiveState is 'saved', so nothing is reset (judge replay G4); fatigue only fires when discard is also empty, and with a played card in discard the turn draws that card back and then also takes fatigue (judge replay G3); Divine Shield blocks attacks only, a Fireball goes through (G5); untargeted spells hit the caster's own hero. One gap claim is false (game timers firing during a real-time wait). Score 7/75 'fits' is too high for a game whose Taunt, board cap, buffs and deck shuffle are missing."
+    }
+  },
+  "better": "haiku",
+  "betterWhy": "Both are valid with no extensions. Haiku's review is the more accurate account of v1.2: every gap it names is true or partly true, it caught the deepest command faults (PlayCard spends nothing, targets unchecked, win-last-standing names an entity) and its 6/55 'strains' matches what the replays show. Gemini covered more of the game (rope, armour, meta economy) and used reactionsOff and a draw condition well, but its scenarios overclaim (daily reset clears nothing, fatigue misfires, shield is attack-only), one gap is false, and its 7/75 'fits' is not honest.",
+  "claims": [
+    { "from": "haiku", "kind": "gap", "text": "PlayCard checks the cost (GameRules.cardCost) but does not spend it; a card-cost link is needed.", "verdict": "true", "evidence": "core.json PlayCard: the refuse expression compares CardDefs.cost with the cardCost attribute or wallet, but its only effect updates Decks; nothing reacts to CardPlayed to spend (attributes.ability-cost only reacts to AbilityActivated). Both layouts needed a link." },
+    { "from": "both", "kind": "gap", "text": "AbilityDefs.targets is not enforced by ActivateAbility, so Taunt (and Stealth) cannot be written.", "verdict": "true", "evidence": "ActivateAbility.refuse reads only GrantedAbilities, cooldown, blockedBy and costAttribute. Judge replay G6 (copy of gemini.json): a raptor attacks hero2 past a Taunt minion and is not refused. CardDefs.target is equally unread by PlayCard (replay H2)." },
+    { "from": "both", "kind": "gap", "text": "No board limit, slot index or adjacency; PlayCard cannot be refused for a full board and a link cannot refuse a command.", "verdict": "true", "evidence": "PlayCard.refuse checks hand and cost only; EntityRegistry has no slot field; linkFormat has no refuse field (links only send)." },
+    { "from": "haiku", "kind": "gap", "text": "Divine Shield cannot be expressed: absorbedBy soaks only min(shield, amount).", "verdict": "partly", "evidence": "True that absorbedBy soaks min(max(0,current), amt) (ApplyEffect let.soak). But Gemini's tag-plus-link version (minion-attack-pop-shield) works for attacks. It does not stop spells: judge replay G5, a Fireball on a DivineShield minion kills it, because no link can cancel an ApplyEffect." },
+    { "from": "haiku", "kind": "gap", "text": "Fatigue: DrawCards on an empty pile emits no event, so no link can damage the hero for a failed draw.", "verdict": "partly", "evidence": "DrawCards emits CardDrawn only for cards taken; there is no short-draw event. Gemini's TurnStarted link that tests pile counts covers the turn draw, so fatigue on the turn draw is expressible; draws from card effects mid-turn are not." },
+    { "from": "haiku", "kind": "gap", "text": "win-last-standing names the entity, not the player, as winner, and SpawnEntity writes no LifeState row so the survivor count is wrong.", "verdict": "true", "evidence": "strategies win-last-standing: expr winner = default(first($left.entityId), ''), $left defaults to where(LifeState,'alive',true); SpawnEntity's effect writes EntityRegistry, Players, AttributeState, Tags, GrantedAbilities but no LifeState. After the first death only the dead row exists, so count($left) <= 1 holds at once." },
+    { "from": "haiku", "kind": "cannot", "text": "Secrets: card triggers only run on events that name the card, so a face-down card cannot fire on the opponent's attack.", "verdict": "partly", "evidence": "CardDefs contentTriggers are 'named: cardId' (true). But an EffectDefs trigger held in ActiveEffects on the hero fires for events whose target is the hero (scope target), so 'when your hero is attacked' secrets can be written. What holds: no trigger can cancel or redirect the command that fired it (Counterspell, Noble Sacrifice), and the effect is not hidden from the opponent." },
+    { "from": "haiku", "kind": "cannot", "text": "Keywords (Charge, Windfury, Lifesteal, Poisonous, Freeze, Overload, Spell Damage, Stealth) are not expressible.", "verdict": "partly", "evidence": "Charge = no sickness start tag and Freeze = grantsTags Frozen plus blockedBy (both in gemini.json); Lifesteal and Poisonous can be links on AttributeChanged by source; Overload a TurnStarted link. Stealth (needs target filtering) and Windfury (needs an attack count) are the real misses." },
+    { "from": "haiku", "kind": "gap", "text": "The explorer shows an attack's damage as the effect's fixed amount, not the magnitude a link passes in.", "verdict": "true", "evidence": "public/js/architecture/explorer.js builds the shown amount from e.amount / e.amountMax only. Display only." },
+    { "from": "haiku", "kind": "cannot", "text": "Matchmaking, a ranked ladder and a collection with packs are outside the model.", "verdict": "partly", "evidence": "No module for matchmaking or rating (modules list has online, teams, groups but no queue or rating). The collection and packs are partly there: shop, economy, unlocks, DeckList (Gemini used them)." },
+    { "from": "both", "kind": "gap", "text": "Unity has no built-in attribute/effect/ability layer and only partial cloud saves.", "verdict": "true", "evidence": "Checker warning [ports] and note [ports] on both files." },
+    { "from": "gemini", "kind": "gap", "text": "offers.grant-card adds a picked card to DeckList, not the hand; OfferPicked/RewardPools have no pile field.", "verdict": "true", "evidence": "offers.grant-card maps only playerId and cardId into AddCard, whose pile defaults to 'deck' (DeckList). Haiku's own Discover replay sends AddCard twice (discover-pick to hand and offers.grant-card to DeckList) because it did not switch the reaction off." },
+    { "from": "gemini", "kind": "gap", "text": "CardDefs has no attack/health; WeaponDefs has no attack/durability; EquipWeapon only sets Loadouts.equipped.", "verdict": "true", "evidence": "CardDefs and WeaponDefs field lists in core.json; EquipWeapon upserts Loadouts by playerId (not the hero entity) and changes no attribute. Minion stats in EntityDefs keyed by the card id work, so that half is minor." },
+    { "from": "gemini", "kind": "gap", "text": "Decks has no max hand size (10-card burn) and there is no mulligan command.", "verdict": "partly", "evidence": "Hand limit true: DrawCards has no cap (judge replay G7 draws an 11th card). Mulligan partly: MoveCard hand->draw plus DrawCards can express it, but MoveCard's 'random' position just appends and ShuffleDeck never shuffles." },
+    { "from": "gemini", "kind": "gap", "text": "ShopDefs and RewardPools cannot express 5-card packs with a rare guarantee and pity timer.", "verdict": "partly", "evidence": "A link with forEach over pick(RewardPools[...].entries, 'weight', 5) sending AddCard can grant five cards; per-slot rarity guarantees and pity counters have no field." },
+    { "from": "gemini", "kind": "gap", "text": "Game-time match timers keep firing during real-time waits in dry runs, so Scenario 5 had to cancel the rope first.", "verdict": "false", "evidence": "Not a model fault: wait advances game and real clocks together (check.js wait), which is correct; game and real timers are separate (StartTimer clock). Waiting a real day inside a live match is a scenario design choice." },
+    { "from": "gemini", "kind": "gap", "text": "Unity board role suggests Tilemap where a card board needs uGUI; owner authority must not replicate Decks.draw order.", "verdict": "partly", "evidence": "roles.board for Unity already reads 'Tilemap or a custom renderer on its own canvas', so the first half is false. The second holds: Decks is owner authority as a whole row, so the owner sees their own draw order; there is no per-field secrecy." }
+  ],
+  "merged": {
+    "score": 5,
+    "fitPercent": 50,
+    "verdict": "strains",
+    "summary": "v1.2 runs Hearthstone's turn and mana loop, card play, minion combat with counterattack, hero powers, battlecries, deathrattles, Discover and a last-hero win with no extensions, and its timers, resets, shop and objectives carry the rope and the meta layer. But a CCG lives on targeting, board and deck rules, and those are where it breaks: PlayCard spends nothing, targets (Taunt, Stealth, spell targets) are never checked, the board has no cap, buffs cannot raise a minion's maximum health, played cards are recycled into the draw pile and the deck is never shuffled, and no trigger can cancel a command (Divine Shield against spells, Counterspell). Most are command fixes for v1.3 rather than extensions.",
+    "settings": {
+      "view": "fixed-screen",
+      "camera": "fixed",
+      "platform": ["pc", "mobile"],
+      "input": ["mouse-keyboard", "touch"],
+      "session": "match",
+      "save": "server",
+      "world": "match",
+      "time": ["turns", "real-world"],
+      "players": "online-small"
+    },
+    "gaps": [
+      { "text": "AbilityDefs.targets and CardDefs.target are never checked: ActivateAbility and PlayCard accept any target, so Taunt and Stealth cannot be enforced, and an untargeted spell gets no default target (the Coin's effect goes to an empty target).", "foundBy": ["haiku", "gemini", "judge"], "severity": "high", "shownBy": "Judge replay G6 (copy of gemini.json): attack past a Taunt minion is not refused. Judge replay H2 (copy of haiku.json): the Coin's ApplyEffect has target '' and mana stays 1." },
+      { "text": "No board cap, slot index or adjacency: PlayCard cannot be refused for a full board of 7, and a link cannot refuse a command.", "foundBy": ["haiku", "gemini"], "severity": "high", "shownBy": "PlayCard.refuse in core.json; linkFormat has no refuse." },
+      { "text": "A buff cannot raise a maximum: only SpawnEntity sets AttributeState.max, so +2 health on a minion at full health is clamped away by ChangeAttribute with no event (Blessing of Kings, auras, silence all depend on this).", "foundBy": ["judge"], "severity": "high", "shownBy": "Judge replays G2 (gemini copy: raptor 2/2 +2 health stays 2, no AttributeChanged) and H3 (haiku copy: yeti 5/5 +2 stays 5)." },
+      { "text": "The deck recycles: PlayCard puts played cards in discard, and DrawCards concatenates discard into the draw pile when short, so a played Fireball is drawn again instead of fatigue (only an 'exhaust' flag on every card avoids it).", "foundBy": ["judge"], "severity": "high", "shownBy": "Judge replays G3 (gemini copy: empty draw, Fireball in discard; the turn draws Fireball back and then also takes fatigue) and H4 (haiku copy: same draw-back)." },
+      { "text": "PlayCard checks the card cost but does not spend it; every CCG needs a per-game link to pay.", "foundBy": ["haiku"], "severity": "medium", "shownBy": "Haiku card-cost link, Gemini card-spend-mana link; PlayCard effect in core.json." },
+      { "text": "The deck is never shuffled: ShuffleDeck only concatenates discard onto draw and MoveCard's 'random' position appends, so the opening shuffle and the mulligan reshuffle are not in any command effect.", "foundBy": ["gemini", "judge"], "severity": "medium", "shownBy": "Judge replay G8: ShuffleDeck on draw [a..e] with random 0.5 leaves 'a' on top. Gemini's mulligan gap." },
+      { "text": "No trigger can cancel or redirect a command: Divine Shield written as a tag plus attack links stops attacks but not spells, and Counterspell or Noble Sacrifice style secrets cannot be written; absorbedBy soaks only part of a hit.", "foundBy": ["haiku", "judge"], "severity": "medium", "shownBy": "Judge replay G5 (gemini copy): Fireball on a DivineShield minion kills it. ApplyEffect let.soak = min(shield, amount)." },
+      { "text": "DrawCards emits nothing for a short draw and has no hand limit: fatigue from mid-turn card draws cannot be a link, and an 11th card is not burned.", "foundBy": ["haiku", "gemini"], "severity": "medium", "shownBy": "Judge replay G7: a draw at 10 cards makes 11. DrawCards effect in core.json." },
+      { "text": "offers.grant-card always adds to DeckList; RewardPools/OfferPicked have no pile, so Discover into the hand needs reactionsOff, or the pick is granted twice.", "foundBy": ["gemini", "judge"], "severity": "medium", "shownBy": "Gemini's reactionsOff; Haiku's Discover scenario replay sends AddCard to hand and to DeckList." },
+      { "text": "win-last-standing declares an entity id as winner, and SpawnEntity writes no LifeState row, so its default survivor list is wrong after the first death.", "foundBy": ["haiku"], "severity": "medium", "shownBy": "strategy expr in core.json; both layouts had to use win-conditions." },
+      { "text": "Weapons: WeaponDefs has no attack or durability, and EquipWeapon is keyed by player and changes no hero attribute.", "foundBy": ["gemini"], "severity": "medium", "shownBy": "WeaponDefs fields and EquipWeapon effect in core.json; Fiery War Axe has no scenario in either file." },
+      { "text": "No matchmaking or ranked rating: online covers replication only.", "foundBy": ["haiku"], "severity": "medium", "shownBy": "Module list in core.json." },
+      { "text": "Lifetimes are per table: daily, weekly and kept-until-done quests share ObjectiveState, so one lifetime cannot fit them; with 'saved' the daily reset clears nothing.", "foundBy": ["judge"], "severity": "low", "shownBy": "Judge replay G4 (gemini copy): StartResets and a 86400 s wait end and start the 'daily' scope but ObjectiveState count 2 stays." },
+      { "text": "CardPlayed carries no acting entity, so spell damage is credited to a card id (Gemini) or a player id (Haiku): Died.by and AttributeChanged.source name the wrong thing for lifesteal or kill credit.", "foundBy": ["judge"], "severity": "low", "shownBy": "Judge replay G5: Kill by 'fireball'. Haiku spell-effects source = event.playerId." },
+      { "text": "Keywords need per-game work and two have no home: Windfury needs an attack count and Stealth needs target filtering.", "foundBy": ["haiku"], "severity": "low", "shownBy": "Charge and Freeze already work as tags in gemini.json." },
+      { "text": "Pack opening: a link can grant five weighted picks, but there is no per-slot rarity guarantee or pity counter.", "foundBy": ["gemini"], "severity": "low", "shownBy": "Gemini scenario 5 grants an unlock placeholder for a pack." },
+      { "text": "Hidden information is per table: Decks is owner authority as a whole, so the owner can see their own draw order.", "foundBy": ["gemini"], "severity": "low", "shownBy": "Decks authority 'owner' in core.json." },
+      { "text": "Engine: Unity has no built-in attribute, effect and ability layer and only partial cloud saves.", "foundBy": ["haiku", "gemini"], "severity": "medium", "shownBy": "Checker warning and note [ports]." },
+      { "text": "The explorer shows an attack's damage as the effect's fixed amount, not the magnitude passed in.", "foundBy": ["haiku"], "severity": "low", "shownBy": "explorer.js uses e.amount." }
+    ],
+    "extensionsNeeded": [
+      "Target rules: a target filter with a must-target set (Taunt) and untargetable tags (Stealth), checked by ActivateAbility and PlayCard",
+      "Board slots: a per-owner cap and positions that PlayCard checks (7 minions, adjacency)",
+      "Interrupts: a trigger that cancels or redirects the command that fired it (Divine Shield against any damage, Counterspell, Noble Sacrifice)",
+      "Matchmaking and ranked rating"
+    ],
+    "recommendations": [
+      "PlayCard: spend CardDefs.cost from GameRules.cardCost in its own effect, and check CardDefs.target (default target for self/none cards).",
+      "ActivateAbility and PlayCard: enforce AbilityDefs.targets / CardDefs.target with team, must-target tags and untargetable tags.",
+      "PlayCard (minions): refuse at a per-owner board cap from GameRules, and give EntityRegistry a slot.",
+      "Attributes: a command or effect field that raises or lowers an entity's maximum (buffs, auras with reverts, silence).",
+      "Cards: a GameRules or Decks setting 'no reshuffle' (played cards leave the game), a short-draw event (DrawFailed) for fatigue, a hand limit with burn, and a real shuffle() in ShuffleDeck and MoveCard position random.",
+      "Offers: a pile field on RewardPools entries passed to AddCard by offers.grant-card.",
+      "win-last-standing: name the owner of the last living entity and write LifeState on spawn.",
+      "CardPlayed: carry the player's entity so effects can name the hero as source.",
+      "Lifetimes: allow a per-row reset scope (daily vs weekly quests) in ObjectiveDefs.",
+      "WeaponDefs: attack and durability, and EquipWeapon keyed by the entity."
+    ],
+    "genrePattern": {
+      "genre": "Online 1v1 collectible card game (turn-based, mana ramp, minions on a board)",
+      "signatureMechanics": [
+        "One more mana crystal each turn (to ten), refilled at turn start, paying for cards and a once-a-turn hero power",
+        "A hidden hand drawn from a shuffled deck that never reshuffles; fatigue when it runs out",
+        "Minions on a capped board that attack and counterattack, with summoning sickness and Taunt",
+        "Battlecry, Deathrattle, Discover and secrets as card-driven triggers",
+        "A turn timer (rope) and a hero-at-zero win, with mutual kill a draw",
+        "A meta layer: collection, packs, gold and daily quests"
+      ],
+      "modulesThatMatter": [
+        "turns (turns-alternate) with clock timers for the rope",
+        "cards (Decks, GameRules.cardCost)",
+        "attributes (calc-add-multiply) for mana, maxMana, health, attack, armour",
+        "abilities (blockedBy tags) for attacks and the hero power",
+        "vitals and win (win-conditions with a draw condition first)",
+        "triggers (CardDefs triggers for battlecries; EffectDefs triggers for secrets)",
+        "offers with offers.grant-card switched off for Discover",
+        "online (net-authoritative); economy, shop, objectives, resets, progression for the meta layer"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do two players take turns, each turn getting a bit more of a resource to spend on cards?",
+        "Do you draw cards from your own deck into a hand your opponent cannot see, and is the deck used up rather than reshuffled?",
+        "Do the cards you play put creatures on a board that attack the other player's creatures or hero?",
+        "Must attacks go to certain guard creatures first, and is there a limit on how many creatures fit on the board?",
+        "Do some cards do something when played, when they die, or when the opponent does something?",
+        "Does each turn have a time limit that ends it automatically?",
+        "Is it played online against another person, with a server deciding?",
+        "Do players earn gold from wins and daily quests to buy new card packs?"
+      ],
+      "missingSettings": [
+        "Hidden information: what each player may see (own hand, opponent's hand count, own deck order)",
+        "Deck rules: deck size, copy limits, class restriction, format rotation, reshuffle or not",
+        "Board layout: slots per side and whether position matters",
+        "Competitive format: matchmaking, ranked ladder, seasons",
+        "Collection economy: packs with rarity guarantees, crafting and disenchanting"
+      ]
+    }
+  },
+  "disagreements": [
+    { "topic": "Score and fit", "haiku": "6/10, 55%, strains", "gemini": "7/10, 75%, fits", "resolved": "5/10, 50%, strains. The judge's replays add buffs, deck recycling and no shuffle to the targeting and board-cap gaps both already named." },
+    { "topic": "Divine Shield", "haiku": "Cannot be expressed; absorbedBy soaks only part of a hit.", "gemini": "Works: a tag popped by attack links.", "resolved": "Partly both: Gemini's version works for attacks, but a Fireball goes through (judge replay G5) because no trigger can cancel an effect." },
+    { "topic": "Fatigue", "haiku": "Cannot be a link: DrawCards emits nothing on an empty pile.", "gemini": "Works: a TurnStarted link that tests the piles.", "resolved": "Partly both: the turn draw can take fatigue, but mid-turn draws cannot, and because DrawCards recycles the discard, Gemini's link only fires when discard is also empty, and then fires alongside a recycled draw (G3)." },
+    { "topic": "Discover", "haiku": "A discover-pick link adds to the hand, with offers.grant-card left on.", "gemini": "offers.grant-card switched off with reactionsOff plus a hand link; reported as a gap.", "resolved": "Gemini is right: Haiku's own replay grants every pick twice (hand and DeckList)." },
+    { "topic": "Mutual kill", "haiku": "One lose condition per player, p1 first.", "gemini": "A draw condition before the two win conditions.", "resolved": "Gemini is right: in judge replay H1 a hero-on-hero trade with both at 1 health makes p1 lose under Haiku's rules; Gemini's gives a draw (G1)." },
+    { "topic": "Scope and platform settings", "haiku": "Match only; platform pc, console, mobile, web; input adds gamepad.", "gemini": "Match plus meta layer (gold, quests, shop, resets); platform pc and mobile.", "resolved": "Gemini's scope and platforms are right for Hearthstone (no console or web release). Time should list turns and real-world." }
+  ],
+  "missPass": {
+    "checked": [
+      "Ordering: links on one event see state left by earlier links, so Gemini's draw (discard not empty) and fatigue (piles now empty) both fire in one turn (G3); deathrattle-before-despawn and battlecry-after-spawn are fine; win-conditions test the final state, so a draw rule written first works (G1) and Haiku's per-player order makes p1 lose a mutual kill (H1).",
+      "Values fixed at spawn: AttributeState.max is only set by SpawnEntity, so +health buffs are clamped away with no event (G2, H3).",
+      "Clamps and refusals: ChangeAttribute silently swallows buffs; DrawCards recycles discard and never burns at 10 (G3, H4, G7); ActivateAbility/PlayCard accept any target (G6) and the Coin gets an empty target (H2); a spell passes a link-based Divine Shield (G5).",
+      "Fields that name the wrong thing: CardPlayed carries no entity, so spell damage is credited to the card id or player id (Kill.by 'fireball'); win-last-standing names an entity; EquipWeapon is keyed by player.",
+      "Save and session rules: quest lifetimes are per table, and Gemini's 'saved' ObjectiveState means the daily reset clears nothing (G4); Haiku's Discover writes picks into DeckList (lifetime run); Decks owner authority shows the owner their draw order.",
+      "Dry-run limits: ShuffleDeck never calls shuffle(), so deck order is list order (G8); one scenario random drives every Discover pick; the rope only fires during an explicit wait."
+    ],
+    "found": 6
+  }
+}

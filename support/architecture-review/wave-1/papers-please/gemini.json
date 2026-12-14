@@ -1,0 +1,3823 @@
+{
+  "id": "papers-please",
+  "name": "Papers, Please",
+  "type": "Narrative document-inspection puzzle sim",
+  "preset": "puzzle_mystery",
+  "engine": "godot",
+  "players": "1",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Single-player border-checkpoint inspection sim where each day brings a real-time shift, new Ministry entry rules, multi-document discrepancy checks, passport stamping or detention, citation fines, end-of-day family upkeep expenses, and persistent EZIC narrative flags across 31 days.",
+  "settings": {
+    "view": "fixed-screen",
+    "camera": "fixed",
+    "platform": [
+      "pc",
+      "mobile"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "touch"
+    ],
+    "session": [
+      "minutes",
+      "match"
+    ],
+    "save": "end-of-day",
+    "world": "save",
+    "time": "realtime",
+    "players": "solo"
+  },
+  "modules": [
+    "calendar",
+    "dialogue",
+    "economy",
+    "tallies",
+    "objectives",
+    "inventory",
+    "attributes",
+    "vitals",
+    "triggers",
+    "win"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "inspector",
+          "result": "win",
+          "reads": [
+            "Calendar",
+            "WorldFlags"
+          ],
+          "when": "Calendar.day > 31 or default(WorldFlags['ending_reached'].value, false) == true",
+          "reason": "survived 31 days or reached ending"
+        },
+        {
+          "side": "inspector",
+          "result": "lose",
+          "reads": [
+            "Flags"
+          ],
+          "when": "default(Flags['arrested'].value, false) == true",
+          "reason": "arrested by Ministry of Admission"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Wallets": "saved",
+    "Tallies": "day",
+    "Flags": "day",
+    "Conversations": "day",
+    "Timers": "day",
+    "ObjectiveState": "saved",
+    "AttributeState": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "ActiveEffects": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "LifeState": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "Tags": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "EntityRegistry": "saved",
+    "Outcome": "match"
+  },
+  "settleOrder": {
+    "day": [
+      "economy",
+      "attributes",
+      "tallies"
+    ]
+  },
+  "needs": [
+    "two-d",
+    "saved-per-player",
+    "custom-ui"
+  ],
+  "tags": {
+    "commands": {
+      "StampPassport": [
+        "choice"
+      ],
+      "DetainEntrant": [
+        "choice"
+      ],
+      "CallNextEntrant": [
+        "choice"
+      ],
+      "InspectDiscrepancy": [
+        "input"
+      ],
+      "SetFlag": [
+        "choice"
+      ]
+    },
+    "events": {
+      "EntrantJudged": [
+        "progress",
+        "cue"
+      ],
+      "DiscrepancyFound": [
+        "progress",
+        "cue"
+      ],
+      "EntrantCalled": [
+        "hud"
+      ]
+    },
+    "data": {
+      "CurrentEntrant": [
+        "hud"
+      ],
+      "DiscrepanciesFound": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "shift-start",
+      "on": "DayStarted",
+      "send": "StartTimer",
+      "reads": [
+        "GameRules"
+      ],
+      "set": {
+        "name": "shift",
+        "for": "p1"
+      },
+      "expr": {
+        "seconds": "default(GameRules.tuning.shiftSeconds, 300)"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Starts the real-time shift clock when a new day begins."
+    },
+    {
+      "id": "shift-end",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'shift'"
+      },
+      "send": "RequestSleep",
+      "set": {
+        "playerId": "p1"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "When the shift timer ends, end the day so upkeep and day-scope settlement run."
+    },
+    {
+      "id": "entrant-dialogue",
+      "on": "EntrantCalled",
+      "if": {
+        "reads": [
+          "EntrantDefs"
+        ],
+        "test": "default(EntrantDefs[event.entrantId].dialogueNode, '') != ''"
+      },
+      "send": "StartDialogue",
+      "set": {
+        "playerId": "p1"
+      },
+      "map": {
+        "nodeId": "EntrantDefs[event.entrantId].dialogueNode"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Calling an entrant starts their greeting or scripted dialogue node."
+    },
+    {
+      "id": "interrogate-discrepancy",
+      "on": "DiscrepancyFound",
+      "if": {
+        "reads": [
+          "DialogueDefs"
+        ],
+        "test": "event.matched == true and exists(DialogueDefs[event.discrepancyId])"
+      },
+      "send": "StartDialogue",
+      "set": {
+        "playerId": "p1"
+      },
+      "map": {
+        "nodeId": "event.discrepancyId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Highlighting a real discrepancy starts the interrogation dialogue node for that discrepancy."
+    },
+    {
+      "id": "judge-correct-pay",
+      "on": "EntrantJudged",
+      "if": {
+        "reads": [],
+        "test": "event.correct == true"
+      },
+      "sends": [
+        {
+          "send": "GrantCurrency",
+          "set": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 5
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "p1",
+            "name": "processed",
+            "amount": 1
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "Correctly approving, denying, or detaining an entrant pays 5 credits and counts toward processed entrants."
+    },
+    {
+      "id": "judge-wrong-citation",
+      "on": "EntrantJudged",
+      "if": {
+        "reads": [],
+        "test": "event.correct == false"
+      },
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "p1",
+            "name": "citations",
+            "amount": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "p1",
+            "name": "processed",
+            "amount": 1
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "An incorrect stamp or detention issues a citation and increments the processed tally."
+    },
+    {
+      "id": "citation-fine",
+      "on": "TallyChanged",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.name == 'citations' and event.value >= default(GameRules.tuning.freeCitations, 2) + 1"
+      },
+      "send": "SpendCurrency",
+      "set": {
+        "playerId": "p1",
+        "currency": "credits"
+      },
+      "expr": {
+        "amount": "(event.value - default(GameRules.tuning.freeCitations, 2)) * default(GameRules.tuning.citationFineStep, 5)"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Citations beyond the first 2 warnings deduct escalating credit fines."
+    },
+    {
+      "id": "day-end-rent",
+      "on": "DayEnded",
+      "if": {
+        "reads": [
+          "Wallets",
+          "GameRules"
+        ],
+        "test": "default(Wallets['p1']['credits'].amount, 0) >= default(GameRules.tuning.dailyRent, 20)"
+      },
+      "send": "SpendCurrency",
+      "set": {
+        "playerId": "p1",
+        "currency": "credits"
+      },
+      "expr": {
+        "amount": "default(GameRules.tuning.dailyRent, 20)"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Mandatory daily apartment rent deducted at the end of the day."
+    },
+    {
+      "id": "day-end-debt-arrest",
+      "on": "DayEnded",
+      "if": {
+        "reads": [
+          "Wallets",
+          "GameRules"
+        ],
+        "test": "default(Wallets['p1']['credits'].amount, 0) < default(GameRules.tuning.dailyRent, 20)"
+      },
+      "send": "SetFlag",
+      "set": {
+        "key": "arrested",
+        "value": true
+      },
+      "copy": false,
+      "order": 0,
+      "line": "Failing to cover mandatory rent triggers arrest and ends the game."
+    },
+    {
+      "id": "day-end-food",
+      "on": "DayEnded",
+      "if": {
+        "reads": [
+          "Flags",
+          "Wallets",
+          "GameRules"
+        ],
+        "test": "default(Flags['buy_food'].value, true) == true and default(Wallets['p1']['credits'].amount, 0) >= default(GameRules.tuning.dailyFood, 20)"
+      },
+      "send": "SpendCurrency",
+      "set": {
+        "playerId": "p1",
+        "currency": "credits"
+      },
+      "expr": {
+        "amount": "default(GameRules.tuning.dailyFood, 20)"
+      },
+      "copy": false,
+      "order": 4,
+      "line": "Optional daily food expense when toggled on and affordable."
+    },
+    {
+      "id": "day-end-starve",
+      "on": "DayEnded",
+      "if": {
+        "reads": [
+          "Flags",
+          "Wallets",
+          "GameRules"
+        ],
+        "test": "default(Flags['buy_food'].value, true) == false or default(Wallets['p1']['credits'].amount, 0) < default(GameRules.tuning.dailyFood, 20)"
+      },
+      "forEach": "whereHas(Tags, 'tags', 'family')",
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "starveTick",
+        "source": "upkeep"
+      },
+      "map": {
+        "target": "row.entityId"
+      },
+      "copy": false,
+      "order": 3,
+      "line": "Skipping or failing to afford food damages every living family member's health."
+    },
+    {
+      "id": "day-end-heat",
+      "on": "DayEnded",
+      "if": {
+        "reads": [
+          "Flags",
+          "Wallets",
+          "GameRules"
+        ],
+        "test": "default(Flags['buy_heat'].value, true) == true and default(Wallets['p1']['credits'].amount, 0) >= default(GameRules.tuning.dailyHeat, 10)"
+      },
+      "send": "SpendCurrency",
+      "set": {
+        "playerId": "p1",
+        "currency": "credits"
+      },
+      "expr": {
+        "amount": "default(GameRules.tuning.dailyHeat, 10)"
+      },
+      "copy": false,
+      "order": 6,
+      "line": "Optional daily heating expense when toggled on and affordable."
+    },
+    {
+      "id": "day-end-freeze",
+      "on": "DayEnded",
+      "if": {
+        "reads": [
+          "Flags",
+          "Wallets",
+          "GameRules"
+        ],
+        "test": "default(Flags['buy_heat'].value, true) == false or default(Wallets['p1']['credits'].amount, 0) < default(GameRules.tuning.dailyHeat, 10)"
+      },
+      "forEach": "whereHas(Tags, 'tags', 'family')",
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "coldTick",
+        "source": "upkeep"
+      },
+      "map": {
+        "target": "row.entityId"
+      },
+      "copy": false,
+      "order": 5,
+      "line": "Skipping or failing to afford heat chills every living family member's health."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Valid entrant approval, premature call refusal, and shift-end upkeep: calling an Arstotzkan worker starts their greeting; calling another entrant before stamping is refused; approving pays 5 credits and counts processed; waiting 300 seconds ends the shift, deducts rent, food, and heat, clears day-scoped state, and starts Day 2's shift timer",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Inspector",
+            "ready": true,
+            "connected": true,
+            "location": "booth",
+            "entityId": "p1"
+          }
+        ],
+        "Calendar": {
+          "day": 1,
+          "timeOfDay": 6,
+          "asleep": false,
+          "sleepers": []
+        },
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Timers": [
+          {
+            "name": "shift",
+            "for": "p1",
+            "endsAt": 300,
+            "paused": false,
+            "clock": "game",
+            "every": 0,
+            "scope": "day"
+          }
+        ],
+        "GameRules": {
+          "tuning": {
+            "shiftSeconds": 300,
+            "dailyRent": 20,
+            "dailyFood": 20,
+            "dailyHeat": 10,
+            "freeCitations": 2,
+            "citationFineStep": 5
+          }
+        },
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 45
+          }
+        ],
+        "Flags": [
+          {
+            "key": "buy_food",
+            "value": true
+          },
+          {
+            "key": "buy_heat",
+            "value": true
+          }
+        ],
+        "EntrantDefs": [
+          {
+            "entrantId": "arstotzkan_worker",
+            "name": "M. Vonel",
+            "nationality": "Arstotzka",
+            "documents": [
+              "passport",
+              "work_pass"
+            ],
+            "valid": true,
+            "discrepancy": "",
+            "dialogueNode": "greet_worker"
+          },
+          {
+            "entrantId": "kolechian_visitor",
+            "name": "K. Petrov",
+            "nationality": "Kolechia",
+            "documents": [
+              "passport"
+            ],
+            "valid": true,
+            "discrepancy": "",
+            "dialogueNode": "greet_kolechian"
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "greet_worker",
+            "speaker": "arstotzkan_worker",
+            "line": "Glory to Arstotzka.",
+            "conditions": [],
+            "priority": 1
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "son",
+            "tags": [
+              "family"
+            ]
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "son",
+            "attribute": "health",
+            "base": 100,
+            "current": 100,
+            "max": 100
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CallNextEntrant",
+          "fields": {
+            "entrantId": "arstotzkan_worker"
+          }
+        },
+        {
+          "send": "CallNextEntrant",
+          "fields": {
+            "entrantId": "kolechian_visitor"
+          }
+        },
+        {
+          "send": "InspectDiscrepancy",
+          "fields": {
+            "discrepancyId": "expired_passport",
+            "fieldA": "expiresDay",
+            "fieldB": "currentDay"
+          }
+        },
+        {
+          "send": "StampPassport",
+          "fields": {
+            "decision": "approve"
+          }
+        },
+        {
+          "wait": 300
+        }
+      ],
+      "expect": [
+        {
+          "send": "CallNextEntrant",
+          "fields": {
+            "entrantId": "arstotzkan_worker"
+          },
+          "refused": false
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "greet_worker"
+          }
+        },
+        {
+          "send": "CallNextEntrant",
+          "fields": {
+            "entrantId": "kolechian_visitor"
+          },
+          "refused": true
+        },
+        {
+          "send": "InspectDiscrepancy",
+          "fields": {
+            "discrepancyId": "expired_passport"
+          },
+          "refused": false
+        },
+        {
+          "send": "StampPassport",
+          "fields": {
+            "decision": "approve"
+          },
+          "refused": false
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 5
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "processed",
+            "amount": 1
+          }
+        },
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 20
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 20
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 10
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "day",
+            "reason": "slept"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "day",
+            "id": "day 2"
+          }
+        },
+        {
+          "send": "SkipTo",
+          "fields": {
+            "day": 2,
+            "timeOfDay": 6
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "shift",
+            "for": "p1",
+            "seconds": 300
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EntrantCalled",
+          "payload": {
+            "entrantId": "arstotzkan_worker"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "greet_worker"
+          }
+        },
+        {
+          "id": "DiscrepancyFound",
+          "payload": {
+            "entrantId": "arstotzkan_worker",
+            "discrepancyId": "expired_passport",
+            "matched": false
+          }
+        },
+        {
+          "id": "EntrantJudged",
+          "payload": {
+            "entrantId": "arstotzkan_worker",
+            "decision": "approve",
+            "correct": true
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 50,
+            "previous": 45
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "shift",
+            "for": "p1"
+          }
+        },
+        {
+          "id": "DayEnded",
+          "payload": {
+            "day": 1
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "day",
+            "reason": "slept"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "day",
+            "id": "day 2"
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 2
+          }
+        }
+      ],
+      "expectState": [
+        "Calendar.day == 2",
+        "ClockState.now == 300",
+        "Wallets['p1']['credits'].amount == 0",
+        "AttributeState['son']['health'].current == 100",
+        "not exists(CurrentEntrant)",
+        "not exists(Tallies['p1']['processed'])",
+        "Timers['shift'].endsAt == 600",
+        "count(Outcome) == 0"
+      ]
+    },
+    {
+      "name": "Discrepancy interrogation, detention, and escalating citation fines: spotting Jorji's forged seal triggers interrogation dialogue and detaining him pays 5 credits; wrongly denying a valid entrant increments citations to 3 and deducts a 5-credit fine",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Inspector",
+            "ready": true,
+            "connected": true,
+            "location": "booth",
+            "entityId": "p1"
+          }
+        ],
+        "Calendar": {
+          "day": 3,
+          "timeOfDay": 8,
+          "asleep": false,
+          "sleepers": []
+        },
+        "GameRules": {
+          "tuning": {
+            "freeCitations": 2,
+            "citationFineStep": 5
+          }
+        },
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 10
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "citations",
+            "value": 2
+          }
+        ],
+        "EntrantDefs": [
+          {
+            "entrantId": "jorji_fake",
+            "name": "Jorji Costava",
+            "nationality": "Cobrastan",
+            "documents": [
+              "passport"
+            ],
+            "valid": false,
+            "discrepancy": "forged_seal",
+            "dialogueNode": "greet_jorji"
+          },
+          {
+            "entrantId": "kolechian_valid",
+            "name": "L. Danilova",
+            "nationality": "Kolechia",
+            "documents": [
+              "passport"
+            ],
+            "valid": true,
+            "discrepancy": "",
+            "dialogueNode": ""
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "greet_jorji",
+            "speaker": "jorji_fake",
+            "line": "Cobrastan is not a real country? Of course it is!",
+            "conditions": [],
+            "priority": 1
+          },
+          {
+            "nodeId": "forged_seal",
+            "speaker": "jorji_fake",
+            "line": "Okay, okay, I draw seal with crayon.",
+            "conditions": [],
+            "priority": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CallNextEntrant",
+          "fields": {
+            "entrantId": "jorji_fake"
+          }
+        },
+        {
+          "send": "InspectDiscrepancy",
+          "fields": {
+            "discrepancyId": "forged_seal",
+            "fieldA": "passport.seal",
+            "fieldB": "ministry.seal"
+          }
+        },
+        {
+          "send": "DetainEntrant",
+          "fields": {}
+        },
+        {
+          "send": "CallNextEntrant",
+          "fields": {
+            "entrantId": "kolechian_valid"
+          }
+        },
+        {
+          "send": "StampPassport",
+          "fields": {
+            "decision": "deny"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CallNextEntrant",
+          "fields": {
+            "entrantId": "jorji_fake"
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "greet_jorji"
+          }
+        },
+        {
+          "send": "InspectDiscrepancy",
+          "fields": {
+            "discrepancyId": "forged_seal"
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "forged_seal"
+          }
+        },
+        {
+          "send": "DetainEntrant",
+          "fields": {}
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 5
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "processed",
+            "amount": 1
+          }
+        },
+        {
+          "send": "CallNextEntrant",
+          "fields": {
+            "entrantId": "kolechian_valid"
+          }
+        },
+        {
+          "send": "StampPassport",
+          "fields": {
+            "decision": "deny"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "citations",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "processed",
+            "amount": 1
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 5
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EntrantCalled",
+          "payload": {
+            "entrantId": "jorji_fake"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "nodeId": "greet_jorji"
+          }
+        },
+        {
+          "id": "DiscrepancyFound",
+          "payload": {
+            "entrantId": "jorji_fake",
+            "discrepancyId": "forged_seal",
+            "matched": true
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "nodeId": "forged_seal"
+          }
+        },
+        {
+          "id": "EntrantJudged",
+          "payload": {
+            "entrantId": "jorji_fake",
+            "decision": "detain",
+            "correct": true,
+            "detained": true
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "amount": 15,
+            "previous": 10
+          }
+        },
+        {
+          "id": "EntrantCalled",
+          "payload": {
+            "entrantId": "kolechian_valid"
+          }
+        },
+        {
+          "id": "EntrantJudged",
+          "payload": {
+            "entrantId": "kolechian_valid",
+            "decision": "deny",
+            "correct": false
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "citations",
+            "value": 3,
+            "previous": 2
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "amount": 10,
+            "previous": 15
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['credits'].amount == 10",
+        "Tallies['p1']['citations'].value == 3",
+        "Tallies['p1']['processed'].value == 2",
+        "DiscrepanciesFound['jorji_fake']['forged_seal'].fieldA == 'passport.seal'",
+        "CurrentEntrant.entrantId == 'kolechian_valid'",
+        "CurrentEntrant.judged == true"
+      ],
+      "exact": true
+    },
+    {
+      "name": "Family health, medicine use, and starvation/cold death: using medicineDose heals the son (+30) and consumes the item (a second use is refused); ending the day without food or heat deducts rent and ticks starveTick (-25) and coldTick (-20) on all family members, killing the uncle at 0 health",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Inspector",
+            "ready": true,
+            "connected": true,
+            "location": "booth",
+            "entityId": "p1"
+          }
+        ],
+        "Calendar": {
+          "day": 5,
+          "timeOfDay": 18,
+          "asleep": false,
+          "sleepers": []
+        },
+        "GameRules": {
+          "tuning": {
+            "dailyRent": 20,
+            "dailyFood": 20,
+            "dailyHeat": 10
+          }
+        },
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 20
+          }
+        ],
+        "Flags": [
+          {
+            "key": "buy_food",
+            "value": false
+          },
+          {
+            "key": "buy_heat",
+            "value": false
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "son",
+            "defId": "family_member",
+            "owner": "p1"
+          },
+          {
+            "entityId": "wife",
+            "defId": "family_member",
+            "owner": "p1"
+          },
+          {
+            "entityId": "uncle",
+            "defId": "family_member",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "son",
+            "tags": [
+              "family"
+            ]
+          },
+          {
+            "entityId": "wife",
+            "tags": [
+              "family"
+            ]
+          },
+          {
+            "entityId": "uncle",
+            "tags": [
+              "family"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "son",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "wife",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "uncle",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "son",
+            "attribute": "health",
+            "base": 100,
+            "current": 40,
+            "max": 100
+          },
+          {
+            "entityId": "wife",
+            "attribute": "health",
+            "base": 100,
+            "current": 100,
+            "max": 100
+          },
+          {
+            "entityId": "uncle",
+            "attribute": "health",
+            "base": 100,
+            "current": 45,
+            "max": 100
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "medicineHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 30
+          },
+          {
+            "effectId": "starveTick",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25
+          },
+          {
+            "effectId": "coldTick",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 20
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "medicineDose",
+            "stack": 5,
+            "useEffect": "medicineHeal",
+            "consumedOnUse": true
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "medicineDose",
+                "count": 1
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "medicineDose",
+            "target": "son"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "medicineDose",
+            "target": "son"
+          }
+        },
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "medicineDose",
+            "target": "son"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "medicineHeal",
+            "target": "son",
+            "source": "medicineDose"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "medicineDose",
+            "target": "son"
+          },
+          "refused": true
+        },
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 20
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "starveTick",
+            "target": "son"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "starveTick",
+            "target": "wife"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "starveTick",
+            "target": "uncle"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "coldTick",
+            "target": "son"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "coldTick",
+            "target": "wife"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "coldTick",
+            "target": "uncle"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "uncle",
+            "cause": "health",
+            "by": "upkeep"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "itemId": "medicineDose",
+            "target": "son",
+            "consumed": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "son",
+            "attribute": "health",
+            "from": 40,
+            "to": 70
+          }
+        },
+        {
+          "id": "DayEnded",
+          "payload": {
+            "day": 5
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "uncle",
+            "attribute": "health",
+            "from": 20,
+            "to": 0,
+            "source": "upkeep"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "uncle",
+            "cause": "health",
+            "by": "upkeep"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['credits'].amount == 0",
+        "AttributeState['son']['health'].current == 25",
+        "AttributeState['wife']['health'].current == 55",
+        "AttributeState['uncle']['health'].current == 0",
+        "LifeState['uncle'].alive == false",
+        "LifeState['son'].alive == true",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'medicineDose').count) == 0"
+      ]
+    },
+    {
+      "name": "EZIC narrative choice, WorldFlags persistence, and ending win: calling the EZIC courier starts their dialogue; choosing to accept sets persistent WorldFlags (ezic_ally), grants 15 credits via DialogueDefs.sends, and sets ending_reached which wins through win-conditions",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Inspector",
+            "ready": true,
+            "connected": true,
+            "location": "booth",
+            "entityId": "p1"
+          }
+        ],
+        "Calendar": {
+          "day": 20,
+          "timeOfDay": 10,
+          "asleep": false,
+          "sleepers": []
+        },
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 30
+          }
+        ],
+        "EntrantDefs": [
+          {
+            "entrantId": "ezic_courier",
+            "name": "EZIC Agent",
+            "nationality": "Arstotzka",
+            "documents": [
+              "passport"
+            ],
+            "valid": false,
+            "discrepancy": "no_entry_permit",
+            "dialogueNode": "ezic_offer"
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "ezic_offer",
+            "speaker": "ezic_courier",
+            "line": "The Order of the EZIC Star asks for your cooperation.",
+            "conditions": [],
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "accept_ezic",
+                "next": "ezic_accepted",
+                "setsFlag": "ezic_ally",
+                "value": true
+              },
+              {
+                "choiceId": "reject_ezic",
+                "next": "",
+                "setsFlag": "ezic_ally",
+                "value": false
+              }
+            ]
+          },
+          {
+            "nodeId": "ezic_accepted",
+            "speaker": "ezic_courier",
+            "line": "A gift for your loyalty.",
+            "conditions": [],
+            "priority": 1,
+            "sends": [
+              {
+                "send": "GrantCurrency",
+                "set": {
+                  "playerId": "p1",
+                  "currency": "credits",
+                  "amount": 15
+                }
+              },
+              {
+                "send": "SetWorldFlag",
+                "set": {
+                  "flag": "ending_reached",
+                  "value": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CallNextEntrant",
+          "fields": {
+            "entrantId": "ezic_courier"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "accept_ezic"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CallNextEntrant",
+          "fields": {
+            "entrantId": "ezic_courier"
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "ezic_offer"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "accept_ezic"
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "ezic_ally",
+            "value": true
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 15
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "ending_reached",
+            "value": true
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "inspector",
+            "loser": "",
+            "reason": "survived 31 days or reached ending"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EntrantCalled",
+          "payload": {
+            "entrantId": "ezic_courier"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "ezic_offer"
+          }
+        },
+        {
+          "id": "LineChosen",
+          "payload": {
+            "playerId": "p1",
+            "choice": "accept_ezic",
+            "flag": "ezic_ally"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "ezic_accepted"
+          }
+        },
+        {
+          "id": "WorldFlagChanged",
+          "payload": {
+            "flag": "ezic_ally",
+            "value": true
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 45,
+            "previous": 30
+          }
+        },
+        {
+          "id": "WorldFlagChanged",
+          "payload": {
+            "flag": "ending_reached",
+            "value": true
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "inspector",
+            "loser": "",
+            "reason": "survived 31 days or reached ending"
+          }
+        }
+      ],
+      "expectState": [
+        "WorldFlags['ezic_ally'].value == true",
+        "WorldFlags['ending_reached'].value == true",
+        "Wallets['p1']['credits'].amount == 45",
+        "Outcome.winner == 'inspector'"
+      ],
+      "exact": true
+    },
+    {
+      "name": "Surviving Day 31 wins the campaign: ending Day 31 with enough credits for rent, food, and heat advances Calendar.day to 32, triggering win-conditions to declare inspector victory",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Inspector",
+            "ready": true,
+            "connected": true,
+            "location": "booth",
+            "entityId": "p1"
+          }
+        ],
+        "Calendar": {
+          "day": 31,
+          "timeOfDay": 18,
+          "asleep": false,
+          "sleepers": []
+        },
+        "GameRules": {
+          "tuning": {
+            "dailyRent": 20,
+            "dailyFood": 20,
+            "dailyHeat": 10
+          }
+        },
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 50
+          }
+        ],
+        "Flags": [
+          {
+            "key": "buy_food",
+            "value": true
+          },
+          {
+            "key": "buy_heat",
+            "value": true
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 20
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 20
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 10
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "day",
+            "reason": "slept"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "day",
+            "id": "day 32"
+          }
+        },
+        {
+          "send": "SkipTo",
+          "fields": {
+            "day": 32,
+            "timeOfDay": 6
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "inspector",
+            "loser": "",
+            "reason": "survived 31 days or reached ending"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "DayEnded",
+          "payload": {
+            "day": 31
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "inspector",
+            "loser": "",
+            "reason": "survived 31 days or reached ending"
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 32
+          }
+        }
+      ],
+      "expectState": [
+        "Calendar.day == 32",
+        "Wallets['p1']['credits'].amount == 0",
+        "Outcome.winner == 'inspector'"
+      ]
+    },
+    {
+      "name": "Failing mandatory rent triggers Ministry arrest loss: ending Day 4 with 15 credits (< 20 dailyRent) triggers day-end-debt-arrest (order 0) to set Flag arrested = true, and win-conditions declares the loss ahead of the day scope reset",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Inspector",
+            "ready": true,
+            "connected": true,
+            "location": "booth",
+            "entityId": "p1"
+          }
+        ],
+        "Calendar": {
+          "day": 4,
+          "timeOfDay": 18,
+          "asleep": false,
+          "sleepers": []
+        },
+        "GameRules": {
+          "tuning": {
+            "dailyRent": 20,
+            "dailyFood": 20,
+            "dailyHeat": 10
+          }
+        },
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "credits",
+            "amount": 15
+          }
+        ],
+        "Flags": [
+          {
+            "key": "buy_food",
+            "value": false
+          },
+          {
+            "key": "buy_heat",
+            "value": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "SetFlag",
+          "fields": {
+            "key": "arrested",
+            "value": true
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "",
+            "loser": "inspector",
+            "reason": "arrested by Ministry of Admission"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "DayEnded",
+          "payload": {
+            "day": 4
+          }
+        },
+        {
+          "id": "FlagChanged",
+          "payload": {
+            "key": "arrested",
+            "value": true
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "loser": "inspector",
+            "reason": "arrested by Ministry of Admission"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.loser == 'inspector'",
+        "Outcome.reason == 'arrested by Ministry of Admission'",
+        "Wallets['p1']['credits'].amount == 15"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: runs; scopes: day; phases: title, briefing, shift, upkeep, ending. One day = one scope closed by DayEnded -> EndScope(day) -> StartScope(day) -> SkipTo(day + 1)."
+    },
+    {
+      "table": "GameRules",
+      "rows": "tuning: shiftSeconds (300), dailyRent (20), dailyFood (20), dailyHeat (10), medicineCost (5), payPerEntrant (5), freeCitations (2), citationFineStep (5), maxDays (31)."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "credits: start 0, min 0, max 9999, keptAcross saved (savings persist across days)."
+    },
+    {
+      "table": "DayRuleDefs",
+      "rows": "Days 1-31: daily Ministry bulletins specifying required documents, banned nationalities, vaccination rules, and scripted entrant pools."
+    },
+    {
+      "table": "EntrantDefs",
+      "rows": "Procedural and scripted entrants (e.g., Jorji Costava, EZIC couriers, Arstotzkan workers, Kolechian visitors, smuggler) with passport fields, document list, validity, discrepancy id, and dialogue node."
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "Entrant greetings, discrepancy interrogation responses, EZIC secret notes, and inspector choices (e.g., accept bribe, confiscate passport, pass EZIC cipher) with WorldFlags and currency/item sends."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Family members (son, wife, uncle, motherInLaw) with tag family, dataLifetime saved, and startAttributes { health: 100 }."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health: min 0, max 100, default 100, atZero kill."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "starveTick (-25 health), coldTick (-20 health), medicineHeal (+30 health)."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Confiscated passports, EZIC cipher notes, tranquilizer key, medicine dose (useEffect medicineHeal, consumedOnUse true)."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "EZIC tasks (let agent through, confiscate diplomat passport, deliver cipher) and daily Ministry quotas."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Real-time daily shift & calendar",
+      "to": "calendar (Calendar, SkipTo, RequestSleep) + clock (shift timer) + day scope",
+      "how": "DayStarted starts the 300s shift timer; TimerExpired sends RequestSleep, which emits DayEnded, runs upkeep links, closes the day scope, and advances Calendar.day."
+    },
+    {
+      "concept": "Calling entrants & inspecting documents",
+      "to": "inspection extension (CurrentEntrant, DiscrepanciesFound, CallNextEntrant, InspectDiscrepancy)",
+      "how": "CallNextEntrant loads an EntrantDefs row into CurrentEntrant and starts their DialogueDefs node; InspectDiscrepancy compares two fields against CurrentEntrant.discrepancy and triggers interrogation dialogue on match."
+    },
+    {
+      "concept": "Stamping (Approve/Deny) & Detaining",
+      "to": "inspection extension (StampPassport, DetainEntrant, EntrantJudged)",
+      "how": "StampPassport and DetainEntrant judge the current entrant against valid/discrepancy, emit EntrantJudged, and drive pay (+5 credits) or citations."
+    },
+    {
+      "concept": "Citations & escalating fines",
+      "to": "tallies (citations) + citation-fine link + economy (SpendCurrency)",
+      "how": "Wrong decisions increment citations; TallyChanged past freeCitations (2) deducts (citations - 2) * 5 credits."
+    },
+    {
+      "concept": "End-of-day rent, food, heat & family health",
+      "to": "DayEnded links + Flags (buy_food, buy_heat) + economy + attributes/vitals (family entities)",
+      "how": "DayEnded deducts mandatory rent (or sets Flag arrested if short), deducts toggled food/heat, or applies starveTick/coldTick to family entities."
+    },
+    {
+      "concept": "EZIC narrative choices & multiple endings",
+      "to": "dialogue (WorldFlags, DialogueDefs.sends) + objectives + win-conditions",
+      "how": "Dialogue choices set persistent WorldFlags (ending_reached, ezic_tasks) and grant items/currency; win-conditions ends the game at day > 31, ending_reached, or arrested."
+    },
+    {
+      "concept": "Saving at end of each day",
+      "to": "save + saved lifetimes (Wallets, WorldFlags, EntityRegistry, AttributeState, LifeState)",
+      "how": "Every persistent table has lifetime saved, serialized at the day boundary."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "inspection",
+      "name": "Document inspection",
+      "layer": "systems",
+      "pattern": "State machine + verifier",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "commands",
+      "owns": [
+        "CurrentEntrant",
+        "DiscrepanciesFound"
+      ],
+      "reads": [
+        "EntrantDefs",
+        "DayRuleDefs",
+        "Calendar"
+      ],
+      "handles": [
+        "CallNextEntrant",
+        "InspectDiscrepancy",
+        "StampPassport",
+        "DetainEntrant"
+      ],
+      "sends": [],
+      "emits": [
+        "EntrantCalled",
+        "DiscrepancyFound",
+        "EntrantJudged"
+      ],
+      "listens": [],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Manages the active border entrant, verifies highlighted document discrepancies, and judges approve/deny/detain decisions.",
+      "why": "v1.2 has no module for multi-document field comparison, discrepancy matching, or judging decisions against daily rules (mystery only models guessing one secret answerId)."
+    },
+    {
+      "kind": "data",
+      "id": "EntrantDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "entrantId",
+        "name",
+        "nationality",
+        "sex",
+        "dob",
+        "issuingCity",
+        "expiresDay",
+        "documents",
+        "valid",
+        "discrepancy",
+        "dialogueNode",
+        "isEzic",
+        "isTerrorist"
+      ],
+      "why": "Defines each entrant's identity, documents, validity, and hidden discrepancy."
+    },
+    {
+      "kind": "data",
+      "id": "DayRuleDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "day",
+        "rules",
+        "bannedCountries",
+        "requiredDocs",
+        "entrants"
+      ],
+      "why": "Defines the Ministry's daily entry rules and entrant roster per day."
+    },
+    {
+      "kind": "data",
+      "id": "CurrentEntrant",
+      "lifetime": "day",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "entrantId",
+        "documents",
+        "valid",
+        "discrepancy",
+        "stamped",
+        "judged"
+      ],
+      "why": "Tracks the entrant currently at the booth and whether they have been judged."
+    },
+    {
+      "kind": "data",
+      "id": "DiscrepanciesFound",
+      "lifetime": "day",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "key": [
+        "entrantId",
+        "discrepancyId"
+      ],
+      "fields": [
+        "entrantId",
+        "discrepancyId",
+        "fieldA",
+        "fieldB"
+      ],
+      "why": "Records discrepancies the player has spotted on the current entrant's documents."
+    },
+    {
+      "kind": "command",
+      "id": "CallNextEntrant",
+      "payload": [
+        "entrantId"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "not exists(EntrantDefs[cmd.entrantId]) or (count(CurrentEntrant) > 0 and not default(CurrentEntrant.judged, false))",
+      "effect": [
+        {
+          "data": "CurrentEntrant",
+          "op": "upsert",
+          "match": {},
+          "let": {
+            "def": "EntrantDefs[cmd.entrantId]"
+          },
+          "set": {
+            "entrantId": "cmd.entrantId",
+            "documents": "def.documents",
+            "valid": "def.valid",
+            "discrepancy": "default(def.discrepancy, '')",
+            "stamped": "''",
+            "judged": "false"
+          },
+          "emits": [
+            {
+              "event": "EntrantCalled",
+              "map": {
+                "entrantId": "cmd.entrantId"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Brings the next entrant to the booth; refused if the current entrant has not been judged yet."
+    },
+    {
+      "kind": "command",
+      "id": "InspectDiscrepancy",
+      "payload": [
+        "discrepancyId",
+        "fieldA",
+        "fieldB"
+      ],
+      "tags": [
+        "input"
+      ],
+      "refuse": "count(CurrentEntrant) == 0 or default(CurrentEntrant.judged, false)",
+      "effect": [
+        {
+          "data": "DiscrepanciesFound",
+          "op": "upsert",
+          "match": {
+            "entrantId": "CurrentEntrant.entrantId",
+            "discrepancyId": "cmd.discrepancyId"
+          },
+          "if": "default(CurrentEntrant.discrepancy, '') == cmd.discrepancyId",
+          "set": {
+            "fieldA": "cmd.fieldA",
+            "fieldB": "cmd.fieldB"
+          },
+          "emits": [
+            {
+              "event": "DiscrepancyFound",
+              "map": {
+                "entrantId": "CurrentEntrant.entrantId",
+                "discrepancyId": "cmd.discrepancyId",
+                "matched": "true"
+              }
+            }
+          ]
+        },
+        {
+          "op": "none",
+          "if": "default(CurrentEntrant.discrepancy, '') != cmd.discrepancyId",
+          "emits": [
+            {
+              "event": "DiscrepancyFound",
+              "map": {
+                "entrantId": "CurrentEntrant.entrantId",
+                "discrepancyId": "cmd.discrepancyId",
+                "matched": "false"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Compares two highlighted fields and emits whether a real discrepancy was found."
+    },
+    {
+      "kind": "command",
+      "id": "StampPassport",
+      "payload": [
+        "decision (approve | deny)"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "count(CurrentEntrant) == 0 or default(CurrentEntrant.judged, false)",
+      "effect": [
+        {
+          "data": "CurrentEntrant",
+          "op": "update",
+          "match": {},
+          "let": {
+            "ok": "(cmd.decision == 'approve' and old.valid == true) or (cmd.decision == 'deny' and old.valid == false)"
+          },
+          "set": {
+            "stamped": "cmd.decision",
+            "judged": "true"
+          },
+          "emits": [
+            {
+              "event": "EntrantJudged",
+              "map": {
+                "entrantId": "old.entrantId",
+                "decision": "cmd.decision",
+                "correct": "ok",
+                "valid": "old.valid",
+                "detained": "false"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Stamps the entrant's passport approved or denied and judges correctness."
+    },
+    {
+      "kind": "command",
+      "id": "DetainEntrant",
+      "payload": [],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "count(CurrentEntrant) == 0 or default(CurrentEntrant.judged, false)",
+      "effect": [
+        {
+          "data": "CurrentEntrant",
+          "op": "update",
+          "match": {},
+          "let": {
+            "ok": "old.valid == false and default(old.discrepancy, '') != ''"
+          },
+          "set": {
+            "stamped": "'detain'",
+            "judged": "true"
+          },
+          "emits": [
+            {
+              "event": "EntrantJudged",
+              "map": {
+                "entrantId": "old.entrantId",
+                "decision": "'detain'",
+                "correct": "ok",
+                "valid": "old.valid",
+                "detained": "true"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Detains an entrant with a discrepancy and judges whether detention was justified."
+    },
+    {
+      "kind": "event",
+      "id": "EntrantCalled",
+      "payload": [
+        "entrantId"
+      ],
+      "tags": [
+        "hud"
+      ],
+      "why": "Announces that a new entrant has stepped up to the booth."
+    },
+    {
+      "kind": "event",
+      "id": "DiscrepancyFound",
+      "payload": [
+        "entrantId",
+        "discrepancyId",
+        "matched"
+      ],
+      "tags": [
+        "progress",
+        "cue"
+      ],
+      "why": "Announces the result of a discrepancy inspection."
+    },
+    {
+      "kind": "event",
+      "id": "EntrantJudged",
+      "payload": [
+        "entrantId",
+        "decision",
+        "correct",
+        "valid",
+        "detained"
+      ],
+      "tags": [
+        "progress",
+        "cue"
+      ],
+      "why": "Announces the outcome of stamping or detaining an entrant."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "flow, calendar, links, inspection, economy, win (rules-authority and match-state)",
+      "home": "Booth.tscn root Node2D + child manager Nodes; single-player does not use MultiplayerSynchronizer or multiplayer authority autoloads (v1.2 homes ignore settings.players: solo)."
+    },
+    {
+      "thing": "Message bus and phase queue",
+      "home": "EventBus autoload with FIFO event Array drained each _process frame so EntrantJudged, TallyChanged, and DayEnded settle in phase order."
+    },
+    {
+      "thing": "Clock and shift timer",
+      "home": "Clock autoload tracking ClockState.now and the 300s shift Timer; paused when opening the rulebook or end-of-day screen."
+    },
+    {
+      "thing": "EntrantDefs, DayRuleDefs, DialogueDefs, GameRules, EffectDefs",
+      "home": "Custom Godot Resource (.tres) files loaded at startup by the Content autoload."
+    },
+    {
+      "thing": "Inspection desk, draggable documents, stamp bar, and HUD",
+      "home": "Control nodes inside DeskCanvas (CanvasLayer) with drag-and-drop Control scripts sending InspectDiscrepancy, StampPassport, and DetainEntrant."
+    },
+    {
+      "thing": "Family entities, AttributeState, LifeState, Wallets, WorldFlags",
+      "home": "Save autoload reading/writing user://save.cfg via ConfigFile at each DayEnded savepoint."
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 60,
+    "verdict": "fits with extensions",
+    "summary": "Forge v1.2 models Papers, Please's surrounding campaign loop—daily shift timers, calendar day scopes, end-of-day upkeep, escalating citation fines, family health/vitals, medicine inventory, and persistent EZIC WorldFlags—with zero errors across 6 chained scenarios. However, the model has no built-in module for multi-document field comparison, rule-book validation, or subject inspection, requiring 12 extensions (1 system, 4 data tables, 4 commands, 3 events) to express the core booth gameplay.",
+    "strengths": [
+      "The calendar, clock, and day-scope settlement pipeline cleanly drives the 31-day loop: DayStarted starts the 300s shift timer, TimerExpired triggers RequestSleep, and DayEnded runs ordered upkeep links before EndScope/StartScope/SkipTo advances the day.",
+      "DialogueDefs.sends, ChooseLine, and persistent WorldFlags (v1.2) express EZIC branching choices, bribes, and ending triggers without custom narrative code.",
+      "Attributes, vitals (atZero: kill), and inventory (UseItem with consumedOnUse: true and useEffect) handle family health, starvation/cold ticks, and medicine consumption out of the box.",
+      "Tallies and economy compose cleanly via links: wrong EntrantJudged events increment citations, and TallyChanged past freeCitations deducts escalating fines."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves the full shift lifecycle: calling an entrant starts their greeting dialogue, calling a second entrant before judging is refused, approving pays 5 credits, and waiting 300 seconds expires the shift timer to deduct rent, food, and heat, clear day-scoped data, and start Day 2.",
+      "Scenario 2 proves discrepancy interrogation and escalating fines: InspectDiscrepancy on Jorji's forged_seal triggers interrogation dialogue, DetainEntrant pays 5 credits, and a 3rd citation deducts a 5-credit fine.",
+      "Scenario 3 proves family survival mechanics: UseItem heals the son (+30) and refuses reuse after consumption, while ending the day without food or heat applies starveTick (-25) and coldTick (-20) to all family-tagged entities and kills the uncle at 0 health.",
+      "Scenario 4 proves EZIC narrative persistence: ChooseLine sets WorldFlags (ezic_ally), executes DialogueDefs.sends to grant 15 credits and set ending_reached, and triggers win-conditions.",
+      "Scenario 5 proves campaign completion: surviving Day 31 advances Calendar.day to 32 and triggers win-conditions to declare inspector victory.",
+      "Scenario 6 proves financial failure: ending Day 4 with 15 credits (< 20 dailyRent) triggers day-end-debt-arrest (order 0) to set Flag arrested = true and declare loss ahead of the day scope reset."
+    ],
+    "gaps": [
+      "No document-inspection or rule-comparison module: v1.2's mystery module only models guessing one secret answerId, and checks only models dice rolls. Expressing multi-document discrepancy checking, daily rule-book matching, and passport stamping/detaining required the inspection extension system and 11 supporting data/command/event extensions (Scenarios 1 and 2). Even then, EntrantDefs flattens multi-field document schemas (photo, weight, height, seal, issuing city, expiration) into a single discrepancy id.",
+      "calendar.next-day reaction ordering vs. win-conditions (Scenario 5): calendar.next-day runs SkipTo during DayEnded, advancing Calendar.day to 32 before win-conditions evaluates DayEnded. As a result, OutcomeReached is enqueued ahead of ScopeEnded and DayStarted, meaning Day 32's DayStarted still runs after the win condition is met.",
+      "No content schema or default initialization for Flags (Scenario 6): Flags has no FlagDefs content table, so omitted flags must be guarded with default(..., true/false) in links. In Scenario 6, omitting buy_heat from initial state caused day-end-heat to default to true and deduct 10 credits until explicit false flags were added.",
+      "Per-row scope limitation on ObjectiveState: ObjectiveState has a single table-wide lifetime, forcing a choice between saved (for multi-day EZIC tasks) and day (for daily quotas) rather than supporting mixed per-objective scopes.",
+      "Godot engine-mapping mismatches in core.json: homes maps game-keyed data to 'Synchronized match node' and server-authority game data to 'Autoload on the authority', ignoring settings.players: 'solo' (single-player Godot games do not use MultiplayerSynchronizer). Additionally, attributes requires capability 'ability-system' (marked 'build' for Godot), generating a port note even though the game only uses numeric stats/effects and no abilities."
+    ],
+    "recommendations": [
+      "Add an inspection or verification module (e.g., SubjectDefs, RuleDefs, InspectComparison, RenderVerdict) for comparing document/evidence fields against active daily/level rules without custom extensions.",
+      "Allow win-conditions (or a settle-phase check) to evaluate DayEnded before calendar.next-day dispatches SkipTo, or cancel queued DayStarted events once OutcomeReached is declared.",
+      "Add an optional FlagDefs content table (with initial/default values and lifetime) so blackboard Flags do not silently fall back to ad-hoc link defaults.",
+      "Support row-level scope on ObjectiveState (like Timers) so daily quotas and multi-day campaign objectives can coexist in one game.",
+      "Make core.json's Godot homes mapping conditional on settings.players (omitting MultiplayerSynchronizer for solo games), and decouple attributes's 'ability-system' capability requirement from simple stat/effect usage when the abilities module is off."
+    ],
+    "extensions": 12,
+    "genrePattern": {
+      "genre": "Narrative document-inspection puzzle sim",
+      "signatureMechanics": [
+        "Real-time shift clock inside a multi-day calendar with end-of-day upkeep",
+        "Multi-document field comparison and discrepancy interrogation against evolving daily rules",
+        "Binary/ternary judgement (approve, deny, detain) with escalating citation fines",
+        "Resource-constrained family survival (rent, food, heat, medicine)",
+        "Persistent narrative faction flags leading to branching endings"
+      ],
+      "modulesThatMatter": [
+        "calendar",
+        "dialogue",
+        "economy",
+        "tallies",
+        "attributes",
+        "vitals",
+        "inventory",
+        "objectives",
+        "win (win-conditions)",
+        "calc-add-multiply"
+      ],
+      "questionsThatWouldPickThis": [
+        "Does the game play out over a calendar of days where each day has a timed work shift followed by end-of-day bills?",
+        "Do players inspect documents or evidence against changing daily rules and stamp, approve, deny, or detain subjects?",
+        "Do mistakes issue warnings or escalating financial penalties?",
+        "Must the player allocate limited daily earnings between mandatory rent and optional family survival needs like food, heat, and medicine?",
+        "Do branching dialogue choices set persistent story flags that unlock multiple campaign endings?"
+      ],
+      "missingSettings": [
+        "Hybrid time model (real-time shift timer nested inside a day-by-day calendar; gameSettings.time only picks one)",
+        "Diegetic UI / spatial desk interaction style (drag-and-drop documents, stamps, magnifying tools)",
+        "Procedural vs. authored encounter/subject generation model"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "runs",
+        "scopes": [
+          "day"
+        ],
+        "settleOrder": {
+          "day": [
+            "economy",
+            "attributes",
+            "tallies"
+          ]
+        },
+        "phases": [
+          "title",
+          "briefing",
+          "shift",
+          "upkeep",
+          "ending"
+        ],
+        "roundsToPlay": 31
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 300,
+        "seed": 1982,
+        "tuning": {
+          "shiftSeconds": 300,
+          "dailyRent": 20,
+          "dailyFood": 20,
+          "dailyHeat": 10,
+          "medicineCost": 5,
+          "payPerEntrant": 5,
+          "freeCitations": 2,
+          "citationFineStep": 5,
+          "maxDays": 31
+        }
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "credits",
+        "start": 0,
+        "max": 9999,
+        "keptAcross": "saved"
+      }
+    ],
+    "DayRuleDefs": [
+      {
+        "day": 1,
+        "rules": "Arstotzkan citizens only; valid passport required",
+        "bannedCountries": [
+          "Antegria",
+          "Impor",
+          "Kolechia",
+          "Obristan",
+          "Republia",
+          "United Federation"
+        ],
+        "requiredDocs": [
+          "passport"
+        ],
+        "entrants": [
+          "arstotzkan_worker",
+          "jorji_fake"
+        ]
+      },
+      {
+        "day": 2,
+        "rules": "Foreigners allowed with valid passport; check issuing city and expiration",
+        "bannedCountries": [],
+        "requiredDocs": [
+          "passport"
+        ],
+        "entrants": [
+          "arstotzkan_worker",
+          "kolechian_visitor",
+          "jorji_fake"
+        ]
+      },
+      {
+        "day": 4,
+        "rules": "Foreigners require Entry Permit",
+        "bannedCountries": [],
+        "requiredDocs": [
+          "passport",
+          "entry_permit"
+        ],
+        "entrants": [
+          "arstotzkan_worker",
+          "kolechian_valid",
+          "smuggler_antegria"
+        ]
+      },
+      {
+        "day": 10,
+        "rules": "Workers require Work Pass; EZIC contact begins",
+        "bannedCountries": [],
+        "requiredDocs": [
+          "passport",
+          "entry_permit",
+          "work_pass"
+        ],
+        "entrants": [
+          "arstotzkan_worker",
+          "ezic_courier",
+          "kolechian_valid"
+        ]
+      },
+      {
+        "day": 20,
+        "rules": "Certificate of Vaccination required; EZIC cipher active",
+        "bannedCountries": [],
+        "requiredDocs": [
+          "passport",
+          "entry_permit",
+          "vaccine_cert"
+        ],
+        "entrants": [
+          "ezic_courier",
+          "jorji_fake",
+          "kolechian_terrorist"
+        ]
+      },
+      {
+        "day": 31,
+        "rules": "Final inspection day; heightened border security",
+        "bannedCountries": [],
+        "requiredDocs": [
+          "passport",
+          "id_supplement",
+          "vaccine_cert"
+        ],
+        "entrants": [
+          "arstotzkan_worker",
+          "kolechian_valid",
+          "ezic_courier"
+        ]
+      }
+    ],
+    "EntrantDefs": [
+      {
+        "entrantId": "arstotzkan_worker",
+        "name": "M. Vonel",
+        "nationality": "Arstotzka",
+        "sex": "M",
+        "dob": "1950-03-14",
+        "issuingCity": "East Grestin",
+        "expiresDay": 45,
+        "documents": [
+          "passport",
+          "work_pass"
+        ],
+        "valid": true,
+        "discrepancy": "",
+        "dialogueNode": "greet_worker",
+        "isEzic": false,
+        "isTerrorist": false
+      },
+      {
+        "entrantId": "kolechian_visitor",
+        "name": "K. Petrov",
+        "nationality": "Kolechia",
+        "sex": "M",
+        "dob": "1955-08-22",
+        "issuingCity": "Yurko City",
+        "expiresDay": 38,
+        "documents": [
+          "passport"
+        ],
+        "valid": true,
+        "discrepancy": "",
+        "dialogueNode": "greet_kolechian",
+        "isEzic": false,
+        "isTerrorist": false
+      },
+      {
+        "entrantId": "jorji_fake",
+        "name": "Jorji Costava",
+        "nationality": "Cobrastan",
+        "sex": "M",
+        "dob": "1946-11-02",
+        "issuingCity": "Bestburg",
+        "expiresDay": 99,
+        "documents": [
+          "passport"
+        ],
+        "valid": false,
+        "discrepancy": "forged_seal",
+        "dialogueNode": "greet_jorji",
+        "isEzic": false,
+        "isTerrorist": false
+      },
+      {
+        "entrantId": "kolechian_valid",
+        "name": "L. Danilova",
+        "nationality": "Kolechia",
+        "sex": "F",
+        "dob": "1958-01-19",
+        "issuingCity": "Vedor",
+        "expiresDay": 40,
+        "documents": [
+          "passport"
+        ],
+        "valid": true,
+        "discrepancy": "",
+        "dialogueNode": "",
+        "isEzic": false,
+        "isTerrorist": false
+      },
+      {
+        "entrantId": "ezic_courier",
+        "name": "EZIC Agent",
+        "nationality": "Arstotzka",
+        "sex": "M",
+        "dob": "1949-06-05",
+        "issuingCity": "Paradizna",
+        "expiresDay": 50,
+        "documents": [
+          "passport"
+        ],
+        "valid": false,
+        "discrepancy": "no_entry_permit",
+        "dialogueNode": "ezic_offer",
+        "isEzic": true,
+        "isTerrorist": false
+      },
+      {
+        "entrantId": "smuggler_antegria",
+        "name": "D. Krell",
+        "nationality": "Antegria",
+        "sex": "M",
+        "dob": "1952-09-30",
+        "issuingCity": "St. Marmero",
+        "expiresDay": 2,
+        "documents": [
+          "passport",
+          "entry_permit"
+        ],
+        "valid": false,
+        "discrepancy": "expired_passport",
+        "dialogueNode": "greet_smuggler",
+        "isEzic": false,
+        "isTerrorist": false
+      },
+      {
+        "entrantId": "kolechian_terrorist",
+        "name": "V. Kozlov",
+        "nationality": "Kolechia",
+        "sex": "M",
+        "dob": "1954-12-11",
+        "issuingCity": "West Grestin",
+        "expiresDay": 35,
+        "documents": [
+          "passport",
+          "entry_permit"
+        ],
+        "valid": false,
+        "discrepancy": "forged_seal",
+        "dialogueNode": "",
+        "isEzic": false,
+        "isTerrorist": true
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "greet_worker",
+        "speaker": "arstotzkan_worker",
+        "line": "Glory to Arstotzka.",
+        "conditions": [],
+        "priority": 1,
+        "choices": [],
+        "minutes": 0
+      },
+      {
+        "nodeId": "greet_kolechian",
+        "speaker": "kolechian_visitor",
+        "line": "Visiting family in Orvech Vonor.",
+        "conditions": [],
+        "priority": 1,
+        "choices": [],
+        "minutes": 0
+      },
+      {
+        "nodeId": "greet_jorji",
+        "speaker": "jorji_fake",
+        "line": "Cobrastan is not a real country? Of course it is!",
+        "conditions": [],
+        "priority": 1,
+        "choices": [],
+        "minutes": 0
+      },
+      {
+        "nodeId": "forged_seal",
+        "speaker": "jorji_fake",
+        "line": "Okay, okay, I draw seal with crayon.",
+        "conditions": [],
+        "priority": 1,
+        "choices": [],
+        "minutes": 0
+      },
+      {
+        "nodeId": "greet_smuggler",
+        "speaker": "smuggler_antegria",
+        "line": "Perhaps 10 credits helps you overlook the date?",
+        "conditions": [],
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "accept_bribe",
+            "next": "",
+            "setsFlag": "took_bribe",
+            "value": true
+          },
+          {
+            "choiceId": "refuse_bribe",
+            "next": "",
+            "setsFlag": "took_bribe",
+            "value": false
+          }
+        ],
+        "minutes": 0
+      },
+      {
+        "nodeId": "ezic_offer",
+        "speaker": "ezic_courier",
+        "line": "The Order of the EZIC Star asks for your cooperation.",
+        "conditions": [],
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "accept_ezic",
+            "next": "ezic_accepted",
+            "setsFlag": "ezic_ally",
+            "value": true
+          },
+          {
+            "choiceId": "reject_ezic",
+            "next": "",
+            "setsFlag": "ezic_ally",
+            "value": false
+          }
+        ],
+        "minutes": 0
+      },
+      {
+        "nodeId": "ezic_accepted",
+        "speaker": "ezic_courier",
+        "line": "A gift for your loyalty.",
+        "conditions": [],
+        "priority": 1,
+        "choices": [],
+        "sends": [
+          {
+            "send": "GrantCurrency",
+            "set": {
+              "playerId": "p1",
+              "currency": "credits",
+              "amount": 15
+            }
+          },
+          {
+            "send": "SetWorldFlag",
+            "set": {
+              "flag": "ending_reached",
+              "value": true
+            }
+          }
+        ],
+        "minutes": 0
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "family_member",
+        "startTags": [
+          "family"
+        ],
+        "startAttributes": {
+          "health": 100
+        },
+        "maxAttributes": {
+          "health": 100
+        },
+        "dataLifetime": "saved"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "kill"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "starveTick",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 25
+      },
+      {
+        "effectId": "coldTick",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 20
+      },
+      {
+        "effectId": "medicineHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 30
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "medicineDose",
+        "stack": 5,
+        "useEffect": "medicineHeal",
+        "price": 5,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "confiscated_passport",
+        "stack": 10,
+        "price": 0,
+        "consumedOnUse": false
+      },
+      {
+        "itemId": "ezic_cipher",
+        "stack": 1,
+        "price": 0,
+        "consumedOnUse": false
+      },
+      {
+        "itemId": "tranquilizer_key",
+        "stack": 1,
+        "price": 0,
+        "consumedOnUse": false
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "daily_quota",
+        "counts": {
+          "event": "EntrantJudged",
+          "target": "p1"
+        },
+        "required": 6,
+        "perPlayer": true,
+        "lists": [
+          "daily"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "ezic_pass_agent",
+        "counts": {
+          "event": "WorldFlagChanged",
+          "target": "ezic_ally"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "lists": [
+          "ezic"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "ezic_confiscate_passport",
+        "counts": {
+          "event": "ItemAdded",
+          "target": "confiscated_passport"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "lists": [
+          "ezic"
+        ],
+        "total": false
+      }
+    ]
+  },
+  "tuningNote": "Shift length (300s), daily rent (20), food (20), heat (10), medicine cost (5), pay per entrant (5), free citations (2), fine step (5), and 31-day campaign length are from Papers, Please; family health (100) and starvation/cold/medicine effect magnitudes (-25/-20/+30) are designed to fit AttributeDefs/EffectDefs. Units: seconds for shift timer, credits for currency, days for calendar, and health points for family attributes.",
+  "tuningGaps": [
+    "No built-in table for multi-document field schemas (photo, weight, height, seal, issuing city, expiration) to drive procedural discrepancy generation; EntrantDefs flattens this to a single discrepancy id.",
+    "Apartment tier upgrades (increasing daily rent) have no structured table outside GameRules.tuning."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldFlagChanged (from Dialogue).",
+        "ids": [
+          "dialogue",
+          "WorldFlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "dialogue",
+      "calendar",
+      "attributes",
+      "vitals",
+      "inventory",
+      "economy",
+      "triggers",
+      "objectives",
+      "tallies",
+      "win"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "dialogue",
+      "calendar",
+      "attributes",
+      "vitals",
+      "inventory",
+      "economy",
+      "objectives",
+      "win",
+      "triggers",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "inspection"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 23,
+    "totalSystems": 81,
+    "usedPercent": 28,
+    "usedModules": 10,
+    "totalModules": 68,
+    "extensionCount": 12,
+    "extensionSystems": 1,
+    "scenarios": [
+      {
+        "name": "Valid entrant approval, premature call refusal, and shift-end upkeep: calling an Arstotzkan worker starts their greeting; calling another entrant before stamping is refused; approving pays 5 credits and counts processed; waiting 300 seconds ends the shift, deducts rent, food, and heat, clears day-scoped state, and starts Day 2's shift timer",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CallNextEntrant",
+            "fields": {
+              "entrantId": "arstotzkan_worker"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "entrant-dialogue",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "greet_worker"
+            },
+            "on": "EntrantCalled"
+          },
+          {
+            "link": "scenario",
+            "send": "CallNextEntrant",
+            "fields": {
+              "entrantId": "kolechian_visitor"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "InspectDiscrepancy",
+            "fields": {
+              "discrepancyId": "expired_passport",
+              "fieldA": "expiresDay",
+              "fieldB": "currentDay"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "StampPassport",
+            "fields": {
+              "decision": "approve"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "judge-correct-pay",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "credits",
+              "amount": 5
+            },
+            "on": "EntrantJudged"
+          },
+          {
+            "link": "judge-correct-pay",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "processed",
+              "amount": 1
+            },
+            "on": "EntrantJudged"
+          },
+          {
+            "link": "shift-end",
+            "send": "RequestSleep",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "day-end-rent",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "credits",
+              "amount": 20
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "day-end-food",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "credits",
+              "amount": 20
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "day-end-heat",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "credits",
+              "amount": 10
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "EndScope",
+            "fields": {
+              "scope": "day",
+              "reason": "slept"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "StartScope",
+            "fields": {
+              "scope": "day",
+              "id": "day 2"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "SkipTo",
+            "fields": {
+              "timeOfDay": 6,
+              "day": 2
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "shift-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "shift",
+              "for": "p1",
+              "seconds": 300
+            },
+            "on": "DayStarted"
+          }
+        ],
+        "events": [
+          "EntrantCalled",
+          "DialogueLine",
+          "DiscrepancyFound",
+          "EntrantJudged",
+          "CurrencyChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "DayEnded",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "ScopeEnded",
+          "ScopeStarted",
+          "DayStarted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Discrepancy interrogation, detention, and escalating citation fines: spotting Jorji's forged seal triggers interrogation dialogue and detaining him pays 5 credits; wrongly denying a valid entrant increments citations to 3 and deducts a 5-credit fine",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CallNextEntrant",
+            "fields": {
+              "entrantId": "jorji_fake"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "entrant-dialogue",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "greet_jorji"
+            },
+            "on": "EntrantCalled"
+          },
+          {
+            "link": "scenario",
+            "send": "InspectDiscrepancy",
+            "fields": {
+              "discrepancyId": "forged_seal",
+              "fieldA": "passport.seal",
+              "fieldB": "ministry.seal"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "interrogate-discrepancy",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "forged_seal"
+            },
+            "on": "DiscrepancyFound"
+          },
+          {
+            "link": "scenario",
+            "send": "DetainEntrant",
+            "fields": {},
+            "on": "(scenario)"
+          },
+          {
+            "link": "judge-correct-pay",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "credits",
+              "amount": 5
+            },
+            "on": "EntrantJudged"
+          },
+          {
+            "link": "judge-correct-pay",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "processed",
+              "amount": 1
+            },
+            "on": "EntrantJudged"
+          },
+          {
+            "link": "scenario",
+            "send": "CallNextEntrant",
+            "fields": {
+              "entrantId": "kolechian_valid"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "StampPassport",
+            "fields": {
+              "decision": "deny"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "judge-wrong-citation",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "citations",
+              "amount": 1
+            },
+            "on": "EntrantJudged"
+          },
+          {
+            "link": "judge-wrong-citation",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "processed",
+              "amount": 1
+            },
+            "on": "EntrantJudged"
+          },
+          {
+            "link": "citation-fine",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "credits",
+              "amount": 5
+            },
+            "on": "TallyChanged"
+          }
+        ],
+        "events": [
+          "EntrantCalled",
+          "DialogueLine",
+          "DiscrepancyFound",
+          "DialogueLine",
+          "EntrantJudged",
+          "CurrencyChanged",
+          "TallyChanged",
+          "EntrantCalled",
+          "EntrantJudged",
+          "TallyChanged",
+          "TallyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Family health, medicine use, and starvation/cold death: using medicineDose heals the son (+30) and consumes the item (a second use is refused); ending the day without food or heat deducts rent and ticks starveTick (-25) and coldTick (-20) on all family members, killing the uncle at 0 health",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "medicineDose",
+              "target": "son"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.use-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "medicineHeal",
+              "target": "son",
+              "source": "medicineDose"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "medicineDose",
+              "target": "son"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "RequestSleep",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "day-end-rent",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "credits",
+              "amount": 20
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "day-end-starve",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "starveTick",
+              "source": "upkeep",
+              "target": "son"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "day-end-starve",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "starveTick",
+              "source": "upkeep",
+              "target": "wife"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "day-end-starve",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "starveTick",
+              "source": "upkeep",
+              "target": "uncle"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "day-end-freeze",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "coldTick",
+              "source": "upkeep",
+              "target": "son"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "day-end-freeze",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "coldTick",
+              "source": "upkeep",
+              "target": "wife"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "day-end-freeze",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "coldTick",
+              "source": "upkeep",
+              "target": "uncle"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "EndScope",
+            "fields": {
+              "scope": "day",
+              "reason": "slept"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "StartScope",
+            "fields": {
+              "scope": "day",
+              "id": "day 6"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "SkipTo",
+            "fields": {
+              "timeOfDay": 6,
+              "day": 6
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "uncle",
+              "cause": "health",
+              "by": "upkeep"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "shift-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "shift",
+              "for": "p1",
+              "seconds": 300
+            },
+            "on": "DayStarted"
+          }
+        ],
+        "events": [
+          "ItemUsed",
+          "AttributeChanged",
+          "EffectApplied",
+          "DayEnded",
+          "CurrencyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "ScopeEnded",
+          "ScopeStarted",
+          "DayStarted",
+          "Died"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "EZIC narrative choice, WorldFlags persistence, and ending win: calling the EZIC courier starts their dialogue; choosing to accept sets persistent WorldFlags (ezic_ally), grants 15 credits via DialogueDefs.sends, and sets ending_reached which wins through win-conditions",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CallNextEntrant",
+            "fields": {
+              "entrantId": "ezic_courier"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "entrant-dialogue",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "ezic_offer"
+            },
+            "on": "EntrantCalled"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "accept_ezic"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dialogue.set-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "ezic_ally",
+              "value": true
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "trigger:DialogueDefs.ezic_accepted#1",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "credits",
+              "amount": 15
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "trigger:DialogueDefs.ezic_accepted#2",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "ending_reached",
+              "value": true
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "inspector",
+              "loser": "",
+              "reason": "survived 31 days or reached ending"
+            },
+            "on": "LineChosen"
+          }
+        ],
+        "events": [
+          "EntrantCalled",
+          "DialogueLine",
+          "LineChosen",
+          "DialogueLine",
+          "WorldFlagChanged",
+          "CurrencyChanged",
+          "WorldFlagChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Surviving Day 31 wins the campaign: ending Day 31 with enough credits for rent, food, and heat advances Calendar.day to 32, triggering win-conditions to declare inspector victory",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "RequestSleep",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "day-end-rent",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "credits",
+              "amount": 20
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "day-end-food",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "credits",
+              "amount": 20
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "day-end-heat",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "credits",
+              "amount": 10
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "EndScope",
+            "fields": {
+              "scope": "day",
+              "reason": "slept"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "StartScope",
+            "fields": {
+              "scope": "day",
+              "id": "day 32"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "SkipTo",
+            "fields": {
+              "timeOfDay": 6,
+              "day": 32
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "inspector",
+              "loser": "",
+              "reason": "survived 31 days or reached ending"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "shift-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "shift",
+              "for": "p1",
+              "seconds": 300
+            },
+            "on": "DayStarted"
+          }
+        ],
+        "events": [
+          "DayEnded",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "OutcomeReached",
+          "ScopeEnded",
+          "ScopeStarted",
+          "DayStarted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Failing mandatory rent triggers Ministry arrest loss: ending Day 4 with 15 credits (< 20 dailyRent) triggers day-end-debt-arrest (order 0) to set Flag arrested = true, and win-conditions declares the loss ahead of the day scope reset",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "RequestSleep",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "day-end-debt-arrest",
+            "send": "SetFlag",
+            "fields": {
+              "key": "arrested",
+              "value": true
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "EndScope",
+            "fields": {
+              "scope": "day",
+              "reason": "slept"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "StartScope",
+            "fields": {
+              "scope": "day",
+              "id": "day 5"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "SkipTo",
+            "fields": {
+              "timeOfDay": 6,
+              "day": 5
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "inspector",
+              "reason": "arrested by Ministry of Admission"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "shift-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "shift",
+              "for": "p1",
+              "seconds": 300
+            },
+            "on": "DayStarted"
+          }
+        ],
+        "events": [
+          "DayEnded",
+          "FlagChanged",
+          "OutcomeReached",
+          "ScopeEnded",
+          "ScopeStarted",
+          "DayStarted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

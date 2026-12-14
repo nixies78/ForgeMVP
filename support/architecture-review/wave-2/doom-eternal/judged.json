@@ -1,0 +1,162 @@
+{
+  "id": "doom-eternal",
+  "judge": "Claude Opus (Claude Code subagent)",
+  "inputs": {
+    "haiku": {
+      "checker": { "errors": 0, "warnings": 0, "notes": 23, "scenarios": "6 of 6 pass", "refusedInScenarios": 2, "modules": "16/68", "systems": "29/81 (36%)" },
+      "tuning": "13 of 13 content tables tuned, 0 problems",
+      "score": 6, "fit": 55, "verdict": "strains", "extensions": 0,
+      "note": "Scenarios 5 and 6 inject Died events instead of driving the chain; scenario 5 starts with the gate already closed and group 2 already running, so 'loading arena-1 starts its encounter and closes the gate' is never tested; scenario 6 injects the Doom Hunter's Died twice; scenario 3's chainsaw kill is a Kill sent by the scenario (the chainsaw only knocks)."
+    },
+    "gemini": {
+      "checker": { "errors": 0, "warnings": 0, "notes": 22, "scenarios": "6 of 6 pass", "refusedInScenarios": 5, "modules": "23/68", "systems": "36/81 (44%)" },
+      "tuning": "19 of 19 content tables tuned, 0 problems",
+      "score": 7, "fit": 78, "verdict": "fits", "extensions": 0,
+      "note": "Every refusal it expects is real (cost, cooldown, Frozen tag, motion resource, price). Hit and PickedUp are injected; enemy attacks are sent as ApplyEffect. The arena and finale scenarios run from LoadLevel through the real chain."
+    }
+  },
+  "rubric": {
+    "haiku": {
+      "valid": 5, "coverage": 2, "modelUse": 3, "gapAccuracy": 4, "gapDepth": 3, "settingsQuestions": 4, "honestScore": 4, "total": 25,
+      "note": "Clean file, but thin on Doom: no mobility (dash, double jump, meat hook), no flame belch, blood punch, extra lives, runes or upgrades; two of six scenarios inject the result they claim to prove. Its stagger design (atZero down on a separate demonHealth) means a staggered demon cannot be shot dead (damage clamps at 0). Its pickup-use link can never fire because spawned pickups cannot be picked up. Adds scoring, which Doom Eternal's campaign does not have. Gaps on Interact refusal, per-attribute atZero and checkpoint restore are real; the claim that per-weapon ammo needs a new field is false. Questions are plain and would pick spawn-checkpoint correctly."
+    },
+    "gemini": {
+      "valid": 5, "coverage": 4, "modelUse": 4, "gapAccuracy": 4, "gapDepth": 4, "settingsQuestions": 3, "honestScore": 3, "total": 27,
+      "note": "Covers far more of the game: per-weapon ammo, stagger threshold, glory kill, chainsaw, flame belch and ice bomb drops, dash charges, meat hook, a rune trigger, a two-wave arena from LoadLevel, Slayer Gate key, the final level and Praetor/weapon-mod purchases. Its stagger-as-tag design lets a staggered demon still die to gunfire. Found the broken pickup chain and the UE level-travel homes problem. Wrong for Doom: out of extra lives ends the game (Doom returns to the checkpoint), and it invents 1000 XP on level clear. It says a repeat purchase is refused as a duplicate; it is refused only for lack of tokens. 'fits' at 78% is too kind given the injected Hit and PickedUp, no checkpoint restore and the gaps it lists itself."
+    }
+  },
+  "better": "gemini",
+  "betterWhy": "Gemini lays out and drives most of Doom Eternal's signature loop (stagger, glory kill, chainsaw, flame belch, dash, multi-wave arenas, upgrades) through real chains and found deeper model faults (pickup chain broken, target-state refusal, cost by target tier, UE homes across level loads). Haiku is honest but covers less, proves two scenarios by injection, and its stagger design is broken by a clamp. Gemini loses points for overstating fit and for a game-over rule Doom does not have.",
+  "claims": [
+    { "from": "haiku", "kind": "gap", "text": "Interact has no refuse on the target's state: a glory-kill press on a live demon completes.", "verdict": "true", "evidence": "commands.Interact has no refuse; judge replay: Interact on a live imp emits Interacted and InteractionCompleted." },
+    { "from": "haiku", "kind": "gap", "text": "The resource loop (kill method decides the reward) is a set of links per cause, not a rule the model holds.", "verdict": "partly", "evidence": "Died carries cause and a link can filter on it (Gemini does: burning-drops-armour, frozen-drops-health, chainsaw-execute). Links are the model's intended way; what is missing is only a declarative table." },
+    { "from": "haiku", "kind": "cannot", "text": "AttributeDefs.atZero is per attribute, so one health attribute cannot knock a demon and kill the Slayer.", "verdict": "true", "evidence": "attributes.zero-health and zero-knock read AttributeDefs[attribute].atZero only; no per-entity or per-tag override." },
+    { "from": "both", "kind": "gap", "text": "No hit detection: ActivateAbility does not emit Hit; weapon traces and projectiles are engine-side, so scenarios inject Hit.", "verdict": "true", "evidence": "combat system has no reactions; Hit is a cue event emitted by no command; both layouts inject Hit." },
+    { "from": "haiku", "kind": "gap", "text": "Checkpoint reload restores health but not the arena's state; spawn-checkpoint has no effect.", "verdict": "true", "evidence": "strategies.spawn-checkpoint has no link; no checkpoint data or command; SaveNow/SaveWorld/LoadWorld have no effect. Judge replay: Slayer dies mid-arena, revives in place, demons alive, ammo not restored." },
+    { "from": "haiku", "kind": "cannot", "text": "Flame belch, Blood Punch and per-type ammo are not modelled; one shared attribute stands in; recommends WeaponDefs.costAttribute so abilities do not share one pool.", "verdict": "false", "evidence": "AbilityDefs.costAttribute is per ability, so each weapon ability can spend its own attribute (Gemini: shells, bfgCells, fuel); flame belch and blood punch are abilities/attributes with links (Gemini scenario 1)." },
+    { "from": "haiku", "kind": "gap", "text": "points-elimination has no link in core.json and scores nothing on its own.", "verdict": "true", "evidence": "strategies.points-elimination has only a line, no link." },
+    { "from": "gemini", "kind": "gap", "text": "Pickups and inventory are disconnected: SpawnPickup writes PickupState, PickUpItem reads WorldItems, nothing turns a touch into PickedUp.", "verdict": "true", "evidence": "Judge replay: SpawnPickup creates PickupState pickup#1; PickUpItem on pickup#1 is refused (not exists WorldItems). Haiku's pickup-use link can never fire. SpawnPickup.at is not stored either." },
+    { "from": "gemini", "kind": "cannot", "text": "AbilityDefs cannot check the target's tags (glory kill on an unstaggered demon) or scale cost by target tier (chainsaw 1 vs 3 pips).", "verdict": "true", "evidence": "ActivateAbility.refuse reads Tags[cmd.entityId] only and a fixed AbilityDefs.cost. Judge replay: glory-kill on an unstaggered imp is accepted (AbilityActivated, cooldown set) and does nothing; chainsaw kills a mancubus with 1 fuel." },
+    { "from": "gemini", "kind": "gap", "text": "No sub-entity or weakpoint health for destructible demon parts.", "verdict": "partly", "evidence": "No parts table, but a weakpoint can be laid out as its own spawned entity with health plus a link on its Died; clumsy, not impossible." },
+    { "from": "gemini", "kind": "gap", "text": "Motion resources do not recharge, no reset on Landed, meat hook is a static ApplyForce.", "verdict": "true", "evidence": "MovementDefs has no recharge field; no reaction on Landed; ApplyForce only records lastForce. Judge also saw the third dash: ActivateAbility accepted while MoveAction refused." },
+    { "from": "gemini", "kind": "gap", "text": "AI and pathfinding have no dry-run simulation; enemy attacks are injected.", "verdict": "true", "evidence": "ai system has only slot-goal; no attack selection. A dry-run limit, not a fault." },
+    { "from": "gemini", "kind": "gap", "text": "SelectSlot has no effect, Loadouts.equipped holds one weapon, WeaponDefs has no alt-fire or mod mastery.", "verdict": "partly", "evidence": "SelectSlot has no effect and WeaponDefs has four fields (true); alt-fire modes can be laid out as separate abilities granted by Purchase, as Gemini did for sticky bombs." },
+    { "from": "gemini", "kind": "gap", "text": "UE homes put game-keyed run state on AGameModeBase/AGameStateBase, destroyed by OpenLevel between missions.", "verdict": "true", "evidence": "homes match on authority/keyedBy only; no row for lifetime run or match routes to UGameInstanceSubsystem (the service role names it but homes never use it)." },
+    { "from": "gemini", "kind": "gap", "text": "UE homes put entity state on a UActorComponent/ASC on the actor, but the Slayer's attributes live for the run across level loads.", "verdict": "true", "evidence": "homes keyedBy entity -> UActorComponent regardless of lifetime; Gemini and Haiku both set AttributeState player: run." },
+    { "from": "gemini", "kind": "gap", "text": "Roles assume replicated AGameStateBase/APlayerState even for a solo game.", "verdict": "partly", "evidence": "True that homes ignore settings.players, but these classes exist and work in a solo UE game; cosmetic." },
+    { "from": "gemini", "kind": "cannot", "text": "Strength/scenario claim: Purchase refuses duplicate purchases; extra lives plus win-lives-out give Doom's Game Over cleanly.", "verdict": "false", "evidence": "Purchase refuses only on price or materials and GrantUnlock accepts duplicates; the repeat was refused because tokens ran out. Doom Eternal does not end the campaign when extra lives run out (death returns to checkpoint; only Ultra-Nightmare ends the run)." },
+    { "from": "gemini", "kind": "gap", "text": "missingSettings: difficulty tiers and permadeath (Ultra-Nightmare).", "verdict": "true", "evidence": "gameSettings.save has no permadeath option; SetModifier has no effect; no command deletes a save." }
+  ],
+  "merged": {
+    "score": 6,
+    "fitPercent": 60,
+    "verdict": "strains",
+    "summary": "v1.2 carries Doom Eternal's combat arithmetic well: per-ability ammo through costAttribute, armour through absorbedBy, status tags through grantsTags, kill-method drops through links on Died's cause, multi-wave arenas through EncounterDefs groups, and the campaign end through win-final-level. It strains on the pieces that make Doom feel like Doom: glory kills and chainsaw tiers need target-state checks and target-scaled cost the abilities system lacks; spawned pickups cannot be collected at all; the dash and double jump cannot recharge or reset; maximum health, armour and ammo cannot be raised after spawn (Sentinel Crystals, Praetor upgrades); and checkpoints restore nothing. Hit detection, AI and physics are engine-side and injected in every scenario. On UE, run-lived state is mapped to per-level actors that die on OpenLevel.",
+    "settings": {
+      "view": "first-person",
+      "camera": "follow",
+      "platform": ["pc", "console"],
+      "input": ["mouse-keyboard", "gamepad"],
+      "session": "run",
+      "save": "checkpoint",
+      "world": "save",
+      "time": "realtime",
+      "players": "solo"
+    },
+    "gaps": [
+      { "text": "Spawned pickups cannot be collected: SpawnPickup writes PickupState, PickUpItem reads WorldItems and refuses, and nothing turns walking over a pickup into PickedUp; SpawnPickup's 'at' is not stored. Doom's whole drop loop (ammo, health, armour) is therefore injected.", "foundBy": ["gemini", "judge"], "severity": "high", "shownBy": "Judge replay: SpawnPickup then PickUpItem on pickup#1 is refused; Haiku's pickup-use link never fires; Gemini injects PickedUp." },
+      { "text": "No target-state refusal: Interact has no refuse and ActivateAbility.blockedBy reads only the caster's tags, so a glory kill on a live or unstaggered demon is accepted (cooldown started, nothing happens) instead of refused.", "foundBy": ["haiku", "gemini", "judge"], "severity": "high", "shownBy": "Judge replays: Interact on a live imp completes; Gemini's glory-kill on an unstaggered imp is accepted." },
+      { "text": "Checkpoints restore nothing: spawn-checkpoint has no link or data, SaveNow/SaveWorld/LoadWorld have no effect, and no lifetime snapshots state at a checkpoint, so a death mid-arena revives the Slayer in place with demons alive and ammo unchanged.", "foundBy": ["haiku", "judge"], "severity": "high", "shownBy": "Judge replay of Haiku scenario 6 cut after the death: Revive at 100 health, EncounterState and shells unchanged." },
+      { "text": "An attribute's maximum is copied once at spawn (EntityDefs.maxAttributes or AttributeDefs.max) and no command changes it, so Sentinel Crystal and Praetor upgrades that raise max health, armour and ammo cannot be expressed; without maxAttributes a demon's max is the global AttributeDefs.max (a pinky spawned with max 4000), which breaks percent-of-max thresholds like stagger.", "foundBy": ["judge"], "severity": "high", "shownBy": "Only SpawnEntity sets AttributeState.max; judge replay of LoadLevel arena-2 in Haiku's file spawns pinky#1 with demonHealth max 4000." },
+      { "text": "Ability cost is a fixed number: chainsaw fuel cannot depend on the target (1 pip fodder, 3 heavy, refused on super-heavies).", "foundBy": ["gemini", "judge"], "severity": "medium", "shownBy": "Judge replay: Gemini's chainsaw kills a mancubus with 1 fuel." },
+      { "text": "atZero 'down then kill' cannot work with a floor of 0: once a downed demon's attribute is clamped at its min, further damage changes nothing, AttributeChanged is not announced, and zero-health never fires; a staggered demon cannot be shot dead (ammo is still spent).", "foundBy": ["judge"], "severity": "medium", "shownBy": "Judge replay of Haiku scenario 1 with a third shotgun hit: ApplyEffect sent, no AttributeChanged, no Kill, imp stays downed." },
+      { "text": "AttributeDefs.atZero is per attribute, not per entity type, so the player's health kills while a demon's health staggers only by splitting health into two attributes.", "foundBy": ["haiku"], "severity": "medium", "shownBy": "Haiku's demonHealth attribute (scenarios 1 and 6)." },
+      { "text": "Movement resources have no recharge and no reset on Landed (dash charges, double jump), meat hook is a recorded force only, and a dash ability can be accepted while its MoveAction is refused.", "foundBy": ["gemini", "judge"], "severity": "medium", "shownBy": "Gemini scenario 3: third dash ActivateAbility accepted, MoveAction refused at 0 charges." },
+      { "text": "No hit detection in the model: Hit is emitted by no command, so every weapon scenario injects Hit; hitscan versus projectile is not a field.", "foundBy": ["haiku", "gemini"], "severity": "medium", "shownBy": "Both layouts' combat scenarios inject Hit." },
+      { "text": "UE homes ignore lifetime: game-keyed run/match state goes to AGameModeBase/AGameStateBase and entity state to a UActorComponent on the actor, all destroyed by OpenLevel between missions; run-lived state needs UGameInstanceSubsystem or a save object.", "foundBy": ["gemini"], "severity": "medium", "shownBy": "homes table; both layouts keep the Slayer's AttributeState for the run across level loads." },
+      { "text": "No difficulty setting or permadeath save rule: Ultra-Nightmare deletes the run on death, but gameSettings.save has no permadeath option, SetModifier has no effect and no command deletes a save.", "foundBy": ["gemini", "judge"], "severity": "medium", "shownBy": "gameSettings.save options; commands SaveNow, SaveWorld, SetModifier have no effect." },
+      { "text": "One equipped weapon and no alt-fire or mod modes: SelectSlot has no effect and WeaponDefs has four fields; mods must be separate abilities.", "foundBy": ["gemini"], "severity": "medium", "shownBy": "Gemini scenario 6 grants sticky-bombs as a separate ability." },
+      { "text": "No weakpoints: destructible demon parts need a separate entity per part and links; no parts table.", "foundBy": ["gemini"], "severity": "low", "shownBy": "Gemini tuningGaps (Arachnotron turret, Mancubus cannons)." },
+      { "text": "Game links run before system reactions, so a chainsaw link's Kill and loot land before attributes.ability-cost spends the fuel.", "foundBy": ["judge"], "severity": "low", "shownBy": "Gemini scenario 1 and judge replay: Kill, SpawnPickup, then ChangeAttribute fuel -1." },
+      { "text": "Opening a scope does not close the last one and the checker does not warn: with levels.open-scope but no levels.close-scope, round data (dead demons' attributes) carries into the next arena.", "foundBy": ["judge"], "severity": "low", "shownBy": "Judge replay: LoadLevel arena-2 in Haiku's file keeps imp1's AttributeState from arena-1." },
+      { "text": "points-elimination has no link and scores nothing on its own.", "foundBy": ["haiku"], "severity": "low", "shownBy": "strategies.points-elimination; Haiku's knockout-score link." },
+      { "text": "AI attack selection and pathfinding have no dry-run behaviour; enemy attacks are injected.", "foundBy": ["gemini"], "severity": "low", "shownBy": "Gemini scenario 2 sends ApplyEffect directly; Haiku injects AbilityActivated." }
+    ],
+    "extensionsNeeded": [
+      "Checkpoint snapshot and restore (state at the last checkpoint: arena, ammo, health), or a 'checkpoint' lifetime",
+      "Raising an attribute's maximum after spawn (upgrades)",
+      "Target-state refusal and target-scaled cost for abilities and interactions"
+    ],
+    "recommendations": [
+      "Join pickups to inventory: SpawnPickup writes WorldItems (with position) or PickUpItem reads PickupState, and a pickups reaction turns TriggerEntered on a pickup into PickedUp.",
+      "Add AbilityDefs.targetRequiresTags / targetBlockedBy and InteractionDefs.requires, checked against the target in refuse; allow cost as an expression of the target (EntityDefs.tuning).",
+      "Add a command that changes AttributeState.max (ChangeAttributeMax or a 'max' attributeChange on EffectDefs), and default a spawned entity's max to its start value when maxAttributes is empty.",
+      "Make atZero 'down' kill on any damage while downed, not only on a changed value (announce AttributeChanged on a clamped hit, or test the damage, not the change).",
+      "Give spawn-checkpoint a link and a checkpoint snapshot: SetCheckpoint records chosen data, death restores it and restarts the open encounter.",
+      "MovementDefs.actions: rechargeSeconds and resetOn (Landed), and let an ability's MoveAction refusal refuse the ability.",
+      "UE homes: route lifetime run/match game state to UGameInstanceSubsystem and note that run-lived entity state must outlive the actor (PlayerState-hosted ASC or save object).",
+      "gameSettings: a difficulty setting and a permadeath save option; have the checker warn when a game opens a scope it never closes."
+    ],
+    "genrePattern": {
+      "genre": "Fast single-player arena first-person shooter with a combat resource loop",
+      "signatureMechanics": [
+        "Per-weapon ammo, so an empty weapon forces a switch",
+        "Stagger and finisher (glory kill) that refunds health",
+        "Kill method decides the drop: chainsaw for ammo, flame for armour, glory kill for health",
+        "Locked arenas with waves that open when the last demon falls",
+        "High mobility: dash charges, double jump, grapple",
+        "Checkpoint restart, extra lives, and permanent upgrades to maximums"
+      ],
+      "modulesThatMatter": [
+        "abilities and combat (costAttribute, cooldown, WeaponDefs)",
+        "attributes and tags (absorbedBy armour, grantsTags for stagger and status)",
+        "pickups and inventory (LootTables, SpawnPickup) with links on Died's cause",
+        "encounters and levels (EncounterDefs groups, win-final-level)",
+        "motion (move-character, Motion.resources)",
+        "vitals and spawning (spawn-checkpoint, Lives for extra lives)",
+        "shop and progression for upgrades and weapon mods"
+      ],
+      "questionsThatWouldPickThis": [
+        "Does each weapon use its own ammo that can run out?",
+        "Can you finish a weakened enemy with a special move that gives you health back?",
+        "Does how you kill an enemy decide what it drops (ammo, health, armour)?",
+        "Are fights held in areas that lock until every wave is dead?",
+        "Can the player dash, double jump or grapple, with limited charges that refill?",
+        "When you die, do you go back to the last checkpoint, and can you carry spare lives?",
+        "Can you raise your maximum health, armour or ammo with upgrades you find?"
+      ],
+      "missingSettings": [
+        "Difficulty tiers, including a permadeath tier that deletes the save",
+        "Aim model: hitscan, projectile or melee reach",
+        "Campaign structure: linear missions with mission select versus runs"
+      ]
+    }
+  },
+  "missPass": {
+    "checked": [
+      "Ordering: game links run before system reactions, so a chainsaw kill and its loot land before the fuel is spent (low); two demons dying in one frame clear the encounter once (fine); encounters start after the round scope opens (fine).",
+      "Values fixed at spawn: AttributeState.max is copied once at spawn and no command changes it, so max-raising upgrades cannot be expressed; without maxAttributes a demon's max is the global AttributeDefs.max (pinky max 4000).",
+      "Clamps and refusals: a downed demon at 0 cannot be shot dead (clamp swallows the change, no AttributeChanged, no Kill, ammo spent); a glory-kill ability on an unstaggered demon is accepted silently; a dash ability is accepted while its MoveAction is refused.",
+      "Fields that name the wrong thing: Gemini's glory heal names the ability ('glory-kill') as source and SpawnPickup.at is never stored; neither changes Doom's outcome beyond the pickup gap. Nothing new recorded.",
+      "Save and session rules: checkpoints snapshot nothing and SaveNow/SaveWorld have no effect; Ultra-Nightmare permadeath has no save option or delete command; a scope opened per level is never closed in Haiku's file and nothing warns.",
+      "Dry-run limits: Hit, enemy attacks, PickedUp and physics (meat hook, dash travel) are injected; loot rolls are random and only shown as SpawnPickup being sent."
+    ],
+    "found": 5,
+    "coreSystemProbe": {
+      "queues": "Not used by Doom Eternal; nothing that matters.",
+      "clockAndCalendar": "Ability cooldowns and effect timers on game time work (Gemini's 0.75 s dash cooldown and 20 s fuel recharge replay correctly); no multi-day or cross-session time in this game. Nothing.",
+      "forEachAndSnapshot": "A link's sends are worked out from the state before the first one runs; Gemini's glory kill (Kill, heal, blood punch, tally) does not need later rows to see earlier ones. Two Died events in one frame clear the encounter once. Nothing.",
+      "outcomeAndResults": "One game-wide Outcome; win-final-level on the last LevelCompleted works. win-lives-out ends the game when extra lives run out, which Doom does not do (a layout fault in Gemini, not a model fault); no checkpoint-return path exists in the model, recorded under the checkpoint gap.",
+      "lifetimesAndSave": "Found: no permadeath/save-deletion rule for Ultra-Nightmare, and a scope opened per level without a close leaks round data with no checker warning; checkpoint snapshot missing (recorded above).",
+      "found": 2
+    }
+  },
+  "disagreements": [
+    { "topic": "How stagger and glory kill are laid out", "haiku": "Separate demonHealth attribute with atZero down; glory kill is Interact on a downed demon.", "gemini": "Staggered tag added by a link at 25% of max health; glory kill is an ability that kills a Staggered target.", "resolved": "Gemini's is closer: a staggered demon can still die to gunfire. Haiku's cannot, because damage at 0 is clamped and never announced. Both need a target-state refusal the model lacks." },
+    { "topic": "What happens when the Slayer dies", "haiku": "Revive at the last checkpoint with full health; no lose condition.", "gemini": "Extra lives revive in place; at 0 lives win-lives-out declares a loss.", "resolved": "Doom uses both: spend an extra life to revive in place, otherwise go back to the checkpoint; the campaign never ends on death outside Ultra-Nightmare. Gemini's game over is wrong; Haiku's checkpoint restores nothing because the model cannot." },
+    { "topic": "Per-weapon ammo", "haiku": "Needs a new WeaponDefs.costAttribute; a shared pool stands in.", "gemini": "Already expressed with AbilityDefs.costAttribute per weapon ability.", "resolved": "Gemini is right; Haiku's claim is false." },
+    { "topic": "Pickups", "haiku": "Lays out ItemPickedUp -> UseItem as if spawned pickups can be collected.", "gemini": "The pickup chain is disconnected; PickedUp is injected.", "resolved": "Gemini is right: PickUpItem on a spawned pickup is refused." },
+    { "topic": "Score and fit", "haiku": "6/10, 55%, strains.", "gemini": "7/10, 78%, fits.", "resolved": "6/10, 60%, strains: the combat arithmetic fits, but pickups, checkpoints, upgrades and target-gated finishers do not." },
+    { "topic": "Session length", "haiku": "open", "gemini": "run", "resolved": "run: missions take 30-90 minutes and play is mission by mission." }
+  ]
+}

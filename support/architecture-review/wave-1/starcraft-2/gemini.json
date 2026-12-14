@@ -1,0 +1,4868 @@
+{
+  "id": "starcraft-2",
+  "name": "StarCraft II",
+  "type": "Real-time strategy: 1v1 competitive multiplayer and story campaign",
+  "preset": "strategy_defense",
+  "engine": "ue",
+  "players": "1-2",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Real-time strategy across 1v1 deterministic-lockstep matches and a persistent single-player campaign: players harvest minerals and vespene gas, place buildings with footprints and supply caps, queue unit production and tech-tree unlocks, reveal fog of war, command multi-unit control groups, and fight with shields, armour, and energy-cost abilities until all enemy structures fall or mission objectives complete.",
+  "settings": {
+    "view": "top-down",
+    "camera": "free",
+    "platform": "pc",
+    "input": "mouse-keyboard",
+    "session": [
+      "match",
+      "run"
+    ],
+    "save": [
+      "none",
+      "anytime"
+    ],
+    "world": [
+      "match",
+      "save"
+    ],
+    "time": "realtime",
+    "players": [
+      "solo",
+      "online-small"
+    ]
+  },
+  "modules": [
+    "online",
+    "teams",
+    "spawning",
+    "space",
+    "motion",
+    "vision",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "ai",
+    "pathfinding",
+    "economy",
+    "building",
+    "queues",
+    "research",
+    "levels",
+    "objectives",
+    "tallies",
+    "triggers",
+    "progression",
+    "win",
+    "zones",
+    "interaction"
+  ],
+  "strategies": [
+    "net-lockstep",
+    "teams-chosen",
+    "spawn-fixed",
+    "move-character",
+    "calc-damage-types",
+    "win-any",
+    "win-conditions",
+    "win-objectives"
+  ],
+  "ruleSettings": {
+    "calc-damage-types": {
+      "types": "normal, explosive, concussive, spell (resistedBy armour)"
+    },
+    "win-any": {
+      "rules": [
+        "win-conditions",
+        "win-objectives"
+      ]
+    },
+    "win-objectives": {
+      "side": "player"
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "team1",
+          "result": "win",
+          "reads": [
+            "Structures",
+            "Teams"
+          ],
+          "when": "count(whereIn(Structures, 'owner', where(Teams, 'teamId', 'team2').playerId)) == 0 and count(whereIn(Structures, 'owner', where(Teams, 'teamId', 'team1').playerId)) > 0",
+          "reason": "all enemy structures destroyed"
+        },
+        {
+          "side": "team2",
+          "result": "win",
+          "reads": [
+            "Structures",
+            "Teams"
+          ],
+          "when": "count(whereIn(Structures, 'owner', where(Teams, 'teamId', 'team1').playerId)) == 0 and count(whereIn(Structures, 'owner', where(Teams, 'teamId', 'team2').playerId)) > 0",
+          "reason": "all enemy structures destroyed"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Structures": "round",
+    "Wallets": "round",
+    "Tallies": "round",
+    "Outcome": "round",
+    "ObjectiveState": "round",
+    "ResearchState": "round",
+    "Profile": "saved",
+    "WorldFlags": "saved",
+    "TallyBests": "saved"
+  },
+  "needs": [
+    "many-entities",
+    "custom-ui"
+  ],
+  "tags": {
+    "commands": {
+      "PlaceStructure": [
+        "choice"
+      ],
+      "Enqueue": [
+        "choice"
+      ],
+      "CancelQueued": [
+        "choice"
+      ],
+      "ActivateAbility": [
+        "input"
+      ],
+      "MoveEntity": [
+        "input"
+      ],
+      "AdvanceObjective": [
+        "progress"
+      ]
+    },
+    "events": {
+      "Hit": [
+        "trigger"
+      ],
+      "QueueItemDone": [
+        "progress",
+        "cue"
+      ],
+      "StructurePlaced": [
+        "progress"
+      ]
+    },
+    "data": {
+      "Structures": [
+        "hud"
+      ],
+      "Queues": [
+        "hud",
+        "menu"
+      ],
+      "ResearchState": [
+        "hud",
+        "menu"
+      ],
+      "Visibility": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "building.remove-destroyed",
+      "order": 1
+    },
+    {
+      "id": "supply-from-structure",
+      "on": "StructurePlaced",
+      "send": "AddTally",
+      "if": {
+        "reads": [
+          "StructureDefs"
+        ],
+        "test": "default(StructureDefs[event.structureId].tuning.supply, 0) > 0"
+      },
+      "set": {
+        "name": "supplyCap"
+      },
+      "map": {
+        "for": "Structures[event.entityId].owner",
+        "amount": "StructureDefs[event.structureId].tuning.supply"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "supply-lost-on-death",
+      "on": "Died",
+      "send": "AddTally",
+      "if": {
+        "reads": [
+          "Structures",
+          "StructureDefs"
+        ],
+        "test": "exists(Structures[event.entityId]) and default(StructureDefs[Structures[event.entityId].structureId].tuning.supply, 0) > 0"
+      },
+      "set": {
+        "name": "supplyCap"
+      },
+      "map": {
+        "for": "Structures[event.entityId].owner"
+      },
+      "expr": {
+        "amount": "0 - StructureDefs[Structures[event.entityId].structureId].tuning.supply"
+      },
+      "copy": false,
+      "order": 0
+    },
+    {
+      "id": "vision-on-build",
+      "on": "StructurePlaced",
+      "send": "RevealCells",
+      "if": {
+        "reads": [
+          "Structures",
+          "StructureDefs"
+        ],
+        "test": "exists(Structures[event.entityId]) and default(StructureDefs[event.structureId].tuning.sight, 0) > 0"
+      },
+      "set": {
+        "keep": true
+      },
+      "map": {
+        "playerId": "Structures[event.entityId].owner",
+        "cells": "cellsWithin(Structures[event.entityId].at, StructureDefs[event.structureId].tuning.sight, 'circle')"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "vision-on-move",
+      "on": "EntityMoved",
+      "send": "RevealCells",
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "EntityDefs"
+        ],
+        "test": "exists(EntityRegistry[event.entityId]) and default(EntityDefs[EntityRegistry[event.entityId].defId].tuning.sight, 0) > 0"
+      },
+      "set": {
+        "keep": true
+      },
+      "map": {
+        "playerId": "EntityRegistry[event.entityId].owner",
+        "cells": "cellsWithin(event.to, EntityDefs[EntityRegistry[event.entityId].defId].tuning.sight, 'circle')"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "train-unit-done",
+      "on": "QueueItemDone",
+      "if": {
+        "reads": [
+          "Structures",
+          "EntityRegistry",
+          "EntityDefs"
+        ],
+        "test": "event.queue == 'production' and exists(EntityDefs[event.defId])"
+      },
+      "sends": [
+        {
+          "send": "SpawnEntity",
+          "map": {
+            "defId": "event.defId",
+            "at": "default(Structures[event.holder].at, '0,0')",
+            "owner": "EntityRegistry[event.holder].owner"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "supplyUsed"
+          },
+          "map": {
+            "for": "EntityRegistry[event.holder].owner",
+            "amount": "default(EntityDefs[event.defId].tuning.supplyCost, 1)"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1
+    },
+    {
+      "id": "research-done",
+      "on": "QueueItemDone",
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "Teams"
+        ],
+        "test": "event.queue == 'research' and exists(EntityRegistry[event.holder])"
+      },
+      "send": "GrantUnlock",
+      "map": {
+        "playerId": "EntityRegistry[event.holder].owner",
+        "unlockId": "event.defId",
+        "for": "default(Teams[EntityRegistry[event.holder].owner].teamId, EntityRegistry[event.holder].owner)"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "unit-supply-freed",
+      "on": "Died",
+      "send": "AddTally",
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "EntityDefs"
+        ],
+        "test": "exists(EntityRegistry[event.entityId]) and default(EntityDefs[event.defId].tuning.supplyCost, 0) > 0"
+      },
+      "set": {
+        "name": "supplyUsed"
+      },
+      "map": {
+        "for": "EntityRegistry[event.entityId].owner"
+      },
+      "expr": {
+        "amount": "0 - EntityDefs[event.defId].tuning.supplyCost"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "harvest-return",
+      "on": "InteractionCompleted",
+      "send": "GrantCurrency",
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "exists(EntityRegistry[event.entityId]) and EntityRegistry[event.entityId].defId == 'mineralPatch'"
+      },
+      "set": {
+        "currency": "minerals",
+        "amount": 5
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "weapon-damage",
+      "on": "Hit",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "WeaponDefs"
+        ],
+        "test": "exists(WeaponDefs[event.weaponId].damageEffect)"
+      },
+      "map": {
+        "effectId": "WeaponDefs[event.weaponId].damageEffect",
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "stimpack-activate",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [],
+        "test": "event.abilityId == 'stimpack'"
+      },
+      "sends": [
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "stimpackBuff"
+          },
+          "map": {
+            "target": "event.entityId",
+            "source": "event.entityId"
+          },
+          "copy": false
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "stimpackCost"
+          },
+          "map": {
+            "target": "event.entityId",
+            "source": "event.entityId"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1
+    },
+    {
+      "id": "blink-teleport",
+      "on": "AbilityActivated",
+      "send": "Teleport",
+      "if": {
+        "reads": [],
+        "test": "event.abilityId == 'blink'"
+      },
+      "set": {
+        "resetVelocity": false
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "at": "event.target"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "chrono-boost-queue",
+      "on": "AbilityActivated",
+      "send": "AdvanceQueue",
+      "if": {
+        "reads": [],
+        "test": "event.abilityId == 'chronoBoost'"
+      },
+      "set": {
+        "queue": "production",
+        "amount": 10
+      },
+      "map": {
+        "holder": "event.target"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "use": "zones.enter-effect"
+    },
+    {
+      "use": "zones.leave-effect"
+    },
+    {
+      "use": "progression.payout-xp",
+      "if": {
+        "reads": [],
+        "test": "event.winner == 'player'"
+      },
+      "set": {
+        "amount": 100,
+        "reason": "mission complete"
+      },
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "forEach": "player",
+      "copy": false
+    },
+    {
+      "id": "mission-open-scope",
+      "on": "LevelLoaded",
+      "send": "StartScope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "mission-close-scope",
+      "on": "OutcomeReached",
+      "send": "EndScope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "reason": "event.reason"
+      },
+      "copy": false,
+      "order": 1
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Terran macro: harvest minerals with a held interaction, place supply depot and barracks (refusing footprint overlap), and train a marine from the production queue",
+      "state": {
+        "ClockState": {
+          "now": 0,
+          "paused": false,
+          "scales": {}
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Raynor",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "minerals",
+            "amount": 245
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "min1",
+            "defId": "mineralPatch",
+            "owner": ""
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "mineralPatch",
+            "holdSeconds": 2
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "supplyDepot",
+            "footprint": [
+              "2x2"
+            ],
+            "cost": 100,
+            "currency": "minerals",
+            "entityDef": "supplyDepot",
+            "tuning": {
+              "supply": 8,
+              "sight": 2
+            }
+          },
+          {
+            "structureId": "barracks",
+            "footprint": [
+              "3x3"
+            ],
+            "cost": 150,
+            "currency": "minerals",
+            "entityDef": "barracks",
+            "tuning": {
+              "supply": 0,
+              "sight": 3
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "supplyDepot",
+            "startAttributes": {
+              "health": 400
+            },
+            "startTags": [
+              "structure"
+            ],
+            "tuning": {
+              "sight": 2
+            }
+          },
+          {
+            "defId": "barracks",
+            "startAttributes": {
+              "health": 1000
+            },
+            "startTags": [
+              "structure"
+            ],
+            "tuning": {
+              "sight": 3
+            }
+          },
+          {
+            "defId": "marine",
+            "startAttributes": {
+              "health": 45
+            },
+            "startTags": [
+              "biological",
+              "light"
+            ],
+            "tuning": {
+              "supplyCost": 1,
+              "sight": 2
+            }
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 10000,
+            "default": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "supplyDepot",
+            "at": "2,2",
+            "facing": "south"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "min1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 2
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "barracks",
+            "at": "3,3",
+            "facing": "south"
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "barracks",
+            "at": "5,5",
+            "facing": "south"
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "barracks#1",
+            "queue": "production",
+            "defId": "marine",
+            "cost": 25
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "barracks#1",
+            "queue": "production",
+            "amount": 25
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "supplyDepot",
+            "at": "2,2"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "supplyCap",
+            "amount": 8
+          }
+        },
+        {
+          "send": "RevealCells",
+          "fields": {
+            "playerId": "p1",
+            "keep": true
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "supplyDepot",
+            "entityId": "supplyDepot#1",
+            "owner": "p1"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "min1",
+            "phase": "pressed"
+          },
+          "refused": false
+        },
+        {
+          "send": "CompleteInteraction",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "min1"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "minerals",
+            "amount": 5
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "barracks",
+            "at": "3,3"
+          },
+          "refused": true
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "structureId": "barracks",
+            "at": "5,5"
+          },
+          "refused": false
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "barracks#1",
+            "queue": "production",
+            "defId": "marine"
+          },
+          "refused": false
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "barracks#1",
+            "queue": "production",
+            "amount": 25
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "marine",
+            "owner": "p1",
+            "at": "5,5"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "supplyUsed",
+            "amount": 1
+          }
+        },
+        {
+          "send": "PopQueue",
+          "fields": {
+            "holder": "barracks#1",
+            "queue": "production"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "entityId": "supplyDepot#1",
+            "structureId": "supplyDepot"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "supplyCap",
+            "value": 8
+          }
+        },
+        {
+          "id": "CellsRevealed",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "supplyDepot#1",
+            "defId": "supplyDepot",
+            "owner": "p1"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "interact",
+            "for": "p1",
+            "data": "min1"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "min1",
+            "defId": "mineralPatch"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "minerals",
+            "amount": 150,
+            "previous": 145
+          }
+        },
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "entityId": "barracks#1",
+            "structureId": "barracks"
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "barracks#1",
+            "queue": "production",
+            "defId": "marine"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "marine#1",
+            "defId": "marine",
+            "owner": "p1"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "supplyUsed",
+            "value": 1
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['minerals'].amount == 0",
+        "Tallies['p1']['supplyCap'].value == 8",
+        "Tallies['p1']['supplyUsed'].value == 1",
+        "exists(Structures['supplyDepot#1'])",
+        "exists(Structures['barracks#1'])",
+        "exists(EntityRegistry['marine#1'])",
+        "count(Queues['barracks#1']['production'].items) == 0",
+        "count(Visibility['p1'].seen) > 0"
+      ]
+    },
+    {
+      "name": "1v1 combat and elimination: control group selection, move fog-of-war reveal, shields soak and armour resistance, and destroying the last enemy structure wins the match",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Tychus",
+            "ready": true,
+            "connected": true
+          },
+          {
+            "playerId": "p2",
+            "name": "Artanis",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "team1"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "team2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "marine#1",
+            "defId": "marine",
+            "owner": "p1",
+            "location": "5,5"
+          },
+          {
+            "entityId": "marauder#1",
+            "defId": "marauder",
+            "owner": "p1",
+            "location": "6,5"
+          },
+          {
+            "entityId": "stalker#1",
+            "defId": "stalker",
+            "owner": "p2",
+            "location": "12,10"
+          },
+          {
+            "entityId": "cc#1",
+            "defId": "commandCenter",
+            "owner": "p1",
+            "location": "0,0"
+          },
+          {
+            "entityId": "cc#2",
+            "defId": "commandCenter",
+            "owner": "p2",
+            "location": "20,20"
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "cc#1",
+            "structureId": "commandCenter",
+            "owner": "p1",
+            "at": "0,0"
+          },
+          {
+            "entityId": "cc#2",
+            "structureId": "commandCenter",
+            "owner": "p2",
+            "at": "20,20"
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "commandCenter",
+            "entityDef": "commandCenter",
+            "tuning": {
+              "supply": 15
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "marine",
+            "tuning": {
+              "sight": 2,
+              "supplyCost": 1
+            }
+          },
+          {
+            "defId": "stalker",
+            "tuning": {
+              "sight": 2,
+              "supplyCost": 2
+            }
+          },
+          {
+            "defId": "commandCenter",
+            "tuning": {
+              "supplyCost": 0
+            }
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p2",
+            "name": "supplyCap",
+            "value": 15
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 10000,
+            "default": 0
+          },
+          {
+            "attribute": "shields",
+            "min": 0,
+            "max": 1000,
+            "default": 0
+          },
+          {
+            "attribute": "armour",
+            "min": 0,
+            "max": 20,
+            "default": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "stalker#1",
+            "attribute": "health",
+            "base": 80,
+            "current": 80,
+            "max": 80
+          },
+          {
+            "entityId": "stalker#1",
+            "attribute": "shields",
+            "base": 5,
+            "current": 5,
+            "max": 80
+          },
+          {
+            "entityId": "stalker#1",
+            "attribute": "armour",
+            "base": 20,
+            "current": 20,
+            "max": 20
+          },
+          {
+            "entityId": "cc#2",
+            "attribute": "health",
+            "base": 1500,
+            "current": 15,
+            "max": 1500
+          },
+          {
+            "entityId": "cc#2",
+            "attribute": "armour",
+            "base": 0,
+            "current": 0,
+            "max": 20
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "gaussRifle",
+            "ability": "attack",
+            "damageEffect": "gaussRifleHit",
+            "range": 5
+          },
+          {
+            "weaponId": "punisherGrenade",
+            "ability": "attack",
+            "damageEffect": "punisherGrenadeHit",
+            "range": 6
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "gaussRifleHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 10,
+            "absorbedBy": "shields",
+            "resistedBy": "armour"
+          },
+          {
+            "effectId": "punisherGrenadeHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 20,
+            "absorbedBy": "shields",
+            "resistedBy": "armour"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SelectUnits",
+          "fields": {
+            "playerId": "p1",
+            "entities": [
+              "marine#1",
+              "marauder#1"
+            ],
+            "group": "1"
+          }
+        },
+        {
+          "send": "MoveEntity",
+          "fields": {
+            "entityId": "marine#1",
+            "to": "10,10"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "marine#1",
+            "target": "stalker#1",
+            "weaponId": "gaussRifle",
+            "abilityId": "attack"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "marauder#1",
+            "target": "cc#2",
+            "weaponId": "punisherGrenade",
+            "abilityId": "attack"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SelectUnits",
+          "fields": {
+            "playerId": "p1",
+            "entities": [
+              "marine#1",
+              "marauder#1"
+            ],
+            "group": "1"
+          }
+        },
+        {
+          "send": "MoveEntity",
+          "fields": {
+            "entityId": "marine#1",
+            "to": "10,10"
+          }
+        },
+        {
+          "send": "RevealCells",
+          "fields": {
+            "playerId": "p1",
+            "keep": true
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "gaussRifleHit",
+            "target": "stalker#1",
+            "source": "marine#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "punisherGrenadeHit",
+            "target": "cc#2",
+            "source": "marauder#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "cc#2",
+            "cause": "health",
+            "by": "marauder#1"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p2",
+            "name": "supplyCap",
+            "amount": -15
+          }
+        },
+        {
+          "send": "RemoveStructure",
+          "fields": {
+            "entityId": "cc#2"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "team1",
+            "reason": "all enemy structures destroyed"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "all enemy structures destroyed"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "UnitsSelected",
+          "payload": {
+            "playerId": "p1",
+            "entities": [
+              "marine#1",
+              "marauder#1"
+            ]
+          }
+        },
+        {
+          "id": "EntityMoved",
+          "payload": {
+            "entityId": "marine#1",
+            "to": "10,10"
+          }
+        },
+        {
+          "id": "CellsRevealed",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "stalker#1",
+            "attribute": "shields",
+            "from": 5,
+            "to": 0
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "stalker#1",
+            "attribute": "health",
+            "from": 80,
+            "to": 77
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "cc#2",
+            "attribute": "health",
+            "from": 15,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "cc#2",
+            "by": "marauder#1",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p2",
+            "name": "supplyCap",
+            "value": 0,
+            "previous": 15
+          }
+        },
+        {
+          "id": "StructureRemoved",
+          "payload": {
+            "entityId": "cc#2"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "team1",
+            "reason": "all enemy structures destroyed"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "all enemy structures destroyed"
+          }
+        }
+      ],
+      "expectState": [
+        "Teams['p1'].teamId == 'team1'",
+        "not exists(Structures['cc#2'])",
+        "not exists(Outcome)"
+      ]
+    },
+    {
+      "name": "Active unit abilities: Stimpack applies timed tag and self-damage then expires after 11 s; Blink teleports and refuses while on cooldown",
+      "state": {
+        "ClockState": {
+          "now": 0,
+          "paused": false,
+          "scales": {}
+        },
+        "EntityRegistry": [
+          {
+            "entityId": "marine#1",
+            "defId": "marine",
+            "owner": "p1"
+          },
+          {
+            "entityId": "stalker#1",
+            "defId": "stalker",
+            "owner": "p1"
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "marine#1",
+            "abilityId": "stimpack",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "stalker#1",
+            "abilityId": "blink",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "stimpack",
+            "cost": 0,
+            "cooldown": 0,
+            "tags": [
+              "active"
+            ]
+          },
+          {
+            "abilityId": "blink",
+            "cost": 0,
+            "cooldown": 7,
+            "tags": [
+              "active"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "stimpackBuff",
+            "duration": "seconds",
+            "seconds": 11,
+            "grantsTags": [
+              "stimmed"
+            ],
+            "reverts": true
+          },
+          {
+            "effectId": "stimpackCost",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 10
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "marine#1",
+            "attribute": "health",
+            "base": 45,
+            "current": 45,
+            "max": 45
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "stalker#1",
+            "position": "5,5",
+            "velocity": [
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "marine#1",
+            "abilityId": "stimpack",
+            "target": "marine#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "stalker#1",
+            "abilityId": "blink",
+            "target": "12,8"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "stalker#1",
+            "abilityId": "blink",
+            "target": "14,10"
+          }
+        },
+        {
+          "wait": 11
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "stalker#1",
+            "abilityId": "blink",
+            "target": "14,10"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "marine#1",
+            "abilityId": "stimpack"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "stimpackBuff",
+            "target": "marine#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "stimpackCost",
+            "target": "marine#1"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "marine#1",
+            "tag": "stimmed"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "stalker#1",
+            "abilityId": "blink",
+            "target": "12,8"
+          },
+          "refused": false
+        },
+        {
+          "send": "Teleport",
+          "fields": {
+            "entityId": "stalker#1",
+            "at": "12,8",
+            "resetVelocity": false
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "stalker#1",
+            "abilityId": "blink",
+            "target": "14,10"
+          },
+          "refused": true
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "stimpackBuff",
+            "target": "marine#1"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "marine#1",
+            "tag": "stimmed"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "stalker#1",
+            "abilityId": "blink",
+            "target": "14,10"
+          },
+          "refused": false
+        },
+        {
+          "send": "Teleport",
+          "fields": {
+            "entityId": "stalker#1",
+            "at": "14,10",
+            "resetVelocity": false
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "marine#1",
+            "abilityId": "stimpack"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "marine#1",
+            "attribute": "health",
+            "from": 45,
+            "to": 35
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "marine#1",
+            "tag": "stimmed",
+            "added": true
+          }
+        },
+        {
+          "id": "Teleported",
+          "payload": {
+            "entityId": "stalker#1",
+            "at": "12,8"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "effect:stimpackBuff",
+            "for": "marine#1"
+          }
+        },
+        {
+          "id": "EffectRemoved",
+          "payload": {
+            "effectId": "stimpackBuff",
+            "target": "marine#1"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "marine#1",
+            "tag": "stimmed",
+            "added": false
+          }
+        },
+        {
+          "id": "Teleported",
+          "payload": {
+            "entityId": "stalker#1",
+            "at": "14,10"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['marine#1']['health'].current == 35",
+        "not hasTag('marine#1', 'stimmed')",
+        "not exists(ActiveEffects['stimpackBuff']['marine#1'])",
+        "Motion['stalker#1'].position == '14,10'",
+        "ClockState.now == 11"
+      ]
+    },
+    {
+      "name": "Protoss macro and tech tree: Chrono Boost spends Nexus energy to finish a Zealot in the Gateway queue (refused when out of energy), and Cybernetics Core research unlocks Warp Gate",
+      "state": {
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "team1"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "team2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "nexus#1",
+            "defId": "nexus",
+            "owner": "p1"
+          },
+          {
+            "entityId": "gateway#1",
+            "defId": "gateway",
+            "owner": "p1"
+          },
+          {
+            "entityId": "cyberCore#1",
+            "defId": "cyberCore",
+            "owner": "p1"
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "gateway#1",
+            "structureId": "gateway",
+            "owner": "p1",
+            "at": "6,6"
+          },
+          {
+            "entityId": "hatchery#1",
+            "structureId": "hatchery",
+            "owner": "p2",
+            "at": "20,20"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "zealot",
+            "startAttributes": {
+              "health": 100,
+              "shields": 50
+            },
+            "startTags": [
+              "biological",
+              "light"
+            ],
+            "tuning": {
+              "supplyCost": 2
+            }
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "energy",
+            "min": 0,
+            "max": 200,
+            "default": 50
+          },
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 0
+          },
+          {
+            "attribute": "shields",
+            "min": 0,
+            "max": 1000,
+            "default": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "nexus#1",
+            "attribute": "energy",
+            "base": 50,
+            "current": 50,
+            "max": 200
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "nexus#1",
+            "abilityId": "chronoBoost",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "chronoBoost",
+            "cost": 50,
+            "costAttribute": "energy",
+            "cooldown": 0
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "gateway#1",
+            "queue": "production",
+            "items": [
+              "zealot"
+            ],
+            "limit": 5
+          },
+          {
+            "holder": "cyberCore#1",
+            "queue": "research",
+            "items": [
+              "warpGate"
+            ],
+            "limit": 5
+          }
+        ],
+        "QueueProgress": [
+          {
+            "holder": "gateway#1",
+            "queue": "production",
+            "progress": 10,
+            "cost": 20
+          },
+          {
+            "holder": "cyberCore#1",
+            "queue": "research",
+            "progress": 5,
+            "cost": 15
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "nexus#1",
+            "abilityId": "chronoBoost",
+            "target": "gateway#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "nexus#1",
+            "abilityId": "chronoBoost",
+            "target": "gateway#1"
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "cyberCore#1",
+            "queue": "research",
+            "amount": 10
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "nexus#1",
+            "abilityId": "chronoBoost"
+          },
+          "refused": false
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "gateway#1",
+            "queue": "production",
+            "amount": 10
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "nexus#1",
+            "attribute": "energy",
+            "by": -50
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "zealot",
+            "owner": "p1",
+            "at": "6,6"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "supplyUsed",
+            "amount": 2
+          }
+        },
+        {
+          "send": "PopQueue",
+          "fields": {
+            "holder": "gateway#1",
+            "queue": "production"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "nexus#1",
+            "abilityId": "chronoBoost"
+          },
+          "refused": true
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "cyberCore#1",
+            "queue": "research",
+            "amount": 10
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "warpGate",
+            "for": "team1"
+          }
+        },
+        {
+          "send": "PopQueue",
+          "fields": {
+            "holder": "cyberCore#1",
+            "queue": "research"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "nexus#1",
+            "abilityId": "chronoBoost",
+            "cost": 50
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "gateway#1",
+            "queue": "production",
+            "defId": "zealot"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "nexus#1",
+            "attribute": "energy",
+            "from": 50,
+            "to": 0
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "zealot#1",
+            "defId": "zealot",
+            "owner": "p1"
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "cyberCore#1",
+            "queue": "research",
+            "defId": "warpGate"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "team1",
+            "unlockId": "warpGate"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['nexus#1']['energy'].current == 0",
+        "count(Queues['gateway#1']['production'].items) == 0",
+        "exists(EntityRegistry['zealot#1'])",
+        "Tallies['p1']['supplyUsed'].value == 2",
+        "count(Queues['cyberCore#1']['research'].items) == 0",
+        "has(WorldUnlocks['team1'].unlocks, 'warpGate')"
+      ]
+    },
+    {
+      "name": "Queue cancellation and supply refund: cancelling the head of a Barracks production queue clears its progress (invalid index refused), and a Marauder dying frees its 2 supply",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "barracks#1",
+            "defId": "barracks",
+            "owner": "p1"
+          },
+          {
+            "entityId": "marauder#1",
+            "defId": "marauder",
+            "owner": "p1"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "marauder",
+            "tuning": {
+              "supplyCost": 2
+            }
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "barracks#1",
+            "queue": "production",
+            "items": [
+              "marauder",
+              "marine"
+            ],
+            "limit": 5
+          }
+        ],
+        "QueueProgress": [
+          {
+            "holder": "barracks#1",
+            "queue": "production",
+            "progress": 5,
+            "cost": 25
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "supplyCap",
+            "value": 15
+          },
+          {
+            "for": "p1",
+            "name": "supplyUsed",
+            "value": 6
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "marauder#1",
+            "attribute": "health",
+            "base": 125,
+            "current": 15,
+            "max": 125
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "clawsHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 20
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CancelQueued",
+          "fields": {
+            "holder": "barracks#1",
+            "queue": "production",
+            "index": 0
+          }
+        },
+        {
+          "send": "CancelQueued",
+          "fields": {
+            "holder": "barracks#1",
+            "queue": "production",
+            "index": 5
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "clawsHit",
+            "target": "marauder#1",
+            "source": "zergling#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CancelQueued",
+          "fields": {
+            "holder": "barracks#1",
+            "queue": "production",
+            "index": 0
+          },
+          "refused": false
+        },
+        {
+          "send": "CancelQueued",
+          "fields": {
+            "holder": "barracks#1",
+            "queue": "production",
+            "index": 5
+          },
+          "refused": true
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "clawsHit",
+            "target": "marauder#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "marauder#1",
+            "cause": "health",
+            "by": "zergling#1"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "supplyUsed",
+            "amount": -2
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "QueueChanged",
+          "payload": {
+            "holder": "barracks#1",
+            "queue": "production",
+            "items": [
+              "marine"
+            ]
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "marauder#1",
+            "attribute": "health",
+            "from": 15,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "marauder#1",
+            "by": "zergling#1",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "supplyUsed",
+            "value": 4,
+            "previous": 6
+          }
+        }
+      ],
+      "expectState": [
+        "count(Queues['barracks#1']['production'].items) == 1",
+        "first(Queues['barracks#1']['production'].items) == 'marine'",
+        "not exists(QueueProgress['barracks#1']['production'])",
+        "LifeState['marauder#1'].alive == false",
+        "Tallies['p1']['supplyUsed'].value == 4"
+      ]
+    },
+    {
+      "name": "Campaign mission flow: loading a mission opens the round scope, completing all objectives declares player victory, awards Profile XP, and closes the round while preserving saved Profile and WorldFlags",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Raynor",
+            "ready": true,
+            "connected": true
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 250,
+            "unlocks": [],
+            "stats": {}
+          }
+        ],
+        "WorldFlags": [
+          {
+            "flag": "marSaraLiberated",
+            "value": true,
+            "setAt": 0
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "destroyHatcheries",
+            "required": 1,
+            "perPlayer": true
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "destroyHatcheries",
+            "count": 0,
+            "done": false,
+            "fake": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "liberation-day"
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "destroyHatcheries",
+            "amount": 1
+          }
+        },
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "destroyHatcheries"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "liberation-day"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "liberation-day"
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "destroyHatcheries",
+            "amount": 1
+          }
+        },
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "destroyHatcheries"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "objectives done"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "objectives done"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 100,
+            "reason": "mission complete"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "liberation-day"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "liberation-day"
+          }
+        },
+        {
+          "id": "ObjectiveUpdated",
+          "payload": {
+            "objectiveId": "destroyHatcheries",
+            "count": 1,
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "destroyHatcheries",
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player",
+            "reason": "objectives done"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "objectives done"
+          }
+        }
+      ],
+      "expectState": [
+        "Profile['p1'].xp == 350",
+        "WorldFlags['marSaraLiberated'].value == true",
+        "not exists(ObjectiveState['p1'])",
+        "not exists(Outcome)"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: runs (campaign) or rounds (1v1); scopes: round. Each 1v1 match or campaign mission is a round scope that resets Structures, Wallets, Tallies, Queues, ResearchState, ObjectiveState and Outcome while keeping Profile and WorldFlags."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "minerals (start 50, max 100000, keptAcross none) and vespene (start 0, max 100000, keptAcross none); campaign credits (keptAcross saved)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Terran, Protoss and Zerg units and building bodies (scv, marine, marauder, medivac, siegeTank, probe, zealot, stalker, highTemplar, drone, zergling, roach, mutalisk, commandCenter, barracks, supplyDepot, nexus, gateway, pylon, hatchery, spawningPool), each with startAttributes (health, shields, energy, armour), maxAttributes, startTags (biological, mechanical, armored, light, psionic, structure), startAbilities, movementProfile, and tuning (supplyCost, sight, buildTime)."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "Ground infantry (marine, zealot, zergling), mechanical walkers (marauder, stalker, siegeTank), air flyers (medivac, mutalisk), and static structures (speed 0)."
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "Terran (commandCenter 400 minerals 5x5, supplyDepot 100 minerals 2x2 tuning.supply 8, barracks 150 minerals 3x3, factory 150 minerals 3x3), Protoss (nexus 400 minerals 5x5, pylon 100 minerals 2x2 tuning.supply 8, gateway 150 minerals 3x3), Zerg (hatchery 300 minerals 5x5, spawningPool 200 minerals 3x3), each with entityDef and tuning.sight."
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "gaussRifle (marine), punisherGrenade (marauder), psiBlades (zealot), particleDisruptor (stalker), claws (zergling), acidSaliva (roach), each naming its damageEffect and range."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "stimpack (marine/marauder), blink (stalker, cooldown 7), psionicStorm (highTemplar, cost 75, costAttribute energy), chronoBoost (nexus, cost 50, costAttribute energy), heal (medivac), siegeMode (siegeTank)."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Weapon damage effects with absorbedBy shields and resistedBy armour (gaussRifleHit, psiBladesHit, particleDisruptorHit, clawsHit), stimpackBuff (duration seconds, seconds 11, grantsTags [stimmed], reverts true), stimpackCost (health -10), psionicStormTick, creepSpeedBuff (zones enter/leave)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (atZero kill), shields (min 0, max 1000, default 0), energy (min 0, max 200, default 50), armour (min 0, max 20, default 0)."
+    },
+    {
+      "table": "TechDefs",
+      "rows": "Terran infantryWeapons1, stimpackTech, combatShield; Protoss warpGate, blinkTech, psionicStormTech; Zerg metabolicBoost, glialReconstitution."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "creepZone (enterEffect creepSpeedBuff), pylonPowerField (protoss warp-in power), highGround (vision/combat modifier)."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "1v1 ladder maps (e.g. fighting-spirit, cloud-kingdom) and Wings of Liberty campaign missions (liberation-day, zero-hour, all-in)."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Campaign primary and bonus objectives (holdOut, destroyHatcheries, rescueMarines) with counts and XP/credit rewards."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Unit auto-acquire and attack-move behaviours, worker auto-harvest, and skirmish/campaign AI wave commanders."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "1v1 match and win by elimination",
+      "to": "teams (teams-chosen) + win-any (win-conditions over Structures & Teams)",
+      "how": "Players pick teams; building.remove-destroyed removes destroyed Structures; win-conditions checks when one team has 0 Structures left and declares the other team winner."
+    },
+    {
+      "concept": "Base building, footprints and supply cap",
+      "to": "building (PlaceStructure, StructureDefs) + tallies (supplyCap, supplyUsed)",
+      "how": "PlaceStructure checks footprint overlap and mineral cost in Wallets, inserts Structures, and building.spawn creates the building entity; supply-from-structure and supply-lost-on-death update supplyCap."
+    },
+    {
+      "concept": "Unit production queues",
+      "to": "queues (Enqueue, CancelQueued, AdvanceQueue, QueueItemDone) + train-unit-done link",
+      "how": "Production buildings hold a 'production' queue; AdvanceQueue completes the head item, queues.pop removes it, and train-unit-done spawns the unit and adds supplyUsed."
+    },
+    {
+      "concept": "Tech tree and upgrades",
+      "to": "queues ('research' queue) + research-done link -> GrantUnlock (WorldUnlocks)",
+      "how": "Research structures enqueue TechDefs ids on 'research'; QueueItemDone grants the unlock to the player's team in WorldUnlocks (note: research's own QueueResearch/FeedResearch have no model effect)."
+    },
+    {
+      "concept": "Resource harvesting (minerals & vespene)",
+      "to": "economy (Wallets, GrantCurrency, SpendCurrency) + harvest-return link",
+      "how": "Wallets track minerals and vespene per player; worker harvest completion grants minerals via GrantCurrency."
+    },
+    {
+      "concept": "Fog of war (active sight and explored terrain)",
+      "to": "vision (Visibility, RevealCells) + vision-on-build / vision-on-move links",
+      "how": "StructurePlaced and EntityMoved call RevealCells with cellsWithin(at, sight, 'circle'), updating Visibility.seen and Visibility.explored."
+    },
+    {
+      "concept": "Combat: shields, armour and unit deaths",
+      "to": "combat (Hit) + attributes (ApplyEffect, absorbedBy, resistedBy) + vitals (Kill/Died)",
+      "how": "Hit triggers weapon-damage; ApplyEffect soaks shields first via absorbedBy, cuts by armour via resistedBy, and zero health triggers Kill and Died (which frees supplyUsed)."
+    },
+    {
+      "concept": "Active unit & macro abilities (Stimpack, Blink, Chrono Boost)",
+      "to": "abilities (ActivateAbility, GrantedAbilities, costAttribute energy) + AbilityActivated links",
+      "how": "ActivateAbility checks cooldowns, blocking tags, and energy; attributes.ability-cost spends energy; links apply Stimpack buff/self-damage, Teleport for Blink, or AdvanceQueue for Chrono Boost."
+    },
+    {
+      "concept": "Multi-unit selection and control groups",
+      "to": "selection extension (Selection data, SelectUnits command)",
+      "how": "Player selects multiple entityIds or assigns control groups (1-0) via SelectUnits, stored in Selection per player."
+    },
+    {
+      "concept": "Campaign missions, objectives and meta-progression",
+      "to": "levels + objectives (win-objectives) + progression (Profile XP)",
+      "how": "LevelLoaded opens the mission round scope; completing all ObjectiveDefs declares the win via win-objectives and grants Profile XP via progression.payout-xp."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "selection",
+      "name": "Unit selection and control groups",
+      "layer": "systems",
+      "pattern": "Selection registry",
+      "instance": "game",
+      "role": "player",
+      "phase": "input",
+      "owns": [
+        "Selection"
+      ],
+      "reads": [
+        "EntityRegistry",
+        "Players"
+      ],
+      "handles": [
+        "SelectUnits"
+      ],
+      "emits": [
+        "UnitsSelected"
+      ],
+      "listens": [],
+      "sends": [],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Tracks each player's currently selected unit/building entityIds and numbered control groups (1-0) for issuing group orders.",
+      "why": "Core Players.entityId only supports controlling a single body (SwitchControl); RTS requires selecting and commanding dozens of units at once."
+    },
+    {
+      "kind": "data",
+      "id": "Selection",
+      "lifetime": "round",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "entities",
+        "controlGroups"
+      ],
+      "tags": [
+        "hud"
+      ],
+      "why": "Per-player list of selected entityIds and saved control-group bindings."
+    },
+    {
+      "kind": "command",
+      "id": "SelectUnits",
+      "payload": [
+        "playerId",
+        "entities",
+        "group"
+      ],
+      "tags": [
+        "input"
+      ],
+      "effect": [
+        {
+          "data": "Selection",
+          "op": "upsert",
+          "match": {
+            "playerId": "cmd.playerId"
+          },
+          "set": {
+            "entities": "cmd.entities"
+          },
+          "emits": [
+            {
+              "event": "UnitsSelected",
+              "map": {
+                "playerId": "cmd.playerId",
+                "entities": "row.entities"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Updates the player's active selection or recalls/assigns a control group."
+    },
+    {
+      "kind": "event",
+      "id": "UnitsSelected",
+      "payload": [
+        "playerId",
+        "entities"
+      ],
+      "tags": [
+        "hud"
+      ],
+      "why": "Notifies the HUD and command card that the player's selected units changed."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Deterministic lockstep simulation, message bus and frame phases",
+      "home": "UGameInstanceSubsystem / UWorldSubsystem running a fixed-step deterministic tick; lockstep input turns collected from APlayerController via Server RPCs and broadcast to all peers before stepping the simulation."
+    },
+    {
+      "thing": "Units, buildings, attributes, abilities and combat (EntityRegistry, AttributeState, ActiveEffects, GrantedAbilities)",
+      "home": "AActor / APawn for each unit and building with UAbilitySystemComponent (GAS) for health, shields, energy, armour, Stimpack/Chrono/PsiStorm GameplayEffects and UGameplayAbilities; EntityDefs as UDataTable / UPrimaryDataAsset."
+    },
+    {
+      "thing": "RTS camera, mouse-keyboard selection and command card (controller, camera, HUD, selection)",
+      "home": "APlayerController with Enhanced Input (box-select, right-click move/attack-move, control-group hotkeys), free-roaming RTS APlayerCameraManager/Pawn, and UMG / CommonUI widgets for minimap, resource bar, and command card."
+    },
+    {
+      "thing": "Building placement, footprints and production/research queues (Structures, Queues, QueueProgress)",
+      "home": "AGameModeBase / UWorldSubsystem maintaining the build-grid occupancy map for StructureDefs footprints and ticking production/research queues each lockstep step."
+    },
+    {
+      "thing": "Fog of war (Visibility)",
+      "home": "Custom Fog-of-War subsystem (per-player 2D visibility grid texture updated from unit/building sight radii and sampled by materials/UI), as UE has no built-in per-player RTS fog of war."
+    },
+    {
+      "thing": "Pathfinding and crowd avoidance (Paths)",
+      "home": "UNavigationSystemV1 / NavMesh with Detour Crowd Avoidance (or custom flow-field / local avoidance subsystem for hundreds of simultaneous units)."
+    },
+    {
+      "thing": "Campaign save data (Profile, WorldFlags, TallyBests)",
+      "home": "USaveGame on local disk (plus EOS/online backend for ladder MMR and profile unlocks)."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 72,
+    "verdict": "fits with extensions",
+    "summary": "Forge v1.2 models StarCraft II's macro loop, combat math, abilities, fog of war, and campaign meta-progression surprisingly well once v1.2's queues and RevealCells are used. However, multi-unit selection and control groups cannot be expressed without a 4-part extension, the research module's own commands have no effects, dual-resource (minerals + vespene) and supply-cap rules require Tally/tuning workarounds, and UE's default AActor/GAS/CharacterMovementComponent mapping strains deterministic lockstep at RTS unit counts.",
+    "strengths": [
+      "queues (Enqueue, CancelQueued, AdvanceQueue, PopQueue) cleanly express Barracks/Gateway unit production and Cybernetics Core research, including head-cancellation progress clearing and invalid-index refusal.",
+      "vision (RevealCells with cellsWithin) natively tracks per-player active sight (Visibility.seen) and remembered terrain (Visibility.explored).",
+      "attributes and abilities handle StarCraft II's combat stack: shields via absorbedBy, armour via resistedBy, energy via costAttribute, Stimpack via timed EffectDefs with grantsTags + reverts, and Blink via cooldown + Teleport.",
+      "building (PlaceStructure) enforces footprint overlap checks and mineral costs while building.spawn and building.remove-destroyed keep Structures and EntityRegistry in sync.",
+      "win-any combining win-conditions (all enemy structures destroyed) and win-objectives, paired with round-scope EndScope resets, cleanly separates 1v1 elimination and campaign mission progression (Profile, WorldFlags)."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves held-interaction mineral harvesting, footprint-checked structure placement (refusing 2x2/3x3 overlaps), supply-cap tallies, fog-of-war reveals, and production-queue completion spawning Marines.",
+      "Scenario 2 proves multi-unit control-group selection (extension), movement-triggered fog-of-war reveals, shield absorption before armour reduction on Stalkers, and 1v1 elimination via win-conditions when the last enemy Command Center is destroyed.",
+      "Scenario 3 proves Stimpack's self-damage, timed 'stimmed' tag application, and automatic 11s timer expiry/reversion alongside Blink's Teleport and 7s cooldown refusal.",
+      "Scenario 4 proves energy-cost ability gating (Chrono Boost spending 50 Nexus energy and refusing at 0), advancing a Gateway queue, and research queue completion granting team-shared WorldUnlocks (Warp Gate).",
+      "Scenario 5 proves queue cancellation (clearing QueueProgress on head cancel and refusing out-of-range indices) and supply-used refund when a Marauder dies.",
+      "Scenario 6 proves campaign mission flow: LevelLoaded opens the round scope, ObjectiveCompleted triggers win-objectives, DeclareOutcome fires, EndScope clears round-scoped state, and progression.payout-xp updates saved Profile XP while preserving WorldFlags."
+    ],
+    "gaps": [
+      "Single-entity player control (Players.entityId / SwitchControl): RTS players command dozens of units and numbered control groups simultaneously, requiring the 4-part 'selection' extension (Selection data, SelectUnits command, UnitsSelected event) shown in Scenario 2.",
+      "research module commands lack effects: QueueResearch and FeedResearch are unmodelled in core.json, forcing Scenario 4 to route tech research through queues ('research' queue) and a custom research-done link to GrantUnlock.",
+      "No dual-resource costs or unit training costs: StructureDefs and TechDefs only have one cost/currency field (vespene gas must live in tuning), EntityDefs has no built-in buildTime/supplyCost/mineralCost fields, and Enqueue cannot natively check or spend resources or enforce supplyCap (Scenarios 1 & 4).",
+      "No tag-conditional bonus damage or passive attribute regeneration: EffectDefs lacks bonus multipliers vs target tags (e.g. Marauder +10 vs armored), and AttributeDefs has no passive regen or out-of-combat delay for Protoss shields, Zerg HP, or caster energy (Scenarios 2 & 3).",
+      "No native population/supply cap system: supplyCap and supplyUsed must be simulated via Tallies and four custom links (Scenarios 1, 4, 5), with no built-in refusal on Enqueue when supplyUsed >= supplyCap.",
+      "UE engine-mapping: per-player-vision is 'partial' (no built-in 2D RTS fog-of-war texture/material pipeline), many-entities is 'partial' (AActor + GAS UAbilitySystemComponent is too heavy for 400+ units without Mass/ECS), and net-lockstep is 'build' with non-deterministic CharacterMovementComponent (move-character) underneath."
+    ],
+    "recommendations": [
+      "Add multi-entity selection and control groups to core/players or a dedicated 'rts-control' module (SelectUnits, Selection per player) so RTS and tactics games do not need custom selection extensions.",
+      "Give research (QueueResearch, FeedResearch) full command effects and TechDefs support for multiple resource costs ({ currency, amount } lists) alongside StructureDefs and EntityDefs training costs.",
+      "Add optional resource/cap preconditions to Enqueue (or a production-cost rule) so unit training can natively check and spend currency and supply caps.",
+      "Extend EffectDefs with tag-conditional bonus damage (bonusVsTag) and AttributeDefs with passive regenRate and outOfCombatDelay for shields, health, and energy.",
+      "Add a deterministic fixed-point/flow-field movement strategy and an ECS/Mass Entity role option in core.json for UE so RTS layouts do not map hundreds of units onto AActor + CharacterMovementComponent + GAS."
+    ],
+    "extensions": 4,
+    "genrePattern": {
+      "genre": "Real-time strategy (RTS)",
+      "signatureMechanics": [
+        "Base building with spatial footprints, multi-resource costs, and supply/population caps",
+        "Building production queues for units and tech-tree research unlocks",
+        "Multi-unit box selection, numbered control groups, and group move/attack orders",
+        "Per-player fog of war tracking both active sight and explored terrain",
+        "Real-time combat with shields, armour, damage types, energy-cost abilities, and structure-elimination or mission-objective win conditions"
+      ],
+      "modulesThatMatter": [
+        "online (net-lockstep)",
+        "teams (teams-chosen)",
+        "building",
+        "queues",
+        "research",
+        "economy",
+        "tallies",
+        "vision",
+        "attributes (calc-damage-types)",
+        "abilities",
+        "combat",
+        "vitals",
+        "ai",
+        "pathfinding",
+        "levels",
+        "objectives",
+        "progression",
+        "win (win-any, win-conditions, win-objectives)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players command armies of many units and buildings at once rather than controlling a single hero or avatar?",
+        "Do players harvest resources to construct buildings on a map and queue unit production and tech upgrades?",
+        "Does each player have their own fog of war showing currently visible units and previously explored terrain?",
+        "Do competitive multiplayer matches need deterministic lockstep simulation for hundreds of simultaneous units?",
+        "Do matches end when all enemy buildings are destroyed, or when campaign mission objectives are completed?",
+        "Do units use active abilities with cooldowns, energy costs, or timed buffs alongside shields and armour?"
+      ],
+      "missingSettings": [
+        "Control model (single-avatar vs multi-unit selection and control groups)",
+        "Simulation scale and determinism (small-cast authoritative vs hundreds-of-units deterministic lockstep)",
+        "Economy and upkeep model (single currency vs multi-resource harvesting + population/supply caps)",
+        "Fog of war visibility model (shared vision, explored-only, or active sight + remembered terrain)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "rounds",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "win",
+            "progression"
+          ]
+        },
+        "phases": [
+          "lobby",
+          "playing",
+          "results"
+        ],
+        "roundsToPlay": 1
+      },
+      {
+        "mode": "runs",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "win",
+            "progression"
+          ]
+        },
+        "phases": [
+          "briefing",
+          "playing",
+          "results"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "minerals",
+        "start": 50,
+        "max": 100000,
+        "keptAcross": "none"
+      },
+      {
+        "currency": "vespene",
+        "start": 0,
+        "max": 100000,
+        "keptAcross": "none"
+      },
+      {
+        "currency": "credits",
+        "start": 0,
+        "max": 1000000,
+        "keptAcross": "saved"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 10000,
+        "default": 0,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "shields",
+        "min": 0,
+        "max": 1000,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "energy",
+        "min": 0,
+        "max": 200,
+        "default": 50,
+        "atZero": "none"
+      },
+      {
+        "attribute": "armour",
+        "min": 0,
+        "max": 20,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "infantryLight",
+        "rule": "move-character",
+        "speed": 3.15,
+        "accel": 100
+      },
+      {
+        "profileId": "walkerArmored",
+        "rule": "move-character",
+        "speed": 2.95,
+        "accel": 100
+      },
+      {
+        "profileId": "zergSwarm",
+        "rule": "move-character",
+        "speed": 4.13,
+        "accel": 100
+      },
+      {
+        "profileId": "airFlyer",
+        "rule": "move-character",
+        "speed": 3.5,
+        "accel": 50
+      },
+      {
+        "profileId": "staticStructure",
+        "rule": "move-character",
+        "speed": 0,
+        "accel": 0
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "gaussRifleHit",
+        "duration": "instant",
+        "damageType": "normal",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10,
+        "absorbedBy": "shields",
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "punisherGrenadeHit",
+        "duration": "instant",
+        "damageType": "explosive",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 20,
+        "absorbedBy": "shields",
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "psiBladesHit",
+        "duration": "instant",
+        "damageType": "normal",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 16,
+        "absorbedBy": "shields",
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "particleDisruptorHit",
+        "duration": "instant",
+        "damageType": "explosive",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 13,
+        "absorbedBy": "shields",
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "clawsHit",
+        "duration": "instant",
+        "damageType": "normal",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 20,
+        "absorbedBy": "shields",
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "acidSalivaHit",
+        "duration": "instant",
+        "damageType": "normal",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 16,
+        "absorbedBy": "shields",
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "stimpackBuff",
+        "duration": "seconds",
+        "seconds": 11,
+        "grantsTags": [
+          "stimmed"
+        ],
+        "reverts": true
+      },
+      {
+        "effectId": "stimpackCost",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10
+      },
+      {
+        "effectId": "psionicStormTick",
+        "duration": "seconds",
+        "seconds": 4,
+        "damageType": "spell",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 20,
+        "absorbedBy": "shields",
+        "radius": 1.5
+      },
+      {
+        "effectId": "medivacHealEffect",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 12
+      },
+      {
+        "effectId": "creepSpeedBuff",
+        "duration": "forever",
+        "grantsTags": [
+          "onCreep"
+        ],
+        "reverts": true
+      },
+      {
+        "effectId": "powerFieldBuff",
+        "duration": "forever",
+        "grantsTags": [
+          "powered"
+        ],
+        "reverts": true
+      },
+      {
+        "effectId": "highGroundBuff",
+        "duration": "forever",
+        "grantsTags": [
+          "highGround"
+        ],
+        "reverts": true
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "attack",
+        "cost": 0,
+        "cooldown": 0.86,
+        "tags": [
+          "active"
+        ]
+      },
+      {
+        "abilityId": "stimpack",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "stimpackBuff",
+          "stimpackCost"
+        ],
+        "tags": [
+          "active"
+        ]
+      },
+      {
+        "abilityId": "blink",
+        "cost": 0,
+        "cooldown": 7,
+        "tags": [
+          "active"
+        ]
+      },
+      {
+        "abilityId": "psionicStorm",
+        "cost": 75,
+        "costAttribute": "energy",
+        "cooldown": 0,
+        "effects": [
+          "psionicStormTick"
+        ],
+        "tags": [
+          "active"
+        ]
+      },
+      {
+        "abilityId": "chronoBoost",
+        "cost": 50,
+        "costAttribute": "energy",
+        "cooldown": 0,
+        "tags": [
+          "active"
+        ]
+      },
+      {
+        "abilityId": "heal",
+        "cost": 1,
+        "costAttribute": "energy",
+        "cooldown": 0,
+        "effects": [
+          "medivacHealEffect"
+        ],
+        "tags": [
+          "active"
+        ]
+      },
+      {
+        "abilityId": "siegeMode",
+        "cost": 0,
+        "cooldown": 0,
+        "tags": [
+          "active"
+        ]
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "gaussRifle",
+        "ability": "attack",
+        "damageEffect": "gaussRifleHit",
+        "range": 5
+      },
+      {
+        "weaponId": "punisherGrenade",
+        "ability": "attack",
+        "damageEffect": "punisherGrenadeHit",
+        "range": 6
+      },
+      {
+        "weaponId": "psiBlades",
+        "ability": "attack",
+        "damageEffect": "psiBladesHit",
+        "range": 0.1
+      },
+      {
+        "weaponId": "particleDisruptor",
+        "ability": "attack",
+        "damageEffect": "particleDisruptorHit",
+        "range": 6
+      },
+      {
+        "weaponId": "claws",
+        "ability": "attack",
+        "damageEffect": "clawsHit",
+        "range": 0.1
+      },
+      {
+        "weaponId": "acidSaliva",
+        "ability": "attack",
+        "damageEffect": "acidSalivaHit",
+        "range": 4
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "scv",
+        "startAttributes": {
+          "health": 45,
+          "armour": 0
+        },
+        "startTags": [
+          "biological",
+          "mechanical",
+          "light"
+        ],
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "infantryLight",
+        "tuning": {
+          "supplyCost": 1,
+          "sight": 8,
+          "buildTime": 17
+        }
+      },
+      {
+        "defId": "marine",
+        "startAttributes": {
+          "health": 45,
+          "armour": 0
+        },
+        "startTags": [
+          "biological",
+          "light"
+        ],
+        "startAbilities": [
+          "attack",
+          "stimpack"
+        ],
+        "movementProfile": "infantryLight",
+        "tuning": {
+          "supplyCost": 1,
+          "sight": 9,
+          "buildTime": 25
+        }
+      },
+      {
+        "defId": "marauder",
+        "startAttributes": {
+          "health": 125,
+          "armour": 1
+        },
+        "startTags": [
+          "biological",
+          "armored"
+        ],
+        "startAbilities": [
+          "attack",
+          "stimpack"
+        ],
+        "movementProfile": "walkerArmored",
+        "tuning": {
+          "supplyCost": 2,
+          "sight": 10,
+          "buildTime": 30
+        }
+      },
+      {
+        "defId": "medivac",
+        "startAttributes": {
+          "health": 150,
+          "energy": 50,
+          "armour": 1
+        },
+        "maxAttributes": {
+          "energy": 200
+        },
+        "startTags": [
+          "mechanical",
+          "armored"
+        ],
+        "startAbilities": [
+          "heal"
+        ],
+        "movementProfile": "airFlyer",
+        "tuning": {
+          "supplyCost": 2,
+          "sight": 11,
+          "buildTime": 42
+        }
+      },
+      {
+        "defId": "siegeTank",
+        "startAttributes": {
+          "health": 160,
+          "armour": 1
+        },
+        "startTags": [
+          "mechanical",
+          "armored"
+        ],
+        "startAbilities": [
+          "attack",
+          "siegeMode"
+        ],
+        "movementProfile": "walkerArmored",
+        "tuning": {
+          "supplyCost": 3,
+          "sight": 11,
+          "buildTime": 45
+        }
+      },
+      {
+        "defId": "probe",
+        "startAttributes": {
+          "health": 20,
+          "shields": 20,
+          "armour": 0
+        },
+        "startTags": [
+          "mechanical",
+          "light"
+        ],
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "infantryLight",
+        "tuning": {
+          "supplyCost": 1,
+          "sight": 8,
+          "buildTime": 17
+        }
+      },
+      {
+        "defId": "zealot",
+        "startAttributes": {
+          "health": 100,
+          "shields": 50,
+          "armour": 1
+        },
+        "startTags": [
+          "biological",
+          "light"
+        ],
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "infantryLight",
+        "tuning": {
+          "supplyCost": 2,
+          "sight": 9,
+          "buildTime": 38
+        }
+      },
+      {
+        "defId": "stalker",
+        "startAttributes": {
+          "health": 80,
+          "shields": 80,
+          "armour": 1
+        },
+        "startTags": [
+          "mechanical",
+          "armored"
+        ],
+        "startAbilities": [
+          "attack",
+          "blink"
+        ],
+        "movementProfile": "walkerArmored",
+        "tuning": {
+          "supplyCost": 2,
+          "sight": 10,
+          "buildTime": 42
+        }
+      },
+      {
+        "defId": "highTemplar",
+        "startAttributes": {
+          "health": 40,
+          "shields": 40,
+          "energy": 50,
+          "armour": 0
+        },
+        "maxAttributes": {
+          "energy": 200
+        },
+        "startTags": [
+          "biological",
+          "light",
+          "psionic"
+        ],
+        "startAbilities": [
+          "psionicStorm"
+        ],
+        "movementProfile": "infantryLight",
+        "tuning": {
+          "supplyCost": 2,
+          "sight": 10,
+          "buildTime": 55
+        }
+      },
+      {
+        "defId": "drone",
+        "startAttributes": {
+          "health": 40,
+          "armour": 0
+        },
+        "startTags": [
+          "biological",
+          "light"
+        ],
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "zergSwarm",
+        "tuning": {
+          "supplyCost": 1,
+          "sight": 8,
+          "buildTime": 17
+        }
+      },
+      {
+        "defId": "zergling",
+        "startAttributes": {
+          "health": 35,
+          "armour": 0
+        },
+        "startTags": [
+          "biological",
+          "light"
+        ],
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "zergSwarm",
+        "tuning": {
+          "supplyCost": 0.5,
+          "sight": 8,
+          "buildTime": 24
+        }
+      },
+      {
+        "defId": "roach",
+        "startAttributes": {
+          "health": 145,
+          "armour": 1
+        },
+        "startTags": [
+          "biological",
+          "armored"
+        ],
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "walkerArmored",
+        "tuning": {
+          "supplyCost": 2,
+          "sight": 9,
+          "buildTime": 27
+        }
+      },
+      {
+        "defId": "mutalisk",
+        "startAttributes": {
+          "health": 120,
+          "armour": 0
+        },
+        "startTags": [
+          "biological",
+          "light"
+        ],
+        "startAbilities": [
+          "attack"
+        ],
+        "movementProfile": "airFlyer",
+        "tuning": {
+          "supplyCost": 2,
+          "sight": 11,
+          "buildTime": 33
+        }
+      },
+      {
+        "defId": "commandCenter",
+        "startAttributes": {
+          "health": 1500,
+          "armour": 1
+        },
+        "startTags": [
+          "mechanical",
+          "armored",
+          "structure"
+        ],
+        "movementProfile": "staticStructure",
+        "tuning": {
+          "supplyCost": 0,
+          "sight": 11,
+          "buildTime": 100
+        }
+      },
+      {
+        "defId": "supplyDepot",
+        "startAttributes": {
+          "health": 400,
+          "armour": 1
+        },
+        "startTags": [
+          "mechanical",
+          "armored",
+          "structure"
+        ],
+        "movementProfile": "staticStructure",
+        "tuning": {
+          "supplyCost": 0,
+          "sight": 9,
+          "buildTime": 30
+        }
+      },
+      {
+        "defId": "barracks",
+        "startAttributes": {
+          "health": 1000,
+          "armour": 1
+        },
+        "startTags": [
+          "mechanical",
+          "armored",
+          "structure"
+        ],
+        "movementProfile": "staticStructure",
+        "tuning": {
+          "supplyCost": 0,
+          "sight": 9,
+          "buildTime": 65
+        }
+      },
+      {
+        "defId": "factory",
+        "startAttributes": {
+          "health": 1250,
+          "armour": 1
+        },
+        "startTags": [
+          "mechanical",
+          "armored",
+          "structure"
+        ],
+        "movementProfile": "staticStructure",
+        "tuning": {
+          "supplyCost": 0,
+          "sight": 9,
+          "buildTime": 60
+        }
+      },
+      {
+        "defId": "nexus",
+        "startAttributes": {
+          "health": 1000,
+          "shields": 1000,
+          "energy": 50,
+          "armour": 1
+        },
+        "maxAttributes": {
+          "energy": 200
+        },
+        "startTags": [
+          "armored",
+          "structure"
+        ],
+        "startAbilities": [
+          "chronoBoost"
+        ],
+        "movementProfile": "staticStructure",
+        "tuning": {
+          "supplyCost": 0,
+          "sight": 11,
+          "buildTime": 100
+        }
+      },
+      {
+        "defId": "pylon",
+        "startAttributes": {
+          "health": 200,
+          "shields": 200,
+          "armour": 0
+        },
+        "startTags": [
+          "armored",
+          "structure"
+        ],
+        "movementProfile": "staticStructure",
+        "tuning": {
+          "supplyCost": 0,
+          "sight": 9,
+          "buildTime": 25
+        }
+      },
+      {
+        "defId": "gateway",
+        "startAttributes": {
+          "health": 500,
+          "shields": 500,
+          "armour": 1
+        },
+        "startTags": [
+          "armored",
+          "structure"
+        ],
+        "movementProfile": "staticStructure",
+        "tuning": {
+          "supplyCost": 0,
+          "sight": 9,
+          "buildTime": 65
+        }
+      },
+      {
+        "defId": "cyberCore",
+        "startAttributes": {
+          "health": 550,
+          "shields": 550,
+          "armour": 1
+        },
+        "startTags": [
+          "armored",
+          "structure"
+        ],
+        "movementProfile": "staticStructure",
+        "tuning": {
+          "supplyCost": 0,
+          "sight": 9,
+          "buildTime": 50
+        }
+      },
+      {
+        "defId": "hatchery",
+        "startAttributes": {
+          "health": 1500,
+          "armour": 1
+        },
+        "startTags": [
+          "biological",
+          "armored",
+          "structure"
+        ],
+        "movementProfile": "staticStructure",
+        "tuning": {
+          "supplyCost": 0,
+          "sight": 10,
+          "buildTime": 100
+        }
+      },
+      {
+        "defId": "spawningPool",
+        "startAttributes": {
+          "health": 1000,
+          "armour": 1
+        },
+        "startTags": [
+          "biological",
+          "armored",
+          "structure"
+        ],
+        "movementProfile": "staticStructure",
+        "tuning": {
+          "supplyCost": 0,
+          "sight": 9,
+          "buildTime": 65
+        }
+      }
+    ],
+    "StructureDefs": [
+      {
+        "structureId": "commandCenter",
+        "footprint": [
+          "5x5"
+        ],
+        "cost": 400,
+        "currency": "minerals",
+        "entityDef": "commandCenter",
+        "refund": 300,
+        "tuning": {
+          "supply": 15,
+          "sight": 11
+        }
+      },
+      {
+        "structureId": "supplyDepot",
+        "footprint": [
+          "2x2"
+        ],
+        "cost": 100,
+        "currency": "minerals",
+        "entityDef": "supplyDepot",
+        "refund": 75,
+        "tuning": {
+          "supply": 8,
+          "sight": 2
+        }
+      },
+      {
+        "structureId": "barracks",
+        "footprint": [
+          "3x3"
+        ],
+        "cost": 150,
+        "currency": "minerals",
+        "entityDef": "barracks",
+        "refund": 112,
+        "tuning": {
+          "supply": 0,
+          "sight": 3
+        }
+      },
+      {
+        "structureId": "factory",
+        "footprint": [
+          "3x3"
+        ],
+        "cost": 150,
+        "currency": "minerals",
+        "entityDef": "factory",
+        "refund": 112,
+        "tuning": {
+          "supply": 0,
+          "sight": 3,
+          "vespeneCost": 100
+        }
+      },
+      {
+        "structureId": "nexus",
+        "footprint": [
+          "5x5"
+        ],
+        "cost": 400,
+        "currency": "minerals",
+        "entityDef": "nexus",
+        "refund": 300,
+        "tuning": {
+          "supply": 15,
+          "sight": 11
+        }
+      },
+      {
+        "structureId": "pylon",
+        "footprint": [
+          "2x2"
+        ],
+        "cost": 100,
+        "currency": "minerals",
+        "entityDef": "pylon",
+        "refund": 75,
+        "tuning": {
+          "supply": 8,
+          "sight": 9
+        }
+      },
+      {
+        "structureId": "gateway",
+        "footprint": [
+          "3x3"
+        ],
+        "cost": 150,
+        "currency": "minerals",
+        "entityDef": "gateway",
+        "refund": 112,
+        "tuning": {
+          "supply": 0,
+          "sight": 9
+        }
+      },
+      {
+        "structureId": "cyberCore",
+        "footprint": [
+          "3x3"
+        ],
+        "cost": 150,
+        "currency": "minerals",
+        "entityDef": "cyberCore",
+        "refund": 112,
+        "tuning": {
+          "supply": 0,
+          "sight": 9
+        }
+      },
+      {
+        "structureId": "hatchery",
+        "footprint": [
+          "5x5"
+        ],
+        "cost": 300,
+        "currency": "minerals",
+        "entityDef": "hatchery",
+        "refund": 225,
+        "tuning": {
+          "supply": 6,
+          "sight": 10
+        }
+      },
+      {
+        "structureId": "spawningPool",
+        "footprint": [
+          "3x3"
+        ],
+        "cost": 200,
+        "currency": "minerals",
+        "entityDef": "spawningPool",
+        "refund": 150,
+        "tuning": {
+          "supply": 0,
+          "sight": 9
+        }
+      }
+    ],
+    "TechDefs": [
+      {
+        "techId": "infantryWeapons1",
+        "requires": [],
+        "cost": 100,
+        "seconds": 160,
+        "unlocks": [
+          "infantryWeapons1"
+        ]
+      },
+      {
+        "techId": "stimpackTech",
+        "requires": [],
+        "cost": 100,
+        "seconds": 170,
+        "unlocks": [
+          "stimpack"
+        ]
+      },
+      {
+        "techId": "combatShield",
+        "requires": [],
+        "cost": 100,
+        "seconds": 110,
+        "unlocks": [
+          "combatShield"
+        ]
+      },
+      {
+        "techId": "warpGate",
+        "requires": [],
+        "cost": 50,
+        "seconds": 160,
+        "unlocks": [
+          "warpGate"
+        ]
+      },
+      {
+        "techId": "blinkTech",
+        "requires": [],
+        "cost": 150,
+        "seconds": 170,
+        "unlocks": [
+          "blink"
+        ]
+      },
+      {
+        "techId": "psionicStormTech",
+        "requires": [],
+        "cost": 200,
+        "seconds": 110,
+        "unlocks": [
+          "psionicStorm"
+        ]
+      },
+      {
+        "techId": "metabolicBoost",
+        "requires": [],
+        "cost": 100,
+        "seconds": 110,
+        "unlocks": [
+          "metabolicBoost"
+        ]
+      },
+      {
+        "techId": "glialReconstitution",
+        "requires": [],
+        "cost": 100,
+        "seconds": 110,
+        "unlocks": [
+          "glialReconstitution"
+        ]
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "creepZone",
+        "volume": "creepRadius",
+        "properties": [
+          {
+            "property": "isCreep",
+            "value": true
+          }
+        ],
+        "enterEffect": "creepSpeedBuff",
+        "leaveEffect": "creepSpeedBuff"
+      },
+      {
+        "zoneId": "pylonPowerField",
+        "volume": "powerRadius",
+        "properties": [
+          {
+            "property": "powered",
+            "value": true
+          }
+        ],
+        "enterEffect": "powerFieldBuff",
+        "leaveEffect": "powerFieldBuff"
+      },
+      {
+        "zoneId": "highGround",
+        "volume": "cliffPlateau",
+        "properties": [
+          {
+            "property": "elevation",
+            "value": 1
+          }
+        ],
+        "enterEffect": "highGroundBuff",
+        "leaveEffect": "highGroundBuff"
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "fighting-spirit",
+        "map": "fighting-spirit",
+        "tags": [
+          "1v1",
+          "ladder"
+        ]
+      },
+      {
+        "levelId": "cloud-kingdom",
+        "map": "cloud-kingdom",
+        "tags": [
+          "1v1",
+          "ladder"
+        ]
+      },
+      {
+        "levelId": "liberation-day",
+        "map": "mar-sara-01",
+        "next": [
+          "zero-hour"
+        ],
+        "tags": [
+          "campaign"
+        ]
+      },
+      {
+        "levelId": "zero-hour",
+        "map": "mar-sara-02",
+        "next": [
+          "all-in"
+        ],
+        "tags": [
+          "campaign"
+        ]
+      },
+      {
+        "levelId": "all-in",
+        "map": "char-final",
+        "next": [],
+        "tags": [
+          "campaign",
+          "boss"
+        ]
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "destroyHatcheries",
+        "counts": {
+          "event": "Died",
+          "target": "hatchery"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "reward": 100,
+        "lists": [
+          "primary"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "holdOut",
+        "counts": {
+          "event": "TimerExpired",
+          "target": "mission"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "reward": 200,
+        "lists": [
+          "primary"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "rescueMarines",
+        "counts": {
+          "event": "TriggerEntered",
+          "target": "marineSquad"
+        },
+        "required": 3,
+        "perPlayer": true,
+        "reward": 50,
+        "lists": [
+          "bonus"
+        ],
+        "total": false
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "unitAttackMove",
+        "behaviour": "auto-acquire-enemies",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "attack",
+          "stimpack"
+        ]
+      },
+      {
+        "aiId": "workerAutoHarvest",
+        "behaviour": "gather-nearest-minerals",
+        "senses": [
+          "sight"
+        ],
+        "abilities": []
+      },
+      {
+        "aiId": "skirmishCommander",
+        "behaviour": "macro-build-and-attack-waves",
+        "senses": [
+          "sight"
+        ],
+        "abilities": []
+      }
+    ]
+  },
+  "tuningNote": "Numbers combine StarCraft II's published unit/building stats (HP, shields, armour, supply, movement speed in tiles per second, build times in Blizzard seconds) with scenario-aligned weapon damage values (gaussRifleHit 10, punisherGrenadeHit 20, clawsHit 20) and mineral/vespene costs.",
+  "tuningGaps": [
+    "StructureDefs and TechDefs only support a single cost/currency field, so dual-resource costs (minerals + vespene gas) cannot be expressed natively without storing vespeneCost in tuning.",
+    "EntityDefs has no built-in mineralCost, vespeneCost, supplyCost, sight, or buildTime fields for trainable units (all must live in tuning).",
+    "EffectDefs has damageType and resistedBy, but no tag-conditional bonus damage multipliers (e.g. Marauder +10 vs armored, Hellion bonus vs light).",
+    "AttributeDefs has no passive regeneration rate or out-of-combat delay (needed for Protoss shield recharge, Zerg HP regen, and caster energy regen)."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do different view of the world per player (fog of war) (needed by Line of sight). Check the limits before building.",
+        "ids": [
+          "per-player-vision"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do tens of thousands of simulated things (needed by this game). Check the limits before building.",
+        "ids": [
+          "many-entities"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to StructureRemoved (from Building).",
+        "ids": [
+          "building",
+          "StructureRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CellsRevealed (from Line of sight).",
+        "ids": [
+          "vision",
+          "CellsRevealed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to QueueChanged (from Queues).",
+        "ids": [
+          "queues",
+          "QueueChanged"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine has no built-in deterministic lockstep simulation; Forge's adapter has to provide it (needed by the Deterministic lockstep rule).",
+        "ids": [
+          "lockstep"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for OutcomeReached and not all have an order, so they run in file order.",
+        "ids": [
+          "OutcomeReached"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "zones",
+      "levels",
+      "building",
+      "motion",
+      "vision",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "pathfinding",
+      "economy",
+      "triggers",
+      "objectives",
+      "tallies",
+      "win",
+      "research",
+      "progression",
+      "queues"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "levels",
+      "building",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "economy",
+      "objectives",
+      "win",
+      "progression",
+      "motion",
+      "vision",
+      "pathfinding",
+      "zones",
+      "triggers",
+      "tallies",
+      "research",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "queues",
+      "selection"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "per-player-vision",
+        "name": "Different view of the world per player (fog of war)",
+        "by": "Line of sight",
+        "support": "partial"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "many-entities",
+        "name": "Tens of thousands of simulated things",
+        "by": "this game",
+        "support": "partial"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "lockstep",
+        "name": "Deterministic lockstep simulation",
+        "by": "the Deterministic lockstep rule",
+        "support": "build"
+      }
+    ],
+    "usedSystems": 37,
+    "totalSystems": 81,
+    "usedPercent": 46,
+    "usedModules": 24,
+    "totalModules": 68,
+    "extensionCount": 4,
+    "extensionSystems": 1,
+    "scenarios": [
+      {
+        "name": "Terran macro: harvest minerals with a held interaction, place supply depot and barracks (refusing footprint overlap), and train a marine from the production queue",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "supplyDepot",
+              "at": "2,2",
+              "facing": "south"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "supply-from-structure",
+            "send": "AddTally",
+            "fields": {
+              "name": "supplyCap",
+              "for": "p1",
+              "amount": 8
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "vision-on-build",
+            "send": "RevealCells",
+            "fields": {
+              "keep": true,
+              "playerId": "p1",
+              "cells": [
+                "0,2",
+                "1,1",
+                "1,2",
+                "1,3",
+                "2,0",
+                "2,1",
+                "2,2",
+                "2,3",
+                "2,4",
+                "3,1",
+                "3,2",
+                "3,3",
+                "4,2"
+              ]
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "building.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "supplyDepot",
+              "entityId": "supplyDepot#1",
+              "owner": "p1",
+              "at": "2,2"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "min1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "min1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "harvest-return",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "minerals",
+              "amount": 5,
+              "playerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "barracks",
+              "at": "3,3",
+              "facing": "south"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "barracks",
+              "at": "5,5",
+              "facing": "south"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "vision-on-build",
+            "send": "RevealCells",
+            "fields": {
+              "keep": true,
+              "playerId": "p1",
+              "cells": [
+                "2,5",
+                "3,3",
+                "3,4",
+                "3,5",
+                "3,6",
+                "3,7",
+                "4,3",
+                "4,4",
+                "4,5",
+                "4,6",
+                "4,7",
+                "5,2",
+                "5,3",
+                "5,4",
+                "5,5",
+                "5,6",
+                "5,7",
+                "5,8",
+                "6,3",
+                "6,4",
+                "6,5",
+                "6,6",
+                "6,7",
+                "7,3",
+                "7,4",
+                "7,5",
+                "7,6",
+                "7,7",
+                "8,5"
+              ]
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "building.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "barracks",
+              "entityId": "barracks#1",
+              "owner": "p1",
+              "at": "5,5"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "barracks#1",
+              "queue": "production",
+              "defId": "marine",
+              "cost": 25
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "AdvanceQueue",
+            "fields": {
+              "holder": "barracks#1",
+              "queue": "production",
+              "amount": 25
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "train-unit-done",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "marine",
+              "at": "5,5",
+              "owner": "p1"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "train-unit-done",
+            "send": "AddTally",
+            "fields": {
+              "name": "supplyUsed",
+              "for": "p1",
+              "amount": 1
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "barracks#1",
+              "queue": "production"
+            },
+            "on": "QueueItemDone"
+          }
+        ],
+        "events": [
+          "StructurePlaced",
+          "CurrencyChanged",
+          "TallyChanged",
+          "CellsRevealed",
+          "EntitySpawned",
+          "Interacted",
+          "TimerExpired",
+          "InteractionCompleted",
+          "CurrencyChanged",
+          "StructurePlaced",
+          "CurrencyChanged",
+          "CellsRevealed",
+          "EntitySpawned",
+          "QueueChanged",
+          "QueueItemDone",
+          "EntitySpawned",
+          "TallyChanged",
+          "QueueChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "1v1 combat and elimination: control group selection, move fog-of-war reveal, shields soak and armour resistance, and destroying the last enemy structure wins the match",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SelectUnits",
+            "fields": {
+              "playerId": "p1",
+              "entities": [
+                "marine#1",
+                "marauder#1"
+              ],
+              "group": "1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveEntity",
+            "fields": {
+              "entityId": "marine#1",
+              "to": "10,10"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "vision-on-move",
+            "send": "RevealCells",
+            "fields": {
+              "keep": true,
+              "playerId": "p1",
+              "cells": [
+                "8,10",
+                "9,9",
+                "9,10",
+                "9,11",
+                "10,8",
+                "10,9",
+                "10,10",
+                "10,11",
+                "10,12",
+                "11,9",
+                "11,10",
+                "11,11",
+                "12,10"
+              ]
+            },
+            "on": "EntityMoved"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "gaussRifleHit",
+              "target": "stalker#1",
+              "source": "marine#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "punisherGrenadeHit",
+              "target": "cc#2",
+              "source": "marauder#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "cc#2",
+              "cause": "health",
+              "by": "marauder#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "supply-lost-on-death",
+            "send": "AddTally",
+            "fields": {
+              "name": "supplyCap",
+              "for": "p2",
+              "amount": -15
+            },
+            "on": "Died"
+          },
+          {
+            "link": "building.remove-destroyed",
+            "send": "RemoveStructure",
+            "fields": {
+              "entityId": "cc#2"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "team1",
+              "loser": "",
+              "reason": "all enemy structures destroyed"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "mission-close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "all enemy structures destroyed"
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "UnitsSelected",
+          "EntityMoved",
+          "CellsRevealed",
+          "Hit",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "TallyChanged",
+          "StructureRemoved",
+          "OutcomeReached",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Active unit abilities: Stimpack applies timed tag and self-damage then expires after 11 s; Blink teleports and refuses while on cooldown",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "marine#1",
+              "abilityId": "stimpack",
+              "target": "marine#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "stimpack-activate",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "stimpackBuff",
+              "target": "marine#1",
+              "source": "marine#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "stimpack-activate",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "stimpackCost",
+              "target": "marine#1",
+              "source": "marine#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "marine#1",
+              "tag": "stimmed"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "stalker#1",
+              "abilityId": "blink",
+              "target": "12,8"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "blink-teleport",
+            "send": "Teleport",
+            "fields": {
+              "resetVelocity": false,
+              "entityId": "stalker#1",
+              "at": "12,8"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "stalker#1",
+              "abilityId": "blink",
+              "target": "14,10"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "attributes.effect-ends",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "stimpackBuff",
+              "target": "marine#1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "marine#1",
+              "tag": "stimmed"
+            },
+            "on": "EffectRemoved"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "stalker#1",
+              "abilityId": "blink",
+              "target": "14,10"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "blink-teleport",
+            "send": "Teleport",
+            "fields": {
+              "resetVelocity": false,
+              "entityId": "stalker#1",
+              "at": "14,10"
+            },
+            "on": "AbilityActivated"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "TagChanged",
+          "AbilityActivated",
+          "Teleported",
+          "TimerExpired",
+          "EffectRemoved",
+          "TagChanged",
+          "AbilityActivated",
+          "Teleported"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Protoss macro and tech tree: Chrono Boost spends Nexus energy to finish a Zealot in the Gateway queue (refused when out of energy), and Cybernetics Core research unlocks Warp Gate",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "nexus#1",
+              "abilityId": "chronoBoost",
+              "target": "gateway#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "chrono-boost-queue",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "production",
+              "amount": 10,
+              "holder": "gateway#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "nexus#1",
+              "attribute": "energy",
+              "by": -50,
+              "source": "chronoBoost"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "train-unit-done",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "zealot",
+              "at": "6,6",
+              "owner": "p1"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "train-unit-done",
+            "send": "AddTally",
+            "fields": {
+              "name": "supplyUsed",
+              "for": "p1",
+              "amount": 2
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "gateway#1",
+              "queue": "production"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "nexus#1",
+              "abilityId": "chronoBoost",
+              "target": "gateway#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "AdvanceQueue",
+            "fields": {
+              "holder": "cyberCore#1",
+              "queue": "research",
+              "amount": 10
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "research-done",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "warpGate",
+              "for": "team1"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "cyberCore#1",
+              "queue": "research"
+            },
+            "on": "QueueItemDone"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "QueueItemDone",
+          "AttributeChanged",
+          "EntitySpawned",
+          "TallyChanged",
+          "QueueChanged",
+          "QueueItemDone",
+          "Unlocked",
+          "QueueChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Queue cancellation and supply refund: cancelling the head of a Barracks production queue clears its progress (invalid index refused), and a Marauder dying frees its 2 supply",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CancelQueued",
+            "fields": {
+              "holder": "barracks#1",
+              "queue": "production",
+              "index": 0
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "CancelQueued",
+            "fields": {
+              "holder": "barracks#1",
+              "queue": "production",
+              "index": 5
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "clawsHit",
+              "target": "marauder#1",
+              "source": "zergling#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "marauder#1",
+              "cause": "health",
+              "by": "zergling#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "unit-supply-freed",
+            "send": "AddTally",
+            "fields": {
+              "name": "supplyUsed",
+              "for": "p1",
+              "amount": -2
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "QueueChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Campaign mission flow: loading a mission opens the round scope, completing all objectives declares player victory, awards Profile XP, and closes the round while preserving saved Profile and WorldFlags",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "liberation-day"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "mission-open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "liberation-day"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "scenario",
+            "send": "AdvanceObjective",
+            "fields": {
+              "playerId": "p1",
+              "objectiveId": "destroyHatcheries",
+              "amount": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "CompleteObjective",
+            "fields": {
+              "playerId": "p1",
+              "objectiveId": "destroyHatcheries"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "rule:win-objectives",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "objectives done"
+            },
+            "on": "ObjectiveCompleted"
+          },
+          {
+            "link": "mission-close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "objectives done"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "amount": 100,
+              "reason": "mission complete",
+              "playerId": "p1"
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "ObjectiveUpdated",
+          "ObjectiveCompleted",
+          "OutcomeReached",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

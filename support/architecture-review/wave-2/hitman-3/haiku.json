@@ -1,0 +1,6087 @@
+{
+  "id": "hitman-3",
+  "name": "Hitman 3",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 2)"
+  },
+  "type": "Stealth sandbox: assassination missions with disguises and NPC routines",
+  "preset": "survival_horror",
+  "engine": "ue",
+  "players": "1",
+  "summary": "Agent 47 works through open mission sandboxes (a palm estate in Dubai, a market in Chongqing) where guards and the mark follow daily routines. He changes outfits to pass checks, kills the mark by accident, garrote or pistol, strips outfits from bodies, extracts, and each contract is graded by whether anyone saw him.",
+  "settings": {
+    "view": "third-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "run",
+    "save": "checkpoint",
+    "world": "match",
+    "time": "calendar",
+    "players": "solo"
+  },
+  "modules": [
+    "motion",
+    "combat",
+    "ai",
+    "perception",
+    "pathfinding",
+    "hazards",
+    "pickups",
+    "interaction",
+    "spawning",
+    "calendar",
+    "levels",
+    "objectives",
+    "checks",
+    "tallies",
+    "scoring",
+    "win"
+  ],
+  "strategies": [
+    "move-character",
+    "calc-add-multiply",
+    "spawn-fixed",
+    "points-objective",
+    "win-any",
+    "win-objectives",
+    "win-lives-out",
+    "payout-table"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-objectives",
+        "win-lives-out"
+      ]
+    },
+    "win-objectives": {
+      "side": "player"
+    },
+    "win-lives-out": {
+      "side": "player"
+    },
+    "payout-table": {
+      "reads": [
+        "Tallies",
+        "Outcome"
+      ],
+      "currency": "contractPay",
+      "grades": [
+        {
+          "grade": "Silent Assassin",
+          "when": "Outcome.winner == 'player' and default(Tallies['game']['sightings'].value, 0) == 0",
+          "payout": 3
+        },
+        {
+          "grade": "Seen",
+          "when": "Outcome.winner == 'player'",
+          "payout": 1
+        },
+        {
+          "grade": "Failed",
+          "when": "true",
+          "payout": 0
+        }
+      ]
+    }
+  },
+  "lifetimes": {},
+  "needs": [],
+  "tags": {},
+  "links": [
+    {
+      "id": "mission-open",
+      "on": "LevelLoaded",
+      "send": "StartScope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "id": "mission-setup",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "event.scope == 'round'"
+      },
+      "sends": [
+        {
+          "send": "SetLives",
+          "set": {
+            "pool": "game",
+            "left": 1
+          }
+        },
+        {
+          "send": "SkipTo",
+          "set": {
+            "day": 1,
+            "timeOfDay": 9
+          }
+        },
+        {
+          "send": "AssignObjectives",
+          "set": {
+            "playerId": "all",
+            "listId": "contract"
+          }
+        },
+        {
+          "send": "EquipWeapon",
+          "map": {
+            "playerId": "Players.playerId"
+          },
+          "set": {
+            "weaponId": "silverballer"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "missionClock",
+            "seconds": 2700
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "missionMinute",
+            "seconds": 60,
+            "every": 60
+          }
+        }
+      ],
+      "order": 1
+    },
+    {
+      "id": "mission-minute",
+      "on": "TimerExpired",
+      "send": "AdvanceTime",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'missionMinute'"
+      },
+      "set": {
+        "minutes": 1,
+        "reason": "clock"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "mission-timeout",
+      "on": "TimerExpired",
+      "send": "DeclareOutcome",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'missionClock'"
+      },
+      "set": {
+        "winner": "crew",
+        "loser": "player",
+        "reason": "out of time"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "disguise-on-sight",
+      "on": "Perceived",
+      "send": "RollCheck",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.target, 'disguised') and hasTag(event.entityId, 'guard')"
+      },
+      "map": {
+        "playerId": "Players.playerId",
+        "entityId": "event.target"
+      },
+      "set": {
+        "checkId": "guard-spot"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "alarm-on-sight",
+      "on": "Perceived",
+      "send": "SetAiGoal",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "not hasTag(event.target, 'disguised') and hasTag(event.entityId, 'guard')"
+      },
+      "set": {
+        "group": "guards",
+        "goal": "alert"
+      },
+      "map": {
+        "target": "event.target"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "alarm-after-check",
+      "on": "CheckRolled",
+      "send": "SetAiGoal",
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "event.checkId == 'guard-spot' and event.passed == false"
+      },
+      "set": {
+        "group": "guards",
+        "goal": "alert"
+      },
+      "map": {
+        "target": "Players.entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "sightings",
+      "on": "AiGoalChanged",
+      "send": "AddTally",
+      "if": {
+        "reads": [],
+        "test": "event.goal == 'alert'"
+      },
+      "set": {
+        "for": "game",
+        "name": "sightings",
+        "amount": 1
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "hit-damage",
+      "on": "Hit",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "WeaponDefs"
+        ],
+        "test": "exists(WeaponDefs[event.weaponId].damageEffect)"
+      },
+      "map": {
+        "effectId": "WeaponDefs[event.weaponId].damageEffect",
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "accident-kill",
+      "on": "HazardTriggered",
+      "send": "Kill",
+      "map": {
+        "entityId": "event.victim",
+        "by": "event.entityId"
+      },
+      "set": {
+        "cause": "accident"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "body-tag",
+      "on": "Died",
+      "send": "AddTag",
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'guard'"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "set": {
+        "tag": "body"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "strip-outfit",
+      "on": "InteractionCompleted",
+      "send": "AddItem",
+      "if": {
+        "reads": [
+          "Tags",
+          "EntityRegistry"
+        ],
+        "test": "hasTag(event.entityId, 'body') and EntityRegistry[event.entityId].defId == 'guard'"
+      },
+      "map": {
+        "containerId": "Players.entityId"
+      },
+      "set": {
+        "itemId": "guardOutfit",
+        "count": 1
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "mark-down",
+      "on": "Died",
+      "send": "CompleteObjective",
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'target'"
+      },
+      "set": {
+        "objectiveId": "eliminate-target"
+      },
+      "map": {
+        "playerId": "Players.playerId"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "exit-done",
+      "on": "LevelCompleted",
+      "send": "CompleteObjective",
+      "set": {
+        "objectiveId": "exit-mission"
+      },
+      "map": {
+        "playerId": "Players.playerId"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "extract",
+      "on": "InteractionCompleted",
+      "send": "CompleteLevel",
+      "if": {
+        "reads": [
+          "Tags",
+          "LevelState"
+        ],
+        "test": "hasTag(event.entityId, 'extraction')"
+      },
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "use": "vitals.death-costs-life",
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'agent47'"
+      },
+      "set": {
+        "pool": "game",
+        "count": 1
+      },
+      "order": 1
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Mission start: LoadLevel opens the mission scope, which sets one life, sets the clock to 09:00, starts the mission clock and the minute timer, deals the contract objectives and equips the silverballer",
+      "state": {
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "",
+            "loaded": false,
+            "completed": false,
+            "occupants": [],
+            "offered": ""
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Agent 47",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "agent47"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "agent47",
+            "defId": "agent47",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "agent47",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "agent47",
+            "slots": [],
+            "selected": null,
+            "filter": null
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "",
+            "timeOfDay": 6,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "ClockState": [
+          {
+            "scales": {},
+            "paused": false,
+            "now": 0,
+            "realNow": 0
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "silverballer",
+            "ability": "shoot",
+            "damageEffect": "pistolShot",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "garrote",
+            "ability": "garrote",
+            "damageEffect": "garrote",
+            "range": "melee"
+          },
+          {
+            "weaponId": "guardRifle",
+            "ability": "guardShoot",
+            "damageEffect": "guardShot",
+            "range": "ranged"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "pistolShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "garrote",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1000,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "guardDisguise"
+            ],
+            "reverts": false
+          },
+          {
+            "effectId": "chefDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "chefDisguise"
+            ],
+            "reverts": false
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shoot",
+            "cost": 0,
+            "cooldown": 1,
+            "effects": [
+              "pistolShot"
+            ],
+            "tags": [
+              "attack",
+              "player"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "garrote",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "garrote"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "guardShoot",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "guardShot"
+            ],
+            "tags": [
+              "attack",
+              "enemy"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "stealth",
+            "min": 0,
+            "max": 10,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "agent47",
+            "prefab": "agent47",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "stealth": 4
+            },
+            "startAbilities": [
+              "shoot",
+              "garrote"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "agent",
+            "livesCost": 1,
+            "startLoadout": {
+              "weapon": "silverballer"
+            },
+            "maxAttributes": {
+              "health": 100
+            },
+            "tuning": {
+              "crouchSpeed": 1.8,
+              "sightRange": 0
+            }
+          },
+          {
+            "defId": "guard",
+            "prefab": "guard",
+            "startTags": [
+              "guard",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "guardShoot"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 50
+            },
+            "tuning": {
+              "sightRange": 18,
+              "hearingRange": 10
+            }
+          },
+          {
+            "defId": "target",
+            "prefab": "target",
+            "startTags": [
+              "target",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 60
+            },
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 60
+            },
+            "tuning": {
+              "lunchHour": 12
+            }
+          },
+          {
+            "defId": "chandelier",
+            "prefab": "chandelier",
+            "startTags": [
+              "hazard"
+            ],
+            "startAttributes": {},
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "tuning": {
+              "fallSeconds": 2
+            }
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "guardOutfit",
+            "stack": 1,
+            "useEffect": "guardDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          },
+          {
+            "itemId": "chefOutfit",
+            "stack": 1,
+            "useEffect": "chefDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "eliminate-target",
+            "counts": {
+              "event": "Died",
+              "target": "target"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          },
+          {
+            "objectiveId": "exit-mission",
+            "counts": {
+              "event": "LevelCompleted",
+              "target": "dubai-palm"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "dubai-palm",
+            "map": "dubai-palm",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          },
+          {
+            "levelId": "chongqing-market",
+            "map": "chongqing-market",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "guard-spot",
+            "skill": "stealth",
+            "difficulty": 8,
+            "kind": "white",
+            "dice": 2,
+            "sides": 6,
+            "critOn": {
+              "pass": 12,
+              "fail": 2
+            }
+          }
+        ],
+        "HazardDefs": [
+          {
+            "hazardId": "chandelier",
+            "effect": "",
+            "interval": 0
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "contractPay",
+            "start": 0,
+            "max": 999999,
+            "keptAcross": [
+              "saved"
+            ]
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 2700,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 1,
+            "tuning": {
+              "missionMinute": 60
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "dubai-palm"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "dubai-palm"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "dubai-palm"
+          }
+        },
+        {
+          "send": "SetLives",
+          "fields": {
+            "pool": "game",
+            "left": 1
+          }
+        },
+        {
+          "send": "SkipTo",
+          "fields": {
+            "day": 1,
+            "timeOfDay": 9
+          }
+        },
+        {
+          "send": "AssignObjectives",
+          "fields": {
+            "playerId": "all",
+            "listId": "contract"
+          }
+        },
+        {
+          "send": "EquipWeapon",
+          "fields": {
+            "playerId": "p1",
+            "weaponId": "silverballer"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "missionClock",
+            "seconds": 2700
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "missionMinute",
+            "seconds": 60,
+            "every": 60
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "dubai-palm"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "dubai-palm"
+          }
+        }
+      ],
+      "expectState": [
+        "LevelState['main'].levelId == 'dubai-palm'",
+        "Lives['game'].left == 1",
+        "Calendar.timeOfDay == 9",
+        "ObjectiveState['p1']['eliminate-target'].done == false",
+        "ObjectiveState['p1']['exit-mission'].done == false"
+      ],
+      "random": 0.3
+    },
+    {
+      "name": "Disguise holds: the agent puts on a guard outfit (its useEffect grants the disguised tag), a guard sees him, the spot check is rolled and passes, and no alarm is raised",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Agent 47",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "agent47"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "agent47",
+            "defId": "agent47",
+            "owner": "p1"
+          },
+          {
+            "entityId": "guard#1",
+            "defId": "guard",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "agent47",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "guard#1",
+            "tags": [
+              "guard",
+              "enemy"
+            ]
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "agent47",
+            "slots": [
+              {
+                "itemId": "guardOutfit",
+                "count": 1
+              }
+            ],
+            "selected": null,
+            "filter": null
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "agent47",
+            "attribute": "health",
+            "base": 100,
+            "current": 100,
+            "max": 100,
+            "soaked": 0,
+            "lastChange": 0
+          },
+          {
+            "entityId": "agent47",
+            "attribute": "stealth",
+            "base": 4,
+            "current": 4,
+            "max": 4,
+            "soaked": 0,
+            "lastChange": 0
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "eliminate-target",
+            "count": 0,
+            "done": false,
+            "fake": false
+          },
+          {
+            "playerId": "p1",
+            "objectiveId": "exit-mission",
+            "count": 0,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "silverballer",
+            "ability": "shoot",
+            "damageEffect": "pistolShot",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "garrote",
+            "ability": "garrote",
+            "damageEffect": "garrote",
+            "range": "melee"
+          },
+          {
+            "weaponId": "guardRifle",
+            "ability": "guardShoot",
+            "damageEffect": "guardShot",
+            "range": "ranged"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "pistolShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "garrote",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1000,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "guardDisguise"
+            ],
+            "reverts": false
+          },
+          {
+            "effectId": "chefDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "chefDisguise"
+            ],
+            "reverts": false
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shoot",
+            "cost": 0,
+            "cooldown": 1,
+            "effects": [
+              "pistolShot"
+            ],
+            "tags": [
+              "attack",
+              "player"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "garrote",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "garrote"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "guardShoot",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "guardShot"
+            ],
+            "tags": [
+              "attack",
+              "enemy"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "stealth",
+            "min": 0,
+            "max": 10,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "agent47",
+            "prefab": "agent47",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "stealth": 4
+            },
+            "startAbilities": [
+              "shoot",
+              "garrote"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "agent",
+            "livesCost": 1,
+            "startLoadout": {
+              "weapon": "silverballer"
+            },
+            "maxAttributes": {
+              "health": 100
+            },
+            "tuning": {
+              "crouchSpeed": 1.8,
+              "sightRange": 0
+            }
+          },
+          {
+            "defId": "guard",
+            "prefab": "guard",
+            "startTags": [
+              "guard",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "guardShoot"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 50
+            },
+            "tuning": {
+              "sightRange": 18,
+              "hearingRange": 10
+            }
+          },
+          {
+            "defId": "target",
+            "prefab": "target",
+            "startTags": [
+              "target",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 60
+            },
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 60
+            },
+            "tuning": {
+              "lunchHour": 12
+            }
+          },
+          {
+            "defId": "chandelier",
+            "prefab": "chandelier",
+            "startTags": [
+              "hazard"
+            ],
+            "startAttributes": {},
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "tuning": {
+              "fallSeconds": 2
+            }
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "guardOutfit",
+            "stack": 1,
+            "useEffect": "guardDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          },
+          {
+            "itemId": "chefOutfit",
+            "stack": 1,
+            "useEffect": "chefDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "eliminate-target",
+            "counts": {
+              "event": "Died",
+              "target": "target"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          },
+          {
+            "objectiveId": "exit-mission",
+            "counts": {
+              "event": "LevelCompleted",
+              "target": "dubai-palm"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "dubai-palm",
+            "map": "dubai-palm",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          },
+          {
+            "levelId": "chongqing-market",
+            "map": "chongqing-market",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "guard-spot",
+            "skill": "stealth",
+            "difficulty": 8,
+            "kind": "white",
+            "dice": 2,
+            "sides": 6,
+            "critOn": {
+              "pass": 12,
+              "fail": 2
+            }
+          }
+        ],
+        "HazardDefs": [
+          {
+            "hazardId": "chandelier",
+            "effect": "",
+            "interval": 0
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "contractPay",
+            "start": 0,
+            "max": 999999,
+            "keptAcross": [
+              "saved"
+            ]
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 2700,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 1,
+            "tuning": {
+              "missionMinute": 60
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "agent47",
+            "itemId": "guardOutfit"
+          }
+        },
+        {
+          "id": "Perceived",
+          "payload": {
+            "entityId": "guard#1",
+            "target": "agent47",
+            "how": "sight"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "agent47",
+            "itemId": "guardOutfit"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "guardDisguise",
+            "target": "agent47"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "guard-spot",
+            "entityId": "agent47"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "agent47",
+            "itemId": "guardOutfit"
+          }
+        },
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "playerId": "p1",
+            "checkId": "guard-spot",
+            "passed": true
+          }
+        }
+      ],
+      "expectState": [
+        "hasTag('agent47', 'disguised')",
+        "default(Tallies['game']['sightings'].value, 0) == 0"
+      ],
+      "random": 0.9
+    },
+    {
+      "name": "Unmasked: a guard sees the agent with no disguise, the group goes to alert, and the sighting is tallied",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Agent 47",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "agent47"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "agent47",
+            "defId": "agent47",
+            "owner": "p1"
+          },
+          {
+            "entityId": "guard#1",
+            "defId": "guard",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "agent47",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "guard#1",
+            "tags": [
+              "guard",
+              "enemy"
+            ]
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "eliminate-target",
+            "count": 0,
+            "done": false,
+            "fake": false
+          },
+          {
+            "playerId": "p1",
+            "objectiveId": "exit-mission",
+            "count": 0,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "silverballer",
+            "ability": "shoot",
+            "damageEffect": "pistolShot",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "garrote",
+            "ability": "garrote",
+            "damageEffect": "garrote",
+            "range": "melee"
+          },
+          {
+            "weaponId": "guardRifle",
+            "ability": "guardShoot",
+            "damageEffect": "guardShot",
+            "range": "ranged"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "pistolShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "garrote",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1000,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "guardDisguise"
+            ],
+            "reverts": false
+          },
+          {
+            "effectId": "chefDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "chefDisguise"
+            ],
+            "reverts": false
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shoot",
+            "cost": 0,
+            "cooldown": 1,
+            "effects": [
+              "pistolShot"
+            ],
+            "tags": [
+              "attack",
+              "player"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "garrote",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "garrote"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "guardShoot",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "guardShot"
+            ],
+            "tags": [
+              "attack",
+              "enemy"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "stealth",
+            "min": 0,
+            "max": 10,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "agent47",
+            "prefab": "agent47",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "stealth": 4
+            },
+            "startAbilities": [
+              "shoot",
+              "garrote"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "agent",
+            "livesCost": 1,
+            "startLoadout": {
+              "weapon": "silverballer"
+            },
+            "maxAttributes": {
+              "health": 100
+            },
+            "tuning": {
+              "crouchSpeed": 1.8,
+              "sightRange": 0
+            }
+          },
+          {
+            "defId": "guard",
+            "prefab": "guard",
+            "startTags": [
+              "guard",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "guardShoot"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 50
+            },
+            "tuning": {
+              "sightRange": 18,
+              "hearingRange": 10
+            }
+          },
+          {
+            "defId": "target",
+            "prefab": "target",
+            "startTags": [
+              "target",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 60
+            },
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 60
+            },
+            "tuning": {
+              "lunchHour": 12
+            }
+          },
+          {
+            "defId": "chandelier",
+            "prefab": "chandelier",
+            "startTags": [
+              "hazard"
+            ],
+            "startAttributes": {},
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "tuning": {
+              "fallSeconds": 2
+            }
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "guardOutfit",
+            "stack": 1,
+            "useEffect": "guardDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          },
+          {
+            "itemId": "chefOutfit",
+            "stack": 1,
+            "useEffect": "chefDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "eliminate-target",
+            "counts": {
+              "event": "Died",
+              "target": "target"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          },
+          {
+            "objectiveId": "exit-mission",
+            "counts": {
+              "event": "LevelCompleted",
+              "target": "dubai-palm"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "dubai-palm",
+            "map": "dubai-palm",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          },
+          {
+            "levelId": "chongqing-market",
+            "map": "chongqing-market",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "guard-spot",
+            "skill": "stealth",
+            "difficulty": 8,
+            "kind": "white",
+            "dice": 2,
+            "sides": 6,
+            "critOn": {
+              "pass": 12,
+              "fail": 2
+            }
+          }
+        ],
+        "HazardDefs": [
+          {
+            "hazardId": "chandelier",
+            "effect": "",
+            "interval": 0
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "contractPay",
+            "start": 0,
+            "max": 999999,
+            "keptAcross": [
+              "saved"
+            ]
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 2700,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 1,
+            "tuning": {
+              "missionMinute": 60
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Perceived",
+          "payload": {
+            "entityId": "guard#1",
+            "target": "agent47",
+            "how": "sight"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetAiGoal",
+          "fields": {
+            "group": "guards",
+            "goal": "alert",
+            "target": "agent47"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "sightings",
+            "amount": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AiGoalChanged",
+          "payload": {
+            "group": "guards",
+            "goal": "alert"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "sightings",
+            "value": 1
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['game']['sightings'].value == 1"
+      ]
+    },
+    {
+      "name": "Accident: a chandelier drops on the mark, the kill is by the chandelier with cause accident, and the mark's death is recorded",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "target#1",
+            "defId": "target",
+            "owner": ""
+          },
+          {
+            "entityId": "chandelier#1",
+            "defId": "chandelier",
+            "owner": ""
+          },
+          {
+            "entityId": "agent47",
+            "defId": "agent47",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "target#1",
+            "tags": [
+              "target",
+              "enemy"
+            ]
+          },
+          {
+            "entityId": "chandelier#1",
+            "tags": [
+              "hazard"
+            ]
+          },
+          {
+            "entityId": "agent47",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "target#1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "eliminate-target",
+            "count": 0,
+            "done": false,
+            "fake": false
+          },
+          {
+            "playerId": "p1",
+            "objectiveId": "exit-mission",
+            "count": 0,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "silverballer",
+            "ability": "shoot",
+            "damageEffect": "pistolShot",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "garrote",
+            "ability": "garrote",
+            "damageEffect": "garrote",
+            "range": "melee"
+          },
+          {
+            "weaponId": "guardRifle",
+            "ability": "guardShoot",
+            "damageEffect": "guardShot",
+            "range": "ranged"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "pistolShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "garrote",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1000,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "guardDisguise"
+            ],
+            "reverts": false
+          },
+          {
+            "effectId": "chefDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "chefDisguise"
+            ],
+            "reverts": false
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shoot",
+            "cost": 0,
+            "cooldown": 1,
+            "effects": [
+              "pistolShot"
+            ],
+            "tags": [
+              "attack",
+              "player"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "garrote",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "garrote"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "guardShoot",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "guardShot"
+            ],
+            "tags": [
+              "attack",
+              "enemy"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "stealth",
+            "min": 0,
+            "max": 10,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "agent47",
+            "prefab": "agent47",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "stealth": 4
+            },
+            "startAbilities": [
+              "shoot",
+              "garrote"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "agent",
+            "livesCost": 1,
+            "startLoadout": {
+              "weapon": "silverballer"
+            },
+            "maxAttributes": {
+              "health": 100
+            },
+            "tuning": {
+              "crouchSpeed": 1.8,
+              "sightRange": 0
+            }
+          },
+          {
+            "defId": "guard",
+            "prefab": "guard",
+            "startTags": [
+              "guard",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "guardShoot"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 50
+            },
+            "tuning": {
+              "sightRange": 18,
+              "hearingRange": 10
+            }
+          },
+          {
+            "defId": "target",
+            "prefab": "target",
+            "startTags": [
+              "target",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 60
+            },
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 60
+            },
+            "tuning": {
+              "lunchHour": 12
+            }
+          },
+          {
+            "defId": "chandelier",
+            "prefab": "chandelier",
+            "startTags": [
+              "hazard"
+            ],
+            "startAttributes": {},
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "tuning": {
+              "fallSeconds": 2
+            }
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "guardOutfit",
+            "stack": 1,
+            "useEffect": "guardDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          },
+          {
+            "itemId": "chefOutfit",
+            "stack": 1,
+            "useEffect": "chefDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "eliminate-target",
+            "counts": {
+              "event": "Died",
+              "target": "target"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          },
+          {
+            "objectiveId": "exit-mission",
+            "counts": {
+              "event": "LevelCompleted",
+              "target": "dubai-palm"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "dubai-palm",
+            "map": "dubai-palm",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          },
+          {
+            "levelId": "chongqing-market",
+            "map": "chongqing-market",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "guard-spot",
+            "skill": "stealth",
+            "difficulty": 8,
+            "kind": "white",
+            "dice": 2,
+            "sides": 6,
+            "critOn": {
+              "pass": 12,
+              "fail": 2
+            }
+          }
+        ],
+        "HazardDefs": [
+          {
+            "hazardId": "chandelier",
+            "effect": "",
+            "interval": 0
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "contractPay",
+            "start": 0,
+            "max": 999999,
+            "keptAcross": [
+              "saved"
+            ]
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 2700,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 1,
+            "tuning": {
+              "missionMinute": 60
+            }
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Agent 47",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "agent47"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "chandelier#1",
+            "hazardId": "chandelier",
+            "victim": "target#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "target#1",
+            "by": "chandelier#1",
+            "cause": "accident"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "target#1",
+            "defId": "target",
+            "cause": "accident"
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "eliminate-target",
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['target#1'].alive == false",
+        "ObjectiveState['p1']['eliminate-target'].done == true"
+      ]
+    },
+    {
+      "name": "Takedown and strip: the agent garottes a guard, the body is tagged, the agent strips its outfit, and a chef outfit he does not carry is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Agent 47",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "agent47"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "agent47",
+            "defId": "agent47",
+            "owner": "p1"
+          },
+          {
+            "entityId": "guard#1",
+            "defId": "guard",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "agent47",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "guard#1",
+            "tags": [
+              "guard",
+              "enemy"
+            ]
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "guard#1",
+            "attribute": "health",
+            "base": 50,
+            "current": 50,
+            "max": 50,
+            "soaked": 0,
+            "lastChange": 0
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "guard#1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "agent47",
+            "slots": [],
+            "selected": null,
+            "filter": null
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "silverballer",
+            "ability": "shoot",
+            "damageEffect": "pistolShot",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "garrote",
+            "ability": "garrote",
+            "damageEffect": "garrote",
+            "range": "melee"
+          },
+          {
+            "weaponId": "guardRifle",
+            "ability": "guardShoot",
+            "damageEffect": "guardShot",
+            "range": "ranged"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "pistolShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "garrote",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1000,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "guardDisguise"
+            ],
+            "reverts": false
+          },
+          {
+            "effectId": "chefDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "chefDisguise"
+            ],
+            "reverts": false
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shoot",
+            "cost": 0,
+            "cooldown": 1,
+            "effects": [
+              "pistolShot"
+            ],
+            "tags": [
+              "attack",
+              "player"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "garrote",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "garrote"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "guardShoot",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "guardShot"
+            ],
+            "tags": [
+              "attack",
+              "enemy"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "stealth",
+            "min": 0,
+            "max": 10,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "agent47",
+            "prefab": "agent47",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "stealth": 4
+            },
+            "startAbilities": [
+              "shoot",
+              "garrote"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "agent",
+            "livesCost": 1,
+            "startLoadout": {
+              "weapon": "silverballer"
+            },
+            "maxAttributes": {
+              "health": 100
+            },
+            "tuning": {
+              "crouchSpeed": 1.8,
+              "sightRange": 0
+            }
+          },
+          {
+            "defId": "guard",
+            "prefab": "guard",
+            "startTags": [
+              "guard",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "guardShoot"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 50
+            },
+            "tuning": {
+              "sightRange": 18,
+              "hearingRange": 10
+            }
+          },
+          {
+            "defId": "target",
+            "prefab": "target",
+            "startTags": [
+              "target",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 60
+            },
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 60
+            },
+            "tuning": {
+              "lunchHour": 12
+            }
+          },
+          {
+            "defId": "chandelier",
+            "prefab": "chandelier",
+            "startTags": [
+              "hazard"
+            ],
+            "startAttributes": {},
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "tuning": {
+              "fallSeconds": 2
+            }
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "guardOutfit",
+            "stack": 1,
+            "useEffect": "guardDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          },
+          {
+            "itemId": "chefOutfit",
+            "stack": 1,
+            "useEffect": "chefDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "eliminate-target",
+            "counts": {
+              "event": "Died",
+              "target": "target"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          },
+          {
+            "objectiveId": "exit-mission",
+            "counts": {
+              "event": "LevelCompleted",
+              "target": "dubai-palm"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "dubai-palm",
+            "map": "dubai-palm",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          },
+          {
+            "levelId": "chongqing-market",
+            "map": "chongqing-market",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "guard-spot",
+            "skill": "stealth",
+            "difficulty": 8,
+            "kind": "white",
+            "dice": 2,
+            "sides": 6,
+            "critOn": {
+              "pass": 12,
+              "fail": 2
+            }
+          }
+        ],
+        "HazardDefs": [
+          {
+            "hazardId": "chandelier",
+            "effect": "",
+            "interval": 0
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "contractPay",
+            "start": 0,
+            "max": 999999,
+            "keptAcross": [
+              "saved"
+            ]
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 2700,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 1,
+            "tuning": {
+              "missionMinute": 60
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "agent47",
+            "target": "guard#1",
+            "weaponId": "garrote",
+            "abilityId": "garrote"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "guard#1",
+            "defId": "guard"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "agent47",
+            "itemId": "chefOutfit"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "garrote",
+            "target": "guard#1",
+            "source": "agent47"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "guard#1"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "guard#1",
+            "tag": "body"
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "agent47",
+            "itemId": "guardOutfit",
+            "count": 1
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "agent47",
+            "itemId": "chefOutfit"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "guard#1",
+            "defId": "guard"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "itemId": "guardOutfit"
+          }
+        }
+      ],
+      "expectState": [
+        "hasTag('guard#1', 'body')",
+        "sum(where(Inventories['agent47'].slots, 'itemId', 'guardOutfit').count) == 1",
+        "LifeState['guard#1'].alive == false"
+      ]
+    },
+    {
+      "name": "Mission lost: a guard's rifle takes the agent's health to 0, the death spends the last life, and the lives-out rule declares the crew the winner",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "agent47",
+            "defId": "agent47",
+            "owner": "p1"
+          },
+          {
+            "entityId": "guard#1",
+            "defId": "guard",
+            "owner": ""
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Agent 47",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "agent47"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "agent47",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "guard#1",
+            "tags": [
+              "guard",
+              "enemy"
+            ]
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "agent47",
+            "attribute": "health",
+            "base": 100,
+            "current": 100,
+            "max": 100,
+            "soaked": 0,
+            "lastChange": 0
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "agent47",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "game",
+            "left": 1
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "eliminate-target",
+            "count": 0,
+            "done": false,
+            "fake": false
+          },
+          {
+            "playerId": "p1",
+            "objectiveId": "exit-mission",
+            "count": 0,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "silverballer",
+            "ability": "shoot",
+            "damageEffect": "pistolShot",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "garrote",
+            "ability": "garrote",
+            "damageEffect": "garrote",
+            "range": "melee"
+          },
+          {
+            "weaponId": "guardRifle",
+            "ability": "guardShoot",
+            "damageEffect": "guardShot",
+            "range": "ranged"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "pistolShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "garrote",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1000,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "guardDisguise"
+            ],
+            "reverts": false
+          },
+          {
+            "effectId": "chefDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "chefDisguise"
+            ],
+            "reverts": false
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shoot",
+            "cost": 0,
+            "cooldown": 1,
+            "effects": [
+              "pistolShot"
+            ],
+            "tags": [
+              "attack",
+              "player"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "garrote",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "garrote"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "guardShoot",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "guardShot"
+            ],
+            "tags": [
+              "attack",
+              "enemy"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "stealth",
+            "min": 0,
+            "max": 10,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "agent47",
+            "prefab": "agent47",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "stealth": 4
+            },
+            "startAbilities": [
+              "shoot",
+              "garrote"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "agent",
+            "livesCost": 1,
+            "startLoadout": {
+              "weapon": "silverballer"
+            },
+            "maxAttributes": {
+              "health": 100
+            },
+            "tuning": {
+              "crouchSpeed": 1.8,
+              "sightRange": 0
+            }
+          },
+          {
+            "defId": "guard",
+            "prefab": "guard",
+            "startTags": [
+              "guard",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "guardShoot"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 50
+            },
+            "tuning": {
+              "sightRange": 18,
+              "hearingRange": 10
+            }
+          },
+          {
+            "defId": "target",
+            "prefab": "target",
+            "startTags": [
+              "target",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 60
+            },
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 60
+            },
+            "tuning": {
+              "lunchHour": 12
+            }
+          },
+          {
+            "defId": "chandelier",
+            "prefab": "chandelier",
+            "startTags": [
+              "hazard"
+            ],
+            "startAttributes": {},
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "tuning": {
+              "fallSeconds": 2
+            }
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "guardOutfit",
+            "stack": 1,
+            "useEffect": "guardDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          },
+          {
+            "itemId": "chefOutfit",
+            "stack": 1,
+            "useEffect": "chefDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "eliminate-target",
+            "counts": {
+              "event": "Died",
+              "target": "target"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          },
+          {
+            "objectiveId": "exit-mission",
+            "counts": {
+              "event": "LevelCompleted",
+              "target": "dubai-palm"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "dubai-palm",
+            "map": "dubai-palm",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          },
+          {
+            "levelId": "chongqing-market",
+            "map": "chongqing-market",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "guard-spot",
+            "skill": "stealth",
+            "difficulty": 8,
+            "kind": "white",
+            "dice": 2,
+            "sides": 6,
+            "critOn": {
+              "pass": 12,
+              "fail": 2
+            }
+          }
+        ],
+        "HazardDefs": [
+          {
+            "hazardId": "chandelier",
+            "effect": "",
+            "interval": 0
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "contractPay",
+            "start": 0,
+            "max": 999999,
+            "keptAcross": [
+              "saved"
+            ]
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 2700,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 1,
+            "tuning": {
+              "missionMinute": 60
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "guard#1",
+            "target": "agent47",
+            "weaponId": "guardRifle",
+            "abilityId": "guardShoot"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "guardShot",
+            "target": "agent47",
+            "source": "guard#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "agent47"
+          }
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "game",
+            "count": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "player",
+            "reason": "out of lives"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "agent47",
+            "defId": "agent47"
+          }
+        },
+        {
+          "id": "LivesOut",
+          "payload": {
+            "pool": "game"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "loser": "player"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives['game'].left == 0",
+        "LifeState['agent47'].alive == false",
+        "Outcome.loser == 'player'"
+      ]
+    },
+    {
+      "name": "Silent contract: the mark is garotted unseen, the agent extracts, both objectives are done, the win rule declares the player the winner, and the Silent Assassin grade pays",
+      "state": {
+        "EntityRegistry": [
+          {
+            "entityId": "agent47",
+            "defId": "agent47",
+            "owner": "p1"
+          },
+          {
+            "entityId": "target#1",
+            "defId": "target",
+            "owner": ""
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Agent 47",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "agent47"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "agent47",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "target#1",
+            "tags": [
+              "target",
+              "enemy"
+            ]
+          },
+          {
+            "entityId": "extraction",
+            "tags": [
+              "extraction"
+            ]
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "target#1",
+            "attribute": "health",
+            "base": 60,
+            "current": 60,
+            "max": 60,
+            "soaked": 0,
+            "lastChange": 0
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "target#1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "dubai-palm",
+            "loaded": true,
+            "completed": false,
+            "occupants": [],
+            "offered": ""
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "eliminate-target",
+            "count": 0,
+            "done": false,
+            "fake": false
+          },
+          {
+            "playerId": "p1",
+            "objectiveId": "exit-mission",
+            "count": 0,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "silverballer",
+            "ability": "shoot",
+            "damageEffect": "pistolShot",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "garrote",
+            "ability": "garrote",
+            "damageEffect": "garrote",
+            "range": "melee"
+          },
+          {
+            "weaponId": "guardRifle",
+            "ability": "guardShoot",
+            "damageEffect": "guardShot",
+            "range": "ranged"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "pistolShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "garrote",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1000,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "guardDisguise"
+            ],
+            "reverts": false
+          },
+          {
+            "effectId": "chefDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "chefDisguise"
+            ],
+            "reverts": false
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shoot",
+            "cost": 0,
+            "cooldown": 1,
+            "effects": [
+              "pistolShot"
+            ],
+            "tags": [
+              "attack",
+              "player"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "garrote",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "garrote"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "guardShoot",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "guardShot"
+            ],
+            "tags": [
+              "attack",
+              "enemy"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "stealth",
+            "min": 0,
+            "max": 10,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "agent47",
+            "prefab": "agent47",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "stealth": 4
+            },
+            "startAbilities": [
+              "shoot",
+              "garrote"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "agent",
+            "livesCost": 1,
+            "startLoadout": {
+              "weapon": "silverballer"
+            },
+            "maxAttributes": {
+              "health": 100
+            },
+            "tuning": {
+              "crouchSpeed": 1.8,
+              "sightRange": 0
+            }
+          },
+          {
+            "defId": "guard",
+            "prefab": "guard",
+            "startTags": [
+              "guard",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "guardShoot"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 50
+            },
+            "tuning": {
+              "sightRange": 18,
+              "hearingRange": 10
+            }
+          },
+          {
+            "defId": "target",
+            "prefab": "target",
+            "startTags": [
+              "target",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 60
+            },
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 60
+            },
+            "tuning": {
+              "lunchHour": 12
+            }
+          },
+          {
+            "defId": "chandelier",
+            "prefab": "chandelier",
+            "startTags": [
+              "hazard"
+            ],
+            "startAttributes": {},
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "tuning": {
+              "fallSeconds": 2
+            }
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "guardOutfit",
+            "stack": 1,
+            "useEffect": "guardDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          },
+          {
+            "itemId": "chefOutfit",
+            "stack": 1,
+            "useEffect": "chefDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "eliminate-target",
+            "counts": {
+              "event": "Died",
+              "target": "target"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          },
+          {
+            "objectiveId": "exit-mission",
+            "counts": {
+              "event": "LevelCompleted",
+              "target": "dubai-palm"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "dubai-palm",
+            "map": "dubai-palm",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          },
+          {
+            "levelId": "chongqing-market",
+            "map": "chongqing-market",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "guard-spot",
+            "skill": "stealth",
+            "difficulty": 8,
+            "kind": "white",
+            "dice": 2,
+            "sides": 6,
+            "critOn": {
+              "pass": 12,
+              "fail": 2
+            }
+          }
+        ],
+        "HazardDefs": [
+          {
+            "hazardId": "chandelier",
+            "effect": "",
+            "interval": 0
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "contractPay",
+            "start": 0,
+            "max": 999999,
+            "keptAcross": [
+              "saved"
+            ]
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 2700,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 1,
+            "tuning": {
+              "missionMinute": 60
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "agent47",
+            "target": "target#1",
+            "weaponId": "garrote",
+            "abilityId": "garrote"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "extraction",
+            "defId": "extractionPoint"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "garrote",
+            "target": "target#1",
+            "source": "agent47"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "dubai-palm"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "contractPay",
+            "amount": 3
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "target#1",
+            "defId": "target"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "dubai-palm"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.winner == 'player'",
+        "Wallets['p1']['contractPay'].amount == 3"
+      ]
+    },
+    {
+      "name": "Clock runs out: a 45-minute wait moves the calendar from 09:00 to 09:45 one minute at a time, the mission clock ends the contract, and the crew wins on time",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Agent 47",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "agent47"
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "",
+            "timeOfDay": 9,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "Timers": [
+          {
+            "name": "missionClock",
+            "endsAt": 2700,
+            "paused": false,
+            "for": "",
+            "data": null,
+            "clock": "game",
+            "every": 0,
+            "scope": ""
+          },
+          {
+            "name": "missionMinute",
+            "endsAt": 60,
+            "paused": false,
+            "for": "",
+            "data": null,
+            "clock": "game",
+            "every": 60,
+            "scope": ""
+          }
+        ],
+        "ClockState": [
+          {
+            "scales": {},
+            "paused": false,
+            "now": 0,
+            "realNow": 0
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "silverballer",
+            "ability": "shoot",
+            "damageEffect": "pistolShot",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "garrote",
+            "ability": "garrote",
+            "damageEffect": "garrote",
+            "range": "melee"
+          },
+          {
+            "weaponId": "guardRifle",
+            "ability": "guardShoot",
+            "damageEffect": "guardShot",
+            "range": "ranged"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "pistolShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "garrote",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1000,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 100,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "guardDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "guardDisguise"
+            ],
+            "reverts": false
+          },
+          {
+            "effectId": "chefDisguise",
+            "duration": "forever",
+            "grantsTags": [
+              "disguised",
+              "chefDisguise"
+            ],
+            "reverts": false
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shoot",
+            "cost": 0,
+            "cooldown": 1,
+            "effects": [
+              "pistolShot"
+            ],
+            "tags": [
+              "attack",
+              "player"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "garrote",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "garrote"
+            ],
+            "tags": [
+              "attack",
+              "player",
+              "melee"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          },
+          {
+            "abilityId": "guardShoot",
+            "cost": 0,
+            "cooldown": 2,
+            "effects": [
+              "guardShot"
+            ],
+            "tags": [
+              "attack",
+              "enemy"
+            ],
+            "modifiedBy": [],
+            "costAttribute": ""
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "stealth",
+            "min": 0,
+            "max": 10,
+            "default": 3,
+            "atZero": "none"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "agent47",
+            "prefab": "agent47",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100,
+              "stealth": 4
+            },
+            "startAbilities": [
+              "shoot",
+              "garrote"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "agent",
+            "livesCost": 1,
+            "startLoadout": {
+              "weapon": "silverballer"
+            },
+            "maxAttributes": {
+              "health": 100
+            },
+            "tuning": {
+              "crouchSpeed": 1.8,
+              "sightRange": 0
+            }
+          },
+          {
+            "defId": "guard",
+            "prefab": "guard",
+            "startTags": [
+              "guard",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "guardShoot"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 50
+            },
+            "tuning": {
+              "sightRange": 18,
+              "hearingRange": 10
+            }
+          },
+          {
+            "defId": "target",
+            "prefab": "target",
+            "startTags": [
+              "target",
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 60
+            },
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "maxAttributes": {
+              "health": 60
+            },
+            "tuning": {
+              "lunchHour": 12
+            }
+          },
+          {
+            "defId": "chandelier",
+            "prefab": "chandelier",
+            "startTags": [
+              "hazard"
+            ],
+            "startAttributes": {},
+            "startAbilities": [],
+            "dataLifetime": "round",
+            "movementProfile": "npc",
+            "bounty": 0,
+            "tuning": {
+              "fallSeconds": 2
+            }
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "guardOutfit",
+            "stack": 1,
+            "useEffect": "guardDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          },
+          {
+            "itemId": "chefOutfit",
+            "stack": 1,
+            "useEffect": "chefDisguise",
+            "states": [],
+            "consumedOnUse": false,
+            "price": 0,
+            "sellPrice": 0
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "eliminate-target",
+            "counts": {
+              "event": "Died",
+              "target": "target"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          },
+          {
+            "objectiveId": "exit-mission",
+            "counts": {
+              "event": "LevelCompleted",
+              "target": "dubai-palm"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "lists": [
+              "contract"
+            ]
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "dubai-palm",
+            "map": "dubai-palm",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          },
+          {
+            "levelId": "chongqing-market",
+            "map": "chongqing-market",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "mission",
+              "sandbox"
+            ]
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "guard-spot",
+            "skill": "stealth",
+            "difficulty": 8,
+            "kind": "white",
+            "dice": 2,
+            "sides": 6,
+            "critOn": {
+              "pass": 12,
+              "fail": 2
+            }
+          }
+        ],
+        "HazardDefs": [
+          {
+            "hazardId": "chandelier",
+            "effect": "",
+            "interval": 0
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "contractPay",
+            "start": 0,
+            "max": 999999,
+            "keptAcross": [
+              "saved"
+            ]
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 2700,
+            "lives": 1,
+            "teamCount": 1,
+            "seed": 1,
+            "tuning": {
+              "missionMinute": 60
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "wait": 2700
+        }
+      ],
+      "expect": [
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 1,
+            "reason": "clock"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "crew",
+            "loser": "player",
+            "reason": "out of time"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimeAdvanced",
+          "payload": {
+            "minutes": 1
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "crew"
+          }
+        }
+      ],
+      "expectState": [
+        "Calendar.timeOfDay > 9.74 and Calendar.timeOfDay < 9.76",
+        "Outcome.winner == 'crew'"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "one mode: rounds, one round scope per mission (the mission scope), one round to play"
+    },
+    {
+      "table": "GameRules",
+      "rows": "one lives pool of 1, mission length 2700 seconds, one team, one seed"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "contractPay, which starts at 0 and is saved across missions"
+    },
+    {
+      "table": "CheckDefs",
+      "rows": "guard-spot: stealth against difficulty 8 with two dice, a white (retryable) check"
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health 0 to 100 (zero kills), stealth 0 to 10 (zero does nothing)"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Agent 47, a guard, the mark (target), and a chandelier hazard"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "agent (walk and crouch) and npc (patrol walk)"
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "shoot (silverballer), garrote, guardShoot (guard rifle)"
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "pistolShot, garrote (instant kill), guardShot (instant), guardDisguise and chefDisguise (forever, grant the disguised tag)"
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "silverballer, garrote, guardRifle"
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "chandelier (announces the victim, no stats needed)"
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "guardOutfit and chefOutfit (each uses its disguise effect, kept after use)"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "guard (patrol route, sight 18 m, hearing 10 m, schedule by time of day) and target (office, lunch at 12, leaves at 17)"
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "eliminate-target (one Died of the mark) and exit-mission (one LevelCompleted), both on the contract list"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "dubai-palm and chongqing-market, both missions with the mission tag"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Mission (a contract in a sandbox level)",
+      "to": "levels (LevelLoaded) + mission-open link: StartScope round",
+      "how": "LoadLevel loads the mission; its scope starts the round, and the setup link sets lives, the clock and the contract objectives"
+    },
+    {
+      "concept": "Guards and the mark, with daily routines",
+      "to": "ai (AiDefs.schedule) reading calendar (Calendar.timeOfDay)",
+      "how": "Each AI entity follows its schedule by time of day; the mission clock advances the calendar a minute at a time"
+    },
+    {
+      "concept": "Disguise (guard or chef outfit)",
+      "to": "inventory item (ItemDefs.useEffect) -> effect with grantsTags 'disguised'",
+      "how": "UseItem puts the outfit on; the tag is held while the effect lasts, so links can read hasTag"
+    },
+    {
+      "concept": "Being seen and the alarm",
+      "to": "perception (Perceived) + disguise-on-sight, alarm-on-sight, alarm-after-check links",
+      "how": "A disguised agent is rolled for by a check; an unmasked one or a failed roll sends SetAiGoal alert to the guards' group"
+    },
+    {
+      "concept": "Spot check against stealth",
+      "to": "checks (CheckDefs guard-spot, RollCheck, CheckRolled)",
+      "how": "Stealth is added to two dice against difficulty 8; the result rides on CheckRolled"
+    },
+    {
+      "concept": "Kill by shot or garotte",
+      "to": "combat (Hit) + hit-damage link -> ApplyEffect -> attributes zero-health -> Kill",
+      "how": "The weapon's damage effect takes health to 0, and the attribute reaction kills"
+    },
+    {
+      "concept": "Accident (chandelier)",
+      "to": "hazards (HazardTriggered) + accident-kill link -> Kill cause accident",
+      "how": "The victim is killed by the hazard, with the hazard as the killer"
+    },
+    {
+      "concept": "Stripping a body",
+      "to": "Died + body-tag -> AddTag body; InteractionCompleted + strip-outfit -> AddItem",
+      "how": "A dead guard gets the body tag; using it adds its outfit to the agent's inventory"
+    },
+    {
+      "concept": "Contract objectives and extraction",
+      "to": "objectives (ObjectiveDefs, counts Died and LevelCompleted) + win-objectives; extract link -> CompleteLevel",
+      "how": "Killing the mark and extracting completes both objectives, and the win rule declares the player the winner"
+    },
+    {
+      "concept": "Failure: the agent is killed on his last life",
+      "to": "vitals.death-costs-life -> LoseLife -> LivesOut -> win-lives-out",
+      "how": "The last death declares the crew the winner"
+    },
+    {
+      "concept": "Contract grade (Silent Assassin, Seen, Failed)",
+      "to": "tallies (sightings) + payout-table with a currency grant",
+      "how": "Each alert adds a sighting; the grade and the payout are read on the outcome"
+    },
+    {
+      "concept": "Mission clock",
+      "to": "clock timers (missionClock, missionMinute with every) -> AdvanceTime; mission-timeout link",
+      "how": "Each game minute moves the calendar; the end of the clock declares the crew the winner"
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Flow, links, objectives, tallies, win and payout rules (authority)",
+      "home": "A UWorldSubsystem per mission map (the links), with the match state on the AGameModeBase; Gameplay Message Subsystem carries the events"
+    },
+    {
+      "thing": "Mission levels (LevelDefs, LevelState)",
+      "home": "Each mission is a streamed level (World Partition or a sublevel) loaded with ULevelStreamingDynamic; LevelState is held on the game mode"
+    },
+    {
+      "thing": "Agent 47 and guards (Motion, LifeState, AttributeState, ActiveEffects, Tags)",
+      "home": "ACharacter subclass with an AbilitySystemComponent: attributes, GameplayEffects (grantsTags as granted tags) and GameplayAbilities; the character movement component is the move-character rule"
+    },
+    {
+      "thing": "Perception (Awareness, Perceived)",
+      "home": "UAIPerceptionComponent on each guard's AIController with a sight config of 18 m; Perceived is forwarded as a gameplay message"
+    },
+    {
+      "thing": "AI routines (AiDefs.schedule, AiState)",
+      "home": "Behaviour tree and blackboard per guard, with a subsystem that reads the Calendar and writes a schedule goal; NavMesh per level for pathfinding"
+    },
+    {
+      "thing": "Inventories and outfits (Inventories, ItemDefs)",
+      "home": "A UInventoryComponent on the agent and on each body; outfits are data assets whose useEffect is a GameplayEffect"
+    },
+    {
+      "thing": "Hazards (HazardState, HazardTriggered)",
+      "home": "A chandelier actor with a trigger box; its overlap sends HazardTriggered to the links subsystem"
+    },
+    {
+      "thing": "Checks and the stealth roll (CheckState, RollCheck)",
+      "home": "A UWorldSubsystem with a seeded random stream; the stealth attribute is read from the AbilitySystemComponent"
+    }
+  ],
+  "review": {
+    "score": 5,
+    "fitPercent": 55,
+    "verdict": "strains",
+    "summary": "Missions, the mark and the guards, the objectives, the win and lives rules, accidents, takedowns and the contract grade all lay out cleanly on v1.2, and eight scenarios run to the end. The stealth core does not. Perception emits Perceived for any target, and the ai system reacts to every Perceived, so no disguise can stop the guards' own reaction. The layout keeps the disguise and alarm as links that see the tag and the check, which proves the game's rules but not the engine's behaviour. Nothing names the observer in a check, so an alert goes to the whole guards group. NPC routines live in AiDefs.schedule and are not in the dry run, so no scenario plays a routine through. Carrying a body to hide it has no command.",
+    "strengths": [
+      "Missions as levels with a round scope, with setup (lives, clock, objectives, weapon) in one link: the mission loop reads clearly.",
+      "Accidents, shots and garrotes all end in the same Kill and Died chain, so the objectives and lives rules do not care how the mark dies.",
+      "The contract grade (Silent Assassin, Seen, Failed) is a payout-table over a sightings tally, which fits how a designer would write the rule.",
+      "The mission clock uses a repeating timer and a wait, so a 45-minute clock runs to the end in one scenario."
+    ],
+    "scenariosProve": [
+      "Mission start opens the scope, sets one life, sets the clock to 09:00, deals the contract objectives and equips the weapon.",
+      "A disguise is put on, the disguised tag is granted, and a failed check would be the only way to alarm (the roll is kept passing in this scenario).",
+      "An unmasked sighting alerts the guards' group and is tallied, which the grade reads.",
+      "A chandelier kills the mark with cause accident, and the objective counts.",
+      "A garrote takes a guard to 0 health, the body is tagged, the outfit is stripped, and a chef outfit not carried is refused.",
+      "A rifle that takes the last life declares the crew the winner.",
+      "A silent garrotte, an extraction and the win rule pay the Silent Assassin grade.",
+      "A 45-minute wait runs the mission clock to its end and the crew wins on time."
+    ],
+    "gaps": [
+      "Perception cannot be gated by a disguise (perception system; Perceived; scenario 'Disguise holds'): the ai system listens to Perceived and reacts to each one, and no link or command can stop that reaction. The disguise rule runs only in the links, so in the engine a guard would still alert.",
+      "A check names no observer (checks system; CheckRolled payload has playerId, checkId, passed, not the guard that looked; scenario 'Disguise holds'): a failed roll alerts the whole guards group, not the guard who saw. The model needs an observer on RollCheck or CheckRolled.",
+      "Awareness has no suspicion states (perception system; Awareness.level): nothing sets it or announces it, so 'suspicious', 'searching' and 'alerted' cannot be told apart. Scenario 'Unmasked' shows only the group goal.",
+      "NPC routines are content the dry run cannot play (ai system, AiDefs.schedule, readsIf Calendar): no scenario can show a guard at lunch at 12:00. The schedule is read in the engine only.",
+      "Carrying a body to hide it has no command (inventory, interaction): an entity cannot be moved into a container or hidden. Stripping the outfit works (scenario 'Takedown and strip') but disposal does not.",
+      "combat emits Hit with no damage (combat system): every game must write its own hit-damage link. This should be a combat link (combat.hit-damage) that applies WeaponDefs.damageEffect.",
+      "hazards.kill copies the hazard's entityId into Kill, so it kills the chandelier, not the victim (module link hazards.kill; HazardTriggered payload entityId, victim): this layout writes its own accident-kill link with victim. The model's link should map victim.",
+      "ObjectiveDefs.counts is not applied in the dry run (objectives system; scenario Accident: a Died of the mark does not advance eliminate-target): the layout completes both objectives by link (mark-down, exit-done). If the engine also counts, the two would double up. The model should say which one owns the count.",
+      "ExitLevel has no effect (levels system; the command carries only the choice tag): the layout uses an InteractionCompleted link to CompleteLevel for extraction, so the exit command itself is not proved."
+    ],
+    "recommendations": [
+      "Add a perception filter: an event (for example Recognised) that perception emits only for targets no disguise hides, and let ai listen to that event instead of Perceived. Name the observer in it.",
+      "Give RollCheck (or CheckRolled) an observer field, so a failed roll alerts the guard that looked.",
+      "Give Awareness a level with states (unaware, suspicious, alerted) and commands or events that move it, so a suspicion meter can be written.",
+      "Add a combat link combat.hit-damage that applies WeaponDefs.damageEffect to a Hit.",
+      "Fix hazards.kill so it kills HazardTriggered.victim, not the hazard.",
+      "Add a carry and hide command (or let PickUpItem take a body into a container), so bodies can be moved and hidden.",
+      "Let ExitLevel carry an effect that emits LevelCompleted for the exiting player, so the exit is proved by the chain.",
+      "Give ai a dry-run form for AiDefs.schedule, so routine timing can be checked by a scenario."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Stealth sandbox assassination (disguises, NPC routines, graded contracts)",
+      "signatureMechanics": [
+        "Disguises that change how NPCs see the player, checked against a stealth skill",
+        "NPCs who follow daily routines by time of day, and whose schedules the player reads",
+        "Witnesses and alerts: being seen sounds the alarm for the group, and the grade depends on it",
+        "Accidents and environmental kills, where the mark dies by the scene rather than by the player",
+        "Takedowns and body stripping, where a dead guard's outfit becomes the player's disguise",
+        "Mission objectives and a contract grade (silent, seen, failed) paid at the end"
+      ],
+      "modulesThatMatter": [
+        "perception (Perceived) and ai (schedule, alert goals), with the group alert on AiGoalChanged",
+        "checks (CheckDefs, RollCheck) for the disguise spot roll against stealth",
+        "inventory (ItemDefs.useEffect) and effects with grantsTags for the disguised tag",
+        "calendar (Calendar, AdvanceTime) and pathfinding for routines and patrols",
+        "hazards (HazardTriggered) for accidents, combat (Hit) for takedowns",
+        "objectives, win-objectives and payout-table for the contract and its grade"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do the enemies follow a timetable through the day, going to work, lunch and home?",
+        "Can the player change clothes or wear a costume to get past people who would otherwise notice?",
+        "Do people who see you raise an alarm that the others also hear?",
+        "Can the player kill a target in a way that looks like an accident, such as a falling object?",
+        "Is the level a big open sandbox with more than one way to finish, rather than a corridor?",
+        "Are missions graded at the end, by how quietly you did them?",
+        "Can you take a dead enemy's clothes or pick up a body?"
+      ],
+      "missingSettings": [
+        "A setting for how enemies notice the player (sight cones, suspicion meters, hearing), which the gameSettings catalogue lacks; it is needed beyond 'view' and 'camera'",
+        "A setting for mission-grade rules (silent, seen, failed grades paid at the end); 'session' and 'save' do not say it",
+        "A setting for in-mission time of day with routines (the calendar option covers the clock, but not the schedules)"
+      ]
+    }
+  },
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Movement needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Abilities is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "abilities"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Stats and effects is switched on because Abilities needs it.",
+        "ids": [
+          "attributes"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Health and death is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "vitals"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Inventory and containers is switched on because Pickups and loot needs it.",
+        "ids": [
+          "inventory"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PickupSpawned (from Pickups and loot).",
+        "ids": [
+          "pickups",
+          "PickupSpawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      }
+    ],
+    "modules": [
+      "spawning",
+      "space",
+      "interaction",
+      "levels",
+      "calendar",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "pathfinding",
+      "perception",
+      "inventory",
+      "pickups",
+      "objectives",
+      "tallies",
+      "scoring",
+      "win",
+      "checks"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "spawning",
+      "space",
+      "interaction",
+      "levels",
+      "calendar",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "perception",
+      "inventory",
+      "pickups",
+      "objectives",
+      "scoring",
+      "win",
+      "motion",
+      "pathfinding",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "checks"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Pickups and loot",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 34,
+    "totalSystems": 81,
+    "usedPercent": 42,
+    "usedModules": 21,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Mission start: LoadLevel opens the mission scope, which sets one life, sets the clock to 09:00, starts the mission clock and the minute timer, deals the contract objectives and equips the silverballer",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "dubai-palm"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "mission-open",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "dubai-palm"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "mission-setup",
+            "send": "SetLives",
+            "fields": {
+              "pool": "game",
+              "left": 1
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "mission-setup",
+            "send": "SkipTo",
+            "fields": {
+              "day": 1,
+              "timeOfDay": 9
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "mission-setup",
+            "send": "AssignObjectives",
+            "fields": {
+              "playerId": "all",
+              "listId": "contract"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "mission-setup",
+            "send": "EquipWeapon",
+            "fields": {
+              "weaponId": "silverballer",
+              "playerId": "p1"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "mission-setup",
+            "send": "StartTimer",
+            "fields": {
+              "name": "missionClock",
+              "seconds": 2700,
+              "scope": "round"
+            },
+            "on": "ScopeStarted",
+            "copied": [
+              "for",
+              "scope"
+            ]
+          },
+          {
+            "link": "mission-setup",
+            "send": "StartTimer",
+            "fields": {
+              "name": "missionMinute",
+              "seconds": 60,
+              "every": 60,
+              "scope": "round"
+            },
+            "on": "ScopeStarted",
+            "copied": [
+              "for",
+              "scope"
+            ]
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "ObjectiveUpdated",
+          "ObjectiveUpdated",
+          "WeaponEquipped"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Disguise holds: the agent puts on a guard outfit (its useEffect grants the disguised tag), a guard sees him, the spot check is rolled and passes, and no alarm is raised",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "agent47",
+              "itemId": "guardOutfit"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.use-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "guardDisguise",
+              "target": "agent47",
+              "source": "guardOutfit"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "agent47",
+              "tag": "disguised"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "agent47",
+              "tag": "guardDisguise"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "disguise-on-sight",
+            "send": "RollCheck",
+            "fields": {
+              "checkId": "guard-spot",
+              "playerId": "p1",
+              "entityId": "agent47"
+            },
+            "on": "Perceived"
+          }
+        ],
+        "events": [
+          "ItemUsed",
+          "EffectApplied",
+          "TagChanged",
+          "TagChanged",
+          "Perceived",
+          "CheckRolled"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Unmasked: a guard sees the agent with no disguise, the group goes to alert, and the sighting is tallied",
+        "sent": [
+          {
+            "link": "alarm-on-sight",
+            "send": "SetAiGoal",
+            "fields": {
+              "group": "guards",
+              "goal": "alert",
+              "target": "agent47"
+            },
+            "on": "Perceived"
+          },
+          {
+            "link": "sightings",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "sightings",
+              "amount": 1
+            },
+            "on": "AiGoalChanged"
+          }
+        ],
+        "events": [
+          "Perceived",
+          "AiGoalChanged",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Accident: a chandelier drops on the mark, the kill is by the chandelier with cause accident, and the mark's death is recorded",
+        "sent": [
+          {
+            "link": "accident-kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "accident",
+              "entityId": "target#1",
+              "by": "chandelier#1"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "mark-down",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "eliminate-target",
+              "playerId": "p1"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "HazardTriggered",
+          "Died",
+          "ObjectiveCompleted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Takedown and strip: the agent garottes a guard, the body is tagged, the agent strips its outfit, and a chef outfit he does not carry is refused",
+        "sent": [
+          {
+            "link": "hit-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "garrote",
+              "target": "guard#1",
+              "source": "agent47"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "guard#1",
+              "cause": "health",
+              "by": "agent47"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "body-tag",
+            "send": "AddTag",
+            "fields": {
+              "tag": "body",
+              "entityId": "guard#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "strip-outfit",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "guardOutfit",
+              "count": 1,
+              "containerId": "agent47"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "agent47",
+              "itemId": "chefOutfit"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "TagChanged",
+          "InteractionCompleted",
+          "ItemAdded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Mission lost: a guard's rifle takes the agent's health to 0, the death spends the last life, and the lives-out rule declares the crew the winner",
+        "sent": [
+          {
+            "link": "hit-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "guardShot",
+              "target": "agent47",
+              "source": "guard#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "agent47",
+              "cause": "health",
+              "by": "guard#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "vitals.death-costs-life",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "game",
+              "count": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-lives-out",
+            "send": "DeclareOutcome",
+            "fields": {
+              "loser": "player",
+              "reason": "out of lives"
+            },
+            "on": "LivesOut"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "contractPay",
+              "playerId": "p1",
+              "amount": 0
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "LivesOut",
+          "OutcomeReached",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Silent contract: the mark is garotted unseen, the agent extracts, both objectives are done, the win rule declares the player the winner, and the Silent Assassin grade pays",
+        "sent": [
+          {
+            "link": "hit-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "garrote",
+              "target": "target#1",
+              "source": "agent47"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "target#1",
+              "cause": "health",
+              "by": "agent47"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "mark-down",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "eliminate-target",
+              "playerId": "p1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "extract",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "dubai-palm"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "exit-done",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "exit-mission",
+              "playerId": "p1"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "rule:win-objectives",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "objectives done"
+            },
+            "on": "ObjectiveCompleted"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "contractPay",
+              "playerId": "p1",
+              "amount": 3
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "ObjectiveCompleted",
+          "InteractionCompleted",
+          "LevelCompleted",
+          "ObjectiveCompleted",
+          "OutcomeReached",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Clock runs out: a 45-minute wait moves the calendar from 09:00 to 09:45 one minute at a time, the mission clock ends the contract, and the crew wins on time",
+        "sent": [
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-timeout",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "crew",
+              "loser": "player",
+              "reason": "out of time"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "mission-minute",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "clock"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "contractPay",
+              "playerId": "p1",
+              "amount": 0
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimeAdvanced",
+          "TimerExpired",
+          "TimerExpired",
+          "OutcomeReached",
+          "TimeAdvanced",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "rounds",
+        "scopes": [
+          "round"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 2700,
+        "lives": 1,
+        "teamCount": 1,
+        "seed": 1,
+        "tuning": {
+          "missionMinute": 60
+        }
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "contractPay",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": [
+          "saved"
+        ]
+      }
+    ],
+    "CheckDefs": [
+      {
+        "checkId": "guard-spot",
+        "skill": "stealth",
+        "difficulty": 8,
+        "kind": "white",
+        "dice": 2,
+        "sides": 6,
+        "critOn": {
+          "pass": 12,
+          "fail": 2
+        }
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "stealth",
+        "min": 0,
+        "max": 10,
+        "default": 3,
+        "atZero": "none"
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "agent47",
+        "prefab": "agent47",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "stealth": 4
+        },
+        "startAbilities": [
+          "shoot",
+          "garrote"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "agent",
+        "livesCost": 1,
+        "startLoadout": {
+          "weapon": "silverballer"
+        },
+        "maxAttributes": {
+          "health": 100
+        },
+        "tuning": {
+          "crouchSpeed": 1.8,
+          "sightRange": 0
+        }
+      },
+      {
+        "defId": "guard",
+        "prefab": "guard",
+        "startTags": [
+          "guard",
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 50
+        },
+        "startAbilities": [
+          "guardShoot"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "npc",
+        "bounty": 0,
+        "maxAttributes": {
+          "health": 50
+        },
+        "tuning": {
+          "sightRange": 18,
+          "hearingRange": 10
+        }
+      },
+      {
+        "defId": "target",
+        "prefab": "target",
+        "startTags": [
+          "target",
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 60
+        },
+        "startAbilities": [],
+        "dataLifetime": "round",
+        "movementProfile": "npc",
+        "bounty": 0,
+        "maxAttributes": {
+          "health": 60
+        },
+        "tuning": {
+          "lunchHour": 12
+        }
+      },
+      {
+        "defId": "chandelier",
+        "prefab": "chandelier",
+        "startTags": [
+          "hazard"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "dataLifetime": "round",
+        "movementProfile": "npc",
+        "bounty": 0,
+        "tuning": {
+          "fallSeconds": 2
+        }
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "agent",
+        "rule": "move-character",
+        "speed": 4,
+        "accel": 20,
+        "jump": 0,
+        "tuning": {
+          "crouchSpeed": 1.8
+        }
+      },
+      {
+        "profileId": "npc",
+        "rule": "move-character",
+        "speed": 2.5,
+        "accel": 10,
+        "jump": 0,
+        "tuning": {
+          "patrolPause": 3
+        }
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "shoot",
+        "cost": 0,
+        "cooldown": 1,
+        "effects": [
+          "pistolShot"
+        ],
+        "tags": [
+          "attack",
+          "player"
+        ],
+        "modifiedBy": [],
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "garrote",
+        "cost": 0,
+        "cooldown": 2,
+        "effects": [
+          "garrote"
+        ],
+        "tags": [
+          "attack",
+          "player",
+          "melee"
+        ],
+        "modifiedBy": [],
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "guardShoot",
+        "cost": 0,
+        "cooldown": 2,
+        "effects": [
+          "guardShot"
+        ],
+        "tags": [
+          "attack",
+          "enemy"
+        ],
+        "modifiedBy": [],
+        "costAttribute": ""
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "pistolShot",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 100,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "garrote",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1000,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "guardShot",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 100,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "guardDisguise",
+        "duration": "forever",
+        "grantsTags": [
+          "disguised",
+          "guardDisguise"
+        ],
+        "reverts": false
+      },
+      {
+        "effectId": "chefDisguise",
+        "duration": "forever",
+        "grantsTags": [
+          "disguised",
+          "chefDisguise"
+        ],
+        "reverts": false
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "silverballer",
+        "ability": "shoot",
+        "damageEffect": "pistolShot",
+        "range": "ranged"
+      },
+      {
+        "weaponId": "garrote",
+        "ability": "garrote",
+        "damageEffect": "garrote",
+        "range": "melee"
+      },
+      {
+        "weaponId": "guardRifle",
+        "ability": "guardShoot",
+        "damageEffect": "guardShot",
+        "range": "ranged"
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "chandelier",
+        "effect": "",
+        "interval": 0
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "guardOutfit",
+        "stack": 1,
+        "useEffect": "guardDisguise",
+        "states": [],
+        "consumedOnUse": false,
+        "price": 0,
+        "sellPrice": 0
+      },
+      {
+        "itemId": "chefOutfit",
+        "stack": 1,
+        "useEffect": "chefDisguise",
+        "states": [],
+        "consumedOnUse": false,
+        "price": 0,
+        "sellPrice": 0
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "guard",
+        "behaviour": "patrol a route, look into rooms; on sight of an unmasked agent, alert the group",
+        "senses": {
+          "sight": 18,
+          "hearing": 10
+        },
+        "abilities": [
+          "guardShoot"
+        ],
+        "schedule": [
+          {
+            "from": 6,
+            "to": 12,
+            "at": "patrol route",
+            "does": "patrol"
+          },
+          {
+            "from": 12,
+            "to": 13,
+            "at": "canteen",
+            "does": "lunch"
+          },
+          {
+            "from": 13,
+            "to": 22,
+            "at": "patrol route",
+            "does": "patrol"
+          }
+        ]
+      },
+      {
+        "aiId": "target",
+        "behaviour": "work in the office, leave for lunch at 12, return, leave at 17",
+        "senses": {
+          "sight": 8,
+          "hearing": 6
+        },
+        "abilities": [],
+        "schedule": [
+          {
+            "from": 9,
+            "to": 12,
+            "at": "office",
+            "does": "work"
+          },
+          {
+            "from": 12,
+            "to": 13,
+            "at": "palm terrace",
+            "does": "lunch"
+          },
+          {
+            "from": 13,
+            "to": 17,
+            "at": "office",
+            "does": "work"
+          }
+        ]
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "eliminate-target",
+        "counts": {
+          "event": "Died",
+          "target": "target"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "lists": [
+          "contract"
+        ]
+      },
+      {
+        "objectiveId": "exit-mission",
+        "counts": {
+          "event": "LevelCompleted",
+          "target": "dubai-palm"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "lists": [
+          "contract"
+        ]
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "dubai-palm",
+        "map": "dubai-palm",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "mission",
+          "sandbox"
+        ]
+      },
+      {
+        "levelId": "chongqing-market",
+        "map": "chongqing-market",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "mission",
+          "sandbox"
+        ]
+      }
+    ]
+  },
+  "tuningNote": "Numbers are designed to fit the game rather than copied from it: health 100 for the agent and 50 for guards (one or two shots), the mark at 60, the garrote and the rifle as instant hits, 18 m sight and 10 m hearing for guards, 2700 seconds (45 game minutes) per mission. Speeds are in metres per second. Hours of day are in game hours. Nothing here is a published value of the real game.",
+  "tuningGaps": [
+    "A suspicion meter that rises and falls with each sighting (Awareness has only a level and nothing moves it)",
+    "A mark's and guards' sight cone in degrees and crouch visibility (sight is a range only)",
+    "Body hiding: the time to carry a body, and the containers that can take it",
+    "Per-outfit guard reactions (a chef outfit does not open a restricted door): zone properties are not per outfit"
+  ]
+}

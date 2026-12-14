@@ -1,0 +1,5145 @@
+{
+  "id": "sea-of-thieves",
+  "name": "Sea of Thieves",
+  "type": "Shared-world pirate adventure: crewed ships, voyages, PvPvE combat and treasure hauling",
+  "preset": "adventure_rpg",
+  "engine": "ue",
+  "players": "1-4 per crew, shared world",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Online shared-world pirate adventure where crews of 1-4 players sail physics-driven ships, vote on voyages, fight skeletons and rival crews, haul physical treasure back to Outposts for gold and Trading Company reputation, and weather dynamic storms and world events.",
+  "settings": {
+    "view": "first-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "server",
+    "world": "shared",
+    "time": "realtime",
+    "players": "online-small"
+  },
+  "modules": [
+    "online",
+    "groups",
+    "teams",
+    "space",
+    "motion",
+    "vehicles",
+    "interaction",
+    "zones",
+    "combat",
+    "abilities",
+    "attributes",
+    "vitals",
+    "spawning",
+    "inventory",
+    "pickups",
+    "economy",
+    "shop",
+    "objectives",
+    "dialogue",
+    "ai",
+    "pathfinding",
+    "perception",
+    "encounters",
+    "waves",
+    "hazards",
+    "weather",
+    "calendar",
+    "communication",
+    "progression",
+    "tallies",
+    "triggers",
+    "voting",
+    "levels",
+    "instances",
+    "resets"
+  ],
+  "strategies": [
+    "calc-damage-types",
+    "move-character",
+    "teams-chosen",
+    "spawn-checkpoint",
+    "net-authoritative"
+  ],
+  "ruleSettings": {
+    "calc-damage-types": {
+      "types": "physical, fire, poison, drowning"
+    }
+  },
+  "lifetimes": {
+    "Wallets": "saved",
+    "Inventories": {
+      "default": "entity",
+      "player": "match"
+    },
+    "AttributeState": "entity",
+    "ActiveEffects": "entity",
+    "GrantedAbilities": "entity",
+    "LifeState": "entity",
+    "Tags": "entity",
+    "Motion": "entity",
+    "EntityRegistry": "match",
+    "InteractState": "entity",
+    "Fixtures": "entity",
+    "ObjectiveState": "match",
+    "Loadouts": "match",
+    "ShopStock": "saved",
+    "Timers": "match",
+    "Flags": "match"
+  },
+  "needs": [
+    "physics-ball"
+  ],
+  "tags": {
+    "commands": {
+      "SelectSlot": [
+        "choice"
+      ]
+    },
+    "events": {
+      "Hit": [
+        "trigger"
+      ],
+      "EntitySpawned": [
+        "trigger"
+      ]
+    },
+    "data": {
+      "Tallies": [
+        "hud"
+      ],
+      "Groups": [
+        "hud",
+        "menu"
+      ],
+      "VehicleState": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "ferry-respawn-timer",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Tags",
+          "EntityRegistry"
+        ],
+        "test": "hasTag(event.entityId, 'pirate') and exists(EntityRegistry[event.entityId])"
+      },
+      "send": "StartTimer",
+      "set": {
+        "name": "ferry",
+        "seconds": 15
+      },
+      "map": {
+        "for": "EntityRegistry[event.entityId].owner",
+        "data": "event.defId"
+      },
+      "copy": false
+    },
+    {
+      "id": "ferry-respawn",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'ferry'"
+      },
+      "send": "SpawnEntity",
+      "set": {
+        "at": "ship#1",
+        "controlled": true
+      },
+      "map": {
+        "defId": "event.data",
+        "owner": "event.for"
+      },
+      "copy": false
+    },
+    {
+      "id": "crew-revive",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'Downed')"
+      },
+      "send": "Revive",
+      "set": {
+        "health": 50
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "weapon-damage",
+      "on": "Hit",
+      "if": {
+        "reads": [
+          "WeaponDefs"
+        ],
+        "test": "exists(WeaponDefs[event.weaponId].damageEffect)"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "WeaponDefs[event.weaponId].damageEffect",
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "cannon-hull-breach",
+      "on": "Hit",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.weaponId == 'cannon' and hasTag(event.target, 'ship')"
+      },
+      "send": "SetFixture",
+      "set": {
+        "state": "broken"
+      },
+      "map": {
+        "entityId": "event.target",
+        "by": "event.source"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "ship-flood-start",
+      "on": "FixtureChanged",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.state == 'broken' and hasTag(event.entityId, 'ship')"
+      },
+      "send": "StartTimer",
+      "set": {
+        "name": "flood",
+        "seconds": 5,
+        "every": 5
+      },
+      "map": {
+        "for": "event.entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "ship-flood-stop",
+      "on": "FixtureChanged",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.state == 'working' and hasTag(event.entityId, 'ship')"
+      },
+      "send": "CancelTimer",
+      "set": {
+        "name": "flood"
+      },
+      "map": {
+        "for": "event.entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "repair-hull",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags",
+          "Fixtures",
+          "Inventories"
+        ],
+        "test": "hasTag(event.entityId, 'ship') and default(Fixtures[event.entityId].state, '') == 'broken' and sum(where(default(Inventories[event.playerId].slots, []), 'itemId', 'woodPlank').count) >= 1"
+      },
+      "sends": [
+        {
+          "send": "RemoveItem",
+          "set": {
+            "itemId": "woodPlank",
+            "count": 1
+          },
+          "map": {
+            "containerId": "event.playerId"
+          }
+        },
+        {
+          "send": "SetFixture",
+          "set": {
+            "state": "working"
+          },
+          "map": {
+            "entityId": "event.entityId",
+            "by": "event.playerId"
+          }
+        }
+      ],
+      "copy": false
+    },
+    {
+      "id": "ship-flood-tick",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [
+          "Fixtures"
+        ],
+        "test": "event.name == 'flood' and default(Fixtures[event.for].state, '') == 'broken'"
+      },
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "shipFlood",
+        "source": "flood"
+      },
+      "map": {
+        "target": "event.for"
+      },
+      "copy": false
+    },
+    {
+      "id": "ship-sunk-cleanup",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'ship')"
+      },
+      "send": "CancelTimer",
+      "set": {
+        "name": "flood"
+      },
+      "map": {
+        "for": "event.entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "voyage-vote-passed",
+      "on": "VoteResolved",
+      "if": {
+        "reads": [],
+        "test": "not event.tied and not event.skipped and default(event.result, '') != ''"
+      },
+      "send": "AssignObjectives",
+      "set": {
+        "playerId": "all"
+      },
+      "map": {
+        "listId": "event.result"
+      },
+      "copy": false
+    },
+    {
+      "id": "dig-treasure",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'digSpot')"
+      },
+      "send": "SpawnPickup",
+      "set": {
+        "tableId": "chest-loot"
+      },
+      "map": {
+        "at": "event.entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "pickup-advances-objective",
+      "on": "PickedUp",
+      "if": {
+        "reads": [],
+        "test": "event.itemId == 'captainsChest'"
+      },
+      "send": "AdvanceObjective",
+      "set": {
+        "objectiveId": "dig-chests",
+        "amount": 1
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "copy": false
+    },
+    {
+      "id": "sell-chest",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags",
+          "Inventories"
+        ],
+        "test": "hasTag(event.entityId, 'goldHoardersRep') and sum(where(default(Inventories[event.playerId].slots, []), 'itemId', 'captainsChest').count) >= 1"
+      },
+      "sends": [
+        {
+          "send": "RemoveItem",
+          "set": {
+            "itemId": "captainsChest",
+            "count": 1
+          },
+          "map": {
+            "containerId": "event.playerId"
+          }
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "chestsSold",
+            "amount": 1
+          }
+        }
+      ],
+      "copy": false
+    },
+    {
+      "id": "crew-payout-gold",
+      "on": "ItemRemoved",
+      "if": {
+        "reads": [],
+        "test": "event.itemId == 'captainsChest'"
+      },
+      "forEach": "player",
+      "sends": [
+        {
+          "send": "GrantCurrency",
+          "set": {
+            "currency": "gold",
+            "amount": 1000
+          },
+          "map": {
+            "playerId": "row.playerId"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "set": {
+            "amount": 250,
+            "reason": "chestSold"
+          },
+          "map": {
+            "playerId": "row.playerId"
+          }
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "reputation",
+            "key": "goldHoarders",
+            "amount": 250
+          },
+          "map": {
+            "for": "row.playerId"
+          }
+        }
+      ],
+      "copy": false
+    },
+    {
+      "id": "fort-wave-next",
+      "on": "WaveCleared",
+      "if": {
+        "reads": [
+          "WaveDefs"
+        ],
+        "test": "event.wave < count(WaveDefs)"
+      },
+      "send": "StartWave",
+      "expr": {
+        "wave": "event.wave + 1"
+      },
+      "copy": false
+    },
+    {
+      "id": "fort-cleared-loot",
+      "on": "WaveCleared",
+      "if": {
+        "reads": [
+          "WaveDefs"
+        ],
+        "test": "event.wave >= count(WaveDefs)"
+      },
+      "send": "SpawnPickup",
+      "set": {
+        "tableId": "fort-vault",
+        "at": "fortVault"
+      },
+      "copy": false
+    },
+    {
+      "use": "zones.enter-effect",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "default(ZoneDefs[event.zoneId].enterEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "ZoneDefs[event.zoneId].enterEffect",
+        "target": "event.entityId",
+        "source": "event.zoneId"
+      },
+      "copy": false
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Voyage voting, digging treasure, and crew payout at Outpost: crew calls and casts votes for Gold Hoarders voyage; VoteResolved assigns ObjectiveDefs; pirate holds Interact on digSpot for 1.5s to spawn Captain's Chest; PickedUp advances objective; selling chest to Gold Hoarders rep removes item and pays 1000 gold, 250 XP, and 250 reputation to every crewmate",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Anne",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "pirate#1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Jack",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "pirate#2"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "pirate#1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "pirate#2",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "pirate#1",
+            "defId": "pirate",
+            "owner": "p1"
+          },
+          {
+            "entityId": "pirate#2",
+            "defId": "pirate",
+            "owner": "p2"
+          },
+          {
+            "entityId": "digSpot#1",
+            "defId": "digSpot",
+            "owner": ""
+          },
+          {
+            "entityId": "ghRep#1",
+            "defId": "outpostRep",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "digSpot#1",
+            "tags": [
+              "digSpot"
+            ]
+          },
+          {
+            "entityId": "ghRep#1",
+            "tags": [
+              "goldHoardersRep"
+            ]
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "digSpot",
+            "holdSeconds": 1.5
+          },
+          {
+            "defId": "outpostRep",
+            "holdSeconds": 0
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "dig-chests",
+            "lists": [
+              "goldHoarderVoyage"
+            ],
+            "required": 1
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "chest-loot",
+            "entries": [
+              {
+                "itemId": "captainsChest",
+                "weight": 10,
+                "chance": 1,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": []
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 0
+          },
+          {
+            "playerId": "p2",
+            "currency": "gold",
+            "amount": 0
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 0,
+            "unlocks": [],
+            "stats": {}
+          },
+          {
+            "playerId": "p2",
+            "xp": 0,
+            "unlocks": [],
+            "stats": {}
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0
+        }
+      },
+      "events": [
+        {
+          "send": "CallVote",
+          "fields": {
+            "playerId": "p1",
+            "topic": "voyage"
+          }
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p1",
+            "option": "goldHoarderVoyage"
+          }
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p2",
+            "option": "goldHoarderVoyage"
+          }
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p1",
+            "option": "goldHoarderVoyage"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "digSpot#1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 1.5
+        },
+        {
+          "id": "PickedUp",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "pickup#1",
+            "itemId": "captainsChest"
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "captainsChest",
+            "count": 1
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "ghRep#1",
+            "phase": "pressed"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CallVote",
+          "fields": {
+            "playerId": "p1",
+            "topic": "voyage"
+          },
+          "refused": false
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p2",
+            "option": "goldHoarderVoyage"
+          },
+          "refused": false
+        },
+        {
+          "send": "ResolveVote",
+          "fields": {
+            "voteId": "vote#1"
+          }
+        },
+        {
+          "send": "AssignObjectives",
+          "fields": {
+            "playerId": "all",
+            "listId": "goldHoarderVoyage"
+          }
+        },
+        {
+          "send": "CastVote",
+          "fields": {
+            "playerId": "p1",
+            "option": "goldHoarderVoyage"
+          },
+          "refused": true
+        },
+        {
+          "send": "CompleteInteraction",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "digSpot#1"
+          }
+        },
+        {
+          "send": "SpawnPickup",
+          "fields": {
+            "tableId": "chest-loot",
+            "at": "digSpot#1"
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "dig-chests",
+            "amount": 1
+          }
+        },
+        {
+          "send": "RemoveItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "captainsChest",
+            "count": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "chestsSold",
+            "amount": 1
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 1000
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p2",
+            "currency": "gold",
+            "amount": 1000
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "VoteStarted",
+          "payload": {
+            "voteId": "vote#1",
+            "topic": "voyage"
+          }
+        },
+        {
+          "id": "VoteResolved",
+          "payload": {
+            "result": "goldHoarderVoyage",
+            "tied": false,
+            "skipped": false
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "digSpot#1"
+          }
+        },
+        {
+          "id": "PickupSpawned",
+          "payload": {
+            "itemId": "captainsChest"
+          }
+        },
+        {
+          "id": "ObjectiveUpdated",
+          "payload": {
+            "playerId": "p1",
+            "objectiveId": "dig-chests",
+            "count": 1
+          }
+        },
+        {
+          "id": "ItemRemoved",
+          "payload": {
+            "itemId": "captainsChest",
+            "count": 1
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 1000
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p2",
+            "currency": "gold",
+            "amount": 1000
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 1000",
+        "Wallets['p2']['gold'].amount == 1000",
+        "Profile['p1'].xp == 250",
+        "Profile['p2'].xp == 250",
+        "Tallies['p1']['reputation']['goldHoarders'].value == 250",
+        "Tallies['p2']['reputation']['goldHoarders'].value == 250",
+        "Tallies['game']['chestsSold'].value == 1",
+        "ObjectiveState['p1']['dig-chests'].count == 1",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'captainsChest').count) == 0",
+        "PickupState['pickup#1'].itemId == 'captainsChest'"
+      ]
+    },
+    {
+      "name": "Naval combat, hull breach, flooding timer, plank repair, and sinking: cannon Hit deals 50 hull damage and breaks ship Fixture, starting a 5s repeating flood timer; 5s wait drains 10 hull; Interact spends a woodPlank to repair and cancel the flood timer; a second cannon Hit sinks the ship at 0 hull",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Anne",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "pirate#1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "sloop#1",
+            "defId": "sloop",
+            "owner": "p1"
+          },
+          {
+            "entityId": "pirate#1",
+            "defId": "pirate",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "sloop#1",
+            "tags": [
+              "ship"
+            ]
+          },
+          {
+            "entityId": "pirate#1",
+            "tags": [
+              "pirate"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "hull",
+            "min": 0,
+            "max": 200,
+            "default": 100,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "sloop#1",
+            "attribute": "hull",
+            "base": 100,
+            "current": 100,
+            "max": 100
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "sloop#1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "cannon",
+            "ability": "fireCannon",
+            "damageEffect": "cannonHit",
+            "range": "ranged"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "cannonHit",
+            "duration": "instant",
+            "attribute": "hull",
+            "attributeChange": "subtract",
+            "amount": 50,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "shipFlood",
+            "duration": "instant",
+            "attribute": "hull",
+            "attributeChange": "subtract",
+            "amount": 10,
+            "damageType": "drowning"
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "sloop",
+            "holdSeconds": 0
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "woodPlank",
+                "count": 2
+              }
+            ]
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0
+        }
+      },
+      "events": [
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "enemyCannon",
+            "target": "sloop#1",
+            "weaponId": "cannon",
+            "abilityId": "fireCannon"
+          }
+        },
+        {
+          "wait": 5
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "sloop#1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 5
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "enemyCannon",
+            "target": "sloop#1",
+            "weaponId": "cannon",
+            "abilityId": "fireCannon"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "cannonHit",
+            "target": "sloop#1",
+            "source": "enemyCannon"
+          }
+        },
+        {
+          "send": "SetFixture",
+          "fields": {
+            "entityId": "sloop#1",
+            "state": "broken",
+            "by": "enemyCannon"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "flood",
+            "for": "sloop#1",
+            "seconds": 5,
+            "every": 5
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "shipFlood",
+            "target": "sloop#1",
+            "source": "flood"
+          }
+        },
+        {
+          "send": "RemoveItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "woodPlank",
+            "count": 1
+          }
+        },
+        {
+          "send": "SetFixture",
+          "fields": {
+            "entityId": "sloop#1",
+            "state": "working",
+            "by": "p1"
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "flood",
+            "for": "sloop#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "sloop#1",
+            "cause": "hull",
+            "by": "enemyCannon"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "sloop#1",
+            "attribute": "hull",
+            "from": 100,
+            "to": 50
+          }
+        },
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "sloop#1",
+            "state": "broken"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "flood",
+            "for": "sloop#1"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "sloop#1",
+            "attribute": "hull",
+            "from": 50,
+            "to": 40
+          }
+        },
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "sloop#1",
+            "state": "working"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "sloop#1",
+            "attribute": "hull",
+            "from": 40,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "sloop#1",
+            "by": "enemyCannon",
+            "cause": "hull"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['sloop#1']['hull'].current == 0",
+        "LifeState['sloop#1'].alive == false",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'woodPlank').count) == 1",
+        "not exists(Timers['flood'])",
+        "ClockState.now == 10"
+      ]
+    },
+    {
+      "name": "Knockdown, crew revive, and Ferry of the Damned respawn: lethal damage knocks pirate#1 (Downed tag blocks slash); crewmate holds Interact 2.5s to Revive at 50 health and clear Downed; already-downed pirate#2 dies on the next hit, starting a 15s ferry timer that respawns a new controlled pirate#3 on ship#1",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Anne",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "pirate#1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Jack",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "pirate#2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "pirate#1",
+            "defId": "pirate",
+            "owner": "p1"
+          },
+          {
+            "entityId": "pirate#2",
+            "defId": "pirate",
+            "owner": "p2"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pirate",
+            "startTags": [
+              "pirate"
+            ],
+            "startAttributes": {
+              "health": 100
+            },
+            "startAbilities": [
+              "slash"
+            ],
+            "dataLifetime": "entity"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "pirate#1",
+            "tags": [
+              "pirate"
+            ]
+          },
+          {
+            "entityId": "pirate#2",
+            "tags": [
+              "pirate"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "down"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "pirate#1",
+            "attribute": "health",
+            "base": 100,
+            "current": 50,
+            "max": 100
+          },
+          {
+            "entityId": "pirate#2",
+            "attribute": "health",
+            "base": 100,
+            "current": 10,
+            "max": 100
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "pirate#1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "pirate#2",
+            "alive": true,
+            "downed": true
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "slash",
+            "cost": 0,
+            "cooldown": 0,
+            "blockedBy": [
+              "Downed"
+            ],
+            "effects": []
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "pirate#1",
+            "abilityId": "slash",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "flintlockHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 55,
+            "damageType": "physical"
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "pirate",
+            "holdSeconds": 2.5
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0
+        }
+      },
+      "events": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "flintlockHit",
+            "target": "pirate#1",
+            "source": "skel#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "pirate#1",
+            "abilityId": "slash",
+            "target": "skel#1"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p2",
+            "entityId": "pirate#1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 2.5
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "flintlockHit",
+            "target": "pirate#2",
+            "source": "skel#1"
+          }
+        },
+        {
+          "wait": 15
+        }
+      ],
+      "expect": [
+        {
+          "send": "Knock",
+          "fields": {
+            "entityId": "pirate#1",
+            "by": "skel#1"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "pirate#1",
+            "tag": "Downed"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "pirate#1",
+            "abilityId": "slash"
+          },
+          "refused": true
+        },
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "pirate#1",
+            "health": 50
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "pirate#2",
+            "cause": "health",
+            "by": "skel#1"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "ferry",
+            "seconds": 15,
+            "for": "p2",
+            "data": "pirate"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "pirate",
+            "at": "ship#1",
+            "owner": "p2",
+            "controlled": true
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "pirate#1",
+            "by": "skel#1"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p2",
+            "entityId": "pirate#1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "pirate#2",
+            "by": "skel#1",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "ferry",
+            "for": "p2"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "pirate#3",
+            "defId": "pirate",
+            "owner": "p2"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['pirate#1'].downed == false",
+        "LifeState['pirate#1'].alive == true",
+        "LifeState['pirate#2'].alive == false",
+        "Players['p2'].entityId == 'pirate#3'",
+        "AttributeState['pirate#3']['health'].current == 100",
+        "ClockState.now == 17.5"
+      ]
+    },
+    {
+      "name": "Skeleton Fort multi-wave world event and vault loot: StartWave 1 spawns 2 skeletons; killing both clears wave 1 and fort-wave-next starts wave 2 (Skeleton Captain boss); killing the boss clears the final wave and fort-cleared-loot spawns strongholdChest in the vault",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Anne",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "pirate#1"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "skeleton",
+            "startTags": [
+              "enemy",
+              "skeleton"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "dataLifetime": "entity"
+          },
+          {
+            "defId": "skeletonCaptain",
+            "startTags": [
+              "enemy",
+              "boss"
+            ],
+            "startAttributes": {
+              "health": 100
+            },
+            "dataLifetime": "entity"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 50,
+            "atZero": "kill"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "flintlock",
+            "ability": "shootFlintlock",
+            "damageEffect": "flintlockHit",
+            "range": "ranged"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "flintlockHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 55,
+            "damageType": "physical"
+          }
+        ],
+        "WaveDefs": [
+          {
+            "wave": 1,
+            "levelId": "fort",
+            "groups": [
+              {
+                "defId": "skeleton",
+                "count": 2
+              }
+            ]
+          },
+          {
+            "wave": 2,
+            "levelId": "fort",
+            "groups": [
+              {
+                "defId": "skeletonCaptain",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "fort-vault",
+            "entries": [
+              {
+                "itemId": "strongholdChest",
+                "weight": 10,
+                "chance": 1,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "StartWave",
+          "fields": {
+            "wave": 1,
+            "levelId": "fort"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "pirate#1",
+            "target": "skeleton#1",
+            "weaponId": "flintlock",
+            "abilityId": "shootFlintlock"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "pirate#1",
+            "target": "skeleton#2",
+            "weaponId": "flintlock",
+            "abilityId": "shootFlintlock"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "pirate#1",
+            "target": "skeletonCaptain#1",
+            "weaponId": "flintlock",
+            "abilityId": "shootFlintlock"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "pirate#1",
+            "target": "skeletonCaptain#1",
+            "weaponId": "flintlock",
+            "abilityId": "shootFlintlock"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartWave",
+          "fields": {
+            "wave": 1,
+            "levelId": "fort"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "skeleton",
+            "owner": "wave#1"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "skeleton",
+            "owner": "wave#1"
+          }
+        },
+        {
+          "send": "ReduceWave",
+          "fields": {
+            "entityId": "skeleton#1"
+          }
+        },
+        {
+          "send": "ReduceWave",
+          "fields": {
+            "entityId": "skeleton#2"
+          }
+        },
+        {
+          "send": "StartWave",
+          "fields": {
+            "wave": 2
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "skeletonCaptain",
+            "owner": "wave#2"
+          }
+        },
+        {
+          "send": "ReduceWave",
+          "fields": {
+            "entityId": "skeletonCaptain#1"
+          }
+        },
+        {
+          "send": "SpawnPickup",
+          "fields": {
+            "tableId": "fort-vault",
+            "at": "fortVault"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "WaveStarted",
+          "payload": {
+            "wave": 1
+          }
+        },
+        {
+          "id": "WaveCleared",
+          "payload": {
+            "wave": 1
+          }
+        },
+        {
+          "id": "WaveStarted",
+          "payload": {
+            "wave": 2
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "skeletonCaptain#1",
+            "by": "pirate#1"
+          }
+        },
+        {
+          "id": "WaveCleared",
+          "payload": {
+            "wave": 2
+          }
+        },
+        {
+          "id": "PickupSpawned",
+          "payload": {
+            "itemId": "strongholdChest",
+            "at": "fortVault"
+          }
+        }
+      ],
+      "expectState": [
+        "WaveState.wave == 2",
+        "WaveState.alive == 0",
+        "LifeState['skeletonCaptain#1'].alive == false",
+        "PickupState['pickup#1'].itemId == 'strongholdChest'"
+      ]
+    },
+    {
+      "name": "Crew groups and Outpost shop purchase: p1 creates a party crew and p2 joins; non-leader SetGroupRank is refused while leader SetGroupRank succeeds; Purchase spends 500 gold and grants persistent captaincyShip unlock; second Purchase at 300 gold is refused with 100 left",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Anne",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "pirate#1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Jack",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "pirate#2"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 600
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "shipwrightCosmetics",
+            "sells": "captaincyShip",
+            "price": 500,
+            "currency": "gold",
+            "kind": "unlock",
+            "stock": 1,
+            "restocks": "never"
+          },
+          {
+            "offerId": "weaponsmithSkin",
+            "sells": "seaDogCutlass",
+            "price": 300,
+            "currency": "gold",
+            "kind": "unlock",
+            "stock": 1,
+            "restocks": "never"
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 1000,
+            "unlocks": [],
+            "stats": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CreateGroup",
+          "fields": {
+            "kind": "party",
+            "leader": "p1",
+            "limit": 4,
+            "name": "SloopCrew"
+          }
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p2"
+          }
+        },
+        {
+          "send": "SetGroupRank",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p2",
+            "rank": "firstMate",
+            "by": "p2"
+          }
+        },
+        {
+          "send": "SetGroupRank",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p2",
+            "rank": "firstMate",
+            "by": "p1"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "shipwrightCosmetics"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "weaponsmithSkin"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CreateGroup",
+          "fields": {
+            "kind": "party",
+            "leader": "p1"
+          },
+          "refused": false
+        },
+        {
+          "send": "JoinGroup",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p2"
+          },
+          "refused": false
+        },
+        {
+          "send": "SetGroupRank",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p2",
+            "by": "p2"
+          },
+          "refused": true
+        },
+        {
+          "send": "SetGroupRank",
+          "fields": {
+            "groupId": "party#1",
+            "playerId": "p2",
+            "by": "p1"
+          },
+          "refused": false
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "shipwrightCosmetics"
+          },
+          "refused": false
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "captaincyShip"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "weaponsmithSkin"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "GroupChanged",
+          "payload": {
+            "groupId": "party#1",
+            "change": "created"
+          }
+        },
+        {
+          "id": "GroupChanged",
+          "payload": {
+            "groupId": "party#1",
+            "playerId": "p2",
+            "change": "joined"
+          }
+        },
+        {
+          "id": "GroupChanged",
+          "payload": {
+            "groupId": "party#1",
+            "playerId": "p2",
+            "change": "rank"
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "shipwrightCosmetics"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "captaincyShip"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Groups['party#1'].members) == 2",
+        "Groups['party#1'].ranks['p2'] == 'firstMate'",
+        "Wallets['p1']['gold'].amount == 100",
+        "has(Profile['p1'].unlocks, 'captaincyShip')",
+        "not has(Profile['p1'].unlocks, 'seaDogCutlass')"
+      ]
+    },
+    {
+      "name": "Dynamic storm weather, storm zone hazard, and Tall Tale instance lockout: AdvanceTime rolls DayStarted and WeatherDefs sets storm; entering stormZone applies stormLightning for 50 damage; clearing the Tall Tale instance encounter locks out p1 so re-entering is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Anne",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "pirate#1"
+          }
+        ],
+        "Calendar": {
+          "day": 1,
+          "season": "summer",
+          "timeOfDay": 12,
+          "asleep": false,
+          "sleepers": []
+        },
+        "WeatherDefs": [
+          {
+            "season": "summer",
+            "kinds": [
+              {
+                "kind": "storm",
+                "weight": 1
+              }
+            ]
+          }
+        ],
+        "ZoneDefs": [
+          {
+            "zoneId": "stormZone",
+            "volume": "storm",
+            "properties": [
+              "wet"
+            ],
+            "enterEffect": "stormLightning",
+            "leaveEffect": ""
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "down"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "pirate#1",
+            "attribute": "health",
+            "base": 100,
+            "current": 100,
+            "max": 100
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "stormLightning",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 50,
+            "damageType": "fire"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "skeletonCaptain",
+            "startTags": [
+              "enemy",
+              "boss"
+            ],
+            "startAttributes": {
+              "health": 50
+            },
+            "dataLifetime": "entity"
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "ashen-winds",
+            "groups": [
+              [
+                "skeletonCaptain"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "tallTale"
+            ]
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "sea-of-the-damned",
+            "map": "sotd",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "ashen-winds",
+            "tags": [
+              "instance"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 720,
+            "reason": "sailing"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "stormZone",
+            "entityId": "pirate#1"
+          }
+        },
+        {
+          "send": "CreateInstance",
+          "fields": {
+            "levelId": "sea-of-the-damned",
+            "group": "party#1",
+            "difficulty": "normal"
+          }
+        },
+        {
+          "send": "EnterInstance",
+          "fields": {
+            "playerId": "p1",
+            "instanceId": "inst#1"
+          }
+        },
+        {
+          "send": "StartEncounter",
+          "fields": {
+            "encounterId": "ashen-winds",
+            "instanceId": "inst#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "skeletonCaptain#1",
+            "cause": "health",
+            "by": "pirate#1"
+          }
+        },
+        {
+          "send": "EnterInstance",
+          "fields": {
+            "playerId": "p1",
+            "instanceId": "inst#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetWeather",
+          "fields": {
+            "kind": "storm",
+            "day": 2
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "stormLightning",
+            "target": "pirate#1",
+            "source": "stormZone"
+          }
+        },
+        {
+          "send": "EnterInstance",
+          "fields": {
+            "playerId": "p1",
+            "instanceId": "inst#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "LockOut",
+          "fields": {
+            "playerId": "p1",
+            "levelId": "sea-of-the-damned",
+            "difficulty": "normal"
+          }
+        },
+        {
+          "send": "EnterInstance",
+          "fields": {
+            "playerId": "p1",
+            "instanceId": "inst#1"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 2
+          }
+        },
+        {
+          "id": "WeatherChanged",
+          "payload": {
+            "today": "storm"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "pirate#1",
+            "attribute": "health",
+            "from": 100,
+            "to": 50
+          }
+        },
+        {
+          "id": "InstanceCreated",
+          "payload": {
+            "instanceId": "inst#1",
+            "levelId": "sea-of-the-damned"
+          }
+        },
+        {
+          "id": "InstanceEntered",
+          "payload": {
+            "playerId": "p1",
+            "instanceId": "inst#1"
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "ashen-winds",
+            "instanceId": "inst#1"
+          }
+        }
+      ],
+      "expectState": [
+        "Weather.today == 'storm'",
+        "Calendar.day == 2",
+        "AttributeState['pirate#1']['health'].current == 50",
+        "EncounterState['ashen-winds']['inst#1'].cleared == true",
+        "Lockouts['p1']['sea-of-the-damned'].cleared == true"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: continuous; scopes: match, entity. Persistent shared-world servers run continuously without round resets; Tall Tale realms use instance copies."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold (earned from selling treasure, keptAcross saved), doubloons (Bilge Rat commendations, keptAcross saved), ancientCoins (premium currency, keptAcross saved)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "pirate (player avatar, health 100, breath 100, startTags [pirate]), sloop (2-player ship, hull 100, startTags [ship]), brigantine (3-player ship, hull 150, startTags [ship]), galleon (4-player ship, hull 200, startTags [ship]), skeleton, shadowSkeleton, goldSkeleton, skeletonCaptain, megalodon, kraken, outpostRep, digSpot."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "pirate (walk, sprint, swim, climb ladder, sword lunge), skeleton (walker), megalodon (swimmer)."
+    },
+    {
+      "table": "VehicleDefs",
+      "rows": "sloop (2 seats/stations, agile handling), brigantine (3 seats, medium), galleon (4 seats, heavy)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (0-100, atZero: down for pirates so crewmates can revive before dying), hull (0-200, atZero: kill for ship sinking), breath (0-100, atZero: none, drowning drains health), ammo (0-5)."
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "cutlass (melee slash/lunge), flintlock (mid-range pistol), blunderbuss (close spread), eyeOfReach (long-range sniper), cannon (ship-mounted heavy projectile)."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "slash, lunge, shootFlintlock, shootBlunderbuss, shootEyeOfReach, fireCannon, skeletonSlash, captainPistol."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "cutlassHit (25 physical), flintlockHit (55 physical), cannonHit (100 physical), shipFlood (10 drowning damage per tick to hull), healBanana (20 health), healPineapple (100 health), venomBite (5 poison/s), stormLightning (50 fire)."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "pirate, ship, Downed (blocks abilities), enemy, skeleton, digSpot, goldHoardersRep, submerged, burning, drunk."
+    },
+    {
+      "table": "CueDefs",
+      "rows": "cannonBoom, swordClang, splash, woodRepair, goldChime, skullLaugh, stormThunder."
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "devilsShroud (damages ship hull outside map bounds), volcanoEruption (Devil's Roar falling rocks), stormZone (lightning and wheel spin), gunpowderKeg (explosive)."
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "reviveCrewmate (hold 2.5s), repairPlank (hold 2s), raiseAnchor (hold 3s, multi-player), digTreasure (hold 1.5s), sellTreasure (instant)."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "outpostSafeZone, stormZone (applies wet/lightning), devilsShroud (applies shroudDamage), shipDeck, underwater (drains breath)."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "banana (stack 5, healBanana, consumedOnUse), pineapple (stack 5, healPineapple, consumedOnUse), cannonball (stack 10), woodPlank (stack 5), captainsChest (treasure item), villainousSkull (treasure item)."
+    },
+    {
+      "table": "LootTables",
+      "rows": "chest-loot (castaway, seafarer, marauder, captainsChest by weight), fort-vault (strongholdChest, strongholdSkull, ancientBoneDust)."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "goldHoarderVoyage, shipwrightCosmetics, weaponsmithSkin, clothingOutpost (priced in gold or doubloons, stock never restocks for cosmetics)."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "dig-chests (Gold Hoarders voyage, list goldHoarderVoyage), defeat-captain (Order of Souls bounty), deliver-cargo (Merchant Alliance)."
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "goldHoarderRep (sell/voyage greeting), mysteriousStranger (Pirate Legend progression check), shipwright (ship customization)."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "skeletonMelee, skeletonPistol, skeletonCaptain, megalodonAi, skeletonShipAi."
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "skeleton-fort (multi-wave fort), ashen-winds (boss), skeleton-galleon (naval encounter)."
+    },
+    {
+      "table": "WaveDefs",
+      "rows": "Skeleton Fort waves 1-3: regular skeletons, shadow/gold variants, then Skeleton Captain boss."
+    },
+    {
+      "table": "WeatherDefs",
+      "rows": "clear, fog, storm (heavy waves, compass spin, lightning)."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "sea-of-thieves-main (shared world), sea-of-the-damned (instanced Tall Tale level), maiden-voyage (tutorial instance)."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "pirateLegend (requires 3 companies at 50), emissaryFlagGoldHoarders, captaincyShip."
+    },
+    {
+      "table": "ResetDefs",
+      "rows": "monthlyLedger (monthly/weekly emissary ledger resets), dailyDeeds (86400s daily reset)."
+    },
+    {
+      "table": "GameRules",
+      "rows": "maxCrewSize 4, respawnSeconds 15, tuning values for hull repair, flood rate, and emissary multipliers."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Crewed ships & sailing",
+      "to": "groups (1-4 player crews) + vehicles (VehicleDefs, VehicleState) + interaction (wheel, sails, capstan)",
+      "how": "Players form a crew via CreateGroup/JoinGroup; EnterVehicle and DriveIntent control steering while crewmates use Interact on sails and anchor."
+    },
+    {
+      "concept": "Hull breaches, flooding & repairs",
+      "to": "attributes (hull) + interaction (Fixtures broken/working) + clock (flood timer) + inventory (woodPlank)",
+      "how": "Cannon Hit sets the ship's Fixtures row to broken; a repeating flood timer applies shipFlood to hull until a crewmate spends a woodPlank via repair-hull."
+    },
+    {
+      "concept": "Pirate & naval combat",
+      "to": "combat + abilities + attributes (calc-damage-types)",
+      "how": "Cutlass, firearms, and cannons are AbilityDefs/WeaponDefs; Hit triggers weapon-damage to apply EffectDefs to health or hull."
+    },
+    {
+      "concept": "Knockdown, crew revive & Ferry of the Damned",
+      "to": "vitals (atZero: down, Knock, Revive) + spawning + clock (ferry timer)",
+      "how": "Health hitting 0 knocks the pirate (Downed tag); crewmates can Interact to Revive, or Died starts a 15s ferry timer before SpawnEntity returns them to the ship."
+    },
+    {
+      "concept": "Voyage voting & treasure digging",
+      "to": "voting (CallVote, CastVote, ResolveVote) + objectives + interaction + pickups (LootTables)",
+      "how": "Crew votes on a voyage list; VoteResolved assigns ObjectiveDefs; interacting with a digSpot spawns treasure from LootTables and PickedUp advances the objective."
+    },
+    {
+      "concept": "Hauling & selling treasure to Trading Companies",
+      "to": "inventory + economy (Wallets saved) + progression (GrantXP) + tallies (reputation)",
+      "how": "Interacting with an Outpost rep removes the chest and triggers crew-payout-gold (forEach player), granting gold, XP, and company reputation."
+    },
+    {
+      "concept": "Skeleton Forts & world events",
+      "to": "waves (WaveDefs, StartWave, ReduceWave) + encounters + ai + pathfinding",
+      "how": "Fort waves spawn skeleton groups; WaveCleared advances to the next wave via fort-wave-next and spawns vault loot on the final wave."
+    },
+    {
+      "concept": "Dynamic weather, storms & hazards",
+      "to": "weather + calendar + zones + hazards",
+      "how": "WeatherDefs rolls storms and fog; ZoneEntered/HazardTriggered apply storm lightning or Devil's Shroud hull damage."
+    },
+    {
+      "concept": "Outpost shops & cosmetics",
+      "to": "shop (ShopDefs, Purchase) + progression (UnlockDefs, Profile)",
+      "how": "Players spend saved Gold and Doubloons at Outpost shops to unlock persistent weapon/ship/clothing cosmetics."
+    },
+    {
+      "concept": "Shared world & Tall Tale instances",
+      "to": "online (net-authoritative) + levels + instances + resets",
+      "how": "High Seas runs on authoritative dedicated servers; Tall Tales spin up private Instances with EnterInstance, and ResetDefs handles daily/weekly resets."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Shared world state, crews, voting, waves & links",
+      "home": "AGameModeBase and AGameStateBase on the UE dedicated server, with links bound to the Gameplay Message Subsystem."
+    },
+    {
+      "thing": "Pirate characters, stats, abilities & tags",
+      "home": "ACharacter with UAbilitySystemComponent (UAttributeSet for health/breath/ammo, FGameplayTagContainer for Downed/pirate) on APlayerState for persistence across Ferry respawns."
+    },
+    {
+      "thing": "Crewed ships (Sloop, Brigantine, Galleon)",
+      "home": "APawn with Chaos buoyancy/water physics, UActorComponents for interactive stations (wheel, sails, capstan, cannons, hull holes as Fixtures), and ship hull UAttributeSet."
+    },
+    {
+      "thing": "Persistent wallets, cosmetics & reputation",
+      "home": "Backend database service accessed via UGameInstanceSubsystem (Online Subsystem EOS), cached on APlayerState."
+    },
+    {
+      "thing": "Skeletons, bosses & naval AI",
+      "home": "AAIController with Behavior Trees and NavMesh on islands; custom steering for Megalodon and Skeleton Ships."
+    },
+    {
+      "thing": "World streaming, storms & Tall Tale instances",
+      "home": "World Partition for the open sea and islands; server travel / sub-level streaming for Sea of the Damned instances."
+    },
+    {
+      "thing": "First-person camera, radial menus & HUD",
+      "home": "APlayerCameraManager (first-person), Enhanced Input for tools/weapons/sailing, and UMG / CommonUI for radial item wheels, quest maps, and shop screens."
+    }
+  ],
+  "review": {
+    "score": 7.5,
+    "fitPercent": 78,
+    "verdict": "fits",
+    "summary": "Forge v1.2 expresses Sea of Thieves' core PvPvE pirate loop—crew formation, voyage voting, treasure digging, Outpost payouts, hull flooding/repair, knockdown/revive/Ferry respawn, Skeleton Fort waves, dynamic storms, and Tall Tale instances—using 35 modules and 0 extensions. All 6 scenarios pass and all 27 content tables tune cleanly, though a v1.2 bug in Revive prevents downed pirates from emitting Revived, and ship-specific physics (multi-station vehicles, multi-hole hull breaches, and physical chest carrying) must be abstracted.",
+    "strengths": [
+      "v1.2 groups (CreateGroup, JoinGroup, SetGroupRank), instances (CreateInstance, EnterInstance, LockOut), and resets (ResetDefs) map directly to 1-4 player crews, instanced Tall Tales, and daily/weekly Trading Company ledgers with 0 extensions.",
+      "vitals atZero: 'down' combined with AbilityDefs.blockedBy: ['Downed'] cleanly models the knockdown state before death and the 15s Ferry of the Damned respawn timer via clock and spawning.",
+      "Repeating timers (every: 5) paired with Fixtures and InteractionCompleted express ship hull breaches, progressive flooding damage, and wood-plank repairs in a single linked chain.",
+      "voting (CallVote, CastVote, ResolveVote), objectives, pickups (LootTables), economy, and tallies compose cleanly to handle voyage selection, digging, and crew-wide gold/XP/reputation payouts.",
+      "weather, zones, and waves handle dynamic storm lightning and multi-wave Skeleton Forts with level-filtered WaveDefs."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves the full voyage loop: crew voting with duplicate-vote refusal, objective assignment, held Interact digging (1.5s), LootTables pickup, objective progress, and crew-wide gold/XP/reputation payout on chest turn-in.",
+      "Scenario 2 proves naval hull combat: cannon Hit deals hull damage and breaks the ship Fixture, starting a 5s repeating flood timer; wood-plank Interact repairs the Fixture and cancels flooding; a second cannon Hit sinks the ship at 0 hull.",
+      "Scenario 3 proves knockdown, ability blocking, and Ferry respawn: lethal damage knocks pirate#1 (adding Downed and refusing slash), held Interact clears downed, and a second hit on already-downed pirate#2 triggers Kill and a 15s Ferry timer that spawns controlled pirate#3 on ship#1.",
+      "Scenario 4 proves multi-wave Skeleton Forts: level-scoped StartWave spawns skeletons, Hit kills trigger ReduceWave and WaveCleared, fort-wave-next advances to the Skeleton Captain boss wave, and final WaveCleared spawns vault loot.",
+      "Scenario 5 proves crew hierarchy and persistent Outpost progression: non-leader SetGroupRank is refused while leader succeeds, Purchase grants persistent Profile unlocks, and insufficient gold refuses the second purchase.",
+      "Scenario 6 proves dynamic weather, storm hazards, and Tall Tale lockouts: AdvanceTime triggers DayStarted and WeatherDefs storm roll, ZoneEntered applies stormLightning damage, and clearing the instanced encounter locks out the player from re-entering."
+    ],
+    "gaps": [
+      "v1.2 model bug in Revive (Scenario 3): Revive's effect in core.json only emits Revived when old.alive == false, but Knock sets LifeState to alive: true and downed: true. Consequently, reviving a downed pirate clears LifeState.downed but never emits Revived, so tags.up never removes the Downed tag and attributes.revive-health never restores health.",
+      "Multi-station crewed vehicles & moving decks (Scenario 2 / vehicles, motion): VehicleDefs/VehicleState only model driver and passengers with throttle/steer DriveIntent, lacking named crew stations (wheel, sails, capstan, cannons) and parent-entity/local-space attachment in Motion for pirates walking on a moving ship.",
+      "Single Fixture per entity & no sub-part health (Scenario 2 / interaction, attributes): Fixtures is keyed only by entityId, forcing a ship to have one binary working/broken state instead of multiple independent hull holes, mast damage, or wheel/capstan sub-health.",
+      "Physical carried world items (Scenario 1 / inventory, pickups): Treasure chests in Sea of Thieves are carried physically in-hand (one at a time, droppable on decks) rather than stored in slot-based Inventories; WorldItems lacks carrier-following position updates and DropItem requires an Inventories source.",
+      "Missing Emissary payout multipliers (Scenario 1 / economy, tallies): Economy and ShopDefs have no multiplier hook to scale gold/XP/reputation payouts (1.0x–2.5x) from a crew's Emissary grade tally.",
+      "UE engine-mapping & capability limits (ports, capabilities, homes): Unreal Engine only partly supports voice-chat (spatial proximity chat requires EOS/Vivox setup) and cloud-saves (requires custom online backend beyond USaveGame), and has no built-in persistent-backend for shared world resets. Additionally, homes maps chunk streaming to World Partition, which covers islands but not dynamic Chaos water buoyancy or moving ship-local replication."
+    ],
+    "recommendations": [
+      "Fix Revive's effect in core.json so it emits Revived when old.alive == false or old.downed == true, allowing tags.up and attributes.revive-health to fire for knocked-down entities.",
+      "Extend vehicles (VehicleDefs, VehicleState) with named crew stations (helm, sails, anchor, cannons) operated by multiple crewmates, and add optional parentId/local-space attachment to Motion.",
+      "Key Fixtures by (entityId, fixtureId) so a single ship or large entity can track multiple independent breach holes, masts, and stations.",
+      "Add carried-item position tracking to WorldItems and allow PickUpItem/DropItem to transfer physical world objects without routing through slot-based Inventories.",
+      "Add an optional multiplier expression to GrantCurrency/GrantXP or ShopDefs/CurrencyDefs to support Emissary grade and streak payout scaling."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Shared-world PvPvE pirate adventure",
+      "signatureMechanics": [
+        "Crewed multi-station vehicles (helm, sails, anchor, cannons) with hull damage and flooding repair",
+        "Crew voyage voting, treasure digging, and physical loot hauling to Outpost traders",
+        "Knockdown-and-revive vitals with delayed Ferry of the Damned respawn",
+        "Multi-wave skeleton forts, boss encounters, and dynamic storm hazards",
+        "Persistent cosmetics, Trading Company reputation, and instanced story Tall Tales"
+      ],
+      "modulesThatMatter": [
+        "online",
+        "groups",
+        "vehicles",
+        "interaction",
+        "combat",
+        "vitals",
+        "spawning",
+        "inventory",
+        "pickups",
+        "economy",
+        "objectives",
+        "voting",
+        "waves",
+        "encounters",
+        "weather",
+        "zones",
+        "instances",
+        "progression",
+        "tallies",
+        "resets",
+        "calc-damage-types",
+        "teams-chosen",
+        "spawn-checkpoint",
+        "net-authoritative"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do small crews of 1–4 players share a single vehicle and operate different stations on it?",
+        "Is it a shared online world where players keep gold, reputation, and cosmetics between sessions?",
+        "Can teammates revive a downed player before they die and wait on a respawn timer?",
+        "Do players vote on quests or voyages, dig up loot, and carry it back to a hub to sell?",
+        "Are there multi-wave AI forts, dynamic storms, and private instanced story missions?",
+        "Does the game use first-person melee, firearms, and ship cannons with damage types?"
+      ],
+      "missingSettings": [
+        "Crew size / party structure (1–4 player crews vs solo or large teams)",
+        "PvPvE shared-world server density (multiple small crews per server instance, distinct from 50–100 battle royale)",
+        "Physics / buoyancy model (water and multi-station vehicle physics)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "continuous",
+        "scopes": [
+          "match",
+          "entity"
+        ],
+        "settleOrder": {
+          "match": [
+            "economy",
+            "progression"
+          ]
+        },
+        "phases": [
+          "play"
+        ],
+        "roundsToPlay": 0,
+        "eventOrder": {}
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 0,
+        "max": 99999999,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "doubloons",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "ancientCoins",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": "saved"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "down"
+      },
+      {
+        "attribute": "hull",
+        "min": 0,
+        "max": 200,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "breath",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "none"
+      },
+      {
+        "attribute": "ammo",
+        "min": 0,
+        "max": 5,
+        "default": 5,
+        "atZero": "none"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "pirate",
+        "rule": "move-character",
+        "speed": 5.5,
+        "accel": 20,
+        "jump": 4.2,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 100,
+        "actions": {
+          "sprint": {
+            "resource": "stamina",
+            "drainPerSecond": 0
+          }
+        },
+        "tuning": {
+          "swimSpeed": 3.5,
+          "climbSpeed": 2.5,
+          "lungeSpeed": 12
+        }
+      },
+      {
+        "profileId": "skeleton",
+        "rule": "move-character",
+        "speed": 4.2,
+        "accel": 15,
+        "jump": 3.5,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 100,
+        "actions": {},
+        "tuning": {}
+      },
+      {
+        "profileId": "megalodon",
+        "rule": "move-physics",
+        "speed": 18,
+        "accel": 8,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 100,
+        "actions": {},
+        "tuning": {
+          "chargeSpeed": 28
+        }
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "cutlassHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 25,
+        "damageType": "physical",
+        "cue": "swordClang"
+      },
+      {
+        "effectId": "flintlockHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 55,
+        "damageType": "physical",
+        "cue": "cannonBoom"
+      },
+      {
+        "effectId": "cannonHit",
+        "duration": "instant",
+        "attribute": "hull",
+        "attributeChange": "subtract",
+        "amount": 100,
+        "damageType": "physical",
+        "cue": "cannonBoom"
+      },
+      {
+        "effectId": "shipFlood",
+        "duration": "instant",
+        "attribute": "hull",
+        "attributeChange": "subtract",
+        "amount": 10,
+        "damageType": "drowning"
+      },
+      {
+        "effectId": "healBanana",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 20
+      },
+      {
+        "effectId": "healPineapple",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 100
+      },
+      {
+        "effectId": "venomBite",
+        "duration": "seconds",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 5,
+        "seconds": 6,
+        "damageType": "poison"
+      },
+      {
+        "effectId": "stormLightning",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 50,
+        "damageType": "fire",
+        "cue": "stormThunder"
+      },
+      {
+        "effectId": "shroudDamage",
+        "duration": "instant",
+        "attribute": "hull",
+        "attributeChange": "subtract",
+        "amount": 15,
+        "damageType": "drowning"
+      },
+      {
+        "effectId": "drownDamage",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10,
+        "damageType": "drowning"
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "slash",
+        "cost": 0,
+        "cooldown": 0.5,
+        "blockedBy": [
+          "Downed"
+        ],
+        "effects": [
+          "cutlassHit"
+        ],
+        "tags": [
+          "melee"
+        ]
+      },
+      {
+        "abilityId": "lunge",
+        "cost": 0,
+        "cooldown": 2.5,
+        "blockedBy": [
+          "Downed"
+        ],
+        "effects": [
+          "cutlassHit"
+        ],
+        "tags": [
+          "melee"
+        ]
+      },
+      {
+        "abilityId": "shootFlintlock",
+        "cost": 1,
+        "costAttribute": "ammo",
+        "cooldown": 1.5,
+        "blockedBy": [
+          "Downed"
+        ],
+        "effects": [
+          "flintlockHit"
+        ],
+        "tags": [
+          "ranged"
+        ]
+      },
+      {
+        "abilityId": "shootBlunderbuss",
+        "cost": 1,
+        "costAttribute": "ammo",
+        "cooldown": 1.8,
+        "blockedBy": [
+          "Downed"
+        ],
+        "effects": [
+          "flintlockHit"
+        ],
+        "tags": [
+          "ranged"
+        ]
+      },
+      {
+        "abilityId": "shootEyeOfReach",
+        "cost": 1,
+        "costAttribute": "ammo",
+        "cooldown": 2.2,
+        "blockedBy": [
+          "Downed"
+        ],
+        "effects": [
+          "flintlockHit"
+        ],
+        "tags": [
+          "ranged"
+        ]
+      },
+      {
+        "abilityId": "fireCannon",
+        "cost": 0,
+        "cooldown": 3,
+        "blockedBy": [
+          "Downed"
+        ],
+        "effects": [
+          "cannonHit"
+        ],
+        "tags": [
+          "naval"
+        ]
+      },
+      {
+        "abilityId": "skeletonSlash",
+        "cost": 0,
+        "cooldown": 1.2,
+        "blockedBy": [],
+        "effects": [
+          "cutlassHit"
+        ],
+        "tags": [
+          "melee"
+        ]
+      },
+      {
+        "abilityId": "captainPistol",
+        "cost": 0,
+        "cooldown": 3,
+        "blockedBy": [],
+        "effects": [
+          "flintlockHit"
+        ],
+        "tags": [
+          "ranged"
+        ]
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "cutlass",
+        "ability": "slash",
+        "damageEffect": "cutlassHit",
+        "range": "melee"
+      },
+      {
+        "weaponId": "flintlock",
+        "ability": "shootFlintlock",
+        "damageEffect": "flintlockHit",
+        "range": "ranged"
+      },
+      {
+        "weaponId": "blunderbuss",
+        "ability": "shootBlunderbuss",
+        "damageEffect": "flintlockHit",
+        "range": "close"
+      },
+      {
+        "weaponId": "eyeOfReach",
+        "ability": "shootEyeOfReach",
+        "damageEffect": "flintlockHit",
+        "range": "long"
+      },
+      {
+        "weaponId": "cannon",
+        "ability": "fireCannon",
+        "damageEffect": "cannonHit",
+        "range": "naval"
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "pirate",
+        "prefab": "BP_PirateCharacter",
+        "startTags": [
+          "pirate"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "breath": 100,
+          "ammo": 5
+        },
+        "startAbilities": [
+          "slash",
+          "lunge",
+          "shootFlintlock"
+        ],
+        "poolSize": 16,
+        "dataLifetime": "entity",
+        "movementProfile": "pirate",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 100,
+          "breath": 100,
+          "ammo": 5
+        }
+      },
+      {
+        "defId": "sloop",
+        "prefab": "BP_Sloop",
+        "startTags": [
+          "ship"
+        ],
+        "startAttributes": {
+          "hull": 100
+        },
+        "startAbilities": [
+          "fireCannon"
+        ],
+        "poolSize": 6,
+        "dataLifetime": "match",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "hull": 100
+        },
+        "tuning": {
+          "cannonsPerSide": 1,
+          "masts": 1
+        }
+      },
+      {
+        "defId": "brigantine",
+        "prefab": "BP_Brigantine",
+        "startTags": [
+          "ship"
+        ],
+        "startAttributes": {
+          "hull": 150
+        },
+        "startAbilities": [
+          "fireCannon"
+        ],
+        "poolSize": 4,
+        "dataLifetime": "match",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "hull": 150
+        },
+        "tuning": {
+          "cannonsPerSide": 2,
+          "masts": 2
+        }
+      },
+      {
+        "defId": "galleon",
+        "prefab": "BP_Galleon",
+        "startTags": [
+          "ship"
+        ],
+        "startAttributes": {
+          "hull": 200
+        },
+        "startAbilities": [
+          "fireCannon"
+        ],
+        "poolSize": 4,
+        "dataLifetime": "match",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "hull": 200
+        },
+        "tuning": {
+          "cannonsPerSide": 4,
+          "masts": 3
+        }
+      },
+      {
+        "defId": "skeleton",
+        "prefab": "BP_Skeleton",
+        "startTags": [
+          "enemy",
+          "skeleton"
+        ],
+        "startAttributes": {
+          "health": 50
+        },
+        "startAbilities": [
+          "skeletonSlash"
+        ],
+        "poolSize": 24,
+        "dataLifetime": "entity",
+        "movementProfile": "skeleton",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 50
+        }
+      },
+      {
+        "defId": "shadowSkeleton",
+        "prefab": "BP_ShadowSkeleton",
+        "startTags": [
+          "enemy",
+          "skeleton"
+        ],
+        "startAttributes": {
+          "health": 75
+        },
+        "startAbilities": [
+          "skeletonSlash"
+        ],
+        "poolSize": 12,
+        "dataLifetime": "entity",
+        "movementProfile": "skeleton",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 75
+        }
+      },
+      {
+        "defId": "goldSkeleton",
+        "prefab": "BP_GoldSkeleton",
+        "startTags": [
+          "enemy",
+          "skeleton"
+        ],
+        "startAttributes": {
+          "health": 120
+        },
+        "startAbilities": [
+          "skeletonSlash"
+        ],
+        "poolSize": 12,
+        "dataLifetime": "entity",
+        "movementProfile": "skeleton",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 120
+        }
+      },
+      {
+        "defId": "skeletonCaptain",
+        "prefab": "BP_SkeletonCaptain",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 250
+        },
+        "startAbilities": [
+          "skeletonSlash",
+          "captainPistol"
+        ],
+        "poolSize": 4,
+        "dataLifetime": "entity",
+        "movementProfile": "skeleton",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 250
+        }
+      },
+      {
+        "defId": "megalodon",
+        "prefab": "BP_Megalodon",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 1500
+        },
+        "startAbilities": [
+          "fireCannon"
+        ],
+        "poolSize": 2,
+        "dataLifetime": "entity",
+        "movementProfile": "megalodon",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 1500
+        }
+      },
+      {
+        "defId": "kraken",
+        "prefab": "BP_Kraken",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 2000
+        },
+        "startAbilities": [
+          "fireCannon"
+        ],
+        "poolSize": 1,
+        "dataLifetime": "entity",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 2000
+        }
+      },
+      {
+        "defId": "outpostRep",
+        "prefab": "BP_GoldHoarderRep",
+        "startTags": [
+          "goldHoardersRep"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 7,
+        "dataLifetime": "match"
+      },
+      {
+        "defId": "digSpot",
+        "prefab": "BP_DigSpot",
+        "startTags": [
+          "digSpot"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 16,
+        "dataLifetime": "entity"
+      }
+    ],
+    "VehicleDefs": [
+      {
+        "vehicleId": "sloop",
+        "seats": 2,
+        "handling": {
+          "turnRate": 1.4,
+          "topSpeed": 14,
+          "accel": 4
+        }
+      },
+      {
+        "vehicleId": "brigantine",
+        "seats": 3,
+        "handling": {
+          "turnRate": 1,
+          "topSpeed": 16,
+          "accel": 3.2
+        }
+      },
+      {
+        "vehicleId": "galleon",
+        "seats": 4,
+        "handling": {
+          "turnRate": 0.7,
+          "topSpeed": 17,
+          "accel": 2.4
+        }
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "pirate",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "ship",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Downed",
+        "parent": "",
+        "blocks": [
+          "abilities"
+        ]
+      },
+      {
+        "tag": "enemy",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "skeleton",
+        "parent": "enemy",
+        "blocks": []
+      },
+      {
+        "tag": "boss",
+        "parent": "enemy",
+        "blocks": []
+      },
+      {
+        "tag": "digSpot",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "goldHoardersRep",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "submerged",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "burning",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "drunk",
+        "parent": "",
+        "blocks": []
+      }
+    ],
+    "CueDefs": [
+      {
+        "cue": "cannonBoom",
+        "sound": "SFX_Cannon_Fire",
+        "visual": "NS_CannonBlast"
+      },
+      {
+        "cue": "swordClang",
+        "sound": "SFX_Cutlass_Hit",
+        "visual": "NS_Sparks"
+      },
+      {
+        "cue": "splash",
+        "sound": "SFX_Water_Splash",
+        "visual": "NS_WaterSplash"
+      },
+      {
+        "cue": "woodRepair",
+        "sound": "SFX_Plank_Hammer",
+        "visual": "NS_WoodChips"
+      },
+      {
+        "cue": "goldChime",
+        "sound": "SFX_Gold_Payout",
+        "visual": "NS_GoldGlow"
+      },
+      {
+        "cue": "skullLaugh",
+        "sound": "SFX_Fort_Horn",
+        "visual": "NS_SkullCloud"
+      },
+      {
+        "cue": "stormThunder",
+        "sound": "SFX_Thunder_Crack",
+        "visual": "NS_LightningFlash"
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "devilsShroud",
+        "effect": "shroudDamage",
+        "interval": 3
+      },
+      {
+        "hazardId": "volcanoEruption",
+        "effect": "stormLightning",
+        "interval": 5
+      },
+      {
+        "hazardId": "stormZone",
+        "effect": "stormLightning",
+        "interval": 8
+      },
+      {
+        "hazardId": "gunpowderKeg",
+        "effect": "cannonHit",
+        "interval": 0
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "pirate",
+        "holdSeconds": 2.5,
+        "players": 1,
+        "range": 2.5,
+        "result": "Revive"
+      },
+      {
+        "defId": "sloop",
+        "holdSeconds": 2,
+        "players": 1,
+        "range": 2.5,
+        "result": "SetFixture"
+      },
+      {
+        "defId": "digSpot",
+        "holdSeconds": 1.5,
+        "players": 1,
+        "range": 2,
+        "result": "SpawnPickup"
+      },
+      {
+        "defId": "outpostRep",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 3,
+        "result": "RemoveItem"
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "outpostSafeZone",
+        "volume": "outpost",
+        "properties": [
+          "safe"
+        ],
+        "enterEffect": "",
+        "leaveEffect": ""
+      },
+      {
+        "zoneId": "stormZone",
+        "volume": "storm",
+        "properties": [
+          "wet",
+          "stormy"
+        ],
+        "enterEffect": "stormLightning",
+        "leaveEffect": ""
+      },
+      {
+        "zoneId": "devilsShroud",
+        "volume": "shroud",
+        "properties": [
+          "shroud"
+        ],
+        "enterEffect": "shroudDamage",
+        "leaveEffect": ""
+      },
+      {
+        "zoneId": "shipDeck",
+        "volume": "deck",
+        "properties": [
+          "dry"
+        ],
+        "enterEffect": "",
+        "leaveEffect": ""
+      },
+      {
+        "zoneId": "underwater",
+        "volume": "ocean",
+        "properties": [
+          "submerged"
+        ],
+        "enterEffect": "drownDamage",
+        "leaveEffect": ""
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "banana",
+        "stack": 5,
+        "useEffect": "healBanana",
+        "price": 0,
+        "consumedOnUse": true,
+        "sellPrice": 0
+      },
+      {
+        "itemId": "pineapple",
+        "stack": 5,
+        "useEffect": "healPineapple",
+        "price": 0,
+        "consumedOnUse": true,
+        "sellPrice": 0
+      },
+      {
+        "itemId": "cannonball",
+        "stack": 10,
+        "price": 0,
+        "consumedOnUse": true,
+        "sellPrice": 0
+      },
+      {
+        "itemId": "woodPlank",
+        "stack": 5,
+        "price": 0,
+        "consumedOnUse": true,
+        "sellPrice": 0
+      },
+      {
+        "itemId": "captainsChest",
+        "stack": 1,
+        "price": 0,
+        "consumedOnUse": false,
+        "sellPrice": 1000
+      },
+      {
+        "itemId": "villainousSkull",
+        "stack": 1,
+        "price": 0,
+        "consumedOnUse": false,
+        "sellPrice": 1200
+      },
+      {
+        "itemId": "strongholdChest",
+        "stack": 1,
+        "price": 0,
+        "consumedOnUse": false,
+        "sellPrice": 2500
+      }
+    ],
+    "LootTables": [
+      {
+        "tableId": "chest-loot",
+        "entries": [
+          {
+            "itemId": "captainsChest",
+            "weight": 10,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          }
+        ]
+      },
+      {
+        "tableId": "fort-vault",
+        "entries": [
+          {
+            "itemId": "strongholdChest",
+            "weight": 10,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          }
+        ]
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "goldHoarderVoyage",
+        "sells": "dig-chests",
+        "price": 0,
+        "currency": "gold",
+        "kind": "unlock",
+        "stock": 1,
+        "restocks": "never",
+        "requires": []
+      },
+      {
+        "offerId": "shipwrightCosmetics",
+        "sells": "captaincyShip",
+        "price": 500,
+        "currency": "gold",
+        "kind": "unlock",
+        "stock": 1,
+        "restocks": "never",
+        "requires": []
+      },
+      {
+        "offerId": "weaponsmithSkin",
+        "sells": "seaDogCutlass",
+        "price": 300,
+        "currency": "gold",
+        "kind": "unlock",
+        "stock": 1,
+        "restocks": "never",
+        "requires": []
+      },
+      {
+        "offerId": "clothingOutpost",
+        "sells": "emissaryFlagGoldHoarders",
+        "price": 20000,
+        "currency": "gold",
+        "kind": "unlock",
+        "stock": 1,
+        "restocks": "never",
+        "requires": []
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "dig-chests",
+        "counts": {
+          "event": "PickedUp",
+          "target": "captainsChest"
+        },
+        "required": 1,
+        "perPlayer": false,
+        "reward": 1000,
+        "lists": [
+          "goldHoarderVoyage"
+        ],
+        "total": 1
+      },
+      {
+        "objectiveId": "defeat-captain",
+        "counts": {
+          "event": "Died",
+          "target": "skeletonCaptain"
+        },
+        "required": 1,
+        "perPlayer": false,
+        "reward": 1200,
+        "lists": [
+          "orderOfSoulsBounty"
+        ],
+        "total": 1
+      },
+      {
+        "objectiveId": "deliver-cargo",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": "outpostRep"
+        },
+        "required": 3,
+        "perPlayer": false,
+        "reward": 900,
+        "lists": [
+          "merchantCargo"
+        ],
+        "total": 3
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "goldHoarderRep",
+        "speaker": "Gold Hoarder",
+        "line": "Got some shiny treasure for the Hoarders?",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "sell",
+            "next": ""
+          }
+        ]
+      },
+      {
+        "nodeId": "mysteriousStranger",
+        "speaker": "Mysterious Stranger",
+        "line": "Prove your worth to three Trading Companies.",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "leave",
+            "next": ""
+          }
+        ]
+      },
+      {
+        "nodeId": "shipwright",
+        "speaker": "Shipwright",
+        "line": "Care to outfit your vessel?",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "browse",
+            "next": ""
+          }
+        ]
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "skeletonMelee",
+        "behaviour": "rush-melee",
+        "senses": [
+          "sight",
+          "hearing"
+        ],
+        "abilities": [
+          "skeletonSlash"
+        ]
+      },
+      {
+        "aiId": "skeletonPistol",
+        "behaviour": "ranged-skirmish",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "captainPistol"
+        ]
+      },
+      {
+        "aiId": "skeletonCaptain",
+        "behaviour": "boss-duelist",
+        "senses": [
+          "sight",
+          "hearing"
+        ],
+        "abilities": [
+          "skeletonSlash",
+          "captainPistol"
+        ]
+      },
+      {
+        "aiId": "megalodonAi",
+        "behaviour": "circle-and-charge",
+        "senses": [
+          "hearing"
+        ],
+        "abilities": [
+          "fireCannon"
+        ]
+      },
+      {
+        "aiId": "skeletonShipAi",
+        "behaviour": "broadside-orbit",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "fireCannon"
+        ]
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "skeleton-fort",
+        "groups": [
+          [
+            "skeleton",
+            "skeleton"
+          ],
+          [
+            "skeletonCaptain"
+          ]
+        ],
+        "kind": "elite",
+        "tags": [
+          "worldEvent"
+        ],
+        "rewardPool": "fort-vault"
+      },
+      {
+        "encounterId": "ashen-winds",
+        "groups": [
+          [
+            "skeletonCaptain"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "tallTale"
+        ],
+        "rewardPool": "fort-vault"
+      },
+      {
+        "encounterId": "skeleton-galleon",
+        "groups": [
+          [
+            "galleon"
+          ]
+        ],
+        "kind": "elite",
+        "tags": [
+          "naval"
+        ],
+        "rewardPool": "chest-loot"
+      }
+    ],
+    "WaveDefs": [
+      {
+        "wave": 1,
+        "levelId": "fort",
+        "groups": [
+          {
+            "defId": "skeleton",
+            "count": 4
+          }
+        ],
+        "delay": 5
+      },
+      {
+        "wave": 2,
+        "levelId": "fort",
+        "groups": [
+          {
+            "defId": "shadowSkeleton",
+            "count": 4
+          },
+          {
+            "defId": "goldSkeleton",
+            "count": 2
+          }
+        ],
+        "delay": 8
+      },
+      {
+        "wave": 3,
+        "levelId": "fort",
+        "groups": [
+          {
+            "defId": "skeletonCaptain",
+            "count": 1
+          }
+        ],
+        "delay": 10
+      }
+    ],
+    "WeatherDefs": [
+      {
+        "season": "summer",
+        "kinds": [
+          {
+            "kind": "clear",
+            "weight": 6
+          },
+          {
+            "kind": "fog",
+            "weight": 2
+          },
+          {
+            "kind": "storm",
+            "weight": 2
+          }
+        ],
+        "forcedDays": []
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "sea-of-thieves-main",
+        "map": "high_seas",
+        "next": "",
+        "tags": [
+          "shared"
+        ]
+      },
+      {
+        "levelId": "sea-of-the-damned",
+        "map": "sotd",
+        "next": "",
+        "encounter": "ashen-winds",
+        "tags": [
+          "instance"
+        ]
+      },
+      {
+        "levelId": "maiden-voyage",
+        "map": "old_sailors_isle",
+        "next": "sea-of-thieves-main",
+        "tags": [
+          "instance",
+          "tutorial"
+        ]
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "pirateLegend",
+        "requires": [],
+        "grants": [
+          "athenaVoyage"
+        ]
+      },
+      {
+        "unlockId": "emissaryFlagGoldHoarders",
+        "requires": [],
+        "grants": [
+          "goldHoardersEmissary"
+        ]
+      },
+      {
+        "unlockId": "captaincyShip",
+        "requires": [],
+        "grants": [
+          "shipNaming"
+        ]
+      },
+      {
+        "unlockId": "seaDogCutlass",
+        "requires": [],
+        "grants": [
+          "cutlassSkin"
+        ]
+      }
+    ],
+    "ResetDefs": [
+      {
+        "resetId": "monthlyLedger",
+        "scope": "weekly",
+        "everySeconds": 604800
+      },
+      {
+        "resetId": "dailyDeeds",
+        "scope": "daily",
+        "everySeconds": 86400
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 0,
+        "teamCount": 0,
+        "seed": 1337,
+        "respawnSeconds": 15,
+        "vote": {
+          "skipAllowed": false,
+          "tieRule": "none",
+          "anonymous": false
+        },
+        "tuning": {
+          "maxCrewSize": 4,
+          "hullRepairAmount": 25,
+          "floodRatePerHole": 2,
+          "emissaryMaxMultiplier": 2.5
+        }
+      }
+    ]
+  },
+  "tuningNote": "Numbers are designed to match Sea of Thieves' known combat and ship values (100 pirate health, 55 flintlock damage, 25 cutlass slash, 15s Ferry respawn, 5-plank and 10-cannonball pockets, 1-4 crew sizes) with units in seconds, metres per second, hit points, and gold.",
+  "tuningGaps": [
+    "No table models ship-part sub-health or directional damage (mast, wheel, capstan vs hull planks).",
+    "No field on WeaponDefs or AbilityDefs models projectile arc/ballistics (cannonball gravity and ship velocity inheritance) or reload time separate from cooldown.",
+    "No field on Economy or ShopDefs models Trading Company emissary grade multipliers (1.0x to 2.5x payout scaling by crew tally)."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do voice and proximity chat you control (needed by Chat and pings). Check the limits before building.",
+        "ids": [
+          "voice-chat"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do saves kept online across devices (needed by the saving setting (On the server, all the time)). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldFlagChanged (from Dialogue).",
+        "ids": [
+          "dialogue",
+          "WorldFlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LivesOut (from Health and death).",
+        "ids": [
+          "vitals",
+          "LivesOut"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PickupSpawned (from Pickups and loot).",
+        "ids": [
+          "pickups",
+          "PickupSpawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ObjectiveCompleted (from Objectives).",
+        "ids": [
+          "objectives",
+          "ObjectiveCompleted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceCreated (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceCreated"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceEntered (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceEntered"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceClosed (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceClosed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to OfflineTimePassed (from Resets).",
+        "ids": [
+          "resets",
+          "OfflineTimePassed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to GroupChanged (from Groups).",
+        "ids": [
+          "groups",
+          "GroupChanged"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine has no built-in persistent server world and database; Forge's adapter has to provide it (needed by Real-world resets).",
+        "ids": [
+          "persistent-backend"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for Died and not all have an order, so they run in file order.",
+        "ids": [
+          "Died"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for TimerExpired and not all have an order, so they run in file order.",
+        "ids": [
+          "TimerExpired"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "4 links wait for InteractionCompleted and not all have an order, so they run in file order.",
+        "ids": [
+          "InteractionCompleted"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for FixtureChanged and not all have an order, so they run in file order.",
+        "ids": [
+          "FixtureChanged"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for WaveCleared and not all have an order, so they run in file order.",
+        "ids": [
+          "WaveCleared"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "voting",
+      "communication",
+      "dialogue",
+      "space",
+      "interaction",
+      "zones",
+      "levels",
+      "vehicles",
+      "weather",
+      "calendar",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "pathfinding",
+      "perception",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "triggers",
+      "objectives",
+      "tallies",
+      "encounters",
+      "waves",
+      "progression",
+      "instances",
+      "resets",
+      "groups"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "voting",
+      "communication",
+      "dialogue",
+      "space",
+      "interaction",
+      "levels",
+      "vehicles",
+      "calendar",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "perception",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "objectives",
+      "waves",
+      "progression",
+      "motion",
+      "pathfinding",
+      "zones",
+      "triggers",
+      "tallies",
+      "encounters",
+      "weather",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "instances",
+      "resets",
+      "groups"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "voice-chat",
+        "name": "Voice and proximity chat you control",
+        "by": "Chat and pings",
+        "support": "partial"
+      },
+      {
+        "id": "text-input",
+        "name": "Typing free text",
+        "by": "Chat and pings",
+        "support": "yes"
+      },
+      {
+        "id": "vehicle-physics",
+        "name": "Drivable vehicle physics",
+        "by": "Vehicles",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Pickups and loot",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "persistent-backend",
+        "name": "Persistent server world and database",
+        "by": "Real-world resets",
+        "support": "build"
+      },
+      {
+        "id": "physics-ball",
+        "name": "Responsive physics objects (balls, crates)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "the saving setting (On the server, all the time)",
+        "support": "partial"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "ChatLog (seen by a group only)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 48,
+    "totalSystems": 81,
+    "usedPercent": 59,
+    "usedModules": 35,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Voyage voting, digging treasure, and crew payout at Outpost: crew calls and casts votes for Gold Hoarders voyage; VoteResolved assigns ObjectiveDefs; pirate holds Interact on digSpot for 1.5s to spawn Captain's Chest; PickedUp advances objective; selling chest to Gold Hoarders rep removes item and pays 1000 gold, 250 XP, and 250 reputation to every crewmate",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CallVote",
+            "fields": {
+              "playerId": "p1",
+              "topic": "voyage"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "CastVote",
+            "fields": {
+              "playerId": "p1",
+              "option": "goldHoarderVoyage"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "CastVote",
+            "fields": {
+              "playerId": "p2",
+              "option": "goldHoarderVoyage"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "voting.all-voted",
+            "send": "ResolveVote",
+            "fields": {
+              "voteId": "vote#1"
+            },
+            "on": "VoteCast"
+          },
+          {
+            "link": "voyage-vote-passed",
+            "send": "AssignObjectives",
+            "fields": {
+              "playerId": "all",
+              "listId": "goldHoarderVoyage"
+            },
+            "on": "VoteResolved"
+          },
+          {
+            "link": "scenario",
+            "send": "CastVote",
+            "fields": {
+              "playerId": "p1",
+              "option": "goldHoarderVoyage"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "digSpot#1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "digSpot#1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "dig-treasure",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "chest-loot",
+              "at": "digSpot#1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "pickup-advances-objective",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "dig-chests",
+              "amount": 1,
+              "playerId": "p1"
+            },
+            "on": "PickedUp"
+          },
+          {
+            "link": "scenario",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "captainsChest",
+              "count": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "ghRep#1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "sell-chest",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "captainsChest",
+              "count": 1,
+              "containerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "sell-chest",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "chestsSold",
+              "amount": 1
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "crew-payout-gold",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "amount": 1000,
+              "playerId": "p1"
+            },
+            "on": "ItemRemoved"
+          },
+          {
+            "link": "crew-payout-gold",
+            "send": "GrantXP",
+            "fields": {
+              "amount": 250,
+              "reason": "chestSold",
+              "playerId": "p1"
+            },
+            "on": "ItemRemoved"
+          },
+          {
+            "link": "crew-payout-gold",
+            "send": "AddTally",
+            "fields": {
+              "name": "reputation",
+              "key": "goldHoarders",
+              "amount": 250,
+              "for": "p1"
+            },
+            "on": "ItemRemoved"
+          },
+          {
+            "link": "crew-payout-gold",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "amount": 1000,
+              "playerId": "p2"
+            },
+            "on": "ItemRemoved"
+          },
+          {
+            "link": "crew-payout-gold",
+            "send": "GrantXP",
+            "fields": {
+              "amount": 250,
+              "reason": "chestSold",
+              "playerId": "p2"
+            },
+            "on": "ItemRemoved"
+          },
+          {
+            "link": "crew-payout-gold",
+            "send": "AddTally",
+            "fields": {
+              "name": "reputation",
+              "key": "goldHoarders",
+              "amount": 250,
+              "for": "p2"
+            },
+            "on": "ItemRemoved"
+          }
+        ],
+        "events": [
+          "VoteStarted",
+          "VoteCast",
+          "VoteCast",
+          "VoteResolved",
+          "ObjectiveUpdated",
+          "ObjectiveUpdated",
+          "Interacted",
+          "TimerExpired",
+          "InteractionCompleted",
+          "PickupSpawned",
+          "PickedUp",
+          "ObjectiveUpdated",
+          "ItemAdded",
+          "Interacted",
+          "InteractionCompleted",
+          "ItemRemoved",
+          "TallyChanged",
+          "CurrencyChanged",
+          "TallyChanged",
+          "CurrencyChanged",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Naval combat, hull breach, flooding timer, plank repair, and sinking: cannon Hit deals 50 hull damage and breaks ship Fixture, starting a 5s repeating flood timer; 5s wait drains 10 hull; Interact spends a woodPlank to repair and cancel the flood timer; a second cannon Hit sinks the ship at 0 hull",
+        "sent": [
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "cannonHit",
+              "target": "sloop#1",
+              "source": "enemyCannon"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "cannon-hull-breach",
+            "send": "SetFixture",
+            "fields": {
+              "state": "broken",
+              "entityId": "sloop#1",
+              "by": "enemyCannon"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "ship-flood-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "flood",
+              "seconds": 5,
+              "every": 5,
+              "for": "sloop#1"
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "ship-flood-tick",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "shipFlood",
+              "source": "flood",
+              "target": "sloop#1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "sloop#1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "repair-hull",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "woodPlank",
+              "count": 1,
+              "containerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "repair-hull",
+            "send": "SetFixture",
+            "fields": {
+              "state": "working",
+              "entityId": "sloop#1",
+              "by": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "ship-flood-stop",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "flood",
+              "for": "sloop#1"
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "cannonHit",
+              "target": "sloop#1",
+              "source": "enemyCannon"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "cannon-hull-breach",
+            "send": "SetFixture",
+            "fields": {
+              "state": "broken",
+              "entityId": "sloop#1",
+              "by": "enemyCannon"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "sloop#1",
+              "cause": "hull",
+              "by": "enemyCannon"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "ship-flood-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "flood",
+              "seconds": 5,
+              "every": 5,
+              "for": "sloop#1"
+            },
+            "on": "FixtureChanged"
+          },
+          {
+            "link": "ship-sunk-cleanup",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "flood",
+              "for": "sloop#1"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "FixtureChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "EffectApplied",
+          "Interacted",
+          "InteractionCompleted",
+          "ItemRemoved",
+          "FixtureChanged",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "FixtureChanged",
+          "Died"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Knockdown, crew revive, and Ferry of the Damned respawn: lethal damage knocks pirate#1 (Downed tag blocks slash); crewmate holds Interact 2.5s to Revive at 50 health and clear Downed; already-downed pirate#2 dies on the next hit, starting a 15s ferry timer that respawns a new controlled pirate#3 on ship#1",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "flintlockHit",
+              "target": "pirate#1",
+              "source": "skel#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "pirate#1",
+              "by": "skel#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "pirate#1",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "pirate#1",
+              "abilityId": "slash",
+              "target": "skel#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p2",
+              "entityId": "pirate#1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p2",
+              "entityId": "pirate#1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "crew-revive",
+            "send": "Revive",
+            "fields": {
+              "health": 50,
+              "entityId": "pirate#1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "flintlockHit",
+              "target": "pirate#2",
+              "source": "skel#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "pirate#2",
+              "cause": "health",
+              "by": "skel#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "pirate#2",
+              "by": "skel#1"
+            },
+            "on": "AttributeChanged",
+            "refused": true
+          },
+          {
+            "link": "ferry-respawn-timer",
+            "send": "StartTimer",
+            "fields": {
+              "name": "ferry",
+              "seconds": 15,
+              "for": "p2",
+              "data": "pirate"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "ferry-respawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "at": "ship#1",
+              "controlled": true,
+              "defId": "pirate",
+              "owner": "p2"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "Interacted",
+          "TimerExpired",
+          "InteractionCompleted",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "TimerExpired",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Skeleton Fort multi-wave world event and vault loot: StartWave 1 spawns 2 skeletons; killing both clears wave 1 and fort-wave-next starts wave 2 (Skeleton Captain boss); killing the boss clears the final wave and fort-cleared-loot spawns strongholdChest in the vault",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "StartWave",
+            "fields": {
+              "wave": 1,
+              "levelId": "fort"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#1"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#1"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "flintlockHit",
+              "target": "skeleton#1",
+              "source": "pirate#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "skeleton#1",
+              "cause": "health",
+              "by": "pirate#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "waves.down",
+            "send": "ReduceWave",
+            "fields": {
+              "entityId": "skeleton#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "flintlockHit",
+              "target": "skeleton#2",
+              "source": "pirate#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "skeleton#2",
+              "cause": "health",
+              "by": "pirate#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "waves.down",
+            "send": "ReduceWave",
+            "fields": {
+              "entityId": "skeleton#2"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "fort-wave-next",
+            "send": "StartWave",
+            "fields": {
+              "wave": 2
+            },
+            "on": "WaveCleared"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeletonCaptain",
+              "owner": "wave#2"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "flintlockHit",
+              "target": "skeletonCaptain#1",
+              "source": "pirate#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "flintlockHit",
+              "target": "skeletonCaptain#1",
+              "source": "pirate#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "skeletonCaptain#1",
+              "cause": "health",
+              "by": "pirate#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "waves.down",
+            "send": "ReduceWave",
+            "fields": {
+              "entityId": "skeletonCaptain#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "fort-cleared-loot",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "fort-vault",
+              "at": "fortVault"
+            },
+            "on": "WaveCleared"
+          }
+        ],
+        "events": [
+          "WaveStarted",
+          "EntitySpawned",
+          "EntitySpawned",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "WaveCleared",
+          "WaveStarted",
+          "EntitySpawned",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "WaveCleared",
+          "PickupSpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Crew groups and Outpost shop purchase: p1 creates a party crew and p2 joins; non-leader SetGroupRank is refused while leader SetGroupRank succeeds; Purchase spends 500 gold and grants persistent captaincyShip unlock; second Purchase at 300 gold is refused with 100 left",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CreateGroup",
+            "fields": {
+              "kind": "party",
+              "leader": "p1",
+              "limit": 4,
+              "name": "SloopCrew"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "JoinGroup",
+            "fields": {
+              "groupId": "party#1",
+              "playerId": "p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SetGroupRank",
+            "fields": {
+              "groupId": "party#1",
+              "playerId": "p2",
+              "rank": "firstMate",
+              "by": "p2"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "SetGroupRank",
+            "fields": {
+              "groupId": "party#1",
+              "playerId": "p2",
+              "rank": "firstMate",
+              "by": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "shipwrightCosmetics"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-unlock",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "captaincyShip"
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "weaponsmithSkin"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "GroupChanged",
+          "GroupChanged",
+          "GroupChanged",
+          "CurrencyChanged",
+          "Purchased",
+          "Unlocked"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Dynamic storm weather, storm zone hazard, and Tall Tale instance lockout: AdvanceTime rolls DayStarted and WeatherDefs sets storm; entering stormZone applies stormLightning for 50 damage; clearing the Tall Tale instance encounter locks out p1 so re-entering is refused",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 720,
+              "reason": "sailing"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "weather.roll",
+            "send": "SetWeather",
+            "fields": {
+              "kind": "storm",
+              "day": 2
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "zones.enter-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "stormLightning",
+              "target": "pirate#1",
+              "source": "stormZone"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "scenario",
+            "send": "CreateInstance",
+            "fields": {
+              "levelId": "sea-of-the-damned",
+              "group": "party#1",
+              "difficulty": "normal"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "EnterInstance",
+            "fields": {
+              "playerId": "p1",
+              "instanceId": "inst#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "StartEncounter",
+            "fields": {
+              "encounterId": "ashen-winds",
+              "instanceId": "inst#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeletonCaptain",
+              "owner": "ashen-winds"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "ashen-winds",
+              "entityId": "skeletonCaptain#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "skeletonCaptain#1",
+              "cause": "health",
+              "by": "pirate#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "skeletonCaptain#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "instances.lockout",
+            "send": "LockOut",
+            "fields": {
+              "playerId": "p1",
+              "levelId": "sea-of-the-damned",
+              "difficulty": "normal"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "scenario",
+            "send": "EnterInstance",
+            "fields": {
+              "playerId": "p1",
+              "instanceId": "inst#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "TimeAdvanced",
+          "DayStarted",
+          "WeatherChanged",
+          "ZoneEntered",
+          "AttributeChanged",
+          "EffectApplied",
+          "InstanceCreated",
+          "InstanceEntered",
+          "EncounterStarted",
+          "EntitySpawned",
+          "Died",
+          "EncounterCleared"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

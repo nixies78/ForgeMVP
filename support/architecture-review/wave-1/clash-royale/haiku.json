@@ -1,0 +1,6087 @@
+{
+  "id": "clash-royale",
+  "name": "Clash Royale",
+  "type": "Real-time card and tower battler",
+  "preset": "combat",
+  "engine": "unity",
+  "players": "2",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 1)"
+  },
+  "round": "wave-1",
+  "settings": {
+    "view": "top-down",
+    "camera": "fixed",
+    "platform": [
+      "mobile",
+      "pc"
+    ],
+    "input": [
+      "touch"
+    ],
+    "session": "minutes",
+    "save": "none",
+    "world": "match",
+    "time": "realtime",
+    "players": "online-small"
+  },
+  "summary": "Two players, each with a deck of eight cards and an arena of two princess towers and a king tower, fight in real time for three minutes (then a one-minute overtime). Elixir regenerates one at a time up to ten, and a card costs its elixir: a unit is placed on the player side and walks its lane; a spell hits the target. Towers and units are entities with health; a princess tower is one crown and the king tower three, and the first side to three crowns wins, otherwise the side with more crowns at the end wins, a tie goes to overtime.",
+  "modules": [
+    "online",
+    "teams",
+    "space",
+    "motion",
+    "lanes",
+    "attributes",
+    "abilities",
+    "ai",
+    "perception",
+    "cards",
+    "economy",
+    "scoring",
+    "win",
+    "vitals"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "teams-solo",
+    "move-steps",
+    "calc-add-multiply",
+    "points-direct",
+    "win-any",
+    "win-first-to",
+    "win-timer"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-first-to",
+        "win-timer"
+      ]
+    },
+    "win-first-to": {
+      "target": 3
+    },
+    "win-timer": {
+      "timer": "round",
+      "overtime": "yes",
+      "overtimeSeconds": 60
+    }
+  },
+  "lifetimes": {},
+  "needs": [
+    "two-d",
+    "touch-input"
+  ],
+  "tags": [],
+  "links": [
+    {
+      "id": "round-deal",
+      "order": 1,
+      "on": "RoundStarted",
+      "forEach": "Players.playerId",
+      "sends": [
+        {
+          "send": "DrawCards",
+          "map": {
+            "playerId": "item"
+          },
+          "set": {
+            "count": 4
+          },
+          "copy": false
+        }
+      ],
+      "reads": [
+        "Players"
+      ],
+      "line": "Each side draws its opening hand of four from its queue."
+    },
+    {
+      "id": "round-elixir",
+      "order": 2,
+      "on": "RoundStarted",
+      "forEach": "Players.playerId",
+      "send": "StartTimer",
+      "map": {
+        "for": "item"
+      },
+      "set": {
+        "name": "elixir"
+      },
+      "expr": {
+        "seconds": "GameRules.tuning.elixirSeconds",
+        "every": "GameRules.tuning.elixirSeconds"
+      },
+      "copy": false,
+      "reads": [
+        "GameRules"
+      ],
+      "line": "Each player starts an elixir timer that restarts itself every elixirSeconds (2.8 s)."
+    },
+    {
+      "id": "round-clock",
+      "order": 3,
+      "on": "RoundStarted",
+      "copy": false,
+      "sends": [
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "round"
+          },
+          "expr": {
+            "seconds": "GameRules.roundSeconds"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "double-elixir"
+          },
+          "expr": {
+            "seconds": "GameRules.tuning.doubleElixirAt"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "set": {
+            "defId": "princess-tower",
+            "at": "3,26",
+            "owner": "blue"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "set": {
+            "defId": "princess-tower",
+            "at": "14,26",
+            "owner": "blue"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "set": {
+            "defId": "king-tower",
+            "at": "8,29",
+            "owner": "blue"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "set": {
+            "defId": "princess-tower",
+            "at": "3,5",
+            "owner": "red"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "set": {
+            "defId": "princess-tower",
+            "at": "14,5",
+            "owner": "red"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "set": {
+            "defId": "king-tower",
+            "at": "8,2",
+            "owner": "red"
+          }
+        }
+      ],
+      "reads": [
+        "GameRules"
+      ],
+      "line": "The match clock (the round timer, which the win rule reads), the double-elixir timer, and the six towers, three per side, are placed at the start."
+    },
+    {
+      "id": "elixir-tick",
+      "order": 1,
+      "on": "TimerExpired",
+      "if": {
+        "reads": [
+          "Wallets",
+          "CurrencyDefs"
+        ],
+        "test": "event.name == 'elixir' and default(Wallets[event.for]['elixir'].amount, 0) < CurrencyDefs['elixir'].max"
+      },
+      "send": "GrantCurrency",
+      "map": {
+        "playerId": "event.for"
+      },
+      "set": {
+        "currency": "elixir",
+        "amount": 1
+      },
+      "copy": false,
+      "reads": [
+        "Wallets",
+        "CurrencyDefs"
+      ],
+      "line": "Each elixir tick gives one elixir, unless the player is already at the cap of ten. The timer restarts itself."
+    },
+    {
+      "id": "double-elixir",
+      "order": 2,
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'double-elixir'"
+      },
+      "send": "StartTimer",
+      "forEach": "Players.playerId",
+      "map": {
+        "for": "item"
+      },
+      "set": {
+        "name": "elixir"
+      },
+      "expr": {
+        "seconds": "GameRules.tuning.doubleElixirSeconds",
+        "every": "GameRules.tuning.doubleElixirSeconds"
+      },
+      "copy": false,
+      "reads": [
+        "GameRules"
+      ],
+      "line": "At two minutes, each elixir timer is restarted at the double rate (1.4 s)."
+    },
+    {
+      "id": "card-spend",
+      "on": "CardPlayed",
+      "order": 1,
+      "send": "SpendCurrency",
+      "set": {
+        "currency": "elixir"
+      },
+      "expr": {
+        "amount": "CardDefs[event.cardId].cost"
+      },
+      "reads": [
+        "CardDefs"
+      ],
+      "line": "PlayCard checks the cost but does not spend it (the model has no spend in PlayCard), so the cost is spent here."
+    },
+    {
+      "id": "card-cycle",
+      "on": "CardPlayed",
+      "order": 2,
+      "send": "DrawCards",
+      "set": {
+        "count": 1
+      },
+      "copy": [
+        "playerId"
+      ],
+      "line": "The played card goes to the discard (the back of the queue) and the next card comes into the hand."
+    },
+    {
+      "id": "deploy-unit",
+      "order": 3,
+      "on": "CardPlayed",
+      "if": {
+        "reads": [
+          "CardDefs",
+          "Teams"
+        ],
+        "test": "CardDefs[event.cardId].type == 'attack'"
+      },
+      "send": "SpawnEntity",
+      "map": {
+        "defId": "event.cardId",
+        "at": "event.target",
+        "owner": "Teams[event.playerId].teamId"
+      },
+      "copy": false,
+      "reads": [
+        "CardDefs",
+        "Teams"
+      ],
+      "line": "A unit card places its unit at the drop point, on the side of the player who played it."
+    },
+    {
+      "id": "cast-spell",
+      "order": 4,
+      "on": "CardPlayed",
+      "if": {
+        "reads": [
+          "CardDefs"
+        ],
+        "test": "CardDefs[event.cardId].type == 'skill'"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "event.cardId",
+        "target": "event.target"
+      },
+      "expr": {
+        "source": "event.playerId"
+      },
+      "copy": false,
+      "reads": [
+        "CardDefs"
+      ],
+      "line": "A spell applies its effect to its target. The target is an entity id here, not a point: see the gaps."
+    },
+    {
+      "id": "unit-down",
+      "order": 1,
+      "on": "Died",
+      "if": {
+        "reads": [],
+        "test": "event.defId != 'princess-tower' and event.defId != 'king-tower'"
+      },
+      "send": "DespawnEntity",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "line": "A dead unit is removed from the board."
+    },
+    {
+      "id": "tower-crowns",
+      "order": 2,
+      "on": "Died",
+      "if": {
+        "reads": [
+          "EntityDefs",
+          "EntityRegistry"
+        ],
+        "test": "event.defId == 'princess-tower' or event.defId == 'king-tower'"
+      },
+      "send": "AwardPoints",
+      "expr": {
+        "who": "EntityRegistry[event.by].owner",
+        "points": "EntityDefs[event.defId].tuning.crowns"
+      },
+      "set": {
+        "reason": "tower destroyed"
+      },
+      "copy": false,
+      "reads": [
+        "EntityDefs",
+        "EntityRegistry"
+      ],
+      "line": "A tower that falls scores its crowns for the side of the unit that destroyed it (one for a princess tower, three for the king). Scores is keyed by team id."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Round start deals four cards to each side, starts the elixir timers and the match clock, and places the six towers",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 3,
+            "lives": 0,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "elixir",
+            "tuning": {
+              "elixirSeconds": 2.8,
+              "doubleElixirAt": 120,
+              "doubleElixirSeconds": 1.4,
+              "overtimeSeconds": 60
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "elixir",
+            "start": 5,
+            "max": 10,
+            "keptAcross": "none"
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "knight",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "archers",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "giant",
+            "cost": 5,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "minions",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "hog-rider",
+            "cost": 4,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "fireball",
+            "cost": 4,
+            "effects": [
+              "fireball"
+            ],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "zap",
+            "cost": 2,
+            "effects": [
+              "zap"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "arrows",
+            "cost": 3,
+            "effects": [
+              "arrows"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "princess-tower",
+            "prefab": "tower-princess",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 1
+            }
+          },
+          {
+            "defId": "king-tower",
+            "prefab": "tower-king",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 2600
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 3
+            }
+          },
+          {
+            "defId": "knight",
+            "prefab": "unit-knight",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "knight-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "archers",
+            "prefab": "unit-archers",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 300
+            },
+            "startAbilities": [
+              "archers-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "giant",
+            "prefab": "unit-giant",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 3500
+            },
+            "startAbilities": [
+              "giant-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "slow",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "minions",
+            "prefab": "unit-minions",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 190
+            },
+            "startAbilities": [
+              "minions-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "hog-rider",
+            "prefab": "unit-hog",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "hog-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ana",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Ben",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "red"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "elixir",
+            "amount": 5
+          },
+          {
+            "playerId": "p2",
+            "currency": "elixir",
+            "amount": 5
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "hand": [],
+            "draw": [
+              "knight",
+              "archers",
+              "giant",
+              "minions",
+              "hog-rider",
+              "fireball",
+              "zap",
+              "arrows"
+            ],
+            "discard": [],
+            "exhaust": []
+          },
+          {
+            "playerId": "p2",
+            "hand": [],
+            "draw": [
+              "knight",
+              "archers",
+              "giant",
+              "minions",
+              "hog-rider",
+              "fireball",
+              "zap",
+              "arrows"
+            ],
+            "discard": [],
+            "exhaust": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        }
+      ],
+      "expectState": [
+        "count(Decks['p1'].hand) == 4",
+        "count(Decks['p2'].hand) == 4",
+        "count(where(EntityRegistry, 'defId', 'king-tower')) == 2",
+        "count(EntityRegistry) == 6",
+        "count(where(Timers, 'name', 'elixir')) == 2",
+        "count(where(Timers, 'name', 'round')) == 1"
+      ]
+    },
+    {
+      "name": "A card dearer than the elixir the player has is refused and nothing changes",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 3,
+            "lives": 0,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "elixir",
+            "tuning": {
+              "elixirSeconds": 2.8,
+              "doubleElixirAt": 120,
+              "doubleElixirSeconds": 1.4,
+              "overtimeSeconds": 60
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "elixir",
+            "start": 5,
+            "max": 10,
+            "keptAcross": "none"
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "knight",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "archers",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "giant",
+            "cost": 5,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "minions",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "hog-rider",
+            "cost": 4,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "fireball",
+            "cost": 4,
+            "effects": [
+              "fireball"
+            ],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "zap",
+            "cost": 2,
+            "effects": [
+              "zap"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "arrows",
+            "cost": 3,
+            "effects": [
+              "arrows"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "princess-tower",
+            "prefab": "tower-princess",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 1
+            }
+          },
+          {
+            "defId": "king-tower",
+            "prefab": "tower-king",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 2600
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 3
+            }
+          },
+          {
+            "defId": "knight",
+            "prefab": "unit-knight",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "knight-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "archers",
+            "prefab": "unit-archers",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 300
+            },
+            "startAbilities": [
+              "archers-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "giant",
+            "prefab": "unit-giant",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 3500
+            },
+            "startAbilities": [
+              "giant-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "slow",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "minions",
+            "prefab": "unit-minions",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 190
+            },
+            "startAbilities": [
+              "minions-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "hog-rider",
+            "prefab": "unit-hog",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "hog-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ana",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Ben",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "red"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "elixir",
+            "amount": 2
+          },
+          {
+            "playerId": "p2",
+            "currency": "elixir",
+            "amount": 5
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "hand": [
+              "knight",
+              "archers",
+              "giant",
+              "minions"
+            ],
+            "draw": [
+              "hog-rider",
+              "fireball",
+              "zap",
+              "arrows"
+            ],
+            "discard": [],
+            "exhaust": []
+          },
+          {
+            "playerId": "p2",
+            "hand": [
+              "knight",
+              "archers",
+              "giant",
+              "minions"
+            ],
+            "draw": [
+              "hog-rider",
+              "fireball",
+              "zap",
+              "arrows"
+            ],
+            "discard": [],
+            "exhaust": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "giant",
+            "target": "3,27"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "giant"
+          },
+          "refused": true
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['elixir'].amount == 2",
+        "count(Decks['p1'].hand) == 4",
+        "count(EntityRegistry) == 0"
+      ]
+    },
+    {
+      "name": "Playing a knight spends its elixir, cycles the card to the discard, refills the hand from the queue and places the knight",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 3,
+            "lives": 0,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "elixir",
+            "tuning": {
+              "elixirSeconds": 2.8,
+              "doubleElixirAt": 120,
+              "doubleElixirSeconds": 1.4,
+              "overtimeSeconds": 60
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "elixir",
+            "start": 5,
+            "max": 10,
+            "keptAcross": "none"
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "knight",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "archers",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "giant",
+            "cost": 5,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "minions",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "hog-rider",
+            "cost": 4,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "fireball",
+            "cost": 4,
+            "effects": [
+              "fireball"
+            ],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "zap",
+            "cost": 2,
+            "effects": [
+              "zap"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "arrows",
+            "cost": 3,
+            "effects": [
+              "arrows"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "princess-tower",
+            "prefab": "tower-princess",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 1
+            }
+          },
+          {
+            "defId": "king-tower",
+            "prefab": "tower-king",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 2600
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 3
+            }
+          },
+          {
+            "defId": "knight",
+            "prefab": "unit-knight",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "knight-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "archers",
+            "prefab": "unit-archers",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 300
+            },
+            "startAbilities": [
+              "archers-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "giant",
+            "prefab": "unit-giant",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 3500
+            },
+            "startAbilities": [
+              "giant-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "slow",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "minions",
+            "prefab": "unit-minions",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 190
+            },
+            "startAbilities": [
+              "minions-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "hog-rider",
+            "prefab": "unit-hog",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "hog-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ana",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Ben",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "red"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "elixir",
+            "amount": 5
+          },
+          {
+            "playerId": "p2",
+            "currency": "elixir",
+            "amount": 5
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "hand": [
+              "knight",
+              "archers",
+              "giant",
+              "minions"
+            ],
+            "draw": [
+              "hog-rider",
+              "fireball",
+              "zap",
+              "arrows"
+            ],
+            "discard": [],
+            "exhaust": []
+          },
+          {
+            "playerId": "p2",
+            "hand": [
+              "knight",
+              "archers",
+              "giant",
+              "minions"
+            ],
+            "draw": [
+              "hog-rider",
+              "fireball",
+              "zap",
+              "arrows"
+            ],
+            "discard": [],
+            "exhaust": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "knight",
+            "target": "3,27"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "knight"
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "elixir",
+            "amount": 3
+          }
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 1
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "knight",
+            "at": "3,27",
+            "owner": "blue"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CardPlayed",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "knight"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "knight",
+            "owner": "blue"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['elixir'].amount == 2",
+        "count(Decks['p1'].hand) == 4",
+        "has(Decks['p1'].hand, 'hog-rider')",
+        "has(Decks['p1'].discard, 'knight')"
+      ]
+    },
+    {
+      "name": "Elixir ticks up one at a time, and a player at ten does not gain more",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 3,
+            "lives": 0,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "elixir",
+            "tuning": {
+              "elixirSeconds": 2.8,
+              "doubleElixirAt": 120,
+              "doubleElixirSeconds": 1.4,
+              "overtimeSeconds": 60
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "elixir",
+            "start": 5,
+            "max": 10,
+            "keptAcross": "none"
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "knight",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "archers",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "giant",
+            "cost": 5,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "minions",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "hog-rider",
+            "cost": 4,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "fireball",
+            "cost": 4,
+            "effects": [
+              "fireball"
+            ],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "zap",
+            "cost": 2,
+            "effects": [
+              "zap"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "arrows",
+            "cost": 3,
+            "effects": [
+              "arrows"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "princess-tower",
+            "prefab": "tower-princess",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 1
+            }
+          },
+          {
+            "defId": "king-tower",
+            "prefab": "tower-king",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 2600
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 3
+            }
+          },
+          {
+            "defId": "knight",
+            "prefab": "unit-knight",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "knight-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "archers",
+            "prefab": "unit-archers",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 300
+            },
+            "startAbilities": [
+              "archers-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "giant",
+            "prefab": "unit-giant",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 3500
+            },
+            "startAbilities": [
+              "giant-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "slow",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "minions",
+            "prefab": "unit-minions",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 190
+            },
+            "startAbilities": [
+              "minions-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "hog-rider",
+            "prefab": "unit-hog",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "hog-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ana",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Ben",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "red"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "elixir",
+            "amount": 9
+          },
+          {
+            "playerId": "p2",
+            "currency": "elixir",
+            "amount": 10
+          }
+        ],
+        "Timers": [
+          {
+            "name": "elixir",
+            "for": "p1",
+            "endsAt": 2.8,
+            "every": 2.8,
+            "paused": false,
+            "data": "",
+            "clock": "game",
+            "scope": ""
+          },
+          {
+            "name": "elixir",
+            "for": "p2",
+            "endsAt": 2.8,
+            "every": 2.8,
+            "paused": false,
+            "data": "",
+            "clock": "game",
+            "scope": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "wait": 2.8
+        },
+        {
+          "wait": 2.8
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "elixir",
+            "for": "p1"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['elixir'].amount == 10",
+        "Wallets['p2']['elixir'].amount == 10"
+      ]
+    },
+    {
+      "name": "Two minutes in, double elixir: both elixir timers restart at 1.4 seconds",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 3,
+            "lives": 0,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "elixir",
+            "tuning": {
+              "elixirSeconds": 2.8,
+              "doubleElixirAt": 120,
+              "doubleElixirSeconds": 1.4,
+              "overtimeSeconds": 60
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "elixir",
+            "start": 5,
+            "max": 10,
+            "keptAcross": "none"
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "knight",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "archers",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "giant",
+            "cost": 5,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "minions",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "hog-rider",
+            "cost": 4,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "fireball",
+            "cost": 4,
+            "effects": [
+              "fireball"
+            ],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "zap",
+            "cost": 2,
+            "effects": [
+              "zap"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "arrows",
+            "cost": 3,
+            "effects": [
+              "arrows"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "princess-tower",
+            "prefab": "tower-princess",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 1
+            }
+          },
+          {
+            "defId": "king-tower",
+            "prefab": "tower-king",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 2600
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 3
+            }
+          },
+          {
+            "defId": "knight",
+            "prefab": "unit-knight",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "knight-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "archers",
+            "prefab": "unit-archers",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 300
+            },
+            "startAbilities": [
+              "archers-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "giant",
+            "prefab": "unit-giant",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 3500
+            },
+            "startAbilities": [
+              "giant-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "slow",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "minions",
+            "prefab": "unit-minions",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 190
+            },
+            "startAbilities": [
+              "minions-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "hog-rider",
+            "prefab": "unit-hog",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "hog-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ana",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Ben",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "red"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "elixir",
+            "amount": 5
+          },
+          {
+            "playerId": "p2",
+            "currency": "elixir",
+            "amount": 5
+          }
+        ],
+        "Timers": [
+          {
+            "name": "double-elixir",
+            "for": "",
+            "endsAt": 120,
+            "every": "",
+            "paused": false,
+            "data": "",
+            "clock": "game",
+            "scope": ""
+          },
+          {
+            "name": "elixir",
+            "for": "p1",
+            "endsAt": 1000,
+            "every": 2.8,
+            "paused": false,
+            "data": "",
+            "clock": "game",
+            "scope": ""
+          },
+          {
+            "name": "elixir",
+            "for": "p2",
+            "endsAt": 1000,
+            "every": 2.8,
+            "paused": false,
+            "data": "",
+            "clock": "game",
+            "scope": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "wait": 120
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "double-elixir"
+          }
+        }
+      ],
+      "expectState": [
+        "Timers['elixir']['p1'].every == 1.4",
+        "Timers['elixir']['p2'].every == 1.4"
+      ]
+    },
+    {
+      "name": "A princess tower falls: its attacker takes one crown; then the king tower gives three, and the side at three wins",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 3,
+            "lives": 0,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "elixir",
+            "tuning": {
+              "elixirSeconds": 2.8,
+              "doubleElixirAt": 120,
+              "doubleElixirSeconds": 1.4,
+              "overtimeSeconds": 60
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "elixir",
+            "start": 5,
+            "max": 10,
+            "keptAcross": "none"
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "knight",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "archers",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "giant",
+            "cost": 5,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "minions",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "hog-rider",
+            "cost": 4,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "fireball",
+            "cost": 4,
+            "effects": [
+              "fireball"
+            ],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "zap",
+            "cost": 2,
+            "effects": [
+              "zap"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "arrows",
+            "cost": 3,
+            "effects": [
+              "arrows"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "princess-tower",
+            "prefab": "tower-princess",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 1
+            }
+          },
+          {
+            "defId": "king-tower",
+            "prefab": "tower-king",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 2600
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 3
+            }
+          },
+          {
+            "defId": "knight",
+            "prefab": "unit-knight",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "knight-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "archers",
+            "prefab": "unit-archers",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 300
+            },
+            "startAbilities": [
+              "archers-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "giant",
+            "prefab": "unit-giant",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 3500
+            },
+            "startAbilities": [
+              "giant-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "slow",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "minions",
+            "prefab": "unit-minions",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 190
+            },
+            "startAbilities": [
+              "minions-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "hog-rider",
+            "prefab": "unit-hog",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "hog-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ana",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Ben",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "red"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "red-princess-1",
+            "defId": "princess-tower",
+            "owner": "red",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "3,5"
+          },
+          {
+            "entityId": "red-king",
+            "defId": "king-tower",
+            "owner": "red",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "8,2"
+          },
+          {
+            "entityId": "blue-knight-1",
+            "defId": "knight",
+            "owner": "blue",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "3,20"
+          }
+        ],
+        "Scores": []
+      },
+      "events": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "red-princess-1",
+            "cause": "tower",
+            "by": "blue-knight-1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "red-king",
+            "cause": "tower",
+            "by": "blue-knight-1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "red-princess-1"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "blue",
+            "points": 1
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "blue",
+            "points": 4
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "blue"
+          }
+        }
+      ],
+      "expectState": [
+        "Scores['blue'].points == 4",
+        "Outcome.winner == 'blue'"
+      ]
+    },
+    {
+      "name": "Three minutes end with no tie: the side with more crowns wins without overtime",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 3,
+            "lives": 0,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "elixir",
+            "tuning": {
+              "elixirSeconds": 2.8,
+              "doubleElixirAt": 120,
+              "doubleElixirSeconds": 1.4,
+              "overtimeSeconds": 60
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "elixir",
+            "start": 5,
+            "max": 10,
+            "keptAcross": "none"
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "knight",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "archers",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "giant",
+            "cost": 5,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "minions",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "hog-rider",
+            "cost": 4,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "fireball",
+            "cost": 4,
+            "effects": [
+              "fireball"
+            ],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "zap",
+            "cost": 2,
+            "effects": [
+              "zap"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "arrows",
+            "cost": 3,
+            "effects": [
+              "arrows"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "princess-tower",
+            "prefab": "tower-princess",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 1
+            }
+          },
+          {
+            "defId": "king-tower",
+            "prefab": "tower-king",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 2600
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 3
+            }
+          },
+          {
+            "defId": "knight",
+            "prefab": "unit-knight",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "knight-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "archers",
+            "prefab": "unit-archers",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 300
+            },
+            "startAbilities": [
+              "archers-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "giant",
+            "prefab": "unit-giant",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 3500
+            },
+            "startAbilities": [
+              "giant-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "slow",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "minions",
+            "prefab": "unit-minions",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 190
+            },
+            "startAbilities": [
+              "minions-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "hog-rider",
+            "prefab": "unit-hog",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "hog-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ana",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Ben",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "red"
+          }
+        ],
+        "Scores": [
+          {
+            "who": "blue",
+            "points": 2
+          },
+          {
+            "who": "red",
+            "points": 1
+          }
+        ],
+        "Timers": [
+          {
+            "name": "round",
+            "for": "",
+            "endsAt": 180,
+            "every": "",
+            "paused": false,
+            "data": "",
+            "clock": "game",
+            "scope": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "wait": 180
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "round"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "blue"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.winner == 'blue'"
+      ]
+    },
+    {
+      "name": "A tie at three minutes goes to overtime, and the next crown wins it",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 3,
+            "lives": 0,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "elixir",
+            "tuning": {
+              "elixirSeconds": 2.8,
+              "doubleElixirAt": 120,
+              "doubleElixirSeconds": 1.4,
+              "overtimeSeconds": 60
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "elixir",
+            "start": 5,
+            "max": 10,
+            "keptAcross": "none"
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "knight",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "archers",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "giant",
+            "cost": 5,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "minions",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "hog-rider",
+            "cost": 4,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "fireball",
+            "cost": 4,
+            "effects": [
+              "fireball"
+            ],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "zap",
+            "cost": 2,
+            "effects": [
+              "zap"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "arrows",
+            "cost": 3,
+            "effects": [
+              "arrows"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "princess-tower",
+            "prefab": "tower-princess",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 1
+            }
+          },
+          {
+            "defId": "king-tower",
+            "prefab": "tower-king",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 2600
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 3
+            }
+          },
+          {
+            "defId": "knight",
+            "prefab": "unit-knight",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "knight-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "archers",
+            "prefab": "unit-archers",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 300
+            },
+            "startAbilities": [
+              "archers-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "giant",
+            "prefab": "unit-giant",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 3500
+            },
+            "startAbilities": [
+              "giant-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "slow",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "minions",
+            "prefab": "unit-minions",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 190
+            },
+            "startAbilities": [
+              "minions-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "hog-rider",
+            "prefab": "unit-hog",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "hog-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ana",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Ben",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "red"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "red-princess-1",
+            "defId": "princess-tower",
+            "owner": "red",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "3,5"
+          },
+          {
+            "entityId": "red-king",
+            "defId": "king-tower",
+            "owner": "red",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "8,2"
+          },
+          {
+            "entityId": "blue-knight-1",
+            "defId": "knight",
+            "owner": "blue",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "3,20"
+          }
+        ],
+        "Scores": [
+          {
+            "who": "blue",
+            "points": 1
+          },
+          {
+            "who": "red",
+            "points": 1
+          }
+        ],
+        "Timers": [
+          {
+            "name": "round",
+            "for": "",
+            "endsAt": 180,
+            "every": "",
+            "paused": false,
+            "data": "",
+            "clock": "game",
+            "scope": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "wait": 180
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "red-princess-1",
+            "cause": "tower",
+            "by": "blue-knight-1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "round"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "blue",
+            "points": 2
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "blue"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.winner == 'blue'"
+      ]
+    },
+    {
+      "name": "A fireball spends four elixir and hits the knight it targets, taking its health down by 325",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 3,
+            "lives": 0,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "elixir",
+            "tuning": {
+              "elixirSeconds": 2.8,
+              "doubleElixirAt": 120,
+              "doubleElixirSeconds": 1.4,
+              "overtimeSeconds": 60
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "elixir",
+            "start": 5,
+            "max": 10,
+            "keptAcross": "none"
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "knight",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "archers",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "giant",
+            "cost": 5,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "minions",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "hog-rider",
+            "cost": 4,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "fireball",
+            "cost": 4,
+            "effects": [
+              "fireball"
+            ],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "zap",
+            "cost": 2,
+            "effects": [
+              "zap"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "arrows",
+            "cost": 3,
+            "effects": [
+              "arrows"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "princess-tower",
+            "prefab": "tower-princess",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 1
+            }
+          },
+          {
+            "defId": "king-tower",
+            "prefab": "tower-king",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 2600
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 3
+            }
+          },
+          {
+            "defId": "knight",
+            "prefab": "unit-knight",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "knight-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "archers",
+            "prefab": "unit-archers",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 300
+            },
+            "startAbilities": [
+              "archers-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "giant",
+            "prefab": "unit-giant",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 3500
+            },
+            "startAbilities": [
+              "giant-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "slow",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "minions",
+            "prefab": "unit-minions",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 190
+            },
+            "startAbilities": [
+              "minions-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "hog-rider",
+            "prefab": "unit-hog",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "hog-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ana",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Ben",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "red"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "elixir",
+            "amount": 5
+          },
+          {
+            "playerId": "p2",
+            "currency": "elixir",
+            "amount": 5
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "hand": [
+              "fireball",
+              "archers",
+              "giant",
+              "minions"
+            ],
+            "draw": [
+              "knight",
+              "hog-rider",
+              "zap",
+              "arrows"
+            ],
+            "discard": [],
+            "exhaust": []
+          },
+          {
+            "playerId": "p2",
+            "hand": [
+              "knight",
+              "archers",
+              "giant",
+              "minions"
+            ],
+            "draw": [
+              "hog-rider",
+              "fireball",
+              "zap",
+              "arrows"
+            ],
+            "discard": [],
+            "exhaust": []
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "red-knight-1",
+            "defId": "knight",
+            "owner": "red",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "3,12"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "red-knight-1",
+            "attribute": "health",
+            "base": 1400,
+            "current": 1400,
+            "max": 1400,
+            "soaked": 0,
+            "lastChange": 0
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 4000,
+            "default": 1000,
+            "atZero": "kill"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "fireball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 325,
+            "radius": 2.5,
+            "damageType": ""
+          },
+          {
+            "effectId": "zap",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 165,
+            "radius": 2.5
+          },
+          {
+            "effectId": "arrows",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 144,
+            "radius": 3.5
+          },
+          {
+            "effectId": "tower-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 109
+          },
+          {
+            "effectId": "knight-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 202
+          },
+          {
+            "effectId": "archers-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 44
+          },
+          {
+            "effectId": "giant-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 253
+          },
+          {
+            "effectId": "minions-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 81
+          },
+          {
+            "effectId": "hog-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 253
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "fireball",
+            "target": "red-knight-1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CardPlayed",
+          "payload": {
+            "cardId": "fireball"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['red-knight-1']['health'].current == 1075",
+        "Wallets['p1']['elixir'].amount == 1"
+      ]
+    },
+    {
+      "name": "A knight follows the blue-left lane, and a giant in its way blocks it",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 180,
+            "scoreToWin": 3,
+            "lives": 0,
+            "teamCount": 2,
+            "seed": 0,
+            "respawnSeconds": 0,
+            "vote": "",
+            "defaultRole": "",
+            "cardCost": "elixir",
+            "tuning": {
+              "elixirSeconds": 2.8,
+              "doubleElixirAt": 120,
+              "doubleElixirSeconds": 1.4,
+              "overtimeSeconds": 60
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "elixir",
+            "start": 5,
+            "max": 10,
+            "keptAcross": "none"
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "knight",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "archers",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "giant",
+            "cost": 5,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "minions",
+            "cost": 3,
+            "effects": [],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "hog-rider",
+            "cost": 4,
+            "effects": [],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "attack",
+            "target": "none",
+            "flags": []
+          },
+          {
+            "cardId": "fireball",
+            "cost": 4,
+            "effects": [
+              "fireball"
+            ],
+            "rarity": "rare",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "zap",
+            "cost": 2,
+            "effects": [
+              "zap"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          },
+          {
+            "cardId": "arrows",
+            "cost": 3,
+            "effects": [
+              "arrows"
+            ],
+            "rarity": "common",
+            "exhausts": false,
+            "upgradesTo": "",
+            "retain": false,
+            "triggers": [],
+            "type": "skill",
+            "target": "all-enemies",
+            "flags": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "princess-tower",
+            "prefab": "tower-princess",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 1
+            }
+          },
+          {
+            "defId": "king-tower",
+            "prefab": "tower-king",
+            "startTags": [
+              "Tower"
+            ],
+            "startAttributes": {
+              "health": 2600
+            },
+            "startAbilities": [
+              "tower-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "static",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {
+              "crowns": 3
+            }
+          },
+          {
+            "defId": "knight",
+            "prefab": "unit-knight",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "knight-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "archers",
+            "prefab": "unit-archers",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 300
+            },
+            "startAbilities": [
+              "archers-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "walker",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "giant",
+            "prefab": "unit-giant",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 3500
+            },
+            "startAbilities": [
+              "giant-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "slow",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "minions",
+            "prefab": "unit-minions",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 190
+            },
+            "startAbilities": [
+              "minions-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          },
+          {
+            "defId": "hog-rider",
+            "prefab": "unit-hog",
+            "startTags": [
+              "Unit"
+            ],
+            "startAttributes": {
+              "health": 1400
+            },
+            "startAbilities": [
+              "hog-attack"
+            ],
+            "poolSize": 0,
+            "dataLifetime": "entity",
+            "movementProfile": "fast",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Ana",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "Ben",
+            "ready": true,
+            "connected": true,
+            "location": "arena",
+            "entityId": ""
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "blue"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "red"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "blue-knight-1",
+            "defId": "knight",
+            "owner": "blue",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "3,26"
+          }
+        ],
+        "PathDefs": [
+          {
+            "pathId": "blue-left",
+            "points": [
+              "3,26",
+              "3,16",
+              "3,5"
+            ],
+            "branches": [],
+            "speedScale": 1,
+            "levelId": "arena"
+          },
+          {
+            "pathId": "blue-right",
+            "points": [
+              "14,26",
+              "14,16",
+              "14,5"
+            ],
+            "branches": [],
+            "speedScale": 1,
+            "levelId": "arena"
+          },
+          {
+            "pathId": "red-left",
+            "points": [
+              "3,5",
+              "3,16",
+              "3,26"
+            ],
+            "branches": [],
+            "speedScale": 1,
+            "levelId": "arena"
+          },
+          {
+            "pathId": "red-right",
+            "points": [
+              "14,5",
+              "14,16",
+              "14,26"
+            ],
+            "branches": [],
+            "speedScale": 1,
+            "levelId": "arena"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "FollowLane",
+          "fields": {
+            "entityId": "blue-knight-1",
+            "pathId": "blue-left"
+          }
+        },
+        {
+          "send": "StopLane",
+          "fields": {
+            "entityId": "blue-knight-1",
+            "reason": "blocked",
+            "blocker": "red-giant-1"
+          }
+        }
+      ],
+      "expectState": [
+        "LaneProgress['blue-knight-1'].pathId == 'blue-left'",
+        "LaneProgress['blue-knight-1'].blockedBy == 'red-giant-1'"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "Round length 180 s, first to three crowns, two sides, and the named numbers in tuning (elixir rate, double-elixir start and rate, overtime length); cardCost is elixir."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "Elixir: starts at 5, capped at 10, not kept between rounds."
+    },
+    {
+      "table": "CardDefs",
+      "rows": "The eight cards in the deck: knight, archers, giant, minions, hog-rider (units, type attack) and fireball, zap, arrows (spells, type skill), with their elixir costs."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Two towers per side (princess, king) and the five units in the deck, each with its health, walking speed profile, attack ability and crown value for towers."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "Health, 0 to a maximum, and reaching 0 kills."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "One instant health change per attack and spell: each unit hit, the tower shot, and the three spells (with their radius)."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "One attack per unit and tower type: cooldown in seconds, range in tiles, and the effect it applies to an enemy."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "Four speed profiles in tiles per second: static (towers), slow (giant), walker (knight, archers), fast (minions, hog-rider)."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Two AI behaviours: lane units walk their lane and attack in range; towers stand and shoot."
+    },
+    {
+      "table": "PathDefs",
+      "rows": "Four lanes, blue and red, left and right bridge, from each side to the other."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Elixir",
+      "to": "Wallets (economy, currency elixir, capped by CurrencyDefs.max)",
+      "how": "Regenerates by a repeating timer per player (StartTimer every 2.8 s); each tick grants one below the cap; double elixir restarts the timers at 1.4 s at two minutes."
+    },
+    {
+      "concept": "Card cost and refusal",
+      "to": "PlayCard refuse (GameRules.cardCost = elixir)",
+      "how": "A card dearer than the player wallet is refused; the cost is spent on CardPlayed by a link."
+    },
+    {
+      "concept": "Hand, queue and cycle",
+      "to": "Decks (cards): draw, hand, discard",
+      "how": "PlayCard moves the card to the discard; a link draws one to refill the hand; a short draw pile reshuffles the discard in order, so the queue cycles."
+    },
+    {
+      "concept": "Unit placed in the arena",
+      "to": "EntityRegistry via SpawnEntity from a CardPlayed link",
+      "how": "The unit card names its entity definition; the drop point is the spawn cell; the owner is the team of the player."
+    },
+    {
+      "concept": "Lane walk",
+      "to": "LaneProgress, FollowLane and StopLane (lanes); PathDefs",
+      "how": "The AI sends FollowLane when a unit spawns; a unit in front of it blocks it through StopLane with the blocker id."
+    },
+    {
+      "concept": "Attack and damage",
+      "to": "AbilityDefs with cooldown and range; EffectDefs (instant, health subtract); AttributeState",
+      "how": "The AI sends ActivateAbility at a target in range; the effect lowers health; zero health kills."
+    },
+    {
+      "concept": "Spell",
+      "to": "PlayCard (skill) -> ApplyEffect",
+      "how": "The spell applies its effect to its target entity. An area effect has a radius, but the dry run only touches the target; a point target is not expressible."
+    },
+    {
+      "concept": "Towers and crowns",
+      "to": "EntityRegistry, Died, AwardPoints (scoring), Scores",
+      "how": "Six towers are placed at the start; a tower death awards its crowns to the killer side; Scores is per team."
+    },
+    {
+      "concept": "Winning by crowns",
+      "to": "win-first-to (target 3) in win-any",
+      "how": "The first side to three crowns wins at once; the king tower alone is three crowns."
+    },
+    {
+      "concept": "Time limit, tie and overtime",
+      "to": "win-timer (round timer, overtime yes, 60 s)",
+      "how": "At the end of the three minutes the side with more crowns wins; a tie goes to overtime where the next crown wins."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Arena and lanes",
+      "home": "Unity scene with a tile grid for placement; PathDefs as waypoint lists on a Lanes component per lane."
+    },
+    {
+      "thing": "Elixir and decks",
+      "home": "Per-player component on the player object (networked owner), holding the wallet and the deck piles."
+    },
+    {
+      "thing": "Units and towers",
+      "home": "Prefabs with NavMeshAgent-free path followers; health in the AttributeState store, server-side."
+    },
+    {
+      "thing": "Match clock and overtime",
+      "home": "Server-side match controller with the round and double-elixir timers; clients show the countdown only."
+    },
+    {
+      "thing": "Online play",
+      "home": "Unity Netcode or a relay: the server runs the game and clients send card plays and drop points as commands."
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 65,
+    "verdict": "strains",
+    "summary": "The core loop fits with no extension: elixir as a capped currency on repeating timers, the eight-card cycle through DrawCards, units placed from a card, towers as entities whose death scores crowns, first-to-three and time-limit rules with overtime, and lanes through FollowLane and StopLane. All ten scenarios pass with no unmodelled commands. The model cannot say where a card may be placed, an area spell hits a point rather than an entity, and PlayCard neither spends its cost nor applies its card effects, so links do that work. The AI that walks and attacks along lanes is declared (AiDefs, and its sends of FollowLane and ActivateAbility), but the dry run never runs it, so combat itself is untested.",
+    "strengths": [
+      "Elixir needs no extension: a StartTimer with every restarts itself, and a link on TimerExpired grants one elixir below the cap (elixir scenarios). Double elixir is a timer restart at a new rate (double-elixir scenario).",
+      "PlayCard refuses a card dearer than GameRules.cardCost (elixir), with nothing changed (refused scenario).",
+      "The crown finish is expressed fully: Died from a tower awards its crowns to the killer side, win-first-to at three ends it at once, and win-timer decides at the clock and sends a tie to overtime (crown, time-limit and overtime scenarios).",
+      "The v1.2 settings catalogue describes the game without strain: top-down, fixed camera, mobile and pc, touch, minutes, match, realtime, online-small, no save.",
+      "Lanes are a real fit: LaneProgress with FollowLane, and StopLane naming a blocker, is what the lane scenario proves."
+    ],
+    "scenariosProve": [
+      "Round start: each side draws four, the elixir timers and the round clock start, and six towers are placed.",
+      "Refused: a giant (5 elixir) at 2 elixir is refused, and the hand and wallet do not change.",
+      "Card cycle: a knight spends 3 elixir, goes to the discard, the hand refills from the queue, and the knight spawns for blue.",
+      "Elixir tick: one per tick up to ten, and a player at ten gains nothing.",
+      "Double elixir at 120 s: both elixir timers restart at 1.4 s.",
+      "Tower crowns: a princess tower gives one crown and the king tower three, so blue reaches four and wins at three.",
+      "Time limit: 2-1 at 180 s is a win for blue with no overtime.",
+      "Overtime: 1-1 at 180 s goes to overtime, and the next crown wins.",
+      "Spell: a fireball spends 4 elixir and takes 325 health from the knight it targets.",
+      "Lane: a knight follows blue-left, and a giant in front blocks it."
+    ],
+    "gaps": [
+      "Deploy zone (card cycle scenario, knight at 3,27): PlayCard takes a target but has no position check and no zone field, so a card can be placed on the enemy half. The model has nowhere to say where a card may go.",
+      "Area spells (fireball scenario): the effect has a radius, but ApplyEffect hits one entity. A spell aimed at a point, as the real fireball is, cannot be expressed; the scenario targets a knight by id.",
+      "PlayCard does not spend the cost or apply CardDefs.effects, though the cards purpose line says it applies effects. The card cycle and fireball scenarios need links for both (card-spend and cast-spell).",
+      "The AI does not run in the dry run: AiDefs.behaviour is text, so units walking and attacking, and towers shooting, are untested. The lane scenario sends FollowLane and StopLane by hand.",
+      "win-any: win-timer ends without setting a loser (Outcome.loser stays empty in the time-limit scenario). The checker also warns that win-first-to and win-timer are not picked when they are only inside win-any; they are listed in strategies to clear it.",
+      "CardDefs.type has no unit or spell kind. Units use attack and spells use skill, which is a stand-in.",
+      "GrantCurrency does not enforce CurrencyDefs.max, so the elixir cap is a test in the elixir-tick link.",
+      "Scores is keyed by team, so the win reads blue and red rather than players. That works with teams-solo, but the model does not say so.",
+      "A unit blocking another on a lane: StopLane takes one blocker id; there is no field for bodies pushing each other."
+    ],
+    "recommendations": [
+      "Add a placement check: a card's target must sit inside a ZoneDefs area for its player, checked in PlayCard's refuse (the card-cycle scenario would then test it).",
+      "Let ApplyEffect take a point as well as an entity, and resolve EffectDefs.radius around it, so area spells can be written and dry-run (fireball scenario).",
+      "Have PlayCard spend CardDefs.cost from GameRules.cardCost and send CardDefs.effects, so the card-spend and cast-spell links here can go.",
+      "Add a kind to CardDefs (unit, spell or building) instead of reusing type.",
+      "Let win-timer set the loser to the other side when the clock ends (time-limit scenario).",
+      "Make the configurable check count rules inside win-any as picked, so win-first-to and win-timer need no separate strategy entry.",
+      "Enforce CurrencyDefs.max in the GrantCurrency effect.",
+      "Let the dry run pick AI actions from AiDefs (or let a scenario name the action a unit takes), so combat and lanes can be tested in a chain."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Real-time card and tower battler (mobile, 1v1)",
+      "signatureMechanics": [
+        "Elixir: a regenerating currency spent to play cards, faster in the last minute",
+        "Card cycle: eight cards, four in hand, played cards go to the back of the queue",
+        "Towers: three per side, destroyed for crowns; first to three crowns, or most at the end",
+        "Lanes: units walk fixed bridges and attack what is in range",
+        "Spells: area effects on a point, with the same elixir cost"
+      ],
+      "modulesThatMatter": [
+        "cards",
+        "economy",
+        "lanes",
+        "motion",
+        "ai",
+        "perception",
+        "abilities",
+        "attributes",
+        "vitals",
+        "scoring",
+        "win",
+        "teams",
+        "online"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players spend a resource that refills slowly over time to play cards?",
+        "Do players pick from a small deck of cards and play them into a shared arena?",
+        "Do units walk along fixed routes toward the other side?",
+        "Is winning decided by destroying objects, with a time limit and an overtime?",
+        "Is the game played on a phone with one thumb, in real time, against another person?"
+      ],
+      "missingSettings": [
+        "A deploy zone (where a card may be placed): nothing in gameSettings or the placement rules reads it.",
+        "A per-match rate change (double elixir at two minutes): session covers length only, so it lives in the links."
+      ]
+    }
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 180,
+        "scoreToWin": 3,
+        "lives": 0,
+        "teamCount": 2,
+        "seed": 0,
+        "respawnSeconds": 0,
+        "vote": "",
+        "defaultRole": "",
+        "cardCost": "elixir",
+        "tuning": {
+          "elixirSeconds": 2.8,
+          "doubleElixirAt": 120,
+          "doubleElixirSeconds": 1.4,
+          "overtimeSeconds": 60
+        }
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "elixir",
+        "start": 5,
+        "max": 10,
+        "keptAcross": "none"
+      }
+    ],
+    "CardDefs": [
+      {
+        "cardId": "knight",
+        "cost": 3,
+        "effects": [],
+        "rarity": "common",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "attack",
+        "target": "none",
+        "flags": []
+      },
+      {
+        "cardId": "archers",
+        "cost": 3,
+        "effects": [],
+        "rarity": "common",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "attack",
+        "target": "none",
+        "flags": []
+      },
+      {
+        "cardId": "giant",
+        "cost": 5,
+        "effects": [],
+        "rarity": "rare",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "attack",
+        "target": "none",
+        "flags": []
+      },
+      {
+        "cardId": "minions",
+        "cost": 3,
+        "effects": [],
+        "rarity": "common",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "attack",
+        "target": "none",
+        "flags": []
+      },
+      {
+        "cardId": "hog-rider",
+        "cost": 4,
+        "effects": [],
+        "rarity": "rare",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "attack",
+        "target": "none",
+        "flags": []
+      },
+      {
+        "cardId": "fireball",
+        "cost": 4,
+        "effects": [
+          "fireball"
+        ],
+        "rarity": "rare",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "skill",
+        "target": "all-enemies",
+        "flags": []
+      },
+      {
+        "cardId": "zap",
+        "cost": 2,
+        "effects": [
+          "zap"
+        ],
+        "rarity": "common",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "skill",
+        "target": "all-enemies",
+        "flags": []
+      },
+      {
+        "cardId": "arrows",
+        "cost": 3,
+        "effects": [
+          "arrows"
+        ],
+        "rarity": "common",
+        "exhausts": false,
+        "upgradesTo": "",
+        "retain": false,
+        "triggers": [],
+        "type": "skill",
+        "target": "all-enemies",
+        "flags": []
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "princess-tower",
+        "prefab": "tower-princess",
+        "startTags": [
+          "Tower"
+        ],
+        "startAttributes": {
+          "health": 1400
+        },
+        "startAbilities": [
+          "tower-attack"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "round",
+        "movementProfile": "static",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {
+          "crowns": 1
+        }
+      },
+      {
+        "defId": "king-tower",
+        "prefab": "tower-king",
+        "startTags": [
+          "Tower"
+        ],
+        "startAttributes": {
+          "health": 2600
+        },
+        "startAbilities": [
+          "tower-attack"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "round",
+        "movementProfile": "static",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {
+          "crowns": 3
+        }
+      },
+      {
+        "defId": "knight",
+        "prefab": "unit-knight",
+        "startTags": [
+          "Unit"
+        ],
+        "startAttributes": {
+          "health": 1400
+        },
+        "startAbilities": [
+          "knight-attack"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "walker",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "archers",
+        "prefab": "unit-archers",
+        "startTags": [
+          "Unit"
+        ],
+        "startAttributes": {
+          "health": 300
+        },
+        "startAbilities": [
+          "archers-attack"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "walker",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "giant",
+        "prefab": "unit-giant",
+        "startTags": [
+          "Unit"
+        ],
+        "startAttributes": {
+          "health": 3500
+        },
+        "startAbilities": [
+          "giant-attack"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "slow",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "minions",
+        "prefab": "unit-minions",
+        "startTags": [
+          "Unit"
+        ],
+        "startAttributes": {
+          "health": 190
+        },
+        "startAbilities": [
+          "minions-attack"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "fast",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "hog-rider",
+        "prefab": "unit-hog",
+        "startTags": [
+          "Unit"
+        ],
+        "startAttributes": {
+          "health": 1400
+        },
+        "startAbilities": [
+          "hog-attack"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "fast",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {}
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 4000,
+        "default": 1000,
+        "atZero": "kill"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "fireball",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 325,
+        "radius": 2.5,
+        "damageType": ""
+      },
+      {
+        "effectId": "zap",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 165,
+        "radius": 2.5
+      },
+      {
+        "effectId": "arrows",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 144,
+        "radius": 3.5
+      },
+      {
+        "effectId": "tower-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 109
+      },
+      {
+        "effectId": "knight-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 202
+      },
+      {
+        "effectId": "archers-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 44
+      },
+      {
+        "effectId": "giant-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 253
+      },
+      {
+        "effectId": "minions-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 81
+      },
+      {
+        "effectId": "hog-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 253
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "tower-attack",
+        "cost": 0,
+        "cooldown": 0.8,
+        "blockedBy": "",
+        "effects": [
+          "tower-hit"
+        ],
+        "tags": [],
+        "modifiedBy": [],
+        "triggers": [],
+        "spawns": "",
+        "targets": {
+          "team": "enemy",
+          "range": 7
+        },
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "knight-attack",
+        "cost": 0,
+        "cooldown": 1.2,
+        "blockedBy": "",
+        "effects": [
+          "knight-hit"
+        ],
+        "tags": [],
+        "modifiedBy": [],
+        "triggers": [],
+        "spawns": "",
+        "targets": {
+          "team": "enemy",
+          "range": 1.2
+        },
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "archers-attack",
+        "cost": 0,
+        "cooldown": 1.2,
+        "blockedBy": "",
+        "effects": [
+          "archers-hit"
+        ],
+        "tags": [],
+        "modifiedBy": [],
+        "triggers": [],
+        "spawns": "",
+        "targets": {
+          "team": "enemy",
+          "range": 5
+        },
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "giant-attack",
+        "cost": 0,
+        "cooldown": 1.5,
+        "blockedBy": "",
+        "effects": [
+          "giant-hit"
+        ],
+        "tags": [],
+        "modifiedBy": [],
+        "triggers": [],
+        "spawns": "",
+        "targets": {
+          "team": "enemy",
+          "range": 1.2
+        },
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "minions-attack",
+        "cost": 0,
+        "cooldown": 1,
+        "blockedBy": "",
+        "effects": [
+          "minions-hit"
+        ],
+        "tags": [],
+        "modifiedBy": [],
+        "triggers": [],
+        "spawns": "",
+        "targets": {
+          "team": "enemy",
+          "range": 2.5
+        },
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "hog-attack",
+        "cost": 0,
+        "cooldown": 1.6,
+        "blockedBy": "",
+        "effects": [
+          "hog-hit"
+        ],
+        "tags": [],
+        "modifiedBy": [],
+        "triggers": [],
+        "spawns": "",
+        "targets": {
+          "team": "enemy",
+          "range": 1.2
+        },
+        "costAttribute": ""
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "static",
+        "rule": "move-steps",
+        "speed": 0,
+        "accel": 0,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": {},
+        "tuning": {}
+      },
+      {
+        "profileId": "slow",
+        "rule": "move-steps",
+        "speed": 0.6,
+        "accel": 0,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": {},
+        "tuning": {}
+      },
+      {
+        "profileId": "walker",
+        "rule": "move-steps",
+        "speed": 1,
+        "accel": 0,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": {},
+        "tuning": {}
+      },
+      {
+        "profileId": "fast",
+        "rule": "move-steps",
+        "speed": 1.8,
+        "accel": 0,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": {},
+        "tuning": {}
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "lane-unit",
+        "behaviour": "walk the lane; attack the nearest enemy in range with the abilities its entity starts with (EntityDefs.startAbilities), else the tower at the lane end",
+        "senses": "perception",
+        "abilities": "",
+        "schedule": ""
+      },
+      {
+        "aiId": "tower",
+        "behaviour": "stand still; shoot the nearest enemy in range with the abilities its entity starts with (EntityDefs.startAbilities)",
+        "senses": "perception",
+        "abilities": "",
+        "schedule": ""
+      }
+    ],
+    "PathDefs": [
+      {
+        "pathId": "blue-left",
+        "points": [
+          "3,26",
+          "3,16",
+          "3,5"
+        ],
+        "branches": [],
+        "speedScale": 1,
+        "levelId": "arena"
+      },
+      {
+        "pathId": "blue-right",
+        "points": [
+          "14,26",
+          "14,16",
+          "14,5"
+        ],
+        "branches": [],
+        "speedScale": 1,
+        "levelId": "arena"
+      },
+      {
+        "pathId": "red-left",
+        "points": [
+          "3,5",
+          "3,16",
+          "3,26"
+        ],
+        "branches": [],
+        "speedScale": 1,
+        "levelId": "arena"
+      },
+      {
+        "pathId": "red-right",
+        "points": [
+          "14,5",
+          "14,16",
+          "14,26"
+        ],
+        "branches": [],
+        "speedScale": 1,
+        "levelId": "arena"
+      }
+    ]
+  },
+  "tuningNote": "Designed to fit the game, not copied from its published stats: elixir at one per 2.8 s, capped at ten, double at one per 1.4 s from two minutes; three-minute round and one-minute overtime; princess tower 1 crown, king tower 3 crowns (a king tower that falls ends the game in this model); unit health and damage, attack cooldowns and ranges, and walking speeds in tiles per second are set to the rough ratios of the real roster. Tile coordinates: arena 18 wide by 32 tall, bridges at x 3 and 14.",
+  "tuningGaps": [
+    "Deploy zone: a card may only be placed on your own half; PlayCard has no position check and no field for the zone.",
+    "Area spells: a spell hits everything within a radius of a point; ApplyEffect targets an entity, not a point.",
+    "Units and towers have a range and a target, but the dry run does not pick targets; the AI behaviour is text in AiDefs.behaviour.",
+    "Unit collision and pushing on the lane: no field for a body that blocks another (StopLane takes one blocker by id).",
+    "Crown rules for the king tower (a king that falls ends the game) are expressed through the crown value, not as a rule."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CardMoved (from Cards).",
+        "ids": [
+          "cards",
+          "CardMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "space",
+      "lanes",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "ai",
+      "perception",
+      "economy",
+      "cards",
+      "scoring",
+      "win"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "space",
+      "attributes",
+      "abilities",
+      "vitals",
+      "ai",
+      "perception",
+      "economy",
+      "cards",
+      "scoring",
+      "win",
+      "motion",
+      "lanes",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Cards",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 27,
+    "totalSystems": 81,
+    "usedPercent": 33,
+    "usedModules": 14,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Round start deals four cards to each side, starts the elixir timers and the match clock, and places the six towers",
+        "sent": [
+          {
+            "link": "round-deal",
+            "send": "DrawCards",
+            "fields": {
+              "count": 4,
+              "playerId": "p1"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-deal",
+            "send": "DrawCards",
+            "fields": {
+              "count": 4,
+              "playerId": "p2"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-elixir",
+            "send": "StartTimer",
+            "fields": {
+              "name": "elixir",
+              "for": "p1",
+              "seconds": 2.8,
+              "every": 2.8
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-elixir",
+            "send": "StartTimer",
+            "fields": {
+              "name": "elixir",
+              "for": "p2",
+              "seconds": 2.8,
+              "every": 2.8
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "round",
+              "seconds": 180
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "double-elixir",
+              "seconds": 120
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "princess-tower",
+              "at": "3,26",
+              "owner": "blue"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "princess-tower",
+              "at": "14,26",
+              "owner": "blue"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "king-tower",
+              "at": "8,29",
+              "owner": "blue"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "princess-tower",
+              "at": "3,5",
+              "owner": "red"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "princess-tower",
+              "at": "14,5",
+              "owner": "red"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "round-clock",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "king-tower",
+              "at": "8,2",
+              "owner": "red"
+            },
+            "on": "RoundStarted"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "CardDrawn",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A card dearer than the elixir the player has is refused and nothing changes",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "giant",
+              "target": "3,27"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Playing a knight spends its elixir, cycles the card to the discard, refills the hand from the queue and places the knight",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "knight",
+              "target": "3,27"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "card-spend",
+            "send": "SpendCurrency",
+            "fields": {
+              "currency": "elixir",
+              "amount": 3,
+              "playerId": "p1"
+            },
+            "on": "CardPlayed",
+            "copied": [
+              "playerId"
+            ]
+          },
+          {
+            "link": "card-cycle",
+            "send": "DrawCards",
+            "fields": {
+              "count": 1,
+              "playerId": "p1"
+            },
+            "on": "CardPlayed",
+            "copied": [
+              "playerId"
+            ]
+          },
+          {
+            "link": "deploy-unit",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "knight",
+              "at": "3,27",
+              "owner": "blue"
+            },
+            "on": "CardPlayed"
+          }
+        ],
+        "events": [
+          "CardPlayed",
+          "CurrencyChanged",
+          "CardDrawn",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Elixir ticks up one at a time, and a player at ten does not gain more",
+        "sent": [
+          {
+            "link": "elixir-tick",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "elixir",
+              "amount": 1,
+              "playerId": "p1"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "TimerExpired",
+          "CurrencyChanged",
+          "TimerExpired",
+          "TimerExpired"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Two minutes in, double elixir: both elixir timers restart at 1.4 seconds",
+        "sent": [
+          {
+            "link": "double-elixir",
+            "send": "StartTimer",
+            "fields": {
+              "name": "elixir",
+              "for": "p1",
+              "seconds": 1.4,
+              "every": 1.4
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "double-elixir",
+            "send": "StartTimer",
+            "fields": {
+              "name": "elixir",
+              "for": "p2",
+              "seconds": 1.4,
+              "every": 1.4
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "TimerExpired"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A princess tower falls: its attacker takes one crown; then the king tower gives three, and the side at three wins",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "red-princess-1",
+              "cause": "tower",
+              "by": "blue-knight-1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "tower-crowns",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "tower destroyed",
+              "who": "blue",
+              "points": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "red-king",
+              "cause": "tower",
+              "by": "blue-knight-1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "tower-crowns",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "tower destroyed",
+              "who": "blue",
+              "points": 3
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-first-to",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "first to the score",
+              "winner": "blue"
+            },
+            "on": "ScoreChanged"
+          }
+        ],
+        "events": [
+          "Died",
+          "ScoreChanged",
+          "Died",
+          "ScoreChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Three minutes end with no tie: the side with more crowns wins without overtime",
+        "sent": [
+          {
+            "link": "rule:win-timer#1",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "time",
+              "winner": "blue"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A tie at three minutes goes to overtime, and the next crown wins it",
+        "sent": [
+          {
+            "link": "rule:win-timer#3",
+            "send": "StartTimer",
+            "fields": {
+              "name": "overtime",
+              "scope": "match",
+              "seconds": 60
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "red-princess-1",
+              "cause": "tower",
+              "by": "blue-knight-1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "tower-crowns",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "tower destroyed",
+              "who": "blue",
+              "points": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-timer#4",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "overtime",
+              "winner": "blue"
+            },
+            "on": "ScoreChanged"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "Died",
+          "ScoreChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A fireball spends four elixir and hits the knight it targets, taking its health down by 325",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "fireball",
+              "target": "red-knight-1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "card-spend",
+            "send": "SpendCurrency",
+            "fields": {
+              "currency": "elixir",
+              "amount": 4,
+              "playerId": "p1"
+            },
+            "on": "CardPlayed",
+            "copied": [
+              "playerId"
+            ]
+          },
+          {
+            "link": "card-cycle",
+            "send": "DrawCards",
+            "fields": {
+              "count": 1,
+              "playerId": "p1"
+            },
+            "on": "CardPlayed",
+            "copied": [
+              "playerId"
+            ]
+          },
+          {
+            "link": "cast-spell",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "fireball",
+              "target": "red-knight-1",
+              "source": "p1"
+            },
+            "on": "CardPlayed"
+          }
+        ],
+        "events": [
+          "CardPlayed",
+          "CurrencyChanged",
+          "CardDrawn",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A knight follows the blue-left lane, and a giant in its way blocks it",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "FollowLane",
+            "fields": {
+              "entityId": "blue-knight-1",
+              "pathId": "blue-left"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "StopLane",
+            "fields": {
+              "entityId": "blue-knight-1",
+              "reason": "blocked",
+              "blocker": "red-giant-1"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

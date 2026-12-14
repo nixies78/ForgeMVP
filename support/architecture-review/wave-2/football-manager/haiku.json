@@ -1,0 +1,2489 @@
+{
+  "id": "football-manager",
+  "name": "Football Manager",
+  "type": "Sports management sim: squad, tactics, transfers, simulated matches",
+  "preset": "sim_tycoon",
+  "engine": "unity",
+  "players": "1",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 2)"
+  },
+  "summary": "Single-player club manager: one club of named squad players (EntityDefs archetypes with six skill ratings and fitness and morale needs), a formation and mentality per team (SetTactics, AssignPositions), a season of matchweeks (LevelDefs, LoadLevel, CompleteLevel), each match played as alternating possessions (turns-alternate) in which a shot is a chance roll, goals and shots as tallies, league points by formula, a weekly wage paid from a saved budget, a daily fitness decay with a training queue (AdvertDefs), a transfer market of shop offers (Purchase), injury strains as timed attribute effects, one board objective, and a season outcome graded by payout-table.",
+  "settings": {
+    "view": "fixed-screen",
+    "camera": "fixed",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": [
+      "calendar",
+      "turns"
+    ],
+    "players": "solo"
+  },
+  "modules": [
+    "calendar",
+    "levels",
+    "economy",
+    "shop",
+    "teams",
+    "turns",
+    "ai",
+    "formations",
+    "needs",
+    "queues",
+    "attributes",
+    "objectives",
+    "tallies",
+    "scoring",
+    "win",
+    "progression"
+  ],
+  "strategies": [
+    "teams-balanced",
+    "turns-alternate",
+    "points-formula",
+    "win-final-level",
+    "payout-table",
+    "calc-add-multiply"
+  ],
+  "ruleSettings": {
+    "points-formula": {
+      "on": "LevelCompleted",
+      "who": "'club'",
+      "let": {
+        "gf": "default(Tallies['club']['goals'].value, 0)",
+        "ga": "default(Tallies['rival']['goals'].value, 0)"
+      },
+      "points": "if(gf > ga, GameRules.tuning.winPoints, if(gf == ga, GameRules.tuning.drawPoints, 0))",
+      "reads": [
+        "Tallies",
+        "GameRules"
+      ],
+      "if": "true"
+    },
+    "win-final-level": {
+      "finalLevel": "mw-38",
+      "side": "season"
+    },
+    "payout-table": {
+      "reads": [
+        "Scores"
+      ],
+      "currency": "budget",
+      "grades": [
+        {
+          "grade": "Champions",
+          "when": "Scores['club'].points >= 90",
+          "payout": 1000
+        },
+        {
+          "grade": "Top four",
+          "when": "Scores['club'].points >= 70",
+          "payout": 200
+        },
+        {
+          "grade": "Mid-table",
+          "when": "Scores['club'].points >= 50",
+          "payout": 50
+        },
+        {
+          "grade": "Relegation fight",
+          "when": "true",
+          "payout": 0
+        }
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "kickoff",
+      "on": "LevelLoaded",
+      "reads": [
+        "TeamTactics"
+      ],
+      "sends": [
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "club",
+            "name": "goals"
+          },
+          "expr": {
+            "value": "0"
+          }
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "rival",
+            "name": "goals"
+          },
+          "expr": {
+            "value": "0"
+          }
+        },
+        {
+          "send": "StartTurns",
+          "set": {
+            "mode": "alternate"
+          },
+          "expr": {
+            "participants": "['club', 'rival']"
+          }
+        }
+      ],
+      "line": "A matchweek loads: both sides' goal tallies reset to 0 and the possessions start, club first, alternating."
+    },
+    {
+      "id": "possession-count",
+      "on": "TurnEnded",
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "possessions"
+          }
+        }
+      ],
+      "line": "Each possession ended adds one to the match's possession count."
+    },
+    {
+      "id": "shot-count",
+      "on": "TurnStarted",
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "shots"
+          },
+          "map": {
+            "for": "event.playerId"
+          }
+        }
+      ],
+      "line": "Every possession that reaches a shot counts one shot for the side in possession (this game makes every possession a shot).",
+      "order": 1
+    },
+    {
+      "id": "shot-goal",
+      "on": "TurnStarted",
+      "if": {
+        "reads": [
+          "GameRules",
+          "AttributeState",
+          "TeamTactics"
+        ],
+        "test": "chance(GameRules.tuning.shotChance * default(AttributeState[TeamTactics[event.playerId].members[9]]['finishing'].current, 10) / 10)"
+      },
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "goals"
+          },
+          "map": {
+            "for": "event.playerId"
+          }
+        }
+      ],
+      "line": "The shot scores with a chance from GameRules.tuning.shotChance, scaled by the striker's finishing rating (10 is the baseline).",
+      "order": 2
+    },
+    {
+      "id": "strain-in-match",
+      "on": "TurnStarted",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "chance(GameRules.tuning.injuryChance)"
+      },
+      "sends": [
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "strain"
+          },
+          "map": {
+            "target": "TeamTactics[event.playerId].members[2]"
+          }
+        }
+      ],
+      "line": "A possession can end with a centre-back strain: the strain effect lowers his pace for its seconds.",
+      "order": 3
+    },
+    {
+      "id": "tactics-to-slots",
+      "on": "TacticsChanged",
+      "sends": [
+        {
+          "send": "AssignPositions",
+          "map": {
+            "teamId": "event.teamId"
+          },
+          "expr": {
+            "facing": "1"
+          }
+        }
+      ],
+      "line": "A change of formation or mentality gives every AI member of that side its new slot as a goal."
+    },
+    {
+      "id": "weekly-wage",
+      "on": "DayStarted",
+      "reads": [
+        "GameRules"
+      ],
+      "sends": [
+        {
+          "send": "SpendCurrency",
+          "set": {
+            "playerId": "manager",
+            "currency": "budget"
+          },
+          "map": {
+            "amount": "GameRules.tuning.weeklyWages"
+          }
+        }
+      ],
+      "line": "Each day the club pays the weekly wage bill from the budget; a budget below the bill refuses it.",
+      "order": 1
+    },
+    {
+      "id": "daily-fitness",
+      "on": "DayStarted",
+      "sends": [
+        {
+          "send": "DecayNeeds",
+          "expr": {
+            "hours": "24"
+          }
+        }
+      ],
+      "line": "Fitness and morale decay over a day (NeedDefs.decayPerHour times 24).",
+      "order": 2
+    },
+    {
+      "id": "training-day",
+      "on": "DayStarted",
+      "sends": [
+        {
+          "send": "AdvanceQueue",
+          "set": {
+            "holder": "club",
+            "queue": "training"
+          },
+          "expr": {
+            "amount": "1",
+            "cost": "1"
+          }
+        }
+      ],
+      "line": "Each day the training queue works on its head session.",
+      "order": 3
+    },
+    {
+      "id": "training-done",
+      "on": "QueueItemDone",
+      "sends": [
+        {
+          "send": "SatisfyNeed",
+          "set": {
+            "needId": "fitness"
+          },
+          "map": {
+            "entityId": "event.holder",
+            "amount": "default(AdvertDefs[event.defId].satisfies.fitness, 0)"
+          }
+        }
+      ],
+      "line": "A finished training session restores fitness by the advert's satisfies.fitness."
+    },
+    {
+      "id": "board-progress",
+      "on": "LevelCompleted",
+      "sends": [
+        {
+          "send": "AdvanceObjective",
+          "set": {
+            "playerId": "manager",
+            "objectiveId": "board-season"
+          },
+          "expr": {
+            "amount": "1"
+          }
+        }
+      ],
+      "line": "Each matchweek finished counts towards the board's season objective.",
+      "order": 1
+    },
+    {
+      "id": "next-matchweek",
+      "on": "LevelCompleted",
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "LevelDefs[event.levelId].next != ''"
+      },
+      "sends": [
+        {
+          "send": "LoadLevel",
+          "map": {
+            "levelId": "LevelDefs[event.levelId].next"
+          }
+        }
+      ],
+      "line": "The next matchweek is loaded when one is finished.",
+      "order": 2
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Matchweek one: the match starts, the club's first possession ends in a goal from the second striker (finishing 14, chance 0.12 x 1.4 = 0.168 beats the random 0.05), the rival's possession follows and the possession count rises",
+      "state": {
+        "GameRules": {
+          "teamCount": 2,
+          "seed": 0,
+          "roundSeconds": 0,
+          "tuning": {
+            "shotChance": 0.12,
+            "injuryChance": 0.02,
+            "weeklyWages": 2000,
+            "winPoints": 3,
+            "drawPoints": 1
+          }
+        },
+        "AttributeState": [
+          {
+            "entityId": "st-1",
+            "attribute": "finishing",
+            "base": 14,
+            "current": 14,
+            "max": 20
+          },
+          {
+            "entityId": "rst-1",
+            "attribute": "finishing",
+            "base": 10,
+            "current": 10,
+            "max": 20
+          }
+        ],
+        "TeamTactics": [
+          {
+            "teamId": "club",
+            "formationId": "4-4-2",
+            "members": [
+              "gk-1",
+              "rb-1",
+              "cb-1",
+              "cb-2",
+              "lb-1",
+              "rm-1",
+              "cm-1",
+              "cm-2",
+              "lm-1",
+              "st-1",
+              "st-2"
+            ],
+            "mentality": "balanced",
+            "line": 0.5
+          },
+          {
+            "teamId": "rival",
+            "formationId": "4-4-2",
+            "members": [
+              "rgk-1",
+              "rrb-1",
+              "rcb-1",
+              "rcb-2",
+              "rlb-1",
+              "rrm-1",
+              "rcm-1",
+              "rcm-2",
+              "rlm-1",
+              "rst-1",
+              "rst-2"
+            ],
+            "mentality": "balanced",
+            "line": 0.5
+          }
+        ]
+      },
+      "random": 0.05,
+      "events": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "mw-01"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "club"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "club",
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "club",
+            "name": "goals",
+            "value": 1
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "rival"
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['club']['goals'].value == 1",
+        "Tallies['rival']['goals'].value == 1",
+        "Tallies['game']['possessions'].value == 1",
+        "Tallies['club']['shots'].value == 1"
+      ]
+    },
+    {
+      "name": "Tactics: the manager switches the club to 4-3-3 with an attacking mentality; the formation is stored, and AssignPositions gives the striker his slot (index 9 is the ST in 4-3-3)",
+      "state": {
+        "TeamTactics": [
+          {
+            "teamId": "club",
+            "formationId": "4-4-2",
+            "members": [
+              "gk-1",
+              "rb-1",
+              "cb-1",
+              "cb-2",
+              "lb-1",
+              "rm-1",
+              "cm-1",
+              "cm-2",
+              "lm-1",
+              "st-1",
+              "st-2"
+            ],
+            "mentality": "balanced",
+            "line": 0.5
+          }
+        ],
+        "FormationDefs": [
+          {
+            "formationId": "4-3-3",
+            "slots": [
+              {
+                "role": "GK",
+                "x": -0.95,
+                "y": 0
+              },
+              {
+                "role": "RB",
+                "x": -0.6,
+                "y": 0.7
+              },
+              {
+                "role": "CB",
+                "x": -0.7,
+                "y": 0.25
+              },
+              {
+                "role": "CB",
+                "x": -0.7,
+                "y": -0.25
+              },
+              {
+                "role": "LB",
+                "x": -0.6,
+                "y": -0.7
+              },
+              {
+                "role": "CM",
+                "x": 0,
+                "y": 0.45
+              },
+              {
+                "role": "CM",
+                "x": 0.1,
+                "y": 0
+              },
+              {
+                "role": "CM",
+                "x": 0,
+                "y": -0.45
+              },
+              {
+                "role": "RW",
+                "x": 0.6,
+                "y": 0.7
+              },
+              {
+                "role": "ST",
+                "x": 0.7,
+                "y": 0
+              },
+              {
+                "role": "LW",
+                "x": 0.6,
+                "y": -0.7
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SetTactics",
+          "fields": {
+            "teamId": "club",
+            "formationId": "4-3-3",
+            "mentality": "attack"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "AssignPositions",
+          "fields": {
+            "teamId": "club"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TacticsChanged",
+          "payload": {
+            "teamId": "club",
+            "formationId": "4-3-3",
+            "mentality": "attack"
+          }
+        },
+        {
+          "id": "PositionAssigned",
+          "payload": {
+            "teamId": "club",
+            "entityId": "st-1"
+          }
+        }
+      ],
+      "expectState": [
+        "TeamTactics['club'].formationId == '4-3-3'",
+        "TeamTactics['club'].mentality == 'attack'"
+      ]
+    },
+    {
+      "name": "Season end: the last matchweek (mw-38) is finished with a 2-1 win; the club has 73 points, so the season goes to win-final-level, the board objective counts its last matchweek, and the payout-table grade Top four pays the manager 200 from the budget",
+      "state": {
+        "Players": [
+          {
+            "playerId": "manager",
+            "name": "Manager",
+            "ready": true,
+            "connected": true,
+            "location": "",
+            "entityId": ""
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "manager",
+            "currency": "budget",
+            "amount": 50000
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "budget",
+            "start": 50000,
+            "max": 1000000000,
+            "keptAcross": "saved"
+          }
+        ],
+        "Scores": [
+          {
+            "who": "club",
+            "points": 73
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "club",
+            "name": "goals",
+            "key": "",
+            "value": 2,
+            "previous": 0
+          },
+          {
+            "for": "rival",
+            "name": "goals",
+            "key": "",
+            "value": 1,
+            "previous": 0
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "mw-38",
+            "map": "pitch",
+            "next": "",
+            "tags": [
+              "league",
+              "final"
+            ]
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "board-season",
+            "counts": {
+              "event": "LevelCompleted",
+              "target": 38
+            },
+            "required": true,
+            "perPlayer": true,
+            "lists": [
+              "board"
+            ]
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "manager",
+            "objectiveId": "board-season",
+            "count": 37,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "GameRules": {
+          "teamCount": 2,
+          "seed": 0,
+          "roundSeconds": 0,
+          "tuning": {
+            "shotChance": 0.12,
+            "injuryChance": 0.02,
+            "weeklyWages": 2000,
+            "winPoints": 3,
+            "drawPoints": 1
+          }
+        }
+      },
+      "events": [
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "mw-38"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "mw-38"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "club",
+            "points": 76
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "season",
+            "reason": "final level"
+          }
+        }
+      ],
+      "expectState": [
+        "Scores['club'].points == 76",
+        "Wallets['manager']['budget'].amount == 50200",
+        "ObjectiveState['manager']['board-season'].count == 38"
+      ]
+    },
+    {
+      "name": "Wages: a new day starts with the budget at 1000, below the weekly wage bill of 2000, so SpendCurrency is refused and the budget stays put; fitness decays over the day (60 falls by 6)",
+      "state": {
+        "GameRules": {
+          "teamCount": 2,
+          "seed": 0,
+          "roundSeconds": 0,
+          "tuning": {
+            "shotChance": 0.12,
+            "injuryChance": 0.02,
+            "weeklyWages": 2000,
+            "winPoints": 3,
+            "drawPoints": 1
+          }
+        },
+        "Wallets": [
+          {
+            "playerId": "manager",
+            "currency": "budget",
+            "amount": 1000
+          }
+        ],
+        "NeedDefs": [
+          {
+            "needId": "fitness",
+            "decayPerHour": 0.25,
+            "min": 0,
+            "max": 100,
+            "low": 40,
+            "atZero": "none"
+          },
+          {
+            "needId": "morale",
+            "decayPerHour": 0.1,
+            "min": 0,
+            "max": 100,
+            "low": 30,
+            "atZero": "none"
+          }
+        ],
+        "NeedState": [
+          {
+            "entityId": "club",
+            "needId": "fitness",
+            "current": 60
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 2
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "manager",
+            "currency": "budget",
+            "amount": 2000
+          },
+          "refused": true
+        },
+        {
+          "send": "DecayNeeds",
+          "fields": {
+            "hours": 24
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "NeedChanged",
+          "payload": {
+            "entityId": "club",
+            "needId": "fitness"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['manager']['budget'].amount == 1000",
+        "NeedState['club']['fitness'].current == 54"
+      ]
+    },
+    {
+      "name": "Training: the manager queues a fitness session for the club (manager input); the next day the training queue advances, the session is done and restores 20 fitness, so fitness ends at 74 after the day's decay",
+      "state": {
+        "GameRules": {
+          "teamCount": 2,
+          "seed": 0,
+          "roundSeconds": 0,
+          "tuning": {
+            "shotChance": 0.12,
+            "injuryChance": 0.02,
+            "weeklyWages": 2000,
+            "winPoints": 3,
+            "drawPoints": 1
+          }
+        },
+        "Wallets": [
+          {
+            "playerId": "manager",
+            "currency": "budget",
+            "amount": 50000
+          }
+        ],
+        "NeedDefs": [
+          {
+            "needId": "fitness",
+            "decayPerHour": 0.25,
+            "min": 0,
+            "max": 100,
+            "low": 40,
+            "atZero": "none"
+          },
+          {
+            "needId": "morale",
+            "decayPerHour": 0.1,
+            "min": 0,
+            "max": 100,
+            "low": 30,
+            "atZero": "none"
+          }
+        ],
+        "NeedState": [
+          {
+            "entityId": "club",
+            "needId": "fitness",
+            "current": 60
+          }
+        ],
+        "AdvertDefs": [
+          {
+            "advertId": "fitness-session",
+            "defId": "training-ground",
+            "action": "train fitness",
+            "satisfies": {
+              "fitness": 20,
+              "morale": -2
+            },
+            "minutes": 60
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "club",
+            "queue": "training",
+            "items": [],
+            "limit": 3
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "club",
+            "queue": "training",
+            "defId": "fitness-session",
+            "cost": 1,
+            "front": false
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 3
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "club",
+            "queue": "training",
+            "defId": "fitness-session"
+          }
+        },
+        {
+          "send": "SatisfyNeed",
+          "fields": {
+            "needId": "fitness",
+            "amount": 20
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "club",
+            "queue": "training",
+            "defId": "fitness-session"
+          }
+        }
+      ],
+      "expectState": [
+        "NeedState['club']['fitness'].current >= 70",
+        "NeedState['club']['fitness'].current <= 100"
+      ]
+    },
+    {
+      "name": "Transfers: the manager bids 12000 for a striker's contract (sign-ash) with a budget of 5000; Purchase is refused, the budget stays put and no item arrives",
+      "state": {
+        "Wallets": [
+          {
+            "playerId": "manager",
+            "currency": "budget",
+            "amount": 5000
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "sign-ash",
+            "sells": "contract-ash",
+            "price": {
+              "amount": 12000,
+              "currency": "budget"
+            },
+            "stock": 1,
+            "restocks": "never",
+            "requires": [],
+            "kind": "item",
+            "materials": []
+          }
+        ],
+        "ShopStock": [
+          {
+            "offerId": "sign-ash",
+            "left": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "manager",
+            "offerId": "sign-ash"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "manager",
+            "offerId": "sign-ash"
+          },
+          "refused": true
+        }
+      ],
+      "expectState": [
+        "Wallets['manager']['budget'].amount == 5000",
+        "ShopStock['sign-ash'].left == 1"
+      ]
+    },
+    {
+      "name": "Injury: a possession ends with a strain on the club's centre-back (cb-1, pace 12); the pace drops by 3 for 180 seconds, and once the time runs out the effect reverts and pace is back at 12",
+      "state": {
+        "GameRules": {
+          "teamCount": 2,
+          "seed": 0,
+          "roundSeconds": 0,
+          "tuning": {
+            "shotChance": 0.12,
+            "injuryChance": 0.02,
+            "weeklyWages": 2000,
+            "winPoints": 3,
+            "drawPoints": 1
+          }
+        },
+        "AttributeState": [
+          {
+            "entityId": "st-1",
+            "attribute": "finishing",
+            "base": 14,
+            "current": 14,
+            "max": 20
+          },
+          {
+            "entityId": "cb-1",
+            "attribute": "pace",
+            "base": 12,
+            "current": 12,
+            "max": 20
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "pace",
+            "min": 1,
+            "max": 20,
+            "default": 10,
+            "atZero": "none"
+          },
+          {
+            "attribute": "finishing",
+            "min": 1,
+            "max": 20,
+            "default": 10,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "strain",
+            "duration": "seconds",
+            "attribute": "pace",
+            "attributeChange": "subtract",
+            "amount": 3,
+            "seconds": 180,
+            "reverts": true
+          }
+        ],
+        "TeamTactics": [
+          {
+            "teamId": "club",
+            "formationId": "4-4-2",
+            "members": [
+              "gk-1",
+              "rb-1",
+              "cb-1",
+              "cb-2",
+              "lb-1",
+              "rm-1",
+              "cm-1",
+              "cm-2",
+              "lm-1",
+              "st-1",
+              "st-2"
+            ],
+            "mentality": "balanced",
+            "line": 0.5
+          },
+          {
+            "teamId": "rival",
+            "formationId": "4-4-2",
+            "members": [
+              "rgk-1",
+              "rrb-1",
+              "rcb-1",
+              "rcb-2",
+              "rlb-1",
+              "rrm-1",
+              "rcm-1",
+              "rcm-2",
+              "rlm-1",
+              "rst-1",
+              "rst-2"
+            ],
+            "mentality": "balanced",
+            "line": 0.5
+          }
+        ]
+      },
+      "random": 0.01,
+      "events": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "mw-01"
+          }
+        },
+        {
+          "wait": 200
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "strain",
+            "target": "cb-1"
+          }
+        },
+        {
+          "id": "EffectRemoved",
+          "payload": {
+            "effectId": "strain",
+            "target": "cb-1"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['cb-1']['pace'].current == 12"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "EntityDefs",
+      "rows": "Four squad archetypes, one per position group (striker, midfielder, defender, keeper), each with six ratings (pace, passing, finishing, tackling, stamina on 1-20) as startAttributes, a wage and a value in tuning. A squad of 25 players is spawned from these; the four are the roster the scenarios name."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "Five skill ratings (pace, passing, finishing, tackling, stamina), each 1-20, default 10, with no death at zero."
+    },
+    {
+      "table": "FormationDefs",
+      "rows": "Two shapes, 4-4-2 and 4-3-3, each eleven slots from keeper to forward with x forward and y across, as offsets from the team's anchor."
+    },
+    {
+      "table": "NeedDefs",
+      "rows": "Fitness (decays 0.25 an hour, low at 40) and morale (decays 0.1 an hour, low at 30), both 0-100, neither acts at zero."
+    },
+    {
+      "table": "AdvertDefs",
+      "rows": "Three training sessions a squad can queue: fitness-session, set-pieces and tactical-video; each with what it satisfies and how many minutes it takes."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Two injuries: strain (pace down 3 for 180 game seconds, reverts) and bruise (stamina down 2 for 120 game seconds, reverts)."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "One board objective for the season: a matchweek count of 38 on LevelCompleted, required, per player."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "The 38 matchweeks of a league season, mw-01 to mw-38, each with a map and a next matchweek; mw-38 is the final one. Three rows are shown here."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "One club budget in thousands of pounds, starting at 50000, kept across seasons (saved)."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Transfer offers from other clubs: a striker, a midfielder and a defender contract, each priced in the budget and in stock once."
+    },
+    {
+      "table": "GameRules",
+      "rows": "One row: two sides, and the tuning the links read (shot chance, injury chance per possession, weekly wage bill, points per win and draw)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Squad players",
+      "to": "EntityDefs archetypes; EntityRegistry and AttributeState per player (entity)",
+      "how": "Each player is an entity with six ratings as AttributeState rows; the squad is their owners' list in TeamTactics.members."
+    },
+    {
+      "concept": "Formation and mentality",
+      "to": "FormationDefs, TeamTactics (formation, mentality, line); SetTactics (manager input)",
+      "how": "The manager sends SetTactics; TacticsChanged makes AssignPositions give each AI member its slot as its goal."
+    },
+    {
+      "concept": "A match as possessions",
+      "to": "turns module (StartTurns, EndTurn, TurnStarted, TurnEnded), turns-alternate",
+      "how": "Possessions alternate between the two sides; each TurnStarted is one possession, and the match minute is the possession count."
+    },
+    {
+      "concept": "Shots and goals",
+      "to": "Links on TurnStarted with chance(); Tallies goals and shots per side",
+      "how": "A shot scores with a chance scaled by the striker's finishing; the goal is a tally, not a dice roll on a check."
+    },
+    {
+      "concept": "Matchweeks and season",
+      "to": "LevelDefs (next), LoadLevel, LevelLoaded, CompleteLevel, LevelCompleted; win-final-level",
+      "how": "Each finished matchweek loads the next; the last one (mw-38) ends the season with a DeclareOutcome."
+    },
+    {
+      "concept": "League points",
+      "to": "scoring module: points-formula on LevelCompleted; Scores",
+      "how": "Three points for a win, one for a draw, from the two goal tallies of the matchweek."
+    },
+    {
+      "concept": "Budget and weekly wages",
+      "to": "economy module: CurrencyDefs, Wallets, SpendCurrency",
+      "how": "A day starts; the weekly wage bill is spent from the budget and refused when the budget is short."
+    },
+    {
+      "concept": "Transfers",
+      "to": "shop module: ShopDefs, Purchase, ShopStock",
+      "how": "A transfer is a shop purchase that pays the fee. The player does not move between clubs (no command does that)."
+    },
+    {
+      "concept": "Fitness and morale",
+      "to": "needs module: NeedDefs, NeedState, DecayNeeds, SatisfyNeed",
+      "how": "Daily decay on DayStarted; training restores fitness on QueueItemDone."
+    },
+    {
+      "concept": "Training",
+      "to": "queues module: Queues, Enqueue, AdvanceQueue, QueueItemDone; AdvertDefs",
+      "how": "The manager queues a session; each day the head is advanced and the finished session satisfies the need."
+    },
+    {
+      "concept": "Injuries",
+      "to": "attributes module: ApplyEffect, EffectDefs (strain, reverts)",
+      "how": "A possession can end in a strain on a defender; the effect lowers pace for its seconds and reverts."
+    },
+    {
+      "concept": "Board objective and season grade",
+      "to": "objectives module (AdvanceObjective); payout-table on OutcomeReached",
+      "how": "Each finished matchweek counts; the season's grade (Champions, Top four, Mid-table, Relegation fight) pays the manager."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Club, squad and match state (Players, TeamTactics, Tallies, Scores, Calendar)",
+      "home": "Plain C# service (a ScriptableObject-backed game manager) that owns the season; the match view is a separate scene"
+    },
+    {
+      "thing": "Player entities (EntityDefs, AttributeState)",
+      "home": "Player prefab or plain data rows in the service; ScriptableObject archetypes per position group"
+    },
+    {
+      "thing": "Formation and mentality (FormationDefs, TeamTactics)",
+      "home": "ScriptableObject assets for each formation; the tactics screen writes TeamTactics"
+    },
+    {
+      "thing": "Matchweeks (LevelDefs) and the calendar",
+      "home": "ScriptableObject per matchweek; the calendar is a service clock"
+    },
+    {
+      "thing": "Budget, shop and transfers (CurrencyDefs, ShopDefs)",
+      "home": "ScriptableObject offers; the budget is a saved wallet in the save file"
+    },
+    {
+      "thing": "Training queue and needs (Queues, NeedState, AdvertDefs)",
+      "home": "Service rows saved with the career; advert assets as ScriptableObjects"
+    }
+  ],
+  "review": {
+    "score": 5,
+    "fitPercent": 50,
+    "verdict": "strains",
+    "summary": "The model carries the bones of a club sim: a turns module for alternating possessions, formations and positions, a calendar of matchweeks, points by formula, a saved budget with wages, needs with a training queue, a shop for fees, and a timed injury effect. What it does not carry is the football itself. A shot is a chance from a link, not a check, because CheckState keeps one pass per player and check forever, so repeated shots in a match cannot be rolled through the checks module. A transfer moves no player between owners, the league is only the manager's club, and the other clubs' results have no command.",
+    "strengths": [
+      "Matchweeks, points and the season outcome are a clean chain: LevelCompleted feeds points-formula, the final level declares the season, and payout-table grades it.",
+      "Formations and mentality fit: SetTactics and TacticsChanged make AssignPositions give every AI member a slot.",
+      "Money and time are expressive: the saved budget, weekly wages refused when short, and needs that decay per day with a training queue that restores them."
+    ],
+    "scenariosProve": "Six scenarios from commands and events: a matchweek's possessions with a goal and a rival turn (shots, goals and the possession count); a tactics change that stores the formation and assigns the striker's slot; a season's last matchweek that declares the season, grades it and pays the manager; a wage refused with the budget short and fitness decaying over the day; a queued training session done on the next day that restores fitness; a transfer purchase refused for want of budget; and a strain that lowers pace and reverts after 180 seconds.",
+    "gaps": [
+      "Shots are not rolls (scenario: matchweek one). RollCheck keeps one passed row per player and check (CheckState keyed playerId and checkId, refused once passed), so a team cannot roll a second shot in the match, or in the season. The shot is a chance() link instead, which the checks module does not see.",
+      "Teams stand in for the sides of a match (scenario: matchweek one). TurnState lists \"players and entities\" as turn participants, so the club and rival turns run on team ids, and no row says which squad member is on the ball; the shooter is read by index from TeamTactics.members, a convention rather than a model field.",
+      "Transfers do not move a player (scenario: transfers). Purchase takes the fee and ShopStock; no command changes an entity's owner, so the signed striker never joins the squad in the dry run.",
+      "No league table of other clubs and no fixtures: Scores and Tallies cover only the manager's club and one opponent; results of the other 19 clubs have no bulk command (bulk needs many-entities and inventory).",
+      "Injury uses the attributes module, which needs ability-system; for unity that capability is build, so the strain effect is a game feature the engine must provide.",
+      "Scouting and fuzzy ratings are not modelled: Reveals exists (RevealTo, hidden-info), but nothing in the model turns a scout's report into a shown rating range by club."
+    ],
+    "recommendations": [
+      "Let a check be rolled once per event key (a match id, a shot number) as well as per player: CheckState needs an optional key, as Tallies has, so a match can roll many shots.",
+      "Add a command that moves an entity to another owner (SetOwner, or TransferEntity with a fee), so a transfer changes the squad, not just the wallet.",
+      "Add a bulk fixture result command (ResolveFixture, with home and away ids and a seed) to the bulk or levels module, so off-screen league results can score a table.",
+      "Add a match-side row (MatchState per side: its squad members, the one with the ball, and its turn), so a team-level match does not have to read squad slots by index."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Football (soccer) club management sim, single player, season-long",
+      "signatureMechanics": [
+        "A squad of named players with ratings that change with training, fitness and morale",
+        "Formation and mentality choices that change how the team plays",
+        "Matches simulated from possessions and shots, with the manager's choices (tactics) between them",
+        "A transfer market with a budget and wages that must be balanced",
+        "A season of matchweeks with a league table and a board that grades the season"
+      ],
+      "modulesThatMatter": [
+        "turns (turns-alternate) for the match",
+        "formations and teams (FormationDefs, TeamTactics, AssignPositions)",
+        "shop and economy (budget, Purchase, wages)",
+        "needs and queues (fitness, morale, training)",
+        "calendar and levels (matchweeks, season)",
+        "scoring and win (points-formula, win-final-level, payout-table)",
+        "attributes (ratings, injuries)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do you run a team you do not play yourself, picking a formation and the players' roles?",
+        "Does the game play out a season of matches, one after another, with a league table?",
+        "Do you spend a limited budget on players and pay them wages each week?",
+        "Does training or rest change how fit and happy your players are?",
+        "Do you make decisions before a match and watch it play out, rather than control the action?",
+        "Is there a board or a boss who judges your season at the end?"
+      ],
+      "missingSettings": [
+        "A setting for who plays the match (the manager watches, or takes live control of a player) that changes the sim's view and input",
+        "A league or season scope (how many clubs and fixtures) that the saves and calendar can hold for the whole league, not just one club",
+        "A transfer-market setting (open, closed, or player-to-player) for the transfer window"
+      ]
+    }
+  },
+  "tuning": {
+    "EntityDefs": [
+      {
+        "defId": "player-striker",
+        "startTags": [
+          "fit"
+        ],
+        "startAttributes": {
+          "pace": 14,
+          "passing": 10,
+          "finishing": 15,
+          "tackling": 5,
+          "stamina": 13
+        },
+        "tuning": {
+          "wage": 90,
+          "value": 25000
+        }
+      },
+      {
+        "defId": "player-midfielder",
+        "startTags": [
+          "fit"
+        ],
+        "startAttributes": {
+          "pace": 12,
+          "passing": 15,
+          "finishing": 9,
+          "tackling": 12,
+          "stamina": 15
+        },
+        "tuning": {
+          "wage": 70,
+          "value": 20000
+        }
+      },
+      {
+        "defId": "player-defender",
+        "startTags": [
+          "fit"
+        ],
+        "startAttributes": {
+          "pace": 11,
+          "passing": 9,
+          "finishing": 4,
+          "tackling": 15,
+          "stamina": 13
+        },
+        "tuning": {
+          "wage": 60,
+          "value": 15000
+        }
+      },
+      {
+        "defId": "player-keeper",
+        "startTags": [
+          "fit"
+        ],
+        "startAttributes": {
+          "pace": 6,
+          "passing": 8,
+          "finishing": 1,
+          "tackling": 2,
+          "stamina": 12
+        },
+        "tuning": {
+          "wage": 50,
+          "value": 10000
+        }
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "pace",
+        "min": 1,
+        "max": 20,
+        "default": 10,
+        "atZero": "none"
+      },
+      {
+        "attribute": "passing",
+        "min": 1,
+        "max": 20,
+        "default": 10,
+        "atZero": "none"
+      },
+      {
+        "attribute": "finishing",
+        "min": 1,
+        "max": 20,
+        "default": 10,
+        "atZero": "none"
+      },
+      {
+        "attribute": "tackling",
+        "min": 1,
+        "max": 20,
+        "default": 10,
+        "atZero": "none"
+      },
+      {
+        "attribute": "stamina",
+        "min": 1,
+        "max": 20,
+        "default": 10,
+        "atZero": "none"
+      }
+    ],
+    "FormationDefs": [
+      {
+        "formationId": "4-4-2",
+        "slots": [
+          {
+            "role": "GK",
+            "x": -0.95,
+            "y": 0
+          },
+          {
+            "role": "RB",
+            "x": -0.6,
+            "y": 0.7
+          },
+          {
+            "role": "CB",
+            "x": -0.7,
+            "y": 0.25
+          },
+          {
+            "role": "CB",
+            "x": -0.7,
+            "y": -0.25
+          },
+          {
+            "role": "LB",
+            "x": -0.6,
+            "y": -0.7
+          },
+          {
+            "role": "RM",
+            "x": 0,
+            "y": 0.75
+          },
+          {
+            "role": "CM",
+            "x": 0.1,
+            "y": 0.25
+          },
+          {
+            "role": "CM",
+            "x": 0.1,
+            "y": -0.25
+          },
+          {
+            "role": "LM",
+            "x": 0,
+            "y": -0.75
+          },
+          {
+            "role": "ST",
+            "x": 0.6,
+            "y": 0.25
+          },
+          {
+            "role": "ST",
+            "x": 0.6,
+            "y": -0.25
+          }
+        ]
+      },
+      {
+        "formationId": "4-3-3",
+        "slots": [
+          {
+            "role": "GK",
+            "x": -0.95,
+            "y": 0
+          },
+          {
+            "role": "RB",
+            "x": -0.6,
+            "y": 0.7
+          },
+          {
+            "role": "CB",
+            "x": -0.7,
+            "y": 0.25
+          },
+          {
+            "role": "CB",
+            "x": -0.7,
+            "y": -0.25
+          },
+          {
+            "role": "LB",
+            "x": -0.6,
+            "y": -0.7
+          },
+          {
+            "role": "CM",
+            "x": 0,
+            "y": 0.45
+          },
+          {
+            "role": "CM",
+            "x": 0.1,
+            "y": 0
+          },
+          {
+            "role": "CM",
+            "x": 0,
+            "y": -0.45
+          },
+          {
+            "role": "RW",
+            "x": 0.6,
+            "y": 0.7
+          },
+          {
+            "role": "ST",
+            "x": 0.7,
+            "y": 0
+          },
+          {
+            "role": "LW",
+            "x": 0.6,
+            "y": -0.7
+          }
+        ]
+      }
+    ],
+    "NeedDefs": [
+      {
+        "needId": "fitness",
+        "decayPerHour": 0.25,
+        "min": 0,
+        "max": 100,
+        "low": 40,
+        "atZero": "none"
+      },
+      {
+        "needId": "morale",
+        "decayPerHour": 0.1,
+        "min": 0,
+        "max": 100,
+        "low": 30,
+        "atZero": "none"
+      }
+    ],
+    "AdvertDefs": [
+      {
+        "advertId": "fitness-session",
+        "defId": "training-ground",
+        "action": "train fitness",
+        "satisfies": {
+          "fitness": 20,
+          "morale": -2
+        },
+        "minutes": 60
+      },
+      {
+        "advertId": "set-pieces",
+        "defId": "training-ground",
+        "action": "set-piece drills",
+        "satisfies": {
+          "fitness": 8
+        },
+        "minutes": 45
+      },
+      {
+        "advertId": "tactical-video",
+        "defId": "video-room",
+        "action": "study the opponent",
+        "satisfies": {
+          "morale": 3
+        },
+        "minutes": 30
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "strain",
+        "duration": "seconds",
+        "attribute": "pace",
+        "attributeChange": "subtract",
+        "amount": 3,
+        "seconds": 180,
+        "reverts": true
+      },
+      {
+        "effectId": "bruise",
+        "duration": "seconds",
+        "attribute": "stamina",
+        "attributeChange": "subtract",
+        "amount": 2,
+        "seconds": 120,
+        "reverts": true
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "board-season",
+        "counts": {
+          "event": "LevelCompleted",
+          "target": 38
+        },
+        "required": true,
+        "perPlayer": true,
+        "lists": [
+          "board"
+        ]
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "mw-01",
+        "map": "pitch",
+        "next": "mw-02",
+        "tags": [
+          "league"
+        ]
+      },
+      {
+        "levelId": "mw-02",
+        "map": "pitch",
+        "next": "mw-03",
+        "tags": [
+          "league"
+        ]
+      },
+      {
+        "levelId": "mw-38",
+        "map": "pitch",
+        "next": "",
+        "tags": [
+          "league",
+          "final"
+        ]
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "budget",
+        "start": 50000,
+        "max": 1000000000,
+        "keptAcross": "saved"
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "sign-ash",
+        "sells": "contract-ash",
+        "price": {
+          "amount": 12000,
+          "currency": "budget"
+        },
+        "stock": 1,
+        "restocks": "never",
+        "requires": [],
+        "kind": "item",
+        "materials": []
+      },
+      {
+        "offerId": "sign-okafor",
+        "sells": "contract-okafor",
+        "price": {
+          "amount": 9000,
+          "currency": "budget"
+        },
+        "stock": 1,
+        "restocks": "never",
+        "requires": [],
+        "kind": "item",
+        "materials": []
+      },
+      {
+        "offerId": "sign-reyes",
+        "sells": "contract-reyes",
+        "price": {
+          "amount": 6000,
+          "currency": "budget"
+        },
+        "stock": 1,
+        "restocks": "never",
+        "requires": [],
+        "kind": "item",
+        "materials": []
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "teamCount": 2,
+        "seed": 0,
+        "tuning": {
+          "shotChance": 0.12,
+          "injuryChance": 0.02,
+          "weeklyWages": 2000,
+          "winPoints": 3,
+          "drawPoints": 1
+        }
+      }
+    ]
+  },
+  "tuningNote": "Designed for this layout rather than copied from any published club data: the 1-20 skill scale is the genre convention, the wages and fees are in thousands of pounds to match the budget (a 2000 weekly bill for a squad is plausible for a top-flight club, but it is not a real club figure), and a season is 38 matchweeks with 3 points for a win and 1 for a draw. Effect durations are in game-clock seconds, as the clock counts them in this layout. shotChance is the chance of a goal per possession at the baseline finishing of 10.",
+  "tuningGaps": [
+    "Ratings change with age and training over seasons: no field holds a player-level change over time.",
+    "Player ages and contract lengths: no EntityDefs field for them, so a contract runs for ever in the model.",
+    "The other 19 clubs and their league table: no table holds 20 clubs or their points.",
+    "Shot quality by position, pass success and set pieces: only one flat shot chance scaled by finishing exists.",
+    "Injury chance by fitness or by minutes played: injuryChance is a flat rate per possession.",
+    "Scouting fuzz (how far a rating is hidden from the manager, and how a scout narrows it) has no field in Reveals.",
+    "Season length in days: the calendar has no season table, so the 38 matchweeks are levels, not dates."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to NeedChanged (from Needs and autonomy).",
+        "ids": [
+          "needs",
+          "NeedChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to QueueChanged (from Queues).",
+        "ids": [
+          "queues",
+          "QueueChanged"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "teams",
+      "levels",
+      "calendar",
+      "attributes",
+      "ai",
+      "economy",
+      "shop",
+      "objectives",
+      "tallies",
+      "scoring",
+      "win",
+      "turns",
+      "progression",
+      "needs",
+      "queues",
+      "formations"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "teams",
+      "levels",
+      "calendar",
+      "attributes",
+      "ai",
+      "economy",
+      "shop",
+      "objectives",
+      "scoring",
+      "win",
+      "turns",
+      "progression",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "needs",
+      "queues",
+      "formations"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 29,
+    "totalSystems": 81,
+    "usedPercent": 36,
+    "usedModules": 16,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Matchweek one: the match starts, the club's first possession ends in a goal from the second striker (finishing 14, chance 0.12 x 1.4 = 0.168 beats the random 0.05), the rival's possession follows and the possession count rises",
+        "sent": [
+          {
+            "link": "kickoff",
+            "send": "SetTally",
+            "fields": {
+              "for": "club",
+              "name": "goals",
+              "value": 0
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "kickoff",
+            "send": "SetTally",
+            "fields": {
+              "for": "rival",
+              "name": "goals",
+              "value": 0
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "kickoff",
+            "send": "StartTurns",
+            "fields": {
+              "mode": "alternate",
+              "participants": [
+                "club",
+                "rival"
+              ]
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "shot-count",
+            "send": "AddTally",
+            "fields": {
+              "name": "shots",
+              "for": "club"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "shot-goal",
+            "send": "AddTally",
+            "fields": {
+              "name": "goals",
+              "for": "club"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "club"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "possession-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "possessions"
+            },
+            "on": "TurnEnded"
+          },
+          {
+            "link": "shot-count",
+            "send": "AddTally",
+            "fields": {
+              "name": "shots",
+              "for": "rival"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "shot-goal",
+            "send": "AddTally",
+            "fields": {
+              "name": "goals",
+              "for": "rival"
+            },
+            "on": "TurnStarted"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "TurnStarted",
+          "TallyChanged",
+          "TallyChanged",
+          "TurnEnded",
+          "TurnStarted",
+          "TallyChanged",
+          "TallyChanged",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Tactics: the manager switches the club to 4-3-3 with an attacking mentality; the formation is stored, and AssignPositions gives the striker his slot (index 9 is the ST in 4-3-3)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SetTactics",
+            "fields": {
+              "teamId": "club",
+              "formationId": "4-3-3",
+              "mentality": "attack"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "tactics-to-slots",
+            "send": "AssignPositions",
+            "fields": {
+              "teamId": "club",
+              "facing": 1
+            },
+            "on": "TacticsChanged"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "gk-1",
+              "goal": "hold-position",
+              "target": "-0.95,0",
+              "intent": "GK"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "rb-1",
+              "goal": "hold-position",
+              "target": "-0.6,0.7",
+              "intent": "RB"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "cb-1",
+              "goal": "hold-position",
+              "target": "-0.7,0.25",
+              "intent": "CB"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "cb-2",
+              "goal": "hold-position",
+              "target": "-0.7,-0.25",
+              "intent": "CB"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "lb-1",
+              "goal": "hold-position",
+              "target": "-0.6,-0.7",
+              "intent": "LB"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "rm-1",
+              "goal": "hold-position",
+              "target": "0,0.45",
+              "intent": "CM"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "cm-1",
+              "goal": "hold-position",
+              "target": "0.1,0",
+              "intent": "CM"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "cm-2",
+              "goal": "hold-position",
+              "target": "0,-0.45",
+              "intent": "CM"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "lm-1",
+              "goal": "hold-position",
+              "target": "0.6,0.7",
+              "intent": "RW"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "st-1",
+              "goal": "hold-position",
+              "target": "0.7,0",
+              "intent": "ST"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "st-2",
+              "goal": "hold-position",
+              "target": "0.6,-0.7",
+              "intent": "LW"
+            },
+            "on": "PositionAssigned"
+          }
+        ],
+        "events": [
+          "TacticsChanged",
+          "PositionAssigned",
+          "PositionAssigned",
+          "PositionAssigned",
+          "PositionAssigned",
+          "PositionAssigned",
+          "PositionAssigned",
+          "PositionAssigned",
+          "PositionAssigned",
+          "PositionAssigned",
+          "PositionAssigned",
+          "PositionAssigned",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "AiGoalChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Season end: the last matchweek (mw-38) is finished with a 2-1 win; the club has 73 points, so the season goes to win-final-level, the board objective counts its last matchweek, and the payout-table grade Top four pays the manager 200 from the budget",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "mw-38"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "board-progress",
+            "send": "AdvanceObjective",
+            "fields": {
+              "playerId": "manager",
+              "objectiveId": "board-season",
+              "amount": 1
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "club",
+              "points": 3
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "rule:win-final-level",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "season",
+              "reason": "final level"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "budget",
+              "playerId": "manager",
+              "amount": 200
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "LevelCompleted",
+          "ObjectiveUpdated",
+          "ScoreChanged",
+          "OutcomeReached",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Wages: a new day starts with the budget at 1000, below the weekly wage bill of 2000, so SpendCurrency is refused and the budget stays put; fitness decays over the day (60 falls by 6)",
+        "sent": [
+          {
+            "link": "weekly-wage",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "manager",
+              "currency": "budget",
+              "amount": 2000
+            },
+            "on": "DayStarted",
+            "refused": true
+          },
+          {
+            "link": "daily-fitness",
+            "send": "DecayNeeds",
+            "fields": {
+              "hours": 24
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "training-day",
+            "send": "AdvanceQueue",
+            "fields": {
+              "holder": "club",
+              "queue": "training",
+              "amount": 1,
+              "cost": 1
+            },
+            "on": "DayStarted"
+          }
+        ],
+        "events": [
+          "DayStarted",
+          "NeedChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Training: the manager queues a fitness session for the club (manager input); the next day the training queue advances, the session is done and restores 20 fitness, so fitness ends at 74 after the day's decay",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "club",
+              "queue": "training",
+              "defId": "fitness-session",
+              "cost": 1,
+              "front": false
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "weekly-wage",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "manager",
+              "currency": "budget",
+              "amount": 2000
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "daily-fitness",
+            "send": "DecayNeeds",
+            "fields": {
+              "hours": 24
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "training-day",
+            "send": "AdvanceQueue",
+            "fields": {
+              "holder": "club",
+              "queue": "training",
+              "amount": 1,
+              "cost": 1
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "training-done",
+            "send": "SatisfyNeed",
+            "fields": {
+              "needId": "fitness",
+              "entityId": "club",
+              "amount": 20
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "club",
+              "queue": "training"
+            },
+            "on": "QueueItemDone"
+          }
+        ],
+        "events": [
+          "QueueChanged",
+          "DayStarted",
+          "CurrencyChanged",
+          "NeedChanged",
+          "QueueItemDone",
+          "NeedChanged",
+          "QueueChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Transfers: the manager bids 12000 for a striker's contract (sign-ash) with a budget of 5000; Purchase is refused, the budget stays put and no item arrives",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "manager",
+              "offerId": "sign-ash"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Injury: a possession ends with a strain on the club's centre-back (cb-1, pace 12); the pace drops by 3 for 180 seconds, and once the time runs out the effect reverts and pace is back at 12",
+        "sent": [
+          {
+            "link": "kickoff",
+            "send": "SetTally",
+            "fields": {
+              "for": "club",
+              "name": "goals",
+              "value": 0
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "kickoff",
+            "send": "SetTally",
+            "fields": {
+              "for": "rival",
+              "name": "goals",
+              "value": 0
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "kickoff",
+            "send": "StartTurns",
+            "fields": {
+              "mode": "alternate",
+              "participants": [
+                "club",
+                "rival"
+              ]
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "shot-count",
+            "send": "AddTally",
+            "fields": {
+              "name": "shots",
+              "for": "club"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "shot-goal",
+            "send": "AddTally",
+            "fields": {
+              "name": "goals",
+              "for": "club"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "strain-in-match",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "strain",
+              "target": "cb-1"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "attributes.effect-ends",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "strain",
+              "target": "cb-1"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "TurnStarted",
+          "TallyChanged",
+          "TallyChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "TimerExpired",
+          "AttributeChanged",
+          "EffectRemoved"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

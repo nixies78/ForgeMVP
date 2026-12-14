@@ -1,0 +1,4296 @@
+{
+  "id": "football-manager",
+  "name": "Football Manager",
+  "type": "Sports management sim: squad, tactics, transfers, and simulated matches",
+  "preset": "sim_tycoon",
+  "engine": "unity",
+  "players": "1",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Single-player football club management simulation: the manager advances a day-by-day calendar through training queues, scouting, contract and transfer negotiations, board objectives and press conferences, then sets formations and mentality for 90-minute simulated matches where 22 AI footballers and a physics ball play out on a 2D/3D pitch.",
+  "settings": {
+    "view": "top-down",
+    "camera": "free",
+    "platform": [
+      "pc",
+      "console",
+      "mobile"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": [
+      "calendar",
+      "realtime"
+    ],
+    "players": "solo"
+  },
+  "modules": [
+    "calendar",
+    "weather",
+    "economy",
+    "teams",
+    "ai",
+    "formations",
+    "space",
+    "motion",
+    "zones",
+    "spawning",
+    "attributes",
+    "abilities",
+    "triggers",
+    "scoring",
+    "win",
+    "tallies",
+    "objectives",
+    "dialogue",
+    "relationships",
+    "queues",
+    "levels",
+    "progression"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "move-character",
+    "teams-chosen",
+    "spawn-fixed",
+    "points-zone",
+    "win-timer"
+  ],
+  "ruleSettings": {
+    "points-zone": {
+      "tracked": "ball",
+      "credit": "team"
+    },
+    "win-timer": {
+      "timer": "match"
+    }
+  },
+  "lifetimes": {
+    "Calendar": "saved",
+    "Wallets": "saved",
+    "EntityRegistry": "saved",
+    "AttributeState": "saved",
+    "Tags": "saved",
+    "GrantedAbilities": "saved",
+    "ObjectiveState": "saved",
+    "Queues": "saved",
+    "QueueProgress": "saved",
+    "Weather": "saved",
+    "Conversations": "saved",
+    "Scores": "round",
+    "Outcome": "round",
+    "Tallies": "round",
+    "Timers": "round"
+  },
+  "needs": [],
+  "tags": {
+    "data": {
+      "TeamTactics": [
+        "menu"
+      ]
+    },
+    "events": {
+      "LeagueUpdated": [
+        "hud"
+      ],
+      "ContractSigned": [
+        "hud"
+      ],
+      "TransferBidResolved": [
+        "menu"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "match-kickoff",
+      "on": "LevelLoaded",
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "has(LevelDefs[event.levelId].tags, 'match')"
+      },
+      "sends": [
+        {
+          "send": "StartScope",
+          "set": {
+            "scope": "round"
+          },
+          "map": {
+            "id": "event.levelId"
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "match",
+            "seconds": 5400,
+            "clock": "game"
+          },
+          "copy": false
+        },
+        {
+          "send": "AssignPositions",
+          "set": {
+            "teamId": "home",
+            "anchor": "0,0",
+            "facing": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "AssignPositions",
+          "set": {
+            "teamId": "away",
+            "anchor": "0,0",
+            "facing": -1
+          },
+          "copy": false
+        },
+        {
+          "send": "Teleport",
+          "set": {
+            "entityId": "ball",
+            "at": "0,0",
+            "resetVelocity": true
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "Loading a matchday stadium opens the match round, starts the 90-minute (5400 s) match clock, assigns both teams' formation slots around centre, and places the ball at kickoff."
+    },
+    {
+      "id": "goal-scored",
+      "on": "ZoneEntered",
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "ZoneDefs"
+        ],
+        "test": "EntityRegistry[event.entityId].defId == 'ball' and default(ZoneDefs[event.zoneId].scores, '') != ''"
+      },
+      "sends": [
+        {
+          "send": "AwardPoints",
+          "set": {
+            "points": 1,
+            "reason": "goal"
+          },
+          "map": {
+            "who": "ZoneDefs[event.zoneId].scores"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "goals",
+            "amount": 1
+          },
+          "map": {
+            "for": "ZoneDefs[event.zoneId].scores"
+          },
+          "copy": false
+        },
+        {
+          "send": "Teleport",
+          "set": {
+            "entityId": "ball",
+            "at": "0,0",
+            "resetVelocity": true
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "When the ball enters a goal zone, award 1 point to the scoring team, increment their goals tally, and reset the ball to centre."
+    },
+    {
+      "id": "match-full-time",
+      "on": "OutcomeReached",
+      "if": {
+        "reads": [
+          "LevelState"
+        ],
+        "test": "exists(LevelState['main'])"
+      },
+      "sends": [
+        {
+          "send": "RecordMatchResult",
+          "set": {
+            "homeClub": "home",
+            "awayClub": "away"
+          },
+          "expr": {
+            "homeGoals": "default(Scores['home'].points, 0)",
+            "awayGoals": "default(Scores['away'].points, 0)"
+          },
+          "copy": false
+        },
+        {
+          "send": "EndScope",
+          "set": {
+            "scope": "round",
+            "reason": "fulltime"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "When full time (win-timer) declares the outcome, record the final score into the league table and close the match round."
+    },
+    {
+      "id": "post-match-morale",
+      "on": "OutcomeReached",
+      "if": {
+        "reads": [],
+        "test": "event.winner == 'home'"
+      },
+      "send": "AdjustAffinity",
+      "set": {
+        "a": "manager",
+        "b": "board",
+        "amount": 5,
+        "reason": "matchWon"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Winning a match raises board confidence in the manager."
+    },
+    {
+      "id": "transfer-complete",
+      "on": "TransferBidResolved",
+      "if": {
+        "reads": [],
+        "test": "event.accepted == true"
+      },
+      "sends": [
+        {
+          "send": "SpendCurrency",
+          "set": {
+            "playerId": "p1",
+            "currency": "transferBudget"
+          },
+          "map": {
+            "amount": "event.fee"
+          },
+          "copy": false
+        },
+        {
+          "send": "SignContract",
+          "set": {
+            "wage": 50000,
+            "expiresDay": 1095,
+            "squadRole": "firstTeam"
+          },
+          "map": {
+            "entityId": "event.entityId",
+            "clubId": "event.toClub"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "An accepted transfer bid spends the transfer fee from the club's transfer budget and signs the player's new contract."
+    },
+    {
+      "id": "daily-advance",
+      "on": "DayStarted",
+      "forEach": "Queues",
+      "send": "AdvanceQueue",
+      "set": {
+        "amount": 1
+      },
+      "map": {
+        "holder": "row.holder",
+        "queue": "row.queue"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Each calendar day advances every active training or scouting queue by 1 day."
+    },
+    {
+      "id": "training-done",
+      "on": "QueueItemDone",
+      "if": {
+        "reads": [],
+        "test": "event.queue == 'training'"
+      },
+      "send": "ApplyEffect",
+      "set": {
+        "source": "training"
+      },
+      "map": {
+        "effectId": "event.defId",
+        "target": "event.holder"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "When a training session finishes in a player's queue, apply its attribute improvement effect."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Matchday tactics, kickoff, goals, full-time win and league table update: manager sets 4-4-2 tactics for home and loads homeStadium; match-kickoff opens the round scope, starts the 5400 s match timer, assigns formation slots via AssignPositions (turning each into an AI hold-position goal) and teleports the ball to centre; two ball entries into awayGoal and one into homeGoal score 2-1 via goal-scored and reset the ball each time; after 5400 s, win-timer declares home the winner, match-full-time records 3 points in LeagueTable and closes the round, post-match-morale raises board Affinity by 5, and round-scoped match state clears while LeagueTable and Affinity persist",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Manager",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "homeStadium",
+            "map": "stadium_home",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "match"
+            ]
+          }
+        ],
+        "FormationDefs": [
+          {
+            "formationId": "4-4-2",
+            "slots": [
+              {
+                "role": "GK",
+                "x": -45,
+                "y": 0
+              },
+              {
+                "role": "ST",
+                "x": 25,
+                "y": 0
+              }
+            ]
+          }
+        ],
+        "TeamTactics": [
+          {
+            "teamId": "away",
+            "formationId": "4-4-2",
+            "members": [
+              "gk2",
+              "st2"
+            ],
+            "mentality": "balanced",
+            "line": 0.5
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ball",
+            "defId": "ball",
+            "owner": ""
+          },
+          {
+            "entityId": "gk1",
+            "defId": "goalkeeper",
+            "owner": "home"
+          },
+          {
+            "entityId": "st1",
+            "defId": "forward",
+            "owner": "home"
+          }
+        ],
+        "ZoneDefs": [
+          {
+            "zoneId": "awayGoal",
+            "volume": "awayGoalBox",
+            "properties": [],
+            "enterEffect": "",
+            "leaveEffect": "",
+            "scores": "home"
+          },
+          {
+            "zoneId": "homeGoal",
+            "volume": "homeGoalBox",
+            "properties": [],
+            "enterEffect": "",
+            "leaveEffect": "",
+            "scores": "away"
+          }
+        ],
+        "Affinity": [
+          {
+            "a": "manager",
+            "b": "board",
+            "value": 50,
+            "level": "satisfied",
+            "todayCount": 0
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "send": "SetTactics",
+          "fields": {
+            "teamId": "home",
+            "formationId": "4-4-2",
+            "members": [
+              "gk1",
+              "st1"
+            ],
+            "mentality": "attack",
+            "line": 0.65
+          }
+        },
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "homeStadium"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "awayGoal",
+            "entityId": "ball"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "awayGoal",
+            "entityId": "ball"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "homeGoal",
+            "entityId": "ball"
+          }
+        },
+        {
+          "wait": 5400
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetTactics",
+          "fields": {
+            "teamId": "home",
+            "formationId": "4-4-2",
+            "mentality": "attack"
+          }
+        },
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "homeStadium"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "homeStadium"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "match",
+            "seconds": 5400,
+            "clock": "game"
+          }
+        },
+        {
+          "send": "AssignPositions",
+          "fields": {
+            "teamId": "home",
+            "anchor": "0,0",
+            "facing": 1
+          }
+        },
+        {
+          "send": "AssignPositions",
+          "fields": {
+            "teamId": "away",
+            "anchor": "0,0",
+            "facing": -1
+          }
+        },
+        {
+          "send": "Teleport",
+          "fields": {
+            "entityId": "ball",
+            "at": "0,0",
+            "resetVelocity": true
+          }
+        },
+        {
+          "send": "SetAiGoal",
+          "fields": {
+            "entityId": "gk1",
+            "goal": "hold-position",
+            "target": "-45,0",
+            "intent": "GK"
+          }
+        },
+        {
+          "send": "SetAiGoal",
+          "fields": {
+            "entityId": "st1",
+            "goal": "hold-position",
+            "target": "25,0",
+            "intent": "ST"
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "home",
+            "points": 1,
+            "reason": "goal"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "home",
+            "name": "goals",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "home",
+            "points": 1,
+            "reason": "goal"
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "away",
+            "points": 1,
+            "reason": "goal"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "home",
+            "reason": "time"
+          }
+        },
+        {
+          "send": "RecordMatchResult",
+          "fields": {
+            "homeClub": "home",
+            "awayClub": "away",
+            "homeGoals": 2,
+            "awayGoals": 1
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "fulltime"
+          }
+        },
+        {
+          "send": "AdjustAffinity",
+          "fields": {
+            "a": "manager",
+            "b": "board",
+            "amount": 5,
+            "reason": "matchWon"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TacticsChanged",
+          "payload": {
+            "teamId": "home",
+            "formationId": "4-4-2",
+            "mentality": "attack"
+          }
+        },
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "homeStadium"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "homeStadium"
+          }
+        },
+        {
+          "id": "PositionAssigned",
+          "payload": {
+            "teamId": "home",
+            "entityId": "st1",
+            "role": "ST",
+            "x": 25,
+            "y": 0
+          }
+        },
+        {
+          "id": "Teleported",
+          "payload": {
+            "entityId": "ball",
+            "at": "0,0"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "home",
+            "points": 1,
+            "previous": 0
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "home",
+            "points": 2,
+            "previous": 1
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "away",
+            "points": 1,
+            "previous": 0
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "match"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "home",
+            "reason": "time"
+          }
+        },
+        {
+          "id": "LeagueUpdated",
+          "payload": {
+            "homeClub": "home",
+            "awayClub": "away"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "fulltime"
+          }
+        },
+        {
+          "id": "AffinityChanged",
+          "payload": {
+            "a": "manager",
+            "b": "board",
+            "value": 55
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.now == 5400",
+        "LeagueTable['home'].played == 1",
+        "LeagueTable['home'].won == 1",
+        "LeagueTable['home'].gf == 2",
+        "LeagueTable['home'].ga == 1",
+        "LeagueTable['home'].points == 3",
+        "LeagueTable['away'].lost == 1",
+        "LeagueTable['away'].points == 0",
+        "Affinity['manager']['board'].value == 55",
+        "TeamTactics['home'].mentality == 'attack'",
+        "not exists(Scores['home'])",
+        "not exists(Tallies['home'])",
+        "count(Outcome) == 0",
+        "not exists(Timers['match'])"
+      ]
+    },
+    {
+      "name": "Matchday stamina cost, ability refusal and 1-1 draw: striker activates shoot costing 10 of 15 stamina (cooldown 2 s), a second shoot after cooldown is refused with 5 stamina left; one goal each leads to a 1-1 draw at full time (win-timer reason 'draw', no winner), awarding 1 point each in LeagueTable without raising board Affinity",
+      "state": {
+        "LevelDefs": [
+          {
+            "levelId": "awayStadium",
+            "map": "stadium_away",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "match"
+            ]
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "ball",
+            "defId": "ball",
+            "owner": ""
+          },
+          {
+            "entityId": "st1",
+            "defId": "forward",
+            "owner": "home"
+          }
+        ],
+        "ZoneDefs": [
+          {
+            "zoneId": "awayGoal",
+            "volume": "awayGoalBox",
+            "properties": [],
+            "enterEffect": "",
+            "leaveEffect": "",
+            "scores": "home"
+          },
+          {
+            "zoneId": "homeGoal",
+            "volume": "homeGoalBox",
+            "properties": [],
+            "enterEffect": "",
+            "leaveEffect": "",
+            "scores": "away"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "shoot",
+            "cost": 10,
+            "cooldown": 2,
+            "costAttribute": "stamina",
+            "blockedBy": [
+              "Injured"
+            ],
+            "effects": []
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "st1",
+            "abilityId": "shoot",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "stamina",
+            "min": 0,
+            "max": 100,
+            "default": 100
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "st1",
+            "attribute": "stamina",
+            "base": 100,
+            "current": 15,
+            "max": 100
+          }
+        ],
+        "Affinity": [
+          {
+            "a": "manager",
+            "b": "board",
+            "value": 50,
+            "level": "satisfied",
+            "todayCount": 0
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "awayStadium"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "st1",
+            "abilityId": "shoot",
+            "target": "awayGoal"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "awayGoal",
+            "entityId": "ball"
+          }
+        },
+        {
+          "wait": 10
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "st1",
+            "abilityId": "shoot",
+            "target": "awayGoal"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "homeGoal",
+            "entityId": "ball"
+          }
+        },
+        {
+          "wait": 5390
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "st1",
+            "abilityId": "shoot"
+          },
+          "refused": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "st1",
+            "attribute": "stamina",
+            "by": -10,
+            "source": "shoot"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "st1",
+            "abilityId": "shoot"
+          },
+          "refused": true
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "reason": "draw"
+          }
+        },
+        {
+          "send": "RecordMatchResult",
+          "fields": {
+            "homeClub": "home",
+            "awayClub": "away",
+            "homeGoals": 1,
+            "awayGoals": 1
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "fulltime"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "st1",
+            "abilityId": "shoot",
+            "cost": 10
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "st1",
+            "attribute": "stamina",
+            "from": 15,
+            "to": 5,
+            "source": "shoot"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "",
+            "reason": "draw"
+          }
+        },
+        {
+          "id": "LeagueUpdated",
+          "payload": {
+            "homeClub": "home",
+            "awayClub": "away"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "fulltime"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['st1']['stamina'].current == 5",
+        "LeagueTable['home'].drawn == 1",
+        "LeagueTable['home'].points == 1",
+        "LeagueTable['away'].drawn == 1",
+        "LeagueTable['away'].points == 1",
+        "Affinity['manager']['board'].value == 50"
+      ]
+    },
+    {
+      "name": "Transfer market, budget refusal, contract signing and player release: a 25M bid with 20M transferBudget is refused; a 10M bid for away striker st1 succeeds, RespondTransferBid accepts it, transfer-complete spends 10M from transferBudget and signs st1 to home on 50k/wk until day 1095; ReleasePlayer then releases surplus player df2 to freeAgent",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Manager",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "transferBudget",
+            "amount": 20000000
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "transferBudget",
+            "start": 20000000,
+            "max": 500000000,
+            "keptAcross": "saved"
+          }
+        ],
+        "Contracts": [
+          {
+            "entityId": "st1",
+            "clubId": "away",
+            "wage": 40000,
+            "expiresDay": 1000,
+            "squadRole": "keyPlayer",
+            "value": 12000000
+          },
+          {
+            "entityId": "df2",
+            "clubId": "home",
+            "wage": 20000,
+            "expiresDay": 730,
+            "squadRole": "backup",
+            "value": 500000
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SubmitTransferBid",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "st1",
+            "toClub": "home",
+            "fee": 25000000
+          }
+        },
+        {
+          "send": "SubmitTransferBid",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "st1",
+            "toClub": "home",
+            "fee": 10000000
+          }
+        },
+        {
+          "send": "RespondTransferBid",
+          "fields": {
+            "bidId": "bid#1",
+            "accepted": true
+          }
+        },
+        {
+          "send": "ReleasePlayer",
+          "fields": {
+            "entityId": "df2"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SubmitTransferBid",
+          "fields": {
+            "entityId": "st1",
+            "fee": 25000000
+          },
+          "refused": true
+        },
+        {
+          "send": "SubmitTransferBid",
+          "fields": {
+            "entityId": "st1",
+            "fee": 10000000
+          },
+          "refused": false
+        },
+        {
+          "send": "RespondTransferBid",
+          "fields": {
+            "bidId": "bid#1",
+            "accepted": true
+          },
+          "refused": false
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "transferBudget",
+            "amount": 10000000
+          }
+        },
+        {
+          "send": "SignContract",
+          "fields": {
+            "entityId": "st1",
+            "clubId": "home",
+            "wage": 50000,
+            "expiresDay": 1095,
+            "squadRole": "firstTeam"
+          }
+        },
+        {
+          "send": "ReleasePlayer",
+          "fields": {
+            "entityId": "df2"
+          },
+          "refused": false
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TransferBidSubmitted",
+          "payload": {
+            "bidId": "bid#1",
+            "entityId": "st1",
+            "toClub": "home",
+            "fee": 10000000
+          }
+        },
+        {
+          "id": "TransferBidResolved",
+          "payload": {
+            "bidId": "bid#1",
+            "entityId": "st1",
+            "toClub": "home",
+            "fromClub": "away",
+            "fee": 10000000,
+            "accepted": true
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "transferBudget",
+            "amount": 10000000,
+            "previous": 20000000
+          }
+        },
+        {
+          "id": "ContractSigned",
+          "payload": {
+            "entityId": "st1",
+            "clubId": "home",
+            "wage": 50000,
+            "expiresDay": 1095
+          }
+        },
+        {
+          "id": "PlayerReleased",
+          "payload": {
+            "entityId": "df2",
+            "clubId": "home"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['transferBudget'].amount == 10000000",
+        "TransferBids['bid#1'].status == 'accepted'",
+        "Contracts['st1'].clubId == 'home'",
+        "Contracts['st1'].wage == 50000",
+        "Contracts['df2'].clubId == 'freeAgent'",
+        "Contracts['df2'].wage == 0"
+      ],
+      "exact": true
+    },
+    {
+      "name": "Calendar progression, weather roll and training queue completion: manager enqueues a 3-day finishing drill for st1; advancing through days 2, 3 and 4 via SkipTo rolls daily weather via weather.roll and advances the queue via daily-advance; on day 4 QueueItemDone triggers training-done to apply trainingFinishingBoost (+1 finishing, forever) and queues.pop clears the completed drill",
+      "state": {
+        "Calendar": {
+          "day": 1,
+          "season": "autumn",
+          "timeOfDay": 9,
+          "asleep": false,
+          "sleepers": []
+        },
+        "WeatherDefs": [
+          {
+            "season": "autumn",
+            "kinds": [
+              {
+                "kind": "rain",
+                "weight": 10
+              }
+            ],
+            "forcedDays": []
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "finishing",
+            "min": 1,
+            "max": 20,
+            "default": 10
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "st1",
+            "attribute": "finishing",
+            "base": 14,
+            "current": 14,
+            "max": 20
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "trainingFinishingBoost",
+            "duration": "forever",
+            "attribute": "finishing",
+            "attributeChange": "add",
+            "amount": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "st1",
+            "queue": "training",
+            "defId": "trainingFinishingBoost",
+            "cost": 3,
+            "front": true
+          }
+        },
+        {
+          "send": "SkipTo",
+          "fields": {
+            "day": 2,
+            "timeOfDay": 9
+          }
+        },
+        {
+          "send": "SkipTo",
+          "fields": {
+            "day": 3,
+            "timeOfDay": 9
+          }
+        },
+        {
+          "send": "SkipTo",
+          "fields": {
+            "day": 4,
+            "timeOfDay": 9
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "st1",
+            "queue": "training",
+            "defId": "trainingFinishingBoost",
+            "cost": 3,
+            "front": true
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "st1",
+            "queue": "training",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "st1",
+            "queue": "training",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "st1",
+            "queue": "training",
+            "amount": 1
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "trainingFinishingBoost",
+            "target": "st1",
+            "source": "training"
+          }
+        },
+        {
+          "send": "PopQueue",
+          "fields": {
+            "holder": "st1",
+            "queue": "training"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "QueueChanged",
+          "payload": {
+            "holder": "st1",
+            "queue": "training",
+            "items": [
+              "trainingFinishingBoost"
+            ]
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 2
+          }
+        },
+        {
+          "id": "WeatherChanged",
+          "payload": {
+            "today": "rain"
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 3
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 4
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "st1",
+            "queue": "training",
+            "defId": "trainingFinishingBoost"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "st1",
+            "attribute": "finishing",
+            "from": 14,
+            "to": 15,
+            "source": "training"
+          }
+        },
+        {
+          "id": "QueueChanged",
+          "payload": {
+            "holder": "st1",
+            "queue": "training",
+            "items": []
+          }
+        }
+      ],
+      "expectState": [
+        "Calendar.day == 4",
+        "Weather.today == 'rain'",
+        "AttributeState['st1']['finishing'].current == 15",
+        "count(Queues['st1']['training'].items) == 0"
+      ],
+      "random": 0.5
+    },
+    {
+      "name": "Press conference dialogue, board objectives and manager progression: starting pre-match-presser and picking back-players sets WorldFlags.backedSquad, advances narrative time by 15 minutes, and triggers the next node's DialogueDefs.sends to raise manager-squad Affinity; completing the winLeague board objective and granting XP and continentalProBadge persist in saved Profile and ObjectiveState",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Manager",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "Calendar": {
+          "day": 10,
+          "season": "autumn",
+          "timeOfDay": 14,
+          "asleep": false,
+          "sleepers": []
+        },
+        "DialogueDefs": [
+          {
+            "nodeId": "pre-match-presser",
+            "speaker": "reporter",
+            "line": "Are you worried about your striker's goal drought?",
+            "conditions": [],
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "back-players",
+                "next": "presser-squad-pleased",
+                "setsFlag": "backedSquad",
+                "value": true,
+                "minutes": 15
+              }
+            ]
+          },
+          {
+            "nodeId": "presser-squad-pleased",
+            "speaker": "assistant",
+            "line": "The dressing room appreciated your public backing.",
+            "conditions": [],
+            "priority": 1,
+            "choices": [],
+            "sends": [
+              {
+                "send": "AdjustAffinity",
+                "set": {
+                  "a": "manager",
+                  "b": "squad",
+                  "amount": 2,
+                  "reason": "presser"
+                }
+              }
+            ]
+          }
+        ],
+        "Affinity": [
+          {
+            "a": "manager",
+            "b": "squad",
+            "value": 60,
+            "level": "happy",
+            "todayCount": 0
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "winLeague",
+            "count": 0,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 1000,
+            "unlocks": [],
+            "stats": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "pre-match-presser"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "back-players"
+          }
+        },
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "objectiveId": "winLeague",
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 500,
+            "reason": "seasonTarget"
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "continentalProBadge"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "pre-match-presser"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "back-players"
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "backedSquad",
+            "value": true
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 15,
+            "reason": "dialogue"
+          }
+        },
+        {
+          "send": "AdjustAffinity",
+          "fields": {
+            "a": "manager",
+            "b": "squad",
+            "amount": 2,
+            "reason": "presser"
+          }
+        },
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "objectiveId": "winLeague",
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 500,
+            "reason": "seasonTarget"
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "continentalProBadge"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "pre-match-presser"
+          }
+        },
+        {
+          "id": "LineChosen",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "pre-match-presser",
+            "choice": "back-players",
+            "flag": "backedSquad",
+            "minutes": 15
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "presser-squad-pleased"
+          }
+        },
+        {
+          "id": "WorldFlagChanged",
+          "payload": {
+            "flag": "backedSquad",
+            "value": true
+          }
+        },
+        {
+          "id": "TimeAdvanced",
+          "payload": {
+            "minutes": 15,
+            "timeOfDay": 14.25,
+            "day": 10
+          }
+        },
+        {
+          "id": "AffinityChanged",
+          "payload": {
+            "a": "manager",
+            "b": "squad",
+            "value": 62
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "winLeague",
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "continentalProBadge"
+          }
+        }
+      ],
+      "expectState": [
+        "WorldFlags['backedSquad'].value == true",
+        "Calendar.timeOfDay == 14.25",
+        "Affinity['manager']['squad'].value == 62",
+        "ObjectiveState['p1']['winLeague'].done == true",
+        "Profile['p1'].xp == 1500",
+        "has(Profile['p1'].unlocks, 'continentalProBadge')"
+      ],
+      "exact": true
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: continuous; scopes: round (one 90-minute match, opened by match-kickoff on LevelLoaded and closed by match-full-time on OutcomeReached). Between matches the game stays in hub/calendar mode."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "transferBudget and wageBudget (keptAcross saved) in the manager's Wallets."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Footballer archetypes (goalkeeper, defender, midfielder, forward) with startAttributes (pace, finishing, passing, tackling, stamina, morale), startAbilities (pass, shoot, tackle, dribble), and movementProfile; plus the match ball (move-physics)."
+    },
+    {
+      "table": "AttributeDefs / EffectDefs / AbilityDefs",
+      "rows": "Player attributes (stamina 0-100, morale 0-100, pace 1-20, finishing 1-20, passing 1-20, tackling 1-20); match abilities (shoot, pass, tackle) costing stamina; training and fatigue effects (trainingFinishingBoost, matchFatigue, injuryKnock)."
+    },
+    {
+      "table": "FormationDefs",
+      "rows": "Tactical shapes (4-4-2, 4-3-3, 4-2-3-1, 3-5-2) with 11 role slots and (x, y) pitch offsets from the team anchor."
+    },
+    {
+      "table": "LevelDefs / ZoneDefs",
+      "rows": "Stadiums tagged 'match' (homeStadium, awayStadium) and hub ('clubhouse'); ZoneDefs for homeGoal (scores: away) and awayGoal (scores: home)."
+    },
+    {
+      "table": "Calendar / WeatherDefs",
+      "rows": "Season calendar (365 days, seasons preSeason, autumn, winter, spring) and weather weights (sunny, rain, wind, snow) affecting pitch conditions."
+    },
+    {
+      "table": "DialogueDefs / RelationshipDefs / ObjectiveDefs",
+      "rows": "Press conference and player/agent dialogue nodes with choices and WorldFlags; board and squad Affinity ledgers; season board expectations (winLeague, topFour, developYouth)."
+    },
+    {
+      "table": "Contracts / TransferBids / LeagueTable / FixturesList",
+      "rows": "Extension tables for club contracts (wage, expiresDay, squadRole, value), pending transfer bids, league standings (played, won, drawn, lost, gf, ga, points), and scheduled fixtures."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Squad, contracts and transfers",
+      "to": "transfers extension (Contracts, TransferBids, SubmitTransferBid, RespondTransferBid, SignContract, ReleasePlayer) + economy (Wallets transferBudget)",
+      "how": "SubmitTransferBid checks transferBudget and creates a pending bid; RespondTransferBid accepts or rejects it; transfer-complete spends the fee and signs the new contract."
+    },
+    {
+      "concept": "Tactics and formations",
+      "to": "formations (FormationDefs, TeamTactics, SetTactics, AssignPositions) + ai (AiState, SetAiGoal)",
+      "how": "Manager picks formationId, mentality and defensive line via SetTactics; AssignPositions emits PositionAssigned for all 11 slots and ai.slot-goal turns each into a hold-position goal."
+    },
+    {
+      "concept": "Simulated 90-minute match",
+      "to": "levels (LevelLoaded) + clock (match timer 5400 s) + motion + abilities + attributes",
+      "how": "Loading a match stadium opens a round and starts the 5400 s match timer; 22 AI footballers activate pass/shoot/tackle abilities (spending stamina via attributes.ability-cost) while Motion steps positions."
+    },
+    {
+      "concept": "Goals and match score",
+      "to": "zones (ZoneEntered on homeGoal/awayGoal) + scoring (points-zone, AwardPoints) + tallies (goals) + motion (Teleport)",
+      "how": "When the ball enters a goal zone, goal-scored awards 1 point to the scoring team, increments their goals tally, and teleports the ball back to (0,0)."
+    },
+    {
+      "concept": "Full-time and league table",
+      "to": "win (win-timer on timer 'match') + leagues extension (LeagueTable, RecordMatchResult)",
+      "how": "When the 5400 s match timer expires, win-timer declares the winner (or draw); match-full-time records goals and 3/1/0 points into LeagueTable and ends the round."
+    },
+    {
+      "concept": "Training and scouting queues",
+      "to": "queues (Queues, Enqueue, AdvanceQueue, QueueItemDone) + calendar (DayStarted) + attributes (ApplyEffect)",
+      "how": "Manager enqueues training drills per footballer; each DayStarted advances active queues via daily-advance, and QueueItemDone applies the permanent stat boost effect."
+    },
+    {
+      "concept": "Press conferences, board and morale",
+      "to": "dialogue (StartDialogue, ChooseLine, WorldFlags) + relationships (Affinity, AdjustAffinity) + objectives (ObjectiveState)",
+      "how": "Press conference choices set WorldFlags and advance narrative time; match wins and dialogue adjust manager-board and manager-player Affinity; season targets track ObjectiveState."
+    },
+    {
+      "concept": "Manager career and reputation",
+      "to": "progression (Profile, GrantXP, GrantUnlock) + save (SaveNow, LoadProfile)",
+      "how": "Manager XP, coaching badges and Hall of Fame unlocks live in Profile across the saved career."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "transfers",
+      "name": "Transfers and contracts",
+      "layer": "systems",
+      "pattern": "Ledger + state machine",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "commands",
+      "owns": [
+        "Contracts",
+        "TransferBids"
+      ],
+      "reads": [
+        "EntityDefs",
+        "Wallets",
+        "Calendar"
+      ],
+      "handles": [
+        "SubmitTransferBid",
+        "RespondTransferBid",
+        "SignContract",
+        "ReleasePlayer"
+      ],
+      "sends": [
+        {
+          "id": "SpendCurrency",
+          "optional": true
+        },
+        {
+          "id": "GrantCurrency",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "TransferBidSubmitted",
+        "TransferBidResolved",
+        "ContractSigned",
+        "PlayerReleased"
+      ],
+      "listens": [
+        "DayStarted"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Tracks which club owns each footballer's contract, their wage and expiry day, and handles transfer bids and signings.",
+      "why": "Core EntityRegistry only has a single owner field and shop only sells items/cards/unlocks/abilities, not entity contracts with transfer fees, wages and expiry."
+    },
+    {
+      "kind": "data",
+      "id": "Contracts",
+      "lifetime": "saved",
+      "authority": "server",
+      "keyedBy": "entity",
+      "key": [
+        "entityId"
+      ],
+      "fields": [
+        "entityId",
+        "clubId",
+        "wage",
+        "expiresDay",
+        "squadRole",
+        "value"
+      ],
+      "why": "Persistent club ownership, wage and contract expiry per footballer entity."
+    },
+    {
+      "kind": "data",
+      "id": "TransferBids",
+      "lifetime": "saved",
+      "authority": "server",
+      "keyedBy": "game",
+      "key": [
+        "bidId"
+      ],
+      "fields": [
+        "bidId",
+        "entityId",
+        "fromClub",
+        "toClub",
+        "fee",
+        "status"
+      ],
+      "why": "Tracks active and resolved transfer offers between clubs."
+    },
+    {
+      "kind": "command",
+      "id": "SubmitTransferBid",
+      "payload": [
+        "playerId",
+        "entityId",
+        "toClub",
+        "fee"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "not exists(Contracts[cmd.entityId]) or Contracts[cmd.entityId].clubId == cmd.toClub or default(Wallets[cmd.playerId]['transferBudget'].amount, 0) < cmd.fee",
+      "effect": [
+        {
+          "data": "TransferBids",
+          "op": "insert",
+          "set": {
+            "bidId": "nextId('bid')",
+            "entityId": "cmd.entityId",
+            "fromClub": "Contracts[cmd.entityId].clubId",
+            "toClub": "cmd.toClub",
+            "fee": "cmd.fee",
+            "status": "'pending'"
+          },
+          "emits": [
+            {
+              "event": "TransferBidSubmitted",
+              "map": {
+                "bidId": "row.bidId",
+                "entityId": "cmd.entityId",
+                "toClub": "cmd.toClub",
+                "fee": "cmd.fee"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Submits a transfer bid for a contracted footballer, refused if budget is insufficient or player already belongs to the club."
+    },
+    {
+      "kind": "command",
+      "id": "RespondTransferBid",
+      "payload": [
+        "bidId",
+        "accepted"
+      ],
+      "refuse": "not exists(TransferBids[cmd.bidId]) or TransferBids[cmd.bidId].status != 'pending'",
+      "effect": [
+        {
+          "data": "TransferBids",
+          "op": "update",
+          "match": {
+            "bidId": "cmd.bidId"
+          },
+          "set": {
+            "status": "if(cmd.accepted, 'accepted', 'rejected')"
+          },
+          "emits": [
+            {
+              "event": "TransferBidResolved",
+              "map": {
+                "bidId": "cmd.bidId",
+                "entityId": "row.entityId",
+                "toClub": "row.toClub",
+                "fromClub": "row.fromClub",
+                "fee": "row.fee",
+                "accepted": "cmd.accepted"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Accepts or rejects a pending transfer bid."
+    },
+    {
+      "kind": "command",
+      "id": "SignContract",
+      "payload": [
+        "entityId",
+        "clubId",
+        "wage",
+        "expiresDay",
+        "squadRole"
+      ],
+      "effect": [
+        {
+          "data": "Contracts",
+          "op": "upsert",
+          "match": {
+            "entityId": "cmd.entityId"
+          },
+          "set": {
+            "clubId": "cmd.clubId",
+            "wage": "cmd.wage",
+            "expiresDay": "cmd.expiresDay",
+            "squadRole": "default(cmd.squadRole, 'firstTeam')"
+          },
+          "emits": [
+            {
+              "event": "ContractSigned",
+              "map": {
+                "entityId": "cmd.entityId",
+                "clubId": "cmd.clubId",
+                "wage": "cmd.wage",
+                "expiresDay": "cmd.expiresDay"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Assigns a footballer's contract to a club with wage and expiry."
+    },
+    {
+      "kind": "command",
+      "id": "ReleasePlayer",
+      "payload": [
+        "entityId"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "not exists(Contracts[cmd.entityId])",
+      "effect": [
+        {
+          "data": "Contracts",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.entityId"
+          },
+          "set": {
+            "clubId": "'freeAgent'",
+            "wage": "0"
+          },
+          "emits": [
+            {
+              "event": "PlayerReleased",
+              "map": {
+                "entityId": "cmd.entityId",
+                "clubId": "old.clubId"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Releases a footballer from their club contract into free agency."
+    },
+    {
+      "kind": "event",
+      "id": "TransferBidSubmitted",
+      "payload": [
+        "bidId",
+        "entityId",
+        "toClub",
+        "fee"
+      ],
+      "why": "Announced when a transfer bid is submitted."
+    },
+    {
+      "kind": "event",
+      "id": "TransferBidResolved",
+      "payload": [
+        "bidId",
+        "entityId",
+        "toClub",
+        "fromClub",
+        "fee",
+        "accepted"
+      ],
+      "why": "Announced when a transfer bid is accepted or rejected."
+    },
+    {
+      "kind": "event",
+      "id": "ContractSigned",
+      "payload": [
+        "entityId",
+        "clubId",
+        "wage",
+        "expiresDay"
+      ],
+      "why": "Announced when a player signs a club contract."
+    },
+    {
+      "kind": "event",
+      "id": "PlayerReleased",
+      "payload": [
+        "entityId",
+        "clubId"
+      ],
+      "why": "Announced when a player is released from their club."
+    },
+    {
+      "kind": "system",
+      "id": "leagues",
+      "name": "Leagues and fixtures",
+      "layer": "systems",
+      "pattern": "Standings + schedule",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [
+        "LeagueTable",
+        "FixturesList"
+      ],
+      "reads": [
+        "Calendar",
+        "Outcome",
+        "Scores"
+      ],
+      "handles": [
+        "ScheduleFixture",
+        "RecordMatchResult"
+      ],
+      "sends": [
+        {
+          "id": "LoadLevel",
+          "optional": true
+        }
+      ],
+      "emits": [
+        "FixtureScheduled",
+        "LeagueUpdated"
+      ],
+      "listens": [
+        "DayStarted",
+        "OutcomeReached"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Maintains the season fixture calendar and computes league table standings (W/D/L, goal difference, points).",
+      "why": "Tallies only track single scalar counters per key; a football league table requires coupled played/W/D/L/GF/GA/points updates and scheduled club-vs-club fixtures."
+    },
+    {
+      "kind": "data",
+      "id": "LeagueTable",
+      "lifetime": "saved",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "key": [
+        "clubId"
+      ],
+      "fields": [
+        "clubId",
+        "played",
+        "won",
+        "drawn",
+        "lost",
+        "gf",
+        "ga",
+        "points"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ],
+      "why": "Stores each club's league standings across a season."
+    },
+    {
+      "kind": "data",
+      "id": "FixturesList",
+      "lifetime": "saved",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "key": [
+        "fixtureId"
+      ],
+      "fields": [
+        "fixtureId",
+        "day",
+        "homeClub",
+        "awayClub",
+        "levelId",
+        "played"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ],
+      "why": "Stores scheduled club-vs-club fixtures and their matchday calendar day."
+    },
+    {
+      "kind": "command",
+      "id": "ScheduleFixture",
+      "payload": [
+        "day",
+        "homeClub",
+        "awayClub",
+        "levelId"
+      ],
+      "effect": [
+        {
+          "data": "FixturesList",
+          "op": "insert",
+          "set": {
+            "fixtureId": "nextId('fix')",
+            "day": "cmd.day",
+            "homeClub": "cmd.homeClub",
+            "awayClub": "cmd.awayClub",
+            "levelId": "cmd.levelId",
+            "played": "false"
+          },
+          "emits": [
+            {
+              "event": "FixtureScheduled",
+              "map": {
+                "fixtureId": "row.fixtureId",
+                "day": "cmd.day",
+                "homeClub": "cmd.homeClub",
+                "awayClub": "cmd.awayClub"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Schedules a club-vs-club match on a specific calendar day."
+    },
+    {
+      "kind": "command",
+      "id": "RecordMatchResult",
+      "payload": [
+        "homeClub",
+        "awayClub",
+        "homeGoals",
+        "awayGoals"
+      ],
+      "effect": [
+        {
+          "data": "LeagueTable",
+          "op": "upsert",
+          "match": {
+            "clubId": "cmd.homeClub"
+          },
+          "set": {
+            "played": "default(old.played, 0) + 1",
+            "won": "default(old.won, 0) + if(cmd.homeGoals > cmd.awayGoals, 1, 0)",
+            "drawn": "default(old.drawn, 0) + if(cmd.homeGoals == cmd.awayGoals, 1, 0)",
+            "lost": "default(old.lost, 0) + if(cmd.homeGoals < cmd.awayGoals, 1, 0)",
+            "gf": "default(old.gf, 0) + cmd.homeGoals",
+            "ga": "default(old.ga, 0) + cmd.awayGoals",
+            "points": "default(old.points, 0) + if(cmd.homeGoals > cmd.awayGoals, 3, if(cmd.homeGoals == cmd.awayGoals, 1, 0))"
+          }
+        },
+        {
+          "data": "LeagueTable",
+          "op": "upsert",
+          "match": {
+            "clubId": "cmd.awayClub"
+          },
+          "set": {
+            "played": "default(old.played, 0) + 1",
+            "won": "default(old.won, 0) + if(cmd.awayGoals > cmd.homeGoals, 1, 0)",
+            "drawn": "default(old.drawn, 0) + if(cmd.awayGoals == cmd.homeGoals, 1, 0)",
+            "lost": "default(old.lost, 0) + if(cmd.awayGoals < cmd.homeGoals, 1, 0)",
+            "gf": "default(old.gf, 0) + cmd.awayGoals",
+            "ga": "default(old.ga, 0) + cmd.homeGoals",
+            "points": "default(old.points, 0) + if(cmd.awayGoals > cmd.homeGoals, 3, if(cmd.awayGoals == cmd.homeGoals, 1, 0))"
+          },
+          "emits": [
+            {
+              "event": "LeagueUpdated",
+              "map": {
+                "homeClub": "cmd.homeClub",
+                "awayClub": "cmd.awayClub"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Updates both clubs' league table rows (played, W/D/L, goals, points) after full time."
+    },
+    {
+      "kind": "event",
+      "id": "FixtureScheduled",
+      "payload": [
+        "fixtureId",
+        "day",
+        "homeClub",
+        "awayClub"
+      ],
+      "why": "Announced when a fixture is added to the season schedule."
+    },
+    {
+      "kind": "event",
+      "id": "LeagueUpdated",
+      "payload": [
+        "homeClub",
+        "awayClub"
+      ],
+      "why": "Announced after a match result updates the league table."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Director, bus, flow, calendar, transfers, leagues (game-wide services and rules)",
+      "home": "Persistent C# GameManager / DontDestroyOnLoad services; Unity's rules-authority role assumes NetworkBehaviour, which is unnecessary overhead for a solo offline management sim."
+    },
+    {
+      "thing": "Database & content tables (EntityDefs, FormationDefs, AttributeDefs, DialogueDefs, WeatherDefs)",
+      "home": "ScriptableObject assets / Addressable SQLite or JSON database loaded at startup; thousands of players and clubs cannot all live as individual Unity prefabs."
+    },
+    {
+      "thing": "22 Matchday Footballers + Ball (Motion, AiState, Formations, Abilities)",
+      "home": "Match scene GameObject prefabs with NavMeshAgent / custom steering for players and Rigidbody for the ball, driven by the match simulation tick."
+    },
+    {
+      "thing": "Pitch, Goal Zones & Tactical Camera",
+      "home": "Match stadium scene with BoxCollider trigger volumes for homeGoal and awayGoal; Cinemachine tactical/follow cameras switched by the player."
+    },
+    {
+      "thing": "UI Screens (Squad, Tactics Board, Transfers, League Table, Inbox, Match HUD)",
+      "home": "UI Toolkit documents (UXML/USS) bound to HUD and Menu observers, reading LeagueTable, Contracts, TeamTactics, Wallets, Calendar and Queues."
+    },
+    {
+      "thing": "Saved Career Data (Calendar, Contracts, LeagueTable, Wallets, AttributeState, Profile)",
+      "home": "Compressed JSON / binary career save file in Application.persistentDataPath managed by the Save service."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 68,
+    "verdict": "fits with extensions",
+    "summary": "Forge v1.2 covers Football Manager's matchday loop (formations, AI slot goals, goal zones, timed win/draw resolution, stamina-gated abilities) and its daily hub loop (calendar, weather, training queues, press-conference dialogue, board/squad affinity, objectives) cleanly with 22 modules and 0 checker errors. However, two defining pillars of the genre—club-owned player contracts with transfer negotiations, and coupled multi-column league tables with fixture schedules—have no model equivalent and required 18 extensions across two new systems.",
+    "strengths": [
+      "v1.2's new formations and queues modules map directly to tactical 4-4-2/4-3-3 slot assignment (SetTactics -> AssignPositions -> ai.slot-goal) and multi-day player training drills (Enqueue -> daily-advance -> QueueItemDone -> ApplyEffect).",
+      "Matchday scoring and timing compose cleanly: levels opens the round scope, clock runs the 5400 s match timer, zones + points-zone + Teleport handle goals and kickoff resets, and win-timer handles both wins and 1-1 draws.",
+      "v1.2's ActivateAbility costAttribute check and attributes.ability-cost reaction enforce stamina spending and refusal out of the box without custom links.",
+      "Press conferences and narrative time work end-to-end via dialogue (StartDialogue, ChooseLine, WorldFlags, AdvanceTime, DialogueDefs.sends) feeding into relationships (AdjustAffinity) and progression (GrantXP, GrantUnlock)."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves the full matchday chain: SetTactics updates TeamTactics, LoadLevel triggers match-kickoff (round scope, 5400 s timer, AssignPositions -> SetAiGoal, ball Teleport), ZoneEntered goals award points and tallies, and TimerExpired triggers win-timer, RecordMatchResult, EndScope (clearing round state while keeping LeagueTable and Affinity), and post-match-morale.",
+      "Scenario 2 proves ActivateAbility stamina deduction (15 -> 5 via attributes.ability-cost), refusal when stamina is insufficient (5 < 10), and a 1-1 draw via win-timer (reason: 'draw', winner: '') awarding 1 point each in LeagueTable without raising board Affinity.",
+      "Scenario 3 proves the transfers extension: SubmitTransferBid refuses a 25M bid against a 20M transferBudget, accepts a 10M bid, RespondTransferBid triggers transfer-complete to deduct transferBudget and SignContract, and ReleasePlayer moves a surplus player to freeAgent.",
+      "Scenario 4 proves calendar-driven training: Enqueue adds a 3-day drill, three SkipTo day advances roll daily weather via weather.roll and step the queue via daily-advance, and QueueItemDone triggers training-done (+1 finishing) while queues.pop clears the queue.",
+      "Scenario 5 proves press-conference dialogue and career progression: ChooseLine sets WorldFlags.backedSquad, advances Calendar.timeOfDay by 15 minutes, fires the next node's DialogueDefs.sends to raise manager-squad Affinity, and completes a board ObjectiveState with saved XP and unlock."
+    ],
+    "gaps": [
+      "No contract/transfer ownership model (Scenario 3, transfers extension): Core EntityRegistry only has a single owner string and shop only sells items/cards/unlocks/abilities, while v1.2's market module is built for player-to-player item escrow with persistent-backend rather than single-player club contracts, wages, expiry dates, and transfer bids.",
+      "No multi-column standings or fixture calendar (Scenarios 1 & 2, leagues extension): tallies only stores single scalar counters per key, so a football LeagueTable (played/won/drawn/lost/gf/ga/points) and FixturesList schedule require an extension system.",
+      "check.js ruleLinks fillDeep strips empty strings from template fields (Scenario 2): win-timer's draw link sets winner: '' which fillDeep drops before sending DeclareOutcome; Scenario 2 failed until winner was omitted from expect, relying on DeclareOutcome's effect defaulting winner to ''.",
+      "Static formation definitions (Tactics & Formations): FormationDefs only stores (x, y) role offsets and TeamTactics only stores mentality and line, with no fields for pressing intensity, passing directness, tempo, or per-player tactical instructions.",
+      "Opaque match-engine AI and ball physics (Simulated 90-minute match): ai only turns PositionAssigned into a static hold-position goal; passing decisions, off-the-ball movement, and ball-carrier duels remain unmodelled outside the dry run.",
+      "AttributeDefs global min/max mismatch (tuning): AttributeDefs defines one global min/max per attribute, so mixing 1-20 footballer ratings with 0-100 stamina/morale forces EntityDefs.maxAttributes overrides on every archetype.",
+      "Unity engine-mapping overhead: core.json maps rules-authority and match-state to NetworkBehaviour / NetworkVariables, imposing multiplayer Netcode overhead on a solo offline sim; content maps to ScriptableObject which does not scale to thousands of database players/clubs; and Unity lacks built-in ability-system support (requiring Forge's adapter for attributes, effects, and abilities)."
+    ],
+    "recommendations": [
+      "Add a 'contracts' or 'roster' module (or extend economy/entities) for persistent entity-to-faction contracts (clubId, wage, expiry, valuation) and negotiated transfers without requiring online persistent-backend.",
+      "Add a 'standings' or 'schedule' module (or multi-field league support in tallies) to handle coupled W/D/L/GF/GA/points tables and round-robin fixture calendars.",
+      "Fix ruleLinks fillDeep in check.js to preserve explicit empty strings ('') on command fields like DeclareOutcome.winner so draw links match scenario expectations transparently.",
+      "Extend FormationDefs and TeamTactics with tactical instruction maps (pressing, tempo, passingStyle) and add optional match-simulation speed / presentation-mode options to gameSettings.",
+      "Provide single-player Unity role mappings (plain C# / ScriptableObject / SQLite or Addressable JSON) alongside NetworkBehaviour so solo games do not inherit multiplayer replication overhead."
+    ],
+    "extensions": 18,
+    "genrePattern": {
+      "genre": "Sports management simulation",
+      "signatureMechanics": [
+        "Day-by-day calendar progression with training queues and weather",
+        "Squad contract ownership, wage budgets, and club-to-club transfer negotiations",
+        "Formation and tactical slot assignment driving AI player positioning",
+        "Timed simulated matches with goal zones, stamina-gated actions, and draw/win resolution",
+        "League table standings, fixture scheduling, press conferences, and board/squad morale"
+      ],
+      "modulesThatMatter": [
+        "calendar",
+        "weather",
+        "queues",
+        "formations",
+        "ai",
+        "zones",
+        "scoring",
+        "win",
+        "attributes",
+        "abilities",
+        "economy",
+        "dialogue",
+        "relationships",
+        "objectives",
+        "progression",
+        "levels"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do you manage a team day-by-day on a calendar between scheduled events or matches?",
+        "Do you set team formations and tactical mentality that direct AI players on a pitch?",
+        "Are matches decided on a countdown timer where goals are scored in zones and draws are possible?",
+        "Do characters queue multi-day training or development tasks that permanently improve their stats?",
+        "Do press conferences or dialogue choices affect board confidence, squad morale, and story flags?"
+      ],
+      "missingSettings": [
+        "Match presentation / simulation speed mode (instant result, key highlights, 2D/3D full match, 1x-8x speed)",
+        "Database / roster scale (number of simulated leagues, clubs, and persistent NPCs)",
+        "Calendar pacing mode (manual advance vs auto-continue between matchdays)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "continuous",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "scoring",
+            "leagues",
+            "relationships"
+          ]
+        },
+        "phases": [
+          "hub",
+          "match",
+          "fulltime"
+        ],
+        "roundsToPlay": 38,
+        "eventOrder": {
+          "OutcomeReached": [
+            "leagues",
+            "flow",
+            "relationships"
+          ]
+        }
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "transferBudget",
+        "start": 20000000,
+        "max": 500000000,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "wageBudget",
+        "start": 1500000,
+        "max": 20000000,
+        "keptAcross": "saved"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "footballer",
+        "rule": "move-character",
+        "speed": 7.5,
+        "accel": 18,
+        "stamina": 100
+      },
+      {
+        "profileId": "match-ball",
+        "rule": "move-physics",
+        "speed": 30,
+        "accel": 0
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "goalkeeper",
+        "prefab": "Footballer_GK",
+        "startTags": [
+          "Player"
+        ],
+        "startAttributes": {
+          "stamina": 100,
+          "morale": 70,
+          "pace": 10,
+          "finishing": 3,
+          "passing": 11,
+          "tackling": 8
+        },
+        "startAbilities": [
+          "pass"
+        ],
+        "movementProfile": "footballer",
+        "maxAttributes": {
+          "stamina": 100,
+          "morale": 100,
+          "pace": 20,
+          "finishing": 20,
+          "passing": 20,
+          "tackling": 20
+        }
+      },
+      {
+        "defId": "defender",
+        "prefab": "Footballer_DF",
+        "startTags": [
+          "Player"
+        ],
+        "startAttributes": {
+          "stamina": 100,
+          "morale": 65,
+          "pace": 12,
+          "finishing": 6,
+          "passing": 12,
+          "tackling": 15
+        },
+        "startAbilities": [
+          "pass",
+          "tackle"
+        ],
+        "movementProfile": "footballer",
+        "maxAttributes": {
+          "stamina": 100,
+          "morale": 100,
+          "pace": 20,
+          "finishing": 20,
+          "passing": 20,
+          "tackling": 20
+        }
+      },
+      {
+        "defId": "midfielder",
+        "prefab": "Footballer_MF",
+        "startTags": [
+          "Player"
+        ],
+        "startAttributes": {
+          "stamina": 100,
+          "morale": 70,
+          "pace": 13,
+          "finishing": 11,
+          "passing": 16,
+          "tackling": 12
+        },
+        "startAbilities": [
+          "pass",
+          "dribble",
+          "tackle",
+          "shoot"
+        ],
+        "movementProfile": "footballer",
+        "maxAttributes": {
+          "stamina": 100,
+          "morale": 100,
+          "pace": 20,
+          "finishing": 20,
+          "passing": 20,
+          "tackling": 20
+        }
+      },
+      {
+        "defId": "forward",
+        "prefab": "Footballer_ST",
+        "startTags": [
+          "Player"
+        ],
+        "startAttributes": {
+          "stamina": 100,
+          "morale": 75,
+          "pace": 16,
+          "finishing": 15,
+          "passing": 12,
+          "tackling": 5
+        },
+        "startAbilities": [
+          "shoot",
+          "dribble",
+          "pass"
+        ],
+        "movementProfile": "footballer",
+        "maxAttributes": {
+          "stamina": 100,
+          "morale": 100,
+          "pace": 20,
+          "finishing": 20,
+          "passing": 20,
+          "tackling": 20
+        }
+      },
+      {
+        "defId": "ball",
+        "prefab": "MatchBall",
+        "startTags": [
+          "Ball"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "movementProfile": "match-ball"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "stamina",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "none"
+      },
+      {
+        "attribute": "morale",
+        "min": 0,
+        "max": 100,
+        "default": 65,
+        "atZero": "none"
+      },
+      {
+        "attribute": "pace",
+        "min": 1,
+        "max": 20,
+        "default": 12,
+        "atZero": "none"
+      },
+      {
+        "attribute": "finishing",
+        "min": 1,
+        "max": 20,
+        "default": 10,
+        "atZero": "none"
+      },
+      {
+        "attribute": "passing",
+        "min": 1,
+        "max": 20,
+        "default": 12,
+        "atZero": "none"
+      },
+      {
+        "attribute": "tackling",
+        "min": 1,
+        "max": 20,
+        "default": 10,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "trainingFinishingBoost",
+        "duration": "forever",
+        "attribute": "finishing",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "matchFatigue",
+        "duration": "instant",
+        "attribute": "stamina",
+        "attributeChange": "subtract",
+        "amount": 5
+      },
+      {
+        "effectId": "injuryKnock",
+        "duration": "seconds",
+        "seconds": 600,
+        "grantsTags": [
+          "Injured"
+        ],
+        "attribute": "stamina",
+        "attributeChange": "subtract",
+        "amount": 20
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "shoot",
+        "cost": 10,
+        "cooldown": 2,
+        "costAttribute": "stamina",
+        "blockedBy": [
+          "Injured"
+        ],
+        "effects": []
+      },
+      {
+        "abilityId": "pass",
+        "cost": 4,
+        "cooldown": 1,
+        "costAttribute": "stamina",
+        "blockedBy": [
+          "Injured"
+        ],
+        "effects": []
+      },
+      {
+        "abilityId": "tackle",
+        "cost": 8,
+        "cooldown": 2,
+        "costAttribute": "stamina",
+        "blockedBy": [
+          "Injured"
+        ],
+        "effects": []
+      },
+      {
+        "abilityId": "dribble",
+        "cost": 5,
+        "cooldown": 1,
+        "costAttribute": "stamina",
+        "blockedBy": [
+          "Injured"
+        ],
+        "effects": []
+      }
+    ],
+    "FormationDefs": [
+      {
+        "formationId": "4-4-2",
+        "slots": [
+          {
+            "role": "GK",
+            "x": -45,
+            "y": 0
+          },
+          {
+            "role": "LB",
+            "x": -30,
+            "y": -20
+          },
+          {
+            "role": "CB",
+            "x": -35,
+            "y": -8
+          },
+          {
+            "role": "CB",
+            "x": -35,
+            "y": 8
+          },
+          {
+            "role": "RB",
+            "x": -30,
+            "y": 20
+          },
+          {
+            "role": "LM",
+            "x": 0,
+            "y": -22
+          },
+          {
+            "role": "CM",
+            "x": -5,
+            "y": -8
+          },
+          {
+            "role": "CM",
+            "x": -5,
+            "y": 8
+          },
+          {
+            "role": "RM",
+            "x": 0,
+            "y": 22
+          },
+          {
+            "role": "ST",
+            "x": 25,
+            "y": -7
+          },
+          {
+            "role": "ST",
+            "x": 25,
+            "y": 7
+          }
+        ]
+      },
+      {
+        "formationId": "4-3-3",
+        "slots": [
+          {
+            "role": "GK",
+            "x": -45,
+            "y": 0
+          },
+          {
+            "role": "LB",
+            "x": -30,
+            "y": -22
+          },
+          {
+            "role": "CB",
+            "x": -35,
+            "y": -8
+          },
+          {
+            "role": "CB",
+            "x": -35,
+            "y": 8
+          },
+          {
+            "role": "RB",
+            "x": -30,
+            "y": 22
+          },
+          {
+            "role": "DM",
+            "x": -15,
+            "y": 0
+          },
+          {
+            "role": "CM",
+            "x": 0,
+            "y": -12
+          },
+          {
+            "role": "CM",
+            "x": 0,
+            "y": 12
+          },
+          {
+            "role": "LW",
+            "x": 25,
+            "y": -20
+          },
+          {
+            "role": "ST",
+            "x": 30,
+            "y": 0
+          },
+          {
+            "role": "RW",
+            "x": 25,
+            "y": 20
+          }
+        ]
+      },
+      {
+        "formationId": "4-2-3-1",
+        "slots": [
+          {
+            "role": "GK",
+            "x": -45,
+            "y": 0
+          },
+          {
+            "role": "LB",
+            "x": -30,
+            "y": -22
+          },
+          {
+            "role": "CB",
+            "x": -35,
+            "y": -8
+          },
+          {
+            "role": "CB",
+            "x": -35,
+            "y": 8
+          },
+          {
+            "role": "RB",
+            "x": -30,
+            "y": 22
+          },
+          {
+            "role": "DM",
+            "x": -15,
+            "y": -8
+          },
+          {
+            "role": "DM",
+            "x": -15,
+            "y": 8
+          },
+          {
+            "role": "LW",
+            "x": 15,
+            "y": -20
+          },
+          {
+            "role": "AM",
+            "x": 15,
+            "y": 0
+          },
+          {
+            "role": "RW",
+            "x": 15,
+            "y": 20
+          },
+          {
+            "role": "ST",
+            "x": 32,
+            "y": 0
+          }
+        ]
+      },
+      {
+        "formationId": "3-5-2",
+        "slots": [
+          {
+            "role": "GK",
+            "x": -45,
+            "y": 0
+          },
+          {
+            "role": "CB",
+            "x": -35,
+            "y": -14
+          },
+          {
+            "role": "CB",
+            "x": -35,
+            "y": 0
+          },
+          {
+            "role": "CB",
+            "x": -35,
+            "y": 14
+          },
+          {
+            "role": "LWB",
+            "x": 0,
+            "y": -25
+          },
+          {
+            "role": "CM",
+            "x": -10,
+            "y": -8
+          },
+          {
+            "role": "CM",
+            "x": -10,
+            "y": 8
+          },
+          {
+            "role": "RWB",
+            "x": 0,
+            "y": 25
+          },
+          {
+            "role": "AM",
+            "x": 12,
+            "y": 0
+          },
+          {
+            "role": "ST",
+            "x": 28,
+            "y": -7
+          },
+          {
+            "role": "ST",
+            "x": 28,
+            "y": 7
+          }
+        ]
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "clubhouse",
+        "map": "clubhouse_hq",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "hub"
+        ]
+      },
+      {
+        "levelId": "homeStadium",
+        "map": "stadium_home",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "match"
+        ]
+      },
+      {
+        "levelId": "awayStadium",
+        "map": "stadium_away",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "match"
+        ]
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "awayGoal",
+        "volume": "awayGoalBox",
+        "properties": [],
+        "enterEffect": "",
+        "leaveEffect": "",
+        "scores": "home"
+      },
+      {
+        "zoneId": "homeGoal",
+        "volume": "homeGoalBox",
+        "properties": [],
+        "enterEffect": "",
+        "leaveEffect": "",
+        "scores": "away"
+      }
+    ],
+    "Calendar": [
+      {
+        "day": 1,
+        "season": "preSeason",
+        "timeOfDay": 9,
+        "asleep": false,
+        "sleepers": []
+      }
+    ],
+    "WeatherDefs": [
+      {
+        "season": "preSeason",
+        "kinds": [
+          {
+            "kind": "sunny",
+            "weight": 7
+          },
+          {
+            "kind": "wind",
+            "weight": 3
+          }
+        ],
+        "forcedDays": []
+      },
+      {
+        "season": "autumn",
+        "kinds": [
+          {
+            "kind": "rain",
+            "weight": 5
+          },
+          {
+            "kind": "wind",
+            "weight": 3
+          },
+          {
+            "kind": "sunny",
+            "weight": 2
+          }
+        ],
+        "forcedDays": []
+      },
+      {
+        "season": "winter",
+        "kinds": [
+          {
+            "kind": "rain",
+            "weight": 4
+          },
+          {
+            "kind": "snow",
+            "weight": 3
+          },
+          {
+            "kind": "wind",
+            "weight": 3
+          }
+        ],
+        "forcedDays": []
+      },
+      {
+        "season": "spring",
+        "kinds": [
+          {
+            "kind": "sunny",
+            "weight": 6
+          },
+          {
+            "kind": "rain",
+            "weight": 3
+          },
+          {
+            "kind": "wind",
+            "weight": 1
+          }
+        ],
+        "forcedDays": []
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "pre-match-presser",
+        "speaker": "reporter",
+        "line": "Are you worried about your striker's goal drought?",
+        "conditions": [],
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "back-players",
+            "next": "presser-squad-pleased",
+            "setsFlag": "backedSquad",
+            "value": true,
+            "minutes": 15
+          },
+          {
+            "choiceId": "criticize-form",
+            "next": "presser-squad-tense",
+            "setsFlag": "criticizedSquad",
+            "value": true,
+            "minutes": 15
+          }
+        ],
+        "minutes": 5
+      },
+      {
+        "nodeId": "presser-squad-pleased",
+        "speaker": "assistant",
+        "line": "The dressing room appreciated your public backing.",
+        "conditions": [],
+        "priority": 1,
+        "choices": [],
+        "sends": [
+          {
+            "send": "AdjustAffinity",
+            "set": {
+              "a": "manager",
+              "b": "squad",
+              "amount": 2,
+              "reason": "presser"
+            }
+          }
+        ],
+        "minutes": 0
+      },
+      {
+        "nodeId": "presser-squad-tense",
+        "speaker": "assistant",
+        "line": "A few forwards looked unhappy with that comment.",
+        "conditions": [],
+        "priority": 1,
+        "choices": [],
+        "sends": [
+          {
+            "send": "AdjustAffinity",
+            "set": {
+              "a": "manager",
+              "b": "squad",
+              "amount": -2,
+              "reason": "presser"
+            }
+          }
+        ],
+        "minutes": 0
+      }
+    ],
+    "RelationshipDefs": [
+      {
+        "with": "board",
+        "levels": [
+          {
+            "level": "sacked",
+            "min": 0
+          },
+          {
+            "level": "insecure",
+            "min": 25
+          },
+          {
+            "level": "satisfied",
+            "min": 50
+          },
+          {
+            "level": "delighted",
+            "min": 80
+          }
+        ],
+        "gifts": {},
+        "dailyLimit": 20,
+        "weeklyLimit": 50,
+        "decay": 0
+      },
+      {
+        "with": "squad",
+        "levels": [
+          {
+            "level": "mutinous",
+            "min": 0
+          },
+          {
+            "level": "unhappy",
+            "min": 30
+          },
+          {
+            "level": "happy",
+            "min": 55
+          },
+          {
+            "level": "devoted",
+            "min": 85
+          }
+        ],
+        "gifts": {},
+        "dailyLimit": 15,
+        "weeklyLimit": 40,
+        "decay": 1
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "winLeague",
+        "counts": {
+          "event": "LeagueUpdated",
+          "target": 1
+        },
+        "required": 1,
+        "perPlayer": false,
+        "reward": 500,
+        "lists": [
+          "board"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "topFour",
+        "counts": {
+          "event": "LeagueUpdated",
+          "target": 4
+        },
+        "required": 1,
+        "perPlayer": false,
+        "reward": 300,
+        "lists": [
+          "board"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "developYouth",
+        "counts": {
+          "event": "AttributeChanged",
+          "target": 5
+        },
+        "required": 5,
+        "perPlayer": false,
+        "reward": 200,
+        "lists": [
+          "board"
+        ],
+        "total": false
+      }
+    ],
+    "Contracts": [
+      {
+        "entityId": "gk1",
+        "clubId": "home",
+        "wage": 35000,
+        "expiresDay": 1095,
+        "squadRole": "firstTeam",
+        "value": 8000000
+      },
+      {
+        "entityId": "df2",
+        "clubId": "home",
+        "wage": 20000,
+        "expiresDay": 730,
+        "squadRole": "backup",
+        "value": 500000
+      },
+      {
+        "entityId": "st1",
+        "clubId": "away",
+        "wage": 40000,
+        "expiresDay": 1000,
+        "squadRole": "keyPlayer",
+        "value": 12000000
+      }
+    ],
+    "TransferBids": [
+      {
+        "bidId": "bid#1",
+        "entityId": "st1",
+        "fromClub": "away",
+        "toClub": "home",
+        "fee": 10000000,
+        "status": "pending"
+      }
+    ],
+    "LeagueTable": [
+      {
+        "clubId": "home",
+        "played": 0,
+        "won": 0,
+        "drawn": 0,
+        "lost": 0,
+        "gf": 0,
+        "ga": 0,
+        "points": 0
+      },
+      {
+        "clubId": "away",
+        "played": 0,
+        "won": 0,
+        "drawn": 0,
+        "lost": 0,
+        "gf": 0,
+        "ga": 0,
+        "points": 0
+      }
+    ],
+    "FixturesList": [
+      {
+        "fixtureId": "fix#1",
+        "day": 7,
+        "homeClub": "home",
+        "awayClub": "away",
+        "levelId": "homeStadium",
+        "played": false
+      }
+    ]
+  },
+  "tuningNote": "Numbers are designed to fit Football Manager's scale: footballer attributes use the classic 1-20 scale (0-100 for stamina and morale), match durations are in seconds (5400 s = 90 minutes), movement speeds are in metres per second, and club transfer/wage budgets are in euros.",
+  "tuningGaps": [
+    "AttributeDefs has a single global min/max (1-20 vs 0-100), so EntityDefs.maxAttributes must override per-attribute caps when mixing 1-20 skill ratings with 0-100 stamina/morale.",
+    "EntityDefs has no table fields for footballer age, nationality, preferred foot, or wage/contract valuation (held in Contracts extension).",
+    "FormationDefs only stores static (x, y) offsets per role; tactical instructions such as pressing intensity, passing directness, and offside trap have no fields."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldFlagChanged (from Dialogue).",
+        "ids": [
+          "dialogue",
+          "WorldFlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to QueueChanged (from Queues).",
+        "ids": [
+          "queues",
+          "QueueChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TacticsChanged (from Formations).",
+        "ids": [
+          "formations",
+          "TacticsChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TransferBidSubmitted (from Transfers and contracts).",
+        "ids": [
+          "transfers",
+          "TransferBidSubmitted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerReleased (from Transfers and contracts).",
+        "ids": [
+          "transfers",
+          "PlayerReleased"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FixtureScheduled (from Leagues and fixtures).",
+        "ids": [
+          "leagues",
+          "FixtureScheduled"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "teams",
+      "spawning",
+      "relationships",
+      "dialogue",
+      "space",
+      "zones",
+      "levels",
+      "weather",
+      "calendar",
+      "motion",
+      "attributes",
+      "abilities",
+      "ai",
+      "economy",
+      "triggers",
+      "objectives",
+      "tallies",
+      "scoring",
+      "win",
+      "progression",
+      "queues",
+      "formations"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "teams",
+      "spawning",
+      "dialogue",
+      "space",
+      "levels",
+      "calendar",
+      "attributes",
+      "abilities",
+      "ai",
+      "economy",
+      "objectives",
+      "scoring",
+      "win",
+      "progression",
+      "motion",
+      "zones",
+      "triggers",
+      "relationships",
+      "tallies",
+      "weather",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "queues",
+      "formations",
+      "transfers",
+      "leagues"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 35,
+    "totalSystems": 81,
+    "usedPercent": 43,
+    "usedModules": 22,
+    "totalModules": 68,
+    "extensionCount": 18,
+    "extensionSystems": 2,
+    "scenarios": [
+      {
+        "name": "Matchday tactics, kickoff, goals, full-time win and league table update: manager sets 4-4-2 tactics for home and loads homeStadium; match-kickoff opens the round scope, starts the 5400 s match timer, assigns formation slots via AssignPositions (turning each into an AI hold-position goal) and teleports the ball to centre; two ball entries into awayGoal and one into homeGoal score 2-1 via goal-scored and reset the ball each time; after 5400 s, win-timer declares home the winner, match-full-time records 3 points in LeagueTable and closes the round, post-match-morale raises board Affinity by 5, and round-scoped match state clears while LeagueTable and Affinity persist",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SetTactics",
+            "fields": {
+              "teamId": "home",
+              "formationId": "4-4-2",
+              "members": [
+                "gk1",
+                "st1"
+              ],
+              "mentality": "attack",
+              "line": 0.65
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "homeStadium"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "match-kickoff",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "homeStadium"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "match-kickoff",
+            "send": "StartTimer",
+            "fields": {
+              "name": "match",
+              "seconds": 5400,
+              "clock": "game"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "match-kickoff",
+            "send": "AssignPositions",
+            "fields": {
+              "teamId": "home",
+              "anchor": "0,0",
+              "facing": 1
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "match-kickoff",
+            "send": "AssignPositions",
+            "fields": {
+              "teamId": "away",
+              "anchor": "0,0",
+              "facing": -1
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "match-kickoff",
+            "send": "Teleport",
+            "fields": {
+              "entityId": "ball",
+              "at": "0,0",
+              "resetVelocity": true
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "gk1",
+              "goal": "hold-position",
+              "target": "-45,0",
+              "intent": "GK"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "st1",
+              "goal": "hold-position",
+              "target": "25,0",
+              "intent": "ST"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "gk2",
+              "goal": "hold-position",
+              "target": "45,0",
+              "intent": "GK"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "ai.slot-goal",
+            "send": "SetAiGoal",
+            "fields": {
+              "entityId": "st2",
+              "goal": "hold-position",
+              "target": "-25,0",
+              "intent": "ST"
+            },
+            "on": "PositionAssigned"
+          },
+          {
+            "link": "goal-scored",
+            "send": "AwardPoints",
+            "fields": {
+              "points": 1,
+              "reason": "goal",
+              "who": "home"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "goal-scored",
+            "send": "AddTally",
+            "fields": {
+              "name": "goals",
+              "amount": 1,
+              "for": "home"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "goal-scored",
+            "send": "Teleport",
+            "fields": {
+              "entityId": "ball",
+              "at": "0,0",
+              "resetVelocity": true
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "goal-scored",
+            "send": "AwardPoints",
+            "fields": {
+              "points": 1,
+              "reason": "goal",
+              "who": "home"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "goal-scored",
+            "send": "AddTally",
+            "fields": {
+              "name": "goals",
+              "amount": 1,
+              "for": "home"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "goal-scored",
+            "send": "Teleport",
+            "fields": {
+              "entityId": "ball",
+              "at": "0,0",
+              "resetVelocity": true
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "goal-scored",
+            "send": "AwardPoints",
+            "fields": {
+              "points": 1,
+              "reason": "goal",
+              "who": "away"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "goal-scored",
+            "send": "AddTally",
+            "fields": {
+              "name": "goals",
+              "amount": 1,
+              "for": "away"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "goal-scored",
+            "send": "Teleport",
+            "fields": {
+              "entityId": "ball",
+              "at": "0,0",
+              "resetVelocity": true
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "rule:win-timer#1",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "time",
+              "winner": "home"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "match-full-time",
+            "send": "RecordMatchResult",
+            "fields": {
+              "homeClub": "home",
+              "awayClub": "away",
+              "homeGoals": 2,
+              "awayGoals": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "match-full-time",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "fulltime"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "post-match-morale",
+            "send": "AdjustAffinity",
+            "fields": {
+              "a": "manager",
+              "b": "board",
+              "amount": 5,
+              "reason": "matchWon"
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "TacticsChanged",
+          "LevelLoaded",
+          "ScopeStarted",
+          "PositionAssigned",
+          "PositionAssigned",
+          "PositionAssigned",
+          "PositionAssigned",
+          "Teleported",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "ZoneEntered",
+          "ScoreChanged",
+          "TallyChanged",
+          "Teleported",
+          "ZoneEntered",
+          "ScoreChanged",
+          "TallyChanged",
+          "Teleported",
+          "ZoneEntered",
+          "ScoreChanged",
+          "TallyChanged",
+          "Teleported",
+          "TimerExpired",
+          "OutcomeReached",
+          "LeagueUpdated",
+          "ScopeEnded",
+          "AffinityChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Matchday stamina cost, ability refusal and 1-1 draw: striker activates shoot costing 10 of 15 stamina (cooldown 2 s), a second shoot after cooldown is refused with 5 stamina left; one goal each leads to a 1-1 draw at full time (win-timer reason 'draw', no winner), awarding 1 point each in LeagueTable without raising board Affinity",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "awayStadium"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "match-kickoff",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "awayStadium"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "match-kickoff",
+            "send": "StartTimer",
+            "fields": {
+              "name": "match",
+              "seconds": 5400,
+              "clock": "game"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "match-kickoff",
+            "send": "AssignPositions",
+            "fields": {
+              "teamId": "home",
+              "anchor": "0,0",
+              "facing": 1
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "match-kickoff",
+            "send": "AssignPositions",
+            "fields": {
+              "teamId": "away",
+              "anchor": "0,0",
+              "facing": -1
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "match-kickoff",
+            "send": "Teleport",
+            "fields": {
+              "entityId": "ball",
+              "at": "0,0",
+              "resetVelocity": true
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "st1",
+              "abilityId": "shoot",
+              "target": "awayGoal"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "st1",
+              "attribute": "stamina",
+              "by": -10,
+              "source": "shoot"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "goal-scored",
+            "send": "AwardPoints",
+            "fields": {
+              "points": 1,
+              "reason": "goal",
+              "who": "home"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "goal-scored",
+            "send": "AddTally",
+            "fields": {
+              "name": "goals",
+              "amount": 1,
+              "for": "home"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "goal-scored",
+            "send": "Teleport",
+            "fields": {
+              "entityId": "ball",
+              "at": "0,0",
+              "resetVelocity": true
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "st1",
+              "abilityId": "shoot",
+              "target": "awayGoal"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "goal-scored",
+            "send": "AwardPoints",
+            "fields": {
+              "points": 1,
+              "reason": "goal",
+              "who": "away"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "goal-scored",
+            "send": "AddTally",
+            "fields": {
+              "name": "goals",
+              "amount": 1,
+              "for": "away"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "goal-scored",
+            "send": "Teleport",
+            "fields": {
+              "entityId": "ball",
+              "at": "0,0",
+              "resetVelocity": true
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "rule:win-timer#2",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "draw"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "match-full-time",
+            "send": "RecordMatchResult",
+            "fields": {
+              "homeClub": "home",
+              "awayClub": "away",
+              "homeGoals": 1,
+              "awayGoals": 1
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "match-full-time",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "fulltime"
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "Teleported",
+          "AbilityActivated",
+          "AttributeChanged",
+          "ZoneEntered",
+          "ScoreChanged",
+          "TallyChanged",
+          "Teleported",
+          "ZoneEntered",
+          "ScoreChanged",
+          "TallyChanged",
+          "Teleported",
+          "TimerExpired",
+          "OutcomeReached",
+          "LeagueUpdated",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Transfer market, budget refusal, contract signing and player release: a 25M bid with 20M transferBudget is refused; a 10M bid for away striker st1 succeeds, RespondTransferBid accepts it, transfer-complete spends 10M from transferBudget and signs st1 to home on 50k/wk until day 1095; ReleasePlayer then releases surplus player df2 to freeAgent",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SubmitTransferBid",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "st1",
+              "toClub": "home",
+              "fee": 25000000
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitTransferBid",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "st1",
+              "toClub": "home",
+              "fee": 10000000
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "RespondTransferBid",
+            "fields": {
+              "bidId": "bid#1",
+              "accepted": true
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "transfer-complete",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "transferBudget",
+              "amount": 10000000
+            },
+            "on": "TransferBidResolved"
+          },
+          {
+            "link": "transfer-complete",
+            "send": "SignContract",
+            "fields": {
+              "wage": 50000,
+              "expiresDay": 1095,
+              "squadRole": "firstTeam",
+              "entityId": "st1",
+              "clubId": "home"
+            },
+            "on": "TransferBidResolved"
+          },
+          {
+            "link": "scenario",
+            "send": "ReleasePlayer",
+            "fields": {
+              "entityId": "df2"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "TransferBidSubmitted",
+          "TransferBidResolved",
+          "CurrencyChanged",
+          "ContractSigned",
+          "PlayerReleased"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Calendar progression, weather roll and training queue completion: manager enqueues a 3-day finishing drill for st1; advancing through days 2, 3 and 4 via SkipTo rolls daily weather via weather.roll and advances the queue via daily-advance; on day 4 QueueItemDone triggers training-done to apply trainingFinishingBoost (+1 finishing, forever) and queues.pop clears the completed drill",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "st1",
+              "queue": "training",
+              "defId": "trainingFinishingBoost",
+              "cost": 3,
+              "front": true
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SkipTo",
+            "fields": {
+              "day": 2,
+              "timeOfDay": 9
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "daily-advance",
+            "send": "AdvanceQueue",
+            "fields": {
+              "amount": 1,
+              "holder": "st1",
+              "queue": "training"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "weather.roll",
+            "send": "SetWeather",
+            "fields": {
+              "kind": "rain",
+              "day": 2
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "SkipTo",
+            "fields": {
+              "day": 3,
+              "timeOfDay": 9
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "daily-advance",
+            "send": "AdvanceQueue",
+            "fields": {
+              "amount": 1,
+              "holder": "st1",
+              "queue": "training"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "weather.roll",
+            "send": "SetWeather",
+            "fields": {
+              "kind": "rain",
+              "day": 3
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "SkipTo",
+            "fields": {
+              "day": 4,
+              "timeOfDay": 9
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "daily-advance",
+            "send": "AdvanceQueue",
+            "fields": {
+              "amount": 1,
+              "holder": "st1",
+              "queue": "training"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "weather.roll",
+            "send": "SetWeather",
+            "fields": {
+              "kind": "rain",
+              "day": 4
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "training-done",
+            "send": "ApplyEffect",
+            "fields": {
+              "source": "training",
+              "effectId": "trainingFinishingBoost",
+              "target": "st1"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "st1",
+              "queue": "training"
+            },
+            "on": "QueueItemDone"
+          }
+        ],
+        "events": [
+          "QueueChanged",
+          "DayStarted",
+          "WeatherChanged",
+          "DayStarted",
+          "WeatherChanged",
+          "DayStarted",
+          "QueueItemDone",
+          "WeatherChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "QueueChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Press conference dialogue, board objectives and manager progression: starting pre-match-presser and picking back-players sets WorldFlags.backedSquad, advances narrative time by 15 minutes, and triggers the next node's DialogueDefs.sends to raise manager-squad Affinity; completing the winLeague board objective and granting XP and continentalProBadge persist in saved Profile and ObjectiveState",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "pre-match-presser"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "back-players"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dialogue.set-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "backedSquad",
+              "value": true
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 15,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "trigger:DialogueDefs.presser-squad-pleased",
+            "send": "AdjustAffinity",
+            "fields": {
+              "a": "manager",
+              "b": "squad",
+              "amount": 2,
+              "reason": "presser"
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "scenario",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "winLeague",
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "GrantXP",
+            "fields": {
+              "playerId": "p1",
+              "amount": 500,
+              "reason": "seasonTarget"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "continentalProBadge"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "DialogueLine",
+          "LineChosen",
+          "DialogueLine",
+          "WorldFlagChanged",
+          "TimeAdvanced",
+          "AffinityChanged",
+          "ObjectiveCompleted",
+          "Unlocked"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

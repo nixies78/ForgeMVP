@@ -1,0 +1,541 @@
+{
+  "id": "clash-of-clans",
+  "judge": "Claude (Claude Code subagent)",
+  "inputs": {
+    "haiku": {
+      "checker": {
+        "errors": 0,
+        "warnings": 1,
+        "notes": 29,
+        "scenarios": "6/6 pass",
+        "modules": "20/68",
+        "systems": "33/81 (41%)"
+      },
+      "tuning": "10 of 10 tables tuned, 0 problems",
+      "score": 5,
+      "fit": 55,
+      "extensions": 0
+    },
+    "gemini": {
+      "checker": {
+        "errors": 0,
+        "warnings": 2,
+        "notes": 26,
+        "scenarios": "6/6 pass",
+        "modules": "30/68",
+        "systems": "43/81 (53%)"
+      },
+      "tuning": "14 of 14 tables tuned, 0 problems",
+      "score": 7,
+      "fit": 75,
+      "extensions": 0
+    }
+  },
+  "rubric": {
+    "haiku": {
+      "valid": 5,
+      "coverage": 2,
+      "modelUse": 3,
+      "gapAccuracy": 3,
+      "gapDepth": 3,
+      "settingsQuestions": 4,
+      "honestScore": 4,
+      "total": 24,
+      "note": "Clean checker run, but the passes are hollow. Scenarios 1 and 3 claim 30 s and 20 s timers; because of the Enqueue cost bug the items finish after one 1 s tick. Scenario 2 claims gold piles up in storage, but only Machines.made changes and Inventories stay the same. The raid injects 50 Died events for walls, so no combat runs, and walls do not count toward destruction in the real game. payout-table gives the defender the attacker's 3 stars. Builds and training stop while the player is offline (offline-catch-up runs only RunMachines). The machines timer fires both its own link and production.tick. Good find: RunMachines has no owner. One false gap (loot cannot be written) and one false claim (collectors push to the owner). Its 5/55 is close to the verified picture."
+    },
+    "gemini": {
+      "valid": 5,
+      "coverage": 4,
+      "modelUse": 4,
+      "gapAccuracy": 4,
+      "gapDepth": 3,
+      "settingsQuestions": 4,
+      "honestScore": 3,
+      "total": 27,
+      "note": "Broader and more honest scenarios. Building placement checks overlap and wallets. A real-clock upgrade timer runs. The raid goes Hit -> ApplyEffect -> Kill -> Died, with bounty and stars. Rage reverts after its timer. Clans have ranks and a refused rank change. expectState checks are mostly real. Weaknesses: scenario 2 proves nothing about training time (the Enqueue cost of 20 is lost to the bug). offline-barracks finishes one troop however long the player was away. collect-resource pays a flat 50 per ItemProduced event (6 hours of a mine gives 50 gold). The upgrade timer starts with no cost check, and UpgradeStructure is silently refused at the end. Timers and Machines are not saved. payout-formula is hard-coded to p1. Hazards, shop, research and progression are switched on but never driven. No false gaps, several partly true ones. 7/75 is too high given the core faults the probe found."
+    }
+  },
+  "better": "gemini",
+  "betterWhy": "Gemini drives more of the game through real command chains (combat, upgrades, spells, clans, cancel and refusals) and checks final state, so more of its passes mean something. All its gaps are true or partly true. Haiku's layout is thinner: it injects deaths instead of fighting, its storage and timing claims are false, and its loot gap is false. Haiku's self-score is more honest, but that does not make up the difference.",
+  "claims": [
+    {
+      "from": "both",
+      "kind": "gap",
+      "text": "Raids attack a snapshot of another player's saved base; no command copies a saved base into a raid instance.",
+      "verdict": "true",
+      "evidence": "CreateInstance only inserts an Instances row {levelId, group, difficulty, players: []}. It copies no Structures or Tiles, and no command reads another owner's Structures into an instance."
+    },
+    {
+      "from": "haiku",
+      "kind": "gap",
+      "text": "RunMachines has no owner, so one player's offline catch-up runs every machine in the world.",
+      "verdict": "true",
+      "evidence": "RunMachines effect: forEach default(Machines, []) with no owner filter. Judge probe: a p2 machine made 1200 when p1 came back from 21600 s offline."
+    },
+    {
+      "from": "haiku",
+      "kind": "gap",
+      "text": "Storage cap: ItemDefs.stack is one number and cannot rise with town hall level. There is no collect command, and collectors push straight to the owner.",
+      "verdict": "partly",
+      "evidence": "True that caps are static: ItemDefs.stack and CurrencyDefs.max are single numbers. Worse, neither is enforced: AddItem and GrantCurrency never clamp (probe: max 1000, a grant of 5000 gives 5100). False that collectors push to the owner: RunMachines only updates Machines.made and nothing moves output into Inventories or Wallets (probe: made 1200, inventory unchanged)."
+    },
+    {
+      "from": "haiku",
+      "kind": "gap",
+      "text": "Loot cannot be written: TransferItems takes a fixed list and no expression builds a percentage-based list.",
+      "verdict": "false",
+      "evidence": "With the economy module (currencies in Wallets), a link on Died or OutcomeReached can send SpendCurrency to the defender and GrantCurrency to the attacker, with amount expr floor(Wallets[def]['gold'].amount * pct). Both take computed amounts. Haiku only made it hard by modelling gold as items."
+    },
+    {
+      "from": "haiku",
+      "kind": "gap",
+      "text": "When the builder queue is full, Enqueue is refused and nothing waits for a free builder.",
+      "verdict": "partly",
+      "evidence": "Queue items do wait behind the head if the limit is set above the builder count. The real limit is that a queue has one head, so two builders cannot work at once (see the parallel-heads gap)."
+    },
+    {
+      "from": "haiku",
+      "kind": "gap",
+      "text": "Queue limit is set only in state; no command sets it from the town hall level.",
+      "verdict": "true",
+      "evidence": "Only Enqueue, CancelQueued and PopQueue write Queues. Enqueue keeps default(old.limit, 0), and no command sets limit."
+    },
+    {
+      "from": "both",
+      "kind": "gap",
+      "text": "Unity: saves kept online across devices are partial, and a persistent backend is a build.",
+      "verdict": "true",
+      "evidence": "Checker warnings: [ports] Unity can only partly do saves kept online across devices. The note says the adapter must provide the persistent server world."
+    },
+    {
+      "from": "haiku",
+      "kind": "gap",
+      "text": "No rule takes trophies from the loser of a raid.",
+      "verdict": "partly",
+      "evidence": "A link on OutcomeReached can send AwardPoints with negative points (there is no refuse). But the outcome sent by win-conditions or win-tally-target leaves loser empty (check.js testConditions; win-tally-target sets only winner), so such a link cannot name the losing player."
+    },
+    {
+      "from": "gemini",
+      "kind": "gap",
+      "text": "Weighted housing capacity: queues and inventories limit slot or item count, not housing space per troop.",
+      "verdict": "true",
+      "evidence": "The Enqueue refuse counts items against limit. Inventories have no capacity and ItemDefs has no weight field. A link cannot refuse a player's command."
+    },
+    {
+      "from": "gemini",
+      "kind": "gap",
+      "text": "StructureDefs has no buildSeconds; PlaceStructure and UpgradeStructure apply at once, with no timed construction gated by builders.",
+      "verdict": "partly",
+      "evidence": "There is no construction state or builder cap in building. But StructureDefs.tuning can carry buildSeconds, and a timed state can be built from tags plus a timer or queue (as Haiku did). A real extra gap: UpgradeStructure charges on completion, so pay-now-finish-later cannot be written (probe G-C: the timer ran with no check and the upgrade was refused silently at the end)."
+    },
+    {
+      "from": "gemini",
+      "kind": "gap",
+      "text": "AiDefs and FindPath are opaque in the dry run, and EffectDefs has no multiplier-by-tag (Wall Breaker vs walls).",
+      "verdict": "partly",
+      "evidence": "True: FindPath has no effect in core.json. Partly: EffectDefs.triggers (on event, if, send) can apply a bonus effect when hasTag(target, 'wall'), so a tag bonus can be written without a multiplier field."
+    },
+    {
+      "from": "gemini",
+      "kind": "gap",
+      "text": "QueueResearch, FeedResearch and SendChat have no modelled effects.",
+      "verdict": "true",
+      "evidence": "core.json: QueueResearch, FeedResearch and SendChat have no effect (opaque in the dry run). The lab timer could instead be a queue, which has its own faults."
+    },
+    {
+      "from": "gemini",
+      "kind": "gap",
+      "text": "payout-formula cannot easily read both attacker and defender trophy counts for a trophy offer.",
+      "verdict": "partly",
+      "evidence": "payout-formula reads any listed data (Wallets), so both counts are readable if the defender's id is known. The outcome event does not name the defender, and forEach rows see earlier rows' grants (probe), so a two-sided exchange skews."
+    },
+    {
+      "from": "gemini",
+      "kind": "gap",
+      "text": "communication bundles voice chat with text input; Unity roles assume Netcode NetworkBehaviour rather than an async REST backend.",
+      "verdict": "true",
+      "evidence": "modules.communication.needs = [voice-chat, text-input] (Unity warning). roles map rules-authority and match-state to NetworkBehaviour and NetworkVariables."
+    },
+    {
+      "from": "haiku",
+      "kind": "cannot",
+      "text": "Scenario 2 / strengths: collectors work while away, so gold and elixir pile up in storage.",
+      "verdict": "false",
+      "evidence": "Its expectState is only count(Machines) == 2. Probe H-B: after 21600 s Machines.made = 1200 and Inventories are unchanged. Nothing reacts to ItemProduced."
+    },
+    {
+      "from": "haiku",
+      "kind": "cannot",
+      "text": "Scenarios 1 and 3: the builder queue takes 30 real seconds; training takes 20 seconds.",
+      "verdict": "false",
+      "evidence": "The Enqueue cost is lost (QueueProgress.cost = 1), so QueueItemDone fires on the first 1 s tick. Visible in scenario 1's sent list: RemoveTag after one AdvanceQueue."
+    },
+    {
+      "from": "haiku",
+      "kind": "cannot",
+      "text": "Strengths: the village time runs while the player is away (builder and training queues).",
+      "verdict": "false",
+      "evidence": "offline-catch-up sends only RunMachines. Builder and army queues advance only on the build-tick timer, which runs while someone is online. Builds and training stop offline."
+    },
+    {
+      "from": "gemini",
+      "kind": "cannot",
+      "text": "Strengths and scenario 2: queues + resets cleanly model barracks offline catch-up; the 20 s training cost is honoured.",
+      "verdict": "false",
+      "evidence": "Probe G-B: three barbarians queued and 21600 s offline gives one barbarian. AdvanceQueue completes one head and resets progress to 0. The cost of 20 was dropped to 1 at Enqueue."
+    },
+    {
+      "from": "gemini",
+      "kind": "cannot",
+      "text": "Scenario 1: RecipeDefs production grants Gold to the player.",
+      "verdict": "partly",
+      "evidence": "A link grants a flat 50 per ItemProduced event. ItemProduced carries no count, so RunMachines 21600 s (made 2160) still grants 50 (probe G-H)."
+    },
+    {
+      "from": "both",
+      "kind": "extension",
+      "text": "Zero extensions used.",
+      "verdict": "true",
+      "evidence": "Both files: extensions [] and checker extensionCount 0. The missing features are recorded as gaps instead."
+    }
+  ],
+  "missPass": {
+    "checked": [
+      "Ordering: production.tick reacts to any timer named machines, on top of a game link on the same timer (Haiku runs RunMachines twice per tick, with no checker warning). After a 3-star win, win-timer's DeclareOutcome is refused, which is correct.",
+      "Values fixed at spawn: UpgradeStructure changes Structures.structureId only. The entity keeps its lv1 defId and health (probe G-D: defId goldMine, health 400 after upgrading to a def with a 900-health body).",
+      "Clamps and refusals: GrantCurrency ignores CurrencyDefs.max and AddItem ignores ItemDefs.stack. AdvanceQueue accepts a negative amount. UpgradeStructure at the end of a timer is refused silently after the wait.",
+      "Fields that name the wrong thing: both layouts use the literal side 'attacker' for tallies and outcome, so concurrent raids share one tally. Haiku's payout-table pays the defender the attacker's stars, and Gemini's payout-formula is hard-coded to p1.",
+      "Save and session rules: a round ending clears every unscoped Timer (village timers) and every round-lifetime entity. The forget cascade then deletes saved Structures and Machines. ClockState.realNow is per match while Presence.lastSeen is saved, which gives negative offline seconds. Nothing sends PlayerSeen on login or logout.",
+      "Dry-run limits: FindPath, QueueResearch, FeedResearch and SendChat are opaque. Haiku injects Died instead of fighting. Queue timing passes are hollow because of the Enqueue cost bug, so the checker cannot show build or training durations."
+    ],
+    "found": 12
+  },
+  "coreProbe": {
+    "queues": "Faults: Enqueue into an empty queue drops its cost; items carry no cost of their own (the next item inherits the last); overflow progress is thrown away; only one head (no parallel builders).",
+    "clock": "Fault: realNow is \"since the match began\" (ClockState lifetime match) but lastSeen is saved, so offline seconds go negative in a new session (probe P5: -49970). Round-lifetime Timers are cleared by a raid round end.",
+    "forEach": "Not a snapshot: later forEach rows see earlier rows' commands (probe: 1000 then 2000). This matters for two-sided trophy exchanges.",
+    "outcome": "Fault: Outcome is one game-keyed row, refused once set. A second raid in the same match (Haiku) or round (Gemini) cannot be decided. There is no per-instance or per-player result.",
+    "lifetimes": "Fault: ending a round removes round-lifetime EntityRegistry rows, and forgetEntity then deletes saved Structures and Machines keyed by those entities (probes P6 and P7)."
+  },
+  "merged": {
+    "score": 4,
+    "fitPercent": 45,
+    "verdict": "strains",
+    "summary": "v1.2 has the right building blocks for Clash of Clans: placement with footprints and costs, queues, machines, the real clock and OfflineTimePassed, timed effects, tallies with win and payout rules, instances and groups. Both layouts lay out the core loop with no extensions. But the probes show the village loop is broken underneath. Enqueue loses its cost, so every build and training timer finishes in one tick. Offline catch-up finishes one queue item and drops the rest. Collectors never deliver what they make. Ending a raid round wipes every saved building through the entity-forget cascade. Only one raid outcome can exist per match. The async raid against another player's saved base has no snapshot command. Several of these are core bugs, not design limits, so fixing them would raise the fit sharply.",
+    "settings": {
+      "view": "isometric",
+      "camera": "free",
+      "platform": [
+        "mobile"
+      ],
+      "input": [
+        "touch"
+      ],
+      "session": [
+        "minutes",
+        "open"
+      ],
+      "save": "server",
+      "world": [
+        "save",
+        "shared"
+      ],
+      "time": [
+        "realtime",
+        "real-world"
+      ],
+      "players": "massive"
+    },
+    "gaps": [
+      {
+        "text": "Enqueue into an empty queue drops its cost: the QueueProgress step tests count(items) == 0 after the Queues step has already appended the item, so it is skipped. Cost defaults to 1 and every build or training item finishes on the first tick.",
+        "foundBy": [
+          "judge"
+        ],
+        "severity": "high",
+        "shownBy": "Probe Q1: Enqueue cost 30, then AdvanceQueue 1, gives QueueItemDone with QueueProgress.cost 1. Haiku scenarios 1 and 3 and Gemini scenario 2 pass only because of this."
+      },
+      {
+        "text": "Queue items carry no cost of their own: Queues.items are bare definition ids, and after PopQueue the next head inherits the previous QueueProgress.cost.",
+        "foundBy": [
+          "judge"
+        ],
+        "severity": "high",
+        "shownBy": "Probe Q2: items costing 5 and 50 both finish after 5 progress each."
+      },
+      {
+        "text": "AdvanceQueue completes at most one item per call and resets progress to 0, so surplus progress is lost. Offline catch-up (AdvanceQueue amount = seconds away) finishes one troop however long the player was gone. A negative amount is also accepted.",
+        "foundBy": [
+          "judge"
+        ],
+        "severity": "high",
+        "shownBy": "Probe G-B: 3 barbarians and 21600 s offline gives 1 barbarian. Probe Q3: amount 21600 finishes one of three items."
+      },
+      {
+        "text": "A queue has one head, so N builders working in parallel cannot be one queue with limit N. Each builder needs its own queue, and nothing assigns a free one.",
+        "foundBy": [
+          "haiku",
+          "judge"
+        ],
+        "severity": "medium",
+        "shownBy": "Haiku's builders queue (limit 2): only the head advances on build-tick. Haiku's scenario 6 shows the refusal when full."
+      },
+      {
+        "text": "Ending a round clears round-lifetime EntityRegistry, and forgetEntity then deletes every entity-keyed row of those entities, including saved Structures and Machines. A raid ending wipes the persistent villages.",
+        "foundBy": [
+          "judge"
+        ],
+        "severity": "high",
+        "shownBy": "Probes P6 (Haiku, Structures saved) and P7 (Gemini, Structures saved): after StartScope and EndScope round, Structures, EntityRegistry and Machines are all gone."
+      },
+      {
+        "text": "Timers default to round lifetime, so a raid round ending clears every village timer with no scope (collector tick, build tick, upgrade timers). There is no rule that real-clock village timers outlive a round.",
+        "foundBy": [
+          "judge"
+        ],
+        "severity": "medium",
+        "shownBy": "Probe H-C: Haiku's machines and build-tick timers are gone after EndScope round, and nothing fires in a 5 s wait."
+      },
+      {
+        "text": "There is no wall clock across sessions: ClockState.realNow counts from the start of the match (lifetime match), but Presence.lastSeen is saved, so OfflineTimePassed.seconds can be negative in a new session. AdvanceQueue then sets negative progress.",
+        "foundBy": [
+          "judge"
+        ],
+        "severity": "medium",
+        "shownBy": "Probe P5: lastSeen 50000 and realNow 30 give OfflineTimePassed -49970 and QueueProgress -49970 (Gemini offline-barracks)."
+      },
+      {
+        "text": "Nothing sends PlayerSeen at login or logout. The resets module has no default links, and neither layout wires PlayerJoined or PlayerLeft to PlayerSeen, so OfflineTimePassed never fires in play.",
+        "foundBy": [
+          "judge"
+        ],
+        "severity": "medium",
+        "shownBy": "core.json modules.resets.links = [] and no system reacts with PlayerSeen. Haiku injects OfflineTimePassed directly, and Gemini sends PlayerSeen by hand in scenario 2."
+      },
+      {
+        "text": "Outcome is one game-keyed row and DeclareOutcome is refused once it is set. Only one raid can be decided per match (or round), and there is no per-instance or per-attacker outcome. Concurrent raids also share the literal side tallies ('attacker').",
+        "foundBy": [
+          "judge"
+        ],
+        "severity": "high",
+        "shownBy": "Probe H-D: a second raid's DeclareOutcome is REFUSED. Probe G-E: after a 3-star win, win-timer is refused in the same round."
+      },
+      {
+        "text": "Raids target a snapshot of another player's saved base, but CreateInstance records only a levelId and no command copies an owner's Structures into an instance. There are also no shields and no defence log for the offline defender.",
+        "foundBy": [
+          "haiku",
+          "gemini"
+        ],
+        "severity": "high",
+        "shownBy": "Haiku scenario 4 hand-writes the defender Structures. Gemini scenario 3 uses levelId base-def1."
+      },
+      {
+        "text": "Machine output never reaches a wallet or inventory, and ItemProduced has no count. A link sees one event per RunMachines call however many items were made, so collector income and offline income cannot be paid correctly.",
+        "foundBy": [
+          "judge"
+        ],
+        "severity": "high",
+        "shownBy": "Probe H-B: made 1200, inventory unchanged. Probe G-H: 21600 s gives made 2160 but only one ItemProduced, worth 50 gold."
+      },
+      {
+        "text": "RunMachines has no owner or machine filter, so one player's offline catch-up runs every village's machines.",
+        "foundBy": [
+          "haiku"
+        ],
+        "severity": "medium",
+        "shownBy": "Probe H-B: p2's machine also made 1200 on p1's OfflineTimePassed."
+      },
+      {
+        "text": "Storage caps are static and not enforced. CurrencyDefs.max and ItemDefs.stack are single numbers that cannot rise with town hall level, and GrantCurrency and AddItem never clamp to them.",
+        "foundBy": [
+          "haiku",
+          "judge"
+        ],
+        "severity": "medium",
+        "shownBy": "Probe G-F: CurrencyDefs.max 1000 and GrantCurrency 5000 give a balance of 5100."
+      },
+      {
+        "text": "There is no weighted capacity for housing space (Barbarian 1, Giant 5) in army queues or inventories.",
+        "foundBy": [
+          "gemini"
+        ],
+        "severity": "medium",
+        "shownBy": "The Enqueue refuse counts items. Gemini scenarios 2 and 3."
+      },
+      {
+        "text": "Construction and upgrade timing: StructureDefs has no build time, PlaceStructure and UpgradeStructure apply at once, and UpgradeStructure charges on completion. Pay-now-finish-later cannot be written without double charging or a silent refusal at the end.",
+        "foundBy": [
+          "gemini",
+          "judge"
+        ],
+        "severity": "medium",
+        "shownBy": "Probe G-C: the upgrade timer started with 0 elixir, and after 60 s UpgradeStructure was REFUSED and the building stayed lv1."
+      },
+      {
+        "text": "An upgrade does not refresh the building's body. StructureUpgraded leaves the entity's defId and spawn-time attributes (health) at lv1, and no reaction re-spawns or rescales it.",
+        "foundBy": [
+          "judge"
+        ],
+        "severity": "medium",
+        "shownBy": "Probe G-D: after the upgrade to a def whose entityDef has 900 health, EntityRegistry.defId is still goldMine and health is 400."
+      },
+      {
+        "text": "Queue limits (builders, army camp) can only be set in state, and no command raises them with town hall level.",
+        "foundBy": [
+          "haiku"
+        ],
+        "severity": "low",
+        "shownBy": "Only Enqueue, CancelQueued and PopQueue write Queues. Enqueue keeps old.limit."
+      },
+      {
+        "text": "AI targeting, pathfinding, research and chat are opaque in the dry run (FindPath, QueueResearch, FeedResearch and SendChat have no effect), so troop targeting, the lab and clan chat cannot be proved.",
+        "foundBy": [
+          "gemini"
+        ],
+        "severity": "medium",
+        "shownBy": "Gemini scenarios 3 and 4 inject Hit events, and scenario 6 cannot check chat. Haiku injects Died."
+      },
+      {
+        "text": "Outcomes from win-conditions and win-tally-target leave loser empty and carry no per-player results, so a trophy loss for the defender or a two-sided trophy exchange cannot find the loser.",
+        "foundBy": [
+          "haiku",
+          "gemini",
+          "judge"
+        ],
+        "severity": "low",
+        "shownBy": "check.js testConditions sets loser ''. win-tally-target sets only winner. Haiku's trophyLossCap is unused."
+      },
+      {
+        "text": "forEach link rows are not a snapshot: later rows see earlier rows' commands, so a per-player payout that reads both players' trophies skews.",
+        "foundBy": [
+          "judge"
+        ],
+        "severity": "low",
+        "shownBy": "Probe P4: two rows granting Wallets[p1].trophies give 1000 and then 2000."
+      },
+      {
+        "text": "A system reaction can silently duplicate a game link. production.tick runs RunMachines on any timer named 'machines' (seconds = event.data or 1), so a game that also links that timer runs machines twice, and the checker gives no warning.",
+        "foundBy": [
+          "judge"
+        ],
+        "severity": "low",
+        "shownBy": "Probe H-A: each machines tick sends RunMachines 60 (machines-tick) and RunMachines 1 (production.tick)."
+      },
+      {
+        "text": "A weapon's bonus against a target tag (Wall Breaker against walls) has no multiplier field. It needs EffectDefs.triggers with a hasTag test.",
+        "foundBy": [
+          "gemini"
+        ],
+        "severity": "low",
+        "shownBy": "EffectDefs fields include resistedBy and triggers but no per-tag multiplier."
+      },
+      {
+        "text": "Unity mapping: cloud saves are partial, the persistent backend is an adapter, communication pulls in voice chat for text-only clan chat, and roles assume Netcode NetworkBehaviour rather than an async mobile backend.",
+        "foundBy": [
+          "haiku",
+          "gemini"
+        ],
+        "severity": "low",
+        "shownBy": "Checker warnings for both files. roles.rules-authority.unity and roles.match-state.unity."
+      }
+    ],
+    "extensionsNeeded": [
+      "Copying a player's saved base (Structures, Tiles, defences) into a raid instance as a read-only snapshot",
+      "Per-instance (per-raid) outcome and results, so many raids can end independently in one shared world",
+      "Weighted capacity (housing space) for queues and inventories"
+    ],
+    "recommendations": [
+      "Fix Enqueue: test the queue length before appending (or use old.items in the QueueProgress step), and store each item's cost in the queue so PopQueue can load the next head's cost.",
+      "Let AdvanceQueue carry surplus progress over to the next items (finish several per call), and refuse or clamp negative amounts.",
+      "Stop forgetEntity from deleting saved data, or give EntityRegistry rows their own scope so village bodies outlive a raid round while troops do not.",
+      "Give a timer's default lifetime a saved option for real-clock timers, and define realNow as a wall clock that survives sessions (or save ClockState in games with the real-world time setting).",
+      "Add default resets links (PlayerJoined -> PlayerSeen online true, PlayerLeft -> PlayerSeen online false).",
+      "Add a count to ItemProduced and an optional output target on RunMachines (the owner's wallet, inventory or the machine buffer), with an owner filter, and a collect command that moves the buffer to the owner.",
+      "Make GrantCurrency and AddItem clamp to CurrencyDefs.max and ItemDefs.stack, and let the cap read from a level or structure field.",
+      "Add an Outcome keyed by instance (or a results list per player), and fill loser from the win rule's other side.",
+      "Add build seconds to StructureDefs and a pay-at-start, finish-later mode for UpgradeStructure, and refresh the entity when its structure upgrades.",
+      "Add a snapshot form of CreateInstance that copies an owner's saved Structures.",
+      "Warn when a game link and a system reaction both fire on the same timer name."
+    ],
+    "genrePattern": {
+      "genre": "Mobile base-building strategy with asynchronous PvP raids",
+      "signatureMechanics": [
+        "Placing and upgrading buildings on a grid, with real-time build timers and a limited number of builders",
+        "Collectors and capped storages that keep producing while the player is offline",
+        "Troop training queues limited by army camp housing space",
+        "Timed raids (3 minutes) against a snapshot of another player's base, scored by destruction stars, with loot and trophies",
+        "Clans with ranks, chat and troop donations"
+      ],
+      "modulesThatMatter": [
+        "building",
+        "tilemap",
+        "queues",
+        "production",
+        "resets",
+        "economy",
+        "instances",
+        "combat",
+        "abilities",
+        "ai",
+        "pathfinding",
+        "tallies",
+        "scoring",
+        "win",
+        "groups",
+        "communication"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players build and upgrade a base on a grid, and do buildings take real time to finish?",
+        "Does the game keep going while the player is offline (collectors, timers, training)?",
+        "Do resources pile up in storage buildings with a cap that grows as you upgrade?",
+        "Do you train units in a queue, limited by how much space they take up?",
+        "Do players attack other players' bases while those players are offline?",
+        "Is an attack scored by how much of the base is destroyed (stars or percent), with loot taken from the defender?",
+        "Can players join clans with ranks, chat and shared help?"
+      ],
+      "missingSettings": [
+        "An asynchronous player-versus-player option (attacking saved bases of offline players) in the players setting",
+        "A world option for many private persistent bases on one server that meet only in raids",
+        "A setting for real-time timers that a premium currency can speed up"
+      ]
+    }
+  },
+  "disagreements": [
+    {
+      "topic": "Builders",
+      "haiku": "One builders queue per player with limit = number of builders, advanced by a 1 s real-clock tick.",
+      "gemini": "One real-clock timer per upgrade, no builder cap.",
+      "resolved": "Neither works fully. A queue has one head (no parallel builders), and the Enqueue cost bug makes every build one tick long. Timers run in parallel but cannot cap builders or charge at the start. The model needs per-builder queues or a worker-count queue."
+    },
+    {
+      "topic": "Resources",
+      "haiku": "Gold and elixir as stackable items. The stack is the storage cap, and loot cannot be written.",
+      "gemini": "Currencies in Wallets. A flat GrantCurrency on each ItemProduced.",
+      "resolved": "Currencies are the better fit: loot can be written with SpendCurrency and GrantCurrency. Neither approach enforces a cap, and ItemProduced has no count, so neither pays the right income."
+    },
+    {
+      "topic": "Raid scoring",
+      "haiku": "A destruction tally of 2% per building, win-conditions at 100, payout-table grades.",
+      "gemini": "Destruction points, star tallies (town hall, 50, 100), win-any of win-tally-target and win-timer, payout-formula trophies.",
+      "resolved": "Gemini's design is closer to the game and runs real combat. Both rely on a literal 'attacker' side and a single Outcome, so only one raid per match or round can end."
+    },
+    {
+      "topic": "World setting",
+      "haiku": "save",
+      "gemini": "shared",
+      "resolved": "Both apply: each village is a server save, and clans and matchmaking are a shared world. The catalogue has no async PvP option."
+    },
+    {
+      "topic": "Offline progress",
+      "haiku": "Only collectors catch up (RunMachines). Builds and training stop offline.",
+      "gemini": "The barracks queue catches up through AdvanceQueue on OfflineTimePassed. Upgrades use real-clock timers.",
+      "resolved": "Gemini covers more, but AdvanceQueue finishes one item per call, timers are not saved, and nothing sends PlayerSeen in play."
+    },
+    {
+      "topic": "Score",
+      "haiku": "5 / 55% strains",
+      "gemini": "7 / 75% strains",
+      "resolved": "4 / 45% strains. The core bugs found in the probe (queue cost, overflow, forget cascade, single Outcome) make the village loop unreliable, even though the building blocks exist."
+    }
+  ]
+}

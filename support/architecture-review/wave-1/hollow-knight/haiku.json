@@ -1,0 +1,3501 @@
+{
+  "id": "hollow-knight",
+  "name": "Hollow Knight",
+  "type": "Metroidvania: one connected underground kingdom of rooms, opened by abilities and bosses",
+  "preset": "adventure_rpg",
+  "engine": "unity",
+  "players": "1",
+  "summary": "The Knight explores a connected underground kingdom room by room, fights with a nail that fills a soul meter on every hit, heals by spending soul, and is opened up by abilities (double jump, dash) bought or found on the way and by boss arenas. Death drops the Knight's geo as a shade to recover, and the Knight respawns at the last bench, where resting also saves.",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 1)"
+  },
+  "settings": {
+    "view": "side",
+    "camera": [
+      "follow",
+      "room"
+    ],
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "checkpoint",
+    "world": "save",
+    "time": "realtime",
+    "players": "solo"
+  },
+  "modules": [
+    "vitals",
+    "motion",
+    "combat",
+    "ai",
+    "hazards",
+    "encounters",
+    "levels",
+    "interaction",
+    "dialogue",
+    "inventory",
+    "pickups",
+    "economy",
+    "shop",
+    "triggers",
+    "progression",
+    "win"
+  ],
+  "strategies": [
+    "move-platformer",
+    "calc-add-multiply",
+    "win-final-level"
+  ],
+  "ruleSettings": {
+    "win-final-level": {
+      "finalLevel": "radiance-arena",
+      "side": "player"
+    }
+  },
+  "lifetimes": {
+    "Wallets": "saved",
+    "Inventories": "saved",
+    "AttributeState": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "GrantedAbilities": {
+      "default": "entity",
+      "player": "saved"
+    },
+    "ActiveEffects": {
+      "default": "entity",
+      "player": "round"
+    },
+    "Tags": {
+      "default": "entity",
+      "player": "round"
+    },
+    "LifeState": {
+      "default": "entity",
+      "player": "round"
+    },
+    "Motion": {
+      "default": "entity",
+      "player": "round"
+    }
+  },
+  "needs": [
+    "two-d"
+  ],
+  "tags": {
+    "events": {
+      "Hit": [
+        "trigger"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      }
+    },
+    {
+      "use": "levels.start-encounter",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "event.scope == 'round' and default(LevelDefs[event.id].encounter, '') != ''"
+      },
+      "map": {
+        "encounterId": "LevelDefs[event.id].encounter"
+      }
+    },
+    {
+      "use": "encounters.clear-level",
+      "if": {
+        "reads": [
+          "LevelState"
+        ],
+        "test": "LevelState['main'].levelId != ''"
+      },
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      }
+    },
+    {
+      "id": "enemy-bounty",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "EntityDefs"
+        ],
+        "test": "event.by == 'hornet' and default(EntityDefs[event.defId].bounty, 0) > 0"
+      },
+      "send": "GrantCurrency",
+      "map": {
+        "playerId": "'p1'",
+        "currency": "'geo'",
+        "amount": "EntityDefs[event.defId].bounty"
+      }
+    },
+    {
+      "id": "pogo-bounce",
+      "on": "Hit",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.abilityId == 'nail-pogo' and hasTag(event.source, 'player')"
+      },
+      "send": "ApplyForce",
+      "map": {
+        "entityId": "event.source",
+        "force": "12"
+      },
+      "order": 4
+    },
+    {
+      "id": "nail-damage",
+      "on": "Hit",
+      "if": {
+        "reads": [
+          "WeaponDefs",
+          "Tags"
+        ],
+        "test": "hasTag(event.source, 'player')"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "WeaponDefs[event.weaponId].damageEffect",
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "order": 2
+    },
+    {
+      "id": "soul-on-hit",
+      "on": "Hit",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.source, 'player')"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "'soulOnHit'",
+        "target": "event.source",
+        "source": "event.target"
+      },
+      "order": 3
+    },
+    {
+      "id": "thorns-hurt",
+      "on": "HazardTriggered",
+      "if": {
+        "reads": [
+          "HazardDefs",
+          "Tags"
+        ],
+        "test": "not hasTag(event.victim, 'invulnerable')"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "HazardDefs[event.hazardId].effect",
+        "target": "event.victim",
+        "source": "event.entityId"
+      }
+    },
+    {
+      "id": "hit-iframes",
+      "on": "EffectApplied",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.effectId in ['crawlBite', 'thornHit'] and hasTag(event.target, 'player')"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "'iframes'",
+        "target": "event.target",
+        "source": "event.target"
+      }
+    },
+    {
+      "id": "hornet-dies-drops-shade",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Tags",
+          "Wallets"
+        ],
+        "test": "hasTag(event.entityId, 'player')"
+      },
+      "sends": [
+        {
+          "send": "SpendCurrency",
+          "map": {
+            "playerId": "'p1'",
+            "currency": "'geo'",
+            "amount": "Wallets['p1']['geo'].amount"
+          }
+        },
+        {
+          "send": "AddItem",
+          "map": {
+            "containerId": "'shade-p1'",
+            "itemId": "'geo-shade'",
+            "count": "Wallets['p1']['geo'].amount"
+          }
+        },
+        {
+          "send": "DropItem",
+          "map": {
+            "containerId": "'shade-p1'",
+            "itemId": "'geo-shade'",
+            "count": "Wallets['p1']['geo'].amount",
+            "at": "'death-site'"
+          }
+        }
+      ],
+      "order": 1
+    },
+    {
+      "id": "respawn-at-bench",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Tags",
+          "WorldFlags"
+        ],
+        "test": "hasTag(event.entityId, 'player')"
+      },
+      "sends": [
+        {
+          "send": "Revive",
+          "map": {
+            "entityId": "event.entityId",
+            "health": "'max'"
+          }
+        },
+        {
+          "send": "Teleport",
+          "map": {
+            "entityId": "event.entityId",
+            "at": "default(WorldFlags['lastBench'].value, 'start')"
+          },
+          "set": {
+            "resetVelocity": true
+          }
+        }
+      ],
+      "order": 5
+    },
+    {
+      "id": "shade-recovered",
+      "on": "ItemPickedUp",
+      "if": {
+        "reads": [
+          "WorldItems"
+        ],
+        "test": "event.itemId == 'geo-shade'"
+      },
+      "send": "GrantCurrency",
+      "map": {
+        "playerId": "'p1'",
+        "currency": "'geo'",
+        "amount": "WorldItems[event.entityId].count"
+      }
+    },
+    {
+      "id": "bench-rest",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "AttributeState"
+        ],
+        "test": "event.defId == 'bench'"
+      },
+      "let": {
+        "e": "'hornet'"
+      },
+      "sends": [
+        {
+          "send": "SaveNow",
+          "map": {
+            "playerId": "event.playerId"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "map": {
+            "entityId": "e",
+            "attribute": "'health'",
+            "to": "AttributeState[e]['health'].max",
+            "source": "'bench'"
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "map": {
+            "flag": "'lastBench'",
+            "value": "event.entityId"
+          }
+        }
+      ]
+    },
+    {
+      "id": "room-explored",
+      "on": "LevelLoaded",
+      "send": "SetWorldFlag",
+      "map": {
+        "flag": "'explored:' + event.levelId",
+        "value": "true"
+      }
+    },
+    {
+      "id": "boss-defeated",
+      "on": "EncounterCleared",
+      "send": "SetWorldFlag",
+      "map": {
+        "flag": "'defeated:' + event.encounterId",
+        "value": "true"
+      }
+    },
+    {
+      "id": "sharpened-nail-equips",
+      "on": "Unlocked",
+      "if": {
+        "reads": [],
+        "test": "event.unlockId == 'sharpened-nail'"
+      },
+      "send": "EquipWeapon",
+      "map": {
+        "playerId": "event.playerId",
+        "weaponId": "'sharpened-nail'"
+      }
+    },
+    {
+      "id": "unlock-grants-ability",
+      "on": "Unlocked",
+      "if": {
+        "reads": [
+          "UnlockDefs"
+        ],
+        "test": "default(UnlockDefs[event.unlockId].grants, '') != ''"
+      },
+      "send": "GrantAbility",
+      "map": {
+        "entityId": "'hornet'",
+        "abilityId": "UnlockDefs[event.unlockId].grants"
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Nail strike on a crawlid: the nail's damage effect takes 5 from its health and the hornet gains 11 soul",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Hornet",
+            "ready": true,
+            "connected": true,
+            "location": "dirtmouth",
+            "entityId": "hornet"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 5,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "soul",
+            "min": 0,
+            "max": 99,
+            "default": 0
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "hornet",
+            "defId": "hornet",
+            "owner": "p1"
+          },
+          {
+            "entityId": "crawlid#1",
+            "defId": "crawlid",
+            "owner": "crawlid-room"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "hornet",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "crawlid#1",
+            "tags": [
+              "enemy"
+            ]
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "hornet",
+            "attribute": "health",
+            "base": 5,
+            "current": 5,
+            "max": 9,
+            "soaked": 0,
+            "lastChange": 0
+          },
+          {
+            "entityId": "hornet",
+            "attribute": "soul",
+            "base": 0,
+            "current": 0,
+            "max": 99,
+            "soaked": 0,
+            "lastChange": 0
+          },
+          {
+            "entityId": "crawlid#1",
+            "attribute": "health",
+            "base": 8,
+            "current": 8,
+            "max": 8,
+            "soaked": 0,
+            "lastChange": 0
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "old-nail",
+            "ability": "nail-slash",
+            "damageEffect": "nailOld",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "nailOld",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 5,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "soulOnHit",
+            "duration": "instant",
+            "attribute": "soul",
+            "attributeChange": "add",
+            "amount": 11
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "hornet",
+            "target": "crawlid#1",
+            "weaponId": "old-nail",
+            "abilityId": "nail-slash"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "nailOld",
+            "target": "crawlid#1",
+            "source": "hornet"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "soulOnHit",
+            "target": "hornet",
+            "source": "crawlid#1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "crawlid#1",
+            "attribute": "health",
+            "from": 8,
+            "to": 3
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['crawlid#1']['health'].current == 3",
+        "AttributeState['hornet']['soul'].current == 11"
+      ]
+    },
+    {
+      "name": "Pogo: a down-swing that hits a crawlid bounces the hornet up with a force of 12 (the pogo-bounce link on Hit)",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Hornet",
+            "ready": true,
+            "connected": true,
+            "location": "dirtmouth",
+            "entityId": "hornet"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 5,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "soul",
+            "min": 0,
+            "max": 99,
+            "default": 0
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "hornet",
+            "defId": "hornet",
+            "owner": "p1"
+          },
+          {
+            "entityId": "crawlid#1",
+            "defId": "crawlid",
+            "owner": "crawlid-room"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "hornet",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "crawlid#1",
+            "tags": [
+              "enemy"
+            ]
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "hornet",
+            "attribute": "health",
+            "base": 5,
+            "current": 5,
+            "max": 9,
+            "soaked": 0,
+            "lastChange": 0
+          },
+          {
+            "entityId": "crawlid#1",
+            "attribute": "health",
+            "base": 8,
+            "current": 8,
+            "max": 8,
+            "soaked": 0,
+            "lastChange": 0
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "hornet",
+            "position": "0,0",
+            "velocity": "0,0",
+            "grounded": false,
+            "lastForce": 0
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "hornet",
+            "abilityId": "nail-pogo",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "nail-pogo",
+            "cost": 0,
+            "cooldown": 0.4,
+            "blockedBy": [],
+            "effects": [],
+            "tags": [
+              "attack",
+              "player",
+              "down"
+            ]
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "old-nail",
+            "ability": "nail-slash",
+            "damageEffect": "nailOld",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "nailOld",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 5,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "soulOnHit",
+            "duration": "instant",
+            "attribute": "soul",
+            "attributeChange": "add",
+            "amount": 11
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "hornet",
+            "target": "crawlid#1",
+            "weaponId": "old-nail",
+            "abilityId": "nail-pogo"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "nailOld",
+            "target": "crawlid#1"
+          }
+        },
+        {
+          "send": "ApplyForce",
+          "fields": {
+            "entityId": "hornet",
+            "force": 12
+          }
+        }
+      ],
+      "expectState": [
+        "Motion['hornet'].lastForce == 12",
+        "AttributeState['crawlid#1']['health'].current == 3"
+      ]
+    },
+    {
+      "name": "Thorns with a 1.4 s invulnerability: the first thorn costs one mask and grants invulnerable, a second thorn inside that time does nothing, and a third after it ends costs one more",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Hornet",
+            "ready": true,
+            "connected": true,
+            "location": "greenpath",
+            "entityId": "hornet"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 5,
+            "atZero": "kill"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "hornet",
+            "defId": "hornet",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "hornet",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "hornet",
+            "attribute": "health",
+            "base": 5,
+            "current": 5,
+            "max": 9,
+            "soaked": 0,
+            "lastChange": 0
+          }
+        ],
+        "HazardDefs": [
+          {
+            "hazardId": "thorns",
+            "effect": "thornHit",
+            "interval": 1.4
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "thornHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "iframes",
+            "duration": "seconds",
+            "seconds": 1.4,
+            "grantsTags": [
+              "invulnerable"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "thorns-1",
+            "hazardId": "thorns",
+            "victim": "hornet"
+          }
+        },
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "thorns-1",
+            "hazardId": "thorns",
+            "victim": "hornet"
+          }
+        },
+        {
+          "wait": 1.5
+        },
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "thorns-1",
+            "hazardId": "thorns",
+            "victim": "hornet"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "thornHit",
+            "target": "hornet"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "iframes",
+            "target": "hornet"
+          }
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "iframes",
+            "target": "hornet"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "thornHit",
+            "target": "hornet"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "iframes",
+            "target": "hornet"
+          }
+        },
+        {
+          "id": "EffectRemoved",
+          "payload": {
+            "effectId": "iframes",
+            "target": "hornet"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['hornet']['health'].current == 3",
+        "hasTag('hornet', 'invulnerable')"
+      ]
+    },
+    {
+      "name": "Death from thorns: the geo goes into a shade where the hornet fell, and the hornet is revived at full health and taken to the last bench",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Hornet",
+            "ready": true,
+            "connected": true,
+            "location": "greenpath",
+            "entityId": "hornet"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 5,
+            "atZero": "kill"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "hornet",
+            "defId": "hornet",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "hornet",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "hornet",
+            "attribute": "health",
+            "base": 1,
+            "current": 1,
+            "max": 9,
+            "soaked": 0,
+            "lastChange": 0
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "hornet",
+            "position": "12,4",
+            "velocity": "0,0",
+            "grounded": true,
+            "lastForce": 0
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "geo",
+            "amount": 140
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "geo",
+            "start": 0,
+            "max": 99999,
+            "keptAcross": "saved"
+          }
+        ],
+        "WorldFlags": [
+          {
+            "flag": "lastBench",
+            "value": "bench-dirtmouth",
+            "setAt": 0
+          }
+        ],
+        "HazardDefs": [
+          {
+            "hazardId": "thorns",
+            "effect": "thornHit",
+            "interval": 1.4
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "thornHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1,
+            "damageType": "physical"
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "geo-shade",
+            "stack": 9999,
+            "price": 0,
+            "consumedOnUse": false,
+            "sellPrice": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "thorns-1",
+            "hazardId": "thorns",
+            "victim": "hornet"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "thornHit",
+            "target": "hornet"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "hornet",
+            "cause": "health"
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "geo",
+            "amount": 140
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "shade-p1",
+            "itemId": "geo-shade",
+            "count": 140
+          }
+        },
+        {
+          "send": "DropItem",
+          "fields": {
+            "containerId": "shade-p1",
+            "itemId": "geo-shade",
+            "count": 140
+          }
+        },
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "hornet",
+            "health": "max"
+          }
+        },
+        {
+          "send": "Teleport",
+          "fields": {
+            "entityId": "hornet",
+            "at": "bench-dirtmouth"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "hornet",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "Revived",
+          "payload": {
+            "entityId": "hornet"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['geo'].amount == 0",
+        "sum(where(WorldItems, 'itemId', 'geo-shade').count) == 140",
+        "AttributeState['hornet']['health'].current == 9"
+      ]
+    },
+    {
+      "name": "Shade recovered: walking into the dropped shade (a pick-up) returns its 140 geo to the wallet",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Hornet",
+            "ready": true,
+            "connected": true,
+            "location": "greenpath",
+            "entityId": "hornet"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "geo",
+            "amount": 0
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "geo",
+            "start": 0,
+            "max": 99999,
+            "keptAcross": "saved"
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "WorldItems": [
+          {
+            "entityId": "shade-1",
+            "itemId": "geo-shade",
+            "count": 140,
+            "state": "",
+            "heldBy": ""
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "geo-shade",
+            "stack": 9999,
+            "price": 0,
+            "consumedOnUse": false,
+            "sellPrice": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PickUpItem",
+          "fields": {
+            "entityId": "shade-1",
+            "containerId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PickUpItem",
+          "fields": {
+            "entityId": "shade-1",
+            "containerId": "p1"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "geo",
+            "amount": 140
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemPickedUp",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "geo-shade",
+            "entityId": "shade-1"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['geo'].amount == 140",
+        "not exists(WorldItems['shade-1'])"
+      ]
+    },
+    {
+      "name": "Bench rest from Interact: a bench pressed at once heals the hornet to full, saves, and records itself as the last bench; entering the room explores it",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Hornet",
+            "ready": true,
+            "connected": true,
+            "location": "dirtmouth",
+            "entityId": "hornet"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 5,
+            "atZero": "kill"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "hornet",
+            "defId": "hornet",
+            "owner": "p1"
+          },
+          {
+            "entityId": "bench-dirtmouth",
+            "defId": "bench",
+            "owner": "dirtmouth"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "hornet",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "hornet",
+            "attribute": "health",
+            "base": 2,
+            "current": 2,
+            "max": 9,
+            "soaked": 0,
+            "lastChange": 0
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "bench",
+            "holdSeconds": 0,
+            "players": "one",
+            "range": 2,
+            "result": "rest"
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "dirtmouth",
+            "map": "dirtmouth",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "",
+            "tags": [
+              "town",
+              "bench"
+            ]
+          }
+        ],
+        "WorldFlags": []
+      },
+      "events": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "dirtmouth"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "bench-dirtmouth",
+            "phase": "pressed"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "dirtmouth"
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "explored:dirtmouth",
+            "value": true
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "entityId": "bench-dirtmouth",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "SaveNow",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "hornet",
+            "attribute": "health",
+            "to": 9
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "lastBench",
+            "value": "bench-dirtmouth"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "bench-dirtmouth",
+            "defId": "bench"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['hornet']['health'].current == 9",
+        "WorldFlags['lastBench'].value == 'bench-dirtmouth'",
+        "WorldFlags['explored:dirtmouth'].value == true"
+      ]
+    },
+    {
+      "name": "Double jump is refused until Monarch Wings are bought: the shop's unlock grants the ability and the jump then works",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Hornet",
+            "ready": true,
+            "connected": true,
+            "location": "dirtmouth",
+            "entityId": "hornet"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 5,
+            "atZero": "kill"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "hornet",
+            "defId": "hornet",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "hornet",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "hornet",
+            "attribute": "health",
+            "base": 5,
+            "current": 5,
+            "max": 9,
+            "soaked": 0,
+            "lastChange": 0
+          }
+        ],
+        "GrantedAbilities": [],
+        "AbilityDefs": [
+          {
+            "abilityId": "double-jump",
+            "cost": 0,
+            "cooldown": 0,
+            "blockedBy": [],
+            "effects": [],
+            "tags": [
+              "player",
+              "air-jump"
+            ]
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "geo",
+            "amount": 300
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "geo",
+            "start": 0,
+            "max": 99999,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "monarch-wings-shop",
+            "sells": "monarch-wings",
+            "price": 120,
+            "stock": 1,
+            "restocks": "never",
+            "currency": "geo",
+            "kind": "unlock"
+          }
+        ],
+        "ShopStock": [
+          {
+            "offerId": "monarch-wings-shop",
+            "left": 1
+          }
+        ],
+        "UnlockDefs": [
+          {
+            "unlockId": "monarch-wings",
+            "requires": [],
+            "grants": "double-jump"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "hornet",
+            "abilityId": "double-jump"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "monarch-wings-shop"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "hornet",
+            "abilityId": "double-jump"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "hornet",
+            "abilityId": "double-jump"
+          },
+          "refused": true
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "monarch-wings-shop"
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "monarch-wings"
+          }
+        },
+        {
+          "send": "GrantAbility",
+          "fields": {
+            "entityId": "hornet",
+            "abilityId": "double-jump"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "hornet",
+            "abilityId": "double-jump"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "geo",
+            "amount": 180,
+            "previous": 300
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "monarch-wings-shop"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "monarch-wings"
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "hornet",
+            "abilityId": "double-jump"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['geo'].amount == 180"
+      ]
+    },
+    {
+      "name": "Radiance falls in two sharpened-nail hits: the encounter clears, the boss flag is set, the arena completes and the final win is declared",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Hornet",
+            "ready": true,
+            "connected": true,
+            "location": "radiance-arena",
+            "entityId": "hornet"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 5,
+            "atZero": "kill"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "hornet",
+            "defId": "hornet",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "hornet",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "hornet",
+            "attribute": "health",
+            "base": 5,
+            "current": 5,
+            "max": 9,
+            "soaked": 0,
+            "lastChange": 0
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "sharpened-nail",
+            "ability": "nail-slash",
+            "damageEffect": "sharpNail",
+            "range": "melee"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "sharpNail",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 8,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "soulOnHit",
+            "duration": "instant",
+            "attribute": "soul",
+            "attributeChange": "add",
+            "amount": 11
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "radiance-arena",
+            "map": "radiance-arena",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": null,
+            "encounter": "radiance",
+            "tags": [
+              "boss",
+              "final"
+            ]
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "radiance",
+            "groups": [
+              [
+                "radiance"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "boss"
+            ],
+            "rewardPool": ""
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "radiance",
+            "prefab": "radiance",
+            "startTags": [
+              "enemy",
+              "boss"
+            ],
+            "startAttributes": {
+              "health": 16
+            },
+            "startAbilities": [],
+            "dataLifetime": "entity",
+            "maxAttributes": {
+              "health": 16
+            }
+          }
+        ],
+        "WorldFlags": []
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "radiance-arena",
+            "location": "main"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "hornet",
+            "target": "radiance#1",
+            "weaponId": "sharpened-nail",
+            "abilityId": "nail-slash"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "hornet",
+            "target": "radiance#1",
+            "weaponId": "sharpened-nail",
+            "abilityId": "nail-slash"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "radiance-arena"
+          }
+        },
+        {
+          "send": "StartEncounter",
+          "fields": {
+            "encounterId": "radiance"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "radiance",
+            "owner": "radiance"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "sharpNail",
+            "target": "radiance#1",
+            "source": "hornet"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "radiance-arena"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "radiance"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player"
+          }
+        }
+      ],
+      "expectState": [
+        "WorldFlags['defeated:radiance'].value == true",
+        "LevelState['main'].completed == true"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "EntityDefs",
+      "rows": "The Knight (hornet: 5 masks at the start, 9 at the most, 99 soul, saved, start abilities nail, pogo, focus and vengeful spirit); enemies (crawlid, a patrolling ground bug that bites); bosses (False Knight, Radiance); the bench (an interactable)"
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (masks: 0 to 999 as a ceiling, the Knight's own maximum is 9; killing at 0) and soul (0 to 99, spent on spells and focus, gained by hitting)"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "The Knight's platformer feel: run, jump with coyote time and input buffering, dash charge from Mothwing Cloak; the crawlid's slow ground walk"
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "nail-slash, nail-pogo (a down-swing whose hit bounces the Knight up, a trigger on Hit), focus (soul for one mask), vengeful-spirit (33 soul for 20 damage), double-jump (Monarch Wings), dash (Mothwing Cloak), crawl-bite, radiance-beam"
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "The nail's damage (old nail 5, sharpened 8), soul gained on each hit (11), spell damage, focus heal (1 mask), crawlid bite and thorns (1 mask each), radiance beam, and iframes (1.4 s, grants invulnerable)"
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "old-nail and sharpened-nail, each with its swing ability and damage effect, melee"
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "thorns: 1 mask per touch, through thornHit, with the 1.4 s between touches"
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "geo-shade: the geo a dead Knight drops, stacking to 9999 in its shade container"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "geo: the one currency, kept in the save file, no cap in practice"
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Monarch Wings (double jump) and the sharpened-nail upgrade, each sold once, bought with geo, delivered as an unlock"
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "monarch-wings (grants double-jump), mothwing-cloak (grants dash), sharpened-nail (grants no ability; it equips the sharpened weapon through a link)"
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Rooms and arenas: dirtmouth (a town room with a bench), radiance-arena (the final boss, tagged final), false-knight-arena (a boss room)"
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "The Radiance (one group, a boss), the False Knight (one group, a boss), a crawlid room (two crawlids, one group)"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "crawlid-ai (walks and turns at ledges, bites in reach), radiance-ai (beam, then chase), with the schedule in real time"
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "bench: pressed completes at once (no hold), one player, rest result"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Moving, jumping and dashing through rooms",
+      "to": "motion (move-platformer strategy), MovementDefs hornet",
+      "how": "MoveAction and MoveEntity from Controls; coyote time and input buffer are MovementDefs fields; the dash charge is a Motion resource"
+    },
+    {
+      "concept": "Nail strike and damage",
+      "to": "combat (Weapons and attacks), abilities, WeaponDefs, EffectDefs",
+      "how": "Hit names the weapon; the game's nail-damage link sends ApplyEffect with WeaponDefs[weaponId].damageEffect; the attributes system takes health and kills at 0"
+    },
+    {
+      "concept": "Soul meter gained by hitting",
+      "to": "attributes (soul row), link soul-on-hit",
+      "how": "Each Hit from the Knight sends ApplyEffect soulOnHit (+11) to the Knight, clamped at the soul maximum 99"
+    },
+    {
+      "concept": "Pogo: the down-swing bounce",
+      "to": "AbilityDefs nail-pogo trigger on Hit",
+      "how": "The ability's trigger (match on the ability id) sends ApplyForce upward to the holder"
+    },
+    {
+      "concept": "Spells and focus (soul spent for damage or a mask)",
+      "to": "abilities costAttribute soul, ActivateAbility, EffectDefs",
+      "how": "ActivateAbility is refused without 33 soul and spends it; vengeful-spirit and focus carry their own effects"
+    },
+    {
+      "concept": "Invulnerability after a hit",
+      "to": "attributes (iframes effect, grantsTags invulnerable), link hit-iframes, link thorns-hurt",
+      "how": "A thorn or bite applies iframes for 1.4 s; the grant adds the tag, the expiry removes it; the thorns link skips a victim who has the tag"
+    },
+    {
+      "concept": "Hazards: thorns",
+      "to": "hazards (HazardDefs), link thorns-hurt",
+      "how": "Touching thorns announces HazardTriggered; the link applies thornHit (1 mask) unless the victim is invulnerable"
+    },
+    {
+      "concept": "Death, shade and respawn",
+      "to": "vitals (Kill, Died, Revive), links hornet-dies-drops-shade and respawn-at-bench, Teleport",
+      "how": "Death moves all geo into a shade container and drops it at the death site; the Knight is revived at full health and teleported to the last bench (WorldFlags lastBench)"
+    },
+    {
+      "concept": "Recovering the shade",
+      "to": "inventory (PickUpItem, ItemPickedUp), link shade-recovered",
+      "how": "Picking up the dropped geo-shade grants its count back to the wallet"
+    },
+    {
+      "concept": "Benches: rest, heal and save",
+      "to": "interaction (InteractionDefs bench), link bench-rest, SaveNow",
+      "how": "InteractionCompleted for a bench saves, sets health to its maximum (ChangeAttribute) and records the bench as lastBench"
+    },
+    {
+      "concept": "Abilities gating the map (double jump, dash)",
+      "to": "abilities (GrantAbility, ActivateAbility), progression (GrantUnlock), shop, links unlock-grants-ability",
+      "how": "Purchase gives an unlock; Unlocked grants the ability named in UnlockDefs; ActivateAbility is refused before the grant"
+    },
+    {
+      "concept": "Boss arenas and the final boss",
+      "to": "levels (LoadLevel, levels.start-encounter), encounters (EncounterCleared, encounters.clear-level), win-final-level",
+      "how": "Loading an arena starts its encounter; clearing it completes the level; completing radiance-arena wins"
+    },
+    {
+      "concept": "Map exploration",
+      "to": "dialogue (SetWorldFlag), link room-explored",
+      "how": "Each LevelLoaded sets an explored flag. The map picture itself is presentation; the model has no room graph"
+    },
+    {
+      "concept": "Geo from enemies",
+      "to": "economy (bounty link, GrantCurrency), EntityDefs bounty",
+      "how": "Each kill pays the killer the enemy's bounty"
+    },
+    {
+      "concept": "Rooms and camera",
+      "to": "levels (open scope per room), presentation camera",
+      "how": "Each room is a level scope; camera follow with room clamps is a presentation concern"
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "The Knight's body and movement (Motion, MovementDefs hornet)",
+      "home": "A Rigidbody2D with a CharacterController2D-style script (move-platformer) on the Knight prefab; Motion mirrored into the simulation each fixed step"
+    },
+    {
+      "thing": "Rooms and their scopes (LevelState, levels, scope per room)",
+      "home": "Each room is an additively loaded Unity scene; LevelLoaded fires when the scene loads and the room scope starts; the persistent scene holds the Knight and the game data"
+    },
+    {
+      "thing": "Attributes, effects and abilities (AttributeState, ActiveEffects, GrantedAbilities, AbilityDefs)",
+      "home": "No built-in ability system in Unity: the Forge adapter has to provide a component on the Knight and enemies, fed from the content tables as ScriptableObjects"
+    },
+    {
+      "thing": "Hits and hitboxes (Hit, HitResolved)",
+      "home": "2D colliders on the nail and on bodies; an overlap publishes Hit through the game's event bus, and the adapter turns it into the command"
+    },
+    {
+      "thing": "Thorns and other hazard volumes (HazardDefs)",
+      "home": "A 2D trigger collider with a hazard script that publishes HazardTriggered when the Knight enters"
+    },
+    {
+      "thing": "Benches and interactables (InteractState, InteractionDefs)",
+      "home": "A trigger collider with an interactable component; Interact pressed completes at once for benches"
+    },
+    {
+      "thing": "Save data (SaveSlots, Wallets, Flags, WorldFlags, lastBench)",
+      "home": "A JSON file in the platform's save folder written by SaveNow; the wallet, abilities and world flags are serialised with the save"
+    },
+    {
+      "thing": "Shade drop and pickups (WorldItems, geo-shade)",
+      "home": "A prefab with a 2D trigger holding the item and its count; ItemPickedUp when the Knight touches it"
+    },
+    {
+      "thing": "Camera and HUD (presentation)",
+      "home": "A follow camera confined to the room's bounds (a Cinemachine confiner); HUD masks and soul vessel as UI bound to attribute events"
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 70,
+    "verdict": "fits",
+    "extensions": 0,
+    "summary": "The core loop of Hollow Knight fits v1.2 with no extensions: platformer movement, a nail that deals damage and fills soul through links, benches that heal and save, ability gating through a shop unlock and a refused ActivateAbility, rooms as levels, and boss arenas that clear and win. Several parts are only reached by workarounds, not by the model: pogo is a link because content triggers cannot move bodies; death drops geo as an item in a shade container because DropItem only moves items; the module links ship without their maps, so the game restates them. Charms, the focus channel, the map and the invulnerability refusal are not in the model at all. Unity has no built-in attributes or abilities, so the adapter carries most of the combat layer.",
+    "strengths": [
+      "Movement, rooms, encounters and win-final-level carry the run's structure without any extension",
+      "Damage, soul gain and kills chain through the nail-damage and soul-on-hit links and the attributes system",
+      "Ability gating works through the shop: Purchase, GrantUnlock, GrantAbility, and ActivateAbility is refused before the grant",
+      "Respawn at the last bench combines Revive (health max), Teleport and a world flag, with no new table",
+      "Tuning is complete for all 15 content tables, and the numbers that are real (masks, nail damage, soul, focus cost) are separated from the ones designed to fit"
+    ],
+    "scenariosProve": [
+      "Nail strike: the nail's damage effect cuts 5 and the hornet gains 11 soul (the link chain works)",
+      "Pogo: a down-swing's hit sends ApplyForce to the hornet; the trigger form is refused (see gaps)",
+      "Thorns and iframes: the second thorn inside 1.4 s is blocked by a link that checks the tag; the tag comes and goes with the effect",
+      "Death from thorns: geo goes into a shade and drops, the hornet is revived at full health and teleported to the bench",
+      "Shade recovered: picking up the dropped geo returns its 140 to the wallet",
+      "Bench rest: Interact heals the hornet to 9, saves, records lastBench; the room's explored flag is set",
+      "Double jump: refused before the purchase, then unlocked and used; the wallet falls by 120",
+      "Radiance: two sharpened hits clear the encounter, complete the arena and win"
+    ],
+    "gaps": [
+      "Content triggers may not send ApplyForce (Triggers' send list leaves out the motion commands), so the down-swing's bounce must be a game link on Hit, not the ability's own trigger (scenario: Pogo).",
+      "Refused commands and SaveNow are silent: CommandRefused and Saved never fire in the dry run, so a refusal or a save cannot be chained or checked (scenarios: Double jump, Bench rest).",
+      "Module links ship as skeletons: levels.open-scope sends StartScope with no scope or id, levels.start-encounter sends StartEncounter with an empty encounter, encounters.clear-level sends CompleteLevel with no level, and economy.bounty sends an empty GrantCurrency; every game must restate them (scenarios: Bench rest, Radiance, Death from thorns).",
+      "A tag cannot refuse damage: the invulnerable tag only stops the links that check it, and no command can be refused for it, so an unchecked damage path would still land (scenario: Thorns and iframes).",
+      "Currency cannot be dropped: DropItem moves only items in a container, so geo on death goes into a fake shade container and then drops (scenario: Death from thorns).",
+      "Charms and their notch budget are missing: a charm's effect is a hand-written trigger, and nothing holds a notch cost or a budget (no scenario; tuningGaps).",
+      "Focus is an instant ability: a held channel that a hit interrupts has no field (no scenario; tuningGaps).",
+      "No room graph: the map's explored state is a flag per room, with no positions or travel nodes for a minimap (scenario: Bench rest).",
+      "Unity has no built-in attributes, effects or abilities (checker note on ports): the adapter must provide the whole combat layer, which is most of the game's feel."
+    ],
+    "recommendations": [
+      "Let content triggers send the motion commands (ApplyForce, Teleport) or add a bounce effect that moves the holder, so pogo is a trigger.",
+      "Have SaveNow announce Saved and refused commands announce CommandRefused in the dry run.",
+      "Give levels.open-scope, levels.start-encounter, encounters.clear-level and economy.bounty full default maps (scope and id, encounter from LevelDefs, levelId from LevelState, geo from the enemy's bounty).",
+      "Let an effect or command carry blockedByTags (for example invulnerable on damage) so a tag can refuse a hit.",
+      "Allow DropItem or a new drop command to take a currency amount, so death can drop a wallet without a fake container.",
+      "Add an optional hold and cancel-on-hit (holdSeconds, interruptedBy) to AbilityDefs for focus-like channels.",
+      "Add an equipment budget: a slots or notches field on Inventories with a cost per item (charm notches).",
+      "Add a room graph to LevelDefs (position, links) for a minimap and fast travel."
+    ],
+    "genrePattern": {
+      "genre": "Metroidvania: one connected world, opened up by abilities and bosses, with a nail, a soul meter and benches",
+      "signatureMechanics": [
+        "Ability-gated exploration: new movement (double jump, dash) opens earlier rooms",
+        "A melee attack that fills a second meter (soul) and spends it on spells or healing",
+        "Death drops your currency where you fell; you retrieve it by reaching the spot again",
+        "Benches that heal, save and set the respawn point",
+        "Boss arenas that lock until cleared, then open the next region",
+        "Charms that change numbers and behaviour within an equipment budget"
+      ],
+      "modulesThatMatter": [
+        "motion (move-platformer) and MovementDefs for the jumps and dash",
+        "combat, abilities and attributes with the nail-damage and soul-on-hit links",
+        "vitals (Kill, Died, Revive) with the respawn and shade links",
+        "levels, encounters and win-final-level for rooms and bosses",
+        "interaction (benches) with SaveNow and the lastBench flag",
+        "shop and progression for the ability unlocks",
+        "triggers for charms (partly; they cannot send ApplyForce)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do you unlock new movement abilities that let you reach parts of the map you could not reach before?",
+        "When you die, do you lose your money and have to go back to where you fell to get it?",
+        "Do you have a second resource that fills when you hit enemies and is spent on spells or healing?",
+        "Is there a save point where you rest, heal fully and set where you respawn?",
+        "Are bosses in their own arenas that you cannot leave until they are beaten?",
+        "Can you equip upgrades that change how you play, with a limit on how many you can carry?"
+      ],
+      "missingSettings": [
+        "World shape: one connected map of rooms whose progress is gated by abilities, not by a level order (levels can only be linear or chosen)",
+        "Death penalty: drop the currency where you died and recover it (the model has no drop-currency setting)",
+        "Equipment budget: upgrades that cost slots or notches from a limited pool (no catalogue entry for it)"
+      ]
+    }
+  },
+  "tuning": {
+    "EntityDefs": [
+      {
+        "defId": "hornet",
+        "prefab": "hornet",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 5,
+          "soul": 0
+        },
+        "startAbilities": [
+          "nail-slash",
+          "nail-pogo",
+          "focus",
+          "vengeful-spirit"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "hornet",
+        "startLoadout": {
+          "weapon": "old-nail"
+        },
+        "maxAttributes": {
+          "health": 9,
+          "soul": 99
+        },
+        "tuning": {
+          "iframesSeconds": 1.4,
+          "soulPerHit": 11
+        }
+      },
+      {
+        "defId": "crawlid",
+        "prefab": "crawlid",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 8
+        },
+        "startAbilities": [
+          "crawl-bite"
+        ],
+        "dataLifetime": "entity",
+        "movementProfile": "crawlid",
+        "bounty": 5,
+        "maxAttributes": {
+          "health": 8
+        }
+      },
+      {
+        "defId": "false-knight",
+        "prefab": "false-knight",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 300
+        },
+        "startAbilities": [],
+        "dataLifetime": "entity",
+        "bounty": 0,
+        "maxAttributes": {
+          "health": 300
+        }
+      },
+      {
+        "defId": "radiance",
+        "prefab": "radiance",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 16
+        },
+        "startAbilities": [
+          "radiance-beam"
+        ],
+        "dataLifetime": "entity",
+        "bounty": 0,
+        "maxAttributes": {
+          "health": 16
+        }
+      },
+      {
+        "defId": "bench",
+        "prefab": "bench",
+        "startTags": [
+          "interactable"
+        ],
+        "dataLifetime": "entity"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 999,
+        "default": 5,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "soul",
+        "min": 0,
+        "max": 99,
+        "default": 0
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "hornet",
+        "rule": "move-platformer",
+        "speed": 9,
+        "accel": 90,
+        "jump": 16,
+        "dash": 22,
+        "coyoteMs": 100,
+        "bufferMs": 120,
+        "actions": {
+          "dash": {
+            "resource": "dash",
+            "drainPerSecond": 0
+          }
+        },
+        "tuning": {
+          "dashSeconds": 0.2,
+          "dashRecharge": 0.35
+        }
+      },
+      {
+        "profileId": "crawlid",
+        "rule": "move-platformer",
+        "speed": 2.5,
+        "accel": 20,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "actions": {},
+        "tuning": {}
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "nail-slash",
+        "cost": 0,
+        "cooldown": 0.4,
+        "blockedBy": [],
+        "effects": [],
+        "tags": [
+          "attack",
+          "player"
+        ],
+        "modifiedBy": [
+          "attack"
+        ]
+      },
+      {
+        "abilityId": "nail-pogo",
+        "cost": 0,
+        "cooldown": 0.4,
+        "blockedBy": [],
+        "effects": [],
+        "tags": [
+          "attack",
+          "player",
+          "down"
+        ]
+      },
+      {
+        "abilityId": "focus",
+        "cost": 33,
+        "costAttribute": "soul",
+        "cooldown": 0.6,
+        "blockedBy": [],
+        "effects": [
+          "focusHeal"
+        ],
+        "tags": [
+          "player"
+        ]
+      },
+      {
+        "abilityId": "vengeful-spirit",
+        "cost": 33,
+        "costAttribute": "soul",
+        "cooldown": 0.8,
+        "blockedBy": [],
+        "effects": [
+          "spellVengeful"
+        ],
+        "tags": [
+          "player",
+          "spell"
+        ]
+      },
+      {
+        "abilityId": "double-jump",
+        "cost": 0,
+        "cooldown": 0,
+        "blockedBy": [],
+        "effects": [],
+        "tags": [
+          "player",
+          "air-jump"
+        ]
+      },
+      {
+        "abilityId": "dash",
+        "cost": 0,
+        "cooldown": 0.5,
+        "blockedBy": [],
+        "effects": [],
+        "tags": [
+          "player"
+        ]
+      },
+      {
+        "abilityId": "crawl-bite",
+        "cost": 0,
+        "cooldown": 1.2,
+        "blockedBy": [],
+        "effects": [
+          "crawlBite"
+        ],
+        "tags": [
+          "enemy",
+          "attack"
+        ]
+      },
+      {
+        "abilityId": "radiance-beam",
+        "cost": 0,
+        "cooldown": 2.5,
+        "blockedBy": [],
+        "effects": [
+          "radianceBeam"
+        ],
+        "tags": [
+          "enemy",
+          "attack",
+          "boss"
+        ]
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "nailOld",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 5,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "sharpNail",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 8,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "soulOnHit",
+        "duration": "instant",
+        "attribute": "soul",
+        "attributeChange": "add",
+        "amount": 11
+      },
+      {
+        "effectId": "spellVengeful",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 20,
+        "damageType": "spell"
+      },
+      {
+        "effectId": "focusHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "crawlBite",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "radianceBeam",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 2,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "thornHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "iframes",
+        "duration": "seconds",
+        "seconds": 1.4,
+        "grantsTags": [
+          "invulnerable"
+        ]
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "old-nail",
+        "ability": "nail-slash",
+        "damageEffect": "nailOld",
+        "range": "melee"
+      },
+      {
+        "weaponId": "sharpened-nail",
+        "ability": "nail-slash",
+        "damageEffect": "sharpNail",
+        "range": "melee"
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "thorns",
+        "effect": "thornHit",
+        "interval": 1.4
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "geo-shade",
+        "stack": 9999,
+        "price": 0,
+        "consumedOnUse": false,
+        "sellPrice": 0
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "geo",
+        "start": 0,
+        "max": 99999,
+        "keptAcross": "saved"
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "monarch-wings-shop",
+        "sells": "monarch-wings",
+        "price": 120,
+        "stock": 1,
+        "restocks": "never",
+        "requires": [],
+        "currency": "geo",
+        "kind": "unlock"
+      },
+      {
+        "offerId": "sharpened-nail-shop",
+        "sells": "sharpened-nail",
+        "price": 250,
+        "stock": 1,
+        "restocks": "never",
+        "requires": [],
+        "currency": "geo",
+        "kind": "unlock"
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "monarch-wings",
+        "requires": [],
+        "grants": "double-jump"
+      },
+      {
+        "unlockId": "mothwing-cloak",
+        "requires": [],
+        "grants": "dash"
+      },
+      {
+        "unlockId": "sharpened-nail",
+        "requires": [],
+        "grants": ""
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "dirtmouth",
+        "map": "dirtmouth",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "",
+        "tags": [
+          "town",
+          "bench"
+        ]
+      },
+      {
+        "levelId": "radiance-arena",
+        "map": "radiance-arena",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "radiance",
+        "tags": [
+          "boss",
+          "final"
+        ]
+      },
+      {
+        "levelId": "false-knight-arena",
+        "map": "false-knight-arena",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "false-knight",
+        "tags": [
+          "boss"
+        ]
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "radiance",
+        "groups": [
+          [
+            "radiance"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "boss"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "false-knight",
+        "groups": [
+          [
+            "false-knight"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "boss"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "crawlid-room",
+        "groups": [
+          [
+            "crawlid",
+            "crawlid"
+          ]
+        ],
+        "kind": "room",
+        "tags": [],
+        "rewardPool": ""
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "crawlid-ai",
+        "behaviour": "walk-turn-at-edge",
+        "senses": [
+          "ground"
+        ],
+        "abilities": [
+          "crawl-bite"
+        ],
+        "schedule": "realtime"
+      },
+      {
+        "aiId": "radiance-ai",
+        "behaviour": "beam-then-chase",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "radiance-beam"
+        ],
+        "schedule": "realtime"
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "bench",
+        "holdSeconds": 0,
+        "players": "one",
+        "range": 2,
+        "result": "rest"
+      }
+    ]
+  },
+  "tuningNote": "Real Hollow Knight values, from memory and to be checked: 5 masks at the start and 9 at the most, the nail's base damage 5 and the sharpened nail's 8, 11 soul per hit, 99 soul at the most, 33 soul for a spell or for focus, focus heals one mask, and iframes of about 1.4 s. Designed to fit the game, not published values: speeds, jump and dash numbers, cooldowns, crawlid health and bounty, the False Knight's health, the Radiance's 16 health (test-sized so two sharpened hits end the scenario), spell damage of 20, the beam's damage and cooldown, and the shop prices (120 and 250 geo). Speeds are in metres per second, times in seconds, soul and geo in their own units.",
+  "tuningGaps": [
+    "Charm notches: equipped charms cost notches from a budget that grows with Vessel fragments; no table holds a notch budget or a notch cost per charm",
+    "Focus is a held channel of about 1.2 s that a hit interrupts; ActivateAbility is instant, so the hold time and cancel-on-hit have no field",
+    "Nail direction (side, up, down) and its own cooldown per direction: one ability per direction is needed, and the nail-pogo bounce only covers the down swing",
+    "Per-charm numbers (Grubsong soul per hit, Fragile Heart and the other charms) have no item fields; a charm's effect is only a trigger written by hand",
+    "Enemy geo drops are one bounty number per enemy; the rooms' own geo or Shade amounts are not tuned",
+    "Map positions for rooms and stag stations (a room graph for the minimap) have no table",
+    "Iframes block only the links that check the tag; no command can be refused for it, so any other damage path would still land"
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Movement needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Abilities is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "abilities"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Stats and effects is switched on because Abilities needs it.",
+        "ids": [
+          "attributes"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldFlagChanged (from Dialogue).",
+        "ids": [
+          "dialogue",
+          "WorldFlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemsTransferred (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemsTransferred"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemDropped (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemDropped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PickupSpawned (from Pickups and loot).",
+        "ids": [
+          "pickups",
+          "PickupSpawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Sold (from Shop).",
+        "ids": [
+          "shop",
+          "Sold"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for LevelLoaded and not all have an order, so they run in file order.",
+        "ids": [
+          "LevelLoaded"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for EncounterCleared and not all have an order, so they run in file order.",
+        "ids": [
+          "EncounterCleared"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "3 links wait for Died and not all have an order, so they run in file order.",
+        "ids": [
+          "Died"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for Unlocked and not all have an order, so they run in file order.",
+        "ids": [
+          "Unlocked"
+        ]
+      }
+    ],
+    "modules": [
+      "dialogue",
+      "space",
+      "interaction",
+      "levels",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "triggers",
+      "win",
+      "encounters",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "dialogue",
+      "space",
+      "interaction",
+      "levels",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "ai",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "win",
+      "progression",
+      "motion",
+      "triggers",
+      "encounters",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Pickups and loot",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 32,
+    "totalSystems": 81,
+    "usedPercent": 40,
+    "usedModules": 19,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Nail strike on a crawlid: the nail's damage effect takes 5 from its health and the hornet gains 11 soul",
+        "sent": [
+          {
+            "link": "nail-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "nailOld",
+              "target": "crawlid#1",
+              "source": "hornet"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "soul-on-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "soulOnHit",
+              "target": "hornet",
+              "source": "crawlid#1"
+            },
+            "on": "Hit"
+          }
+        ],
+        "events": [
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Pogo: a down-swing that hits a crawlid bounces the hornet up with a force of 12 (the pogo-bounce link on Hit)",
+        "sent": [
+          {
+            "link": "nail-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "nailOld",
+              "target": "crawlid#1",
+              "source": "hornet"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "soul-on-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "soulOnHit",
+              "target": "hornet",
+              "source": "crawlid#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "pogo-bounce",
+            "send": "ApplyForce",
+            "fields": {
+              "entityId": "hornet",
+              "force": 12
+            },
+            "on": "Hit"
+          }
+        ],
+        "events": [
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Thorns with a 1.4 s invulnerability: the first thorn costs one mask and grants invulnerable, a second thorn inside that time does nothing, and a third after it ends costs one more",
+        "sent": [
+          {
+            "link": "thorns-hurt",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "thornHit",
+              "target": "hornet",
+              "source": "thorns-1"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "hit-iframes",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "iframes",
+              "target": "hornet",
+              "source": "hornet"
+            },
+            "on": "EffectApplied",
+            "copied": [
+              "magnitude"
+            ]
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "hornet",
+              "tag": "invulnerable"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "attributes.effect-ends",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "iframes",
+              "target": "hornet"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "hornet",
+              "tag": "invulnerable"
+            },
+            "on": "EffectRemoved"
+          },
+          {
+            "link": "thorns-hurt",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "thornHit",
+              "target": "hornet",
+              "source": "thorns-1"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "hit-iframes",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "iframes",
+              "target": "hornet",
+              "source": "hornet"
+            },
+            "on": "EffectApplied",
+            "copied": [
+              "magnitude"
+            ]
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "hornet",
+              "tag": "invulnerable"
+            },
+            "on": "EffectApplied"
+          }
+        ],
+        "events": [
+          "HazardTriggered",
+          "AttributeChanged",
+          "EffectApplied",
+          "EffectApplied",
+          "TagChanged",
+          "HazardTriggered",
+          "TimerExpired",
+          "EffectRemoved",
+          "TagChanged",
+          "HazardTriggered",
+          "AttributeChanged",
+          "EffectApplied",
+          "EffectApplied",
+          "TagChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Death from thorns: the geo goes into a shade where the hornet fell, and the hornet is revived at full health and taken to the last bench",
+        "sent": [
+          {
+            "link": "thorns-hurt",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "thornHit",
+              "target": "hornet",
+              "source": "thorns-1"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "hornet",
+              "cause": "health",
+              "by": "thorns-1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "hit-iframes",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "iframes",
+              "target": "hornet",
+              "source": "hornet"
+            },
+            "on": "EffectApplied",
+            "copied": [
+              "magnitude"
+            ]
+          },
+          {
+            "link": "hornet-dies-drops-shade",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "geo",
+              "amount": 140
+            },
+            "on": "Died"
+          },
+          {
+            "link": "hornet-dies-drops-shade",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "shade-p1",
+              "itemId": "geo-shade",
+              "count": 140
+            },
+            "on": "Died"
+          },
+          {
+            "link": "hornet-dies-drops-shade",
+            "send": "DropItem",
+            "fields": {
+              "containerId": "shade-p1",
+              "itemId": "geo-shade",
+              "count": 140,
+              "at": "death-site"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "respawn-at-bench",
+            "send": "Revive",
+            "fields": {
+              "entityId": "hornet",
+              "health": "max"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "respawn-at-bench",
+            "send": "Teleport",
+            "fields": {
+              "resetVelocity": true,
+              "entityId": "hornet",
+              "at": "bench-dirtmouth"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "attributes.revive-health",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "hornet",
+              "attribute": "health",
+              "to": 9,
+              "source": "revive"
+            },
+            "on": "Revived"
+          }
+        ],
+        "events": [
+          "HazardTriggered",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "EffectApplied",
+          "CurrencyChanged",
+          "ItemAdded",
+          "ItemDropped",
+          "Revived",
+          "Teleported",
+          "AttributeChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Shade recovered: walking into the dropped shade (a pick-up) returns its 140 geo to the wallet",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PickUpItem",
+            "fields": {
+              "entityId": "shade-1",
+              "containerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shade-recovered",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "geo",
+              "amount": 140
+            },
+            "on": "ItemPickedUp"
+          },
+          {
+            "link": "inventory.picked-up",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "shade-1"
+            },
+            "on": "ItemPickedUp"
+          }
+        ],
+        "events": [
+          "ItemPickedUp",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Bench rest from Interact: a bench pressed at once heals the hornet to full, saves, and records itself as the last bench; entering the room explores it",
+        "sent": [
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "dirtmouth"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "room-explored",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "explored:dirtmouth",
+              "value": true
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "bench-dirtmouth",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "bench-rest",
+            "send": "SaveNow",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "bench-rest",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "hornet",
+              "attribute": "health",
+              "to": 9,
+              "source": "bench"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "bench-rest",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "lastBench",
+              "value": "bench-dirtmouth"
+            },
+            "on": "InteractionCompleted"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "WorldFlagChanged",
+          "Interacted",
+          "InteractionCompleted",
+          "AttributeChanged",
+          "WorldFlagChanged"
+        ],
+        "opaque": [
+          "SaveNow"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Double jump is refused until Monarch Wings are bought: the shop's unlock grants the ability and the jump then works",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "hornet",
+              "abilityId": "double-jump"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "monarch-wings-shop"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-unlock",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "monarch-wings"
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "unlock-grants-ability",
+            "send": "GrantAbility",
+            "fields": {
+              "entityId": "hornet",
+              "abilityId": "double-jump"
+            },
+            "on": "Unlocked"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "hornet",
+              "abilityId": "double-jump"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "Unlocked",
+          "AbilityGranted",
+          "AbilityActivated"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Radiance falls in two sharpened-nail hits: the encounter clears, the boss flag is set, the arena completes and the final win is declared",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "radiance-arena",
+              "location": "main"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "radiance-arena"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "room-explored",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "explored:radiance-arena",
+              "value": true
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "levels.start-encounter",
+            "send": "StartEncounter",
+            "fields": {
+              "encounterId": "radiance"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "radiance",
+              "owner": "radiance"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "radiance",
+              "entityId": "radiance#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "nail-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "sharpNail",
+              "target": "radiance#1",
+              "source": "hornet"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "soul-on-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "soulOnHit",
+              "target": "hornet",
+              "source": "radiance#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "nail-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "sharpNail",
+              "target": "radiance#1",
+              "source": "hornet"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "soul-on-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "soulOnHit",
+              "target": "hornet",
+              "source": "radiance#1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "radiance#1",
+              "cause": "health",
+              "by": "hornet"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "radiance#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "encounters.clear-level",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "radiance-arena"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "boss-defeated",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "defeated:radiance",
+              "value": true
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "rule:win-final-level",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "final level"
+            },
+            "on": "LevelCompleted"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "WorldFlagChanged",
+          "EncounterStarted",
+          "EntitySpawned",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "EncounterCleared",
+          "LevelCompleted",
+          "WorldFlagChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

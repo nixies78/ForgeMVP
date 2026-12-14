@@ -1,0 +1,3048 @@
+{
+  "id": "rimworld",
+  "name": "RimWorld",
+  "type": "Colony sim: a storyteller paces raids and events at a colony of colonists (single player)",
+  "preset": "sim_tycoon",
+  "engine": "unity",
+  "players": "1",
+  "summary": "One colony on a generated map: colonists with needs build, craft, farm, research and fight off raids that a storyteller paces, until the colony loses its last colonist or finishes the ship.",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 1)"
+  },
+  "settings": {
+    "view": "top-down",
+    "camera": "free",
+    "platform": "pc",
+    "input": "mouse-keyboard",
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": "calendar",
+    "players": "solo"
+  },
+  "modules": [
+    "motion",
+    "pathfinding",
+    "tilemap",
+    "procgen",
+    "zones",
+    "building",
+    "inventory",
+    "production",
+    "queues",
+    "needs",
+    "ai",
+    "vitals",
+    "attributes",
+    "abilities",
+    "combat",
+    "encounters",
+    "director",
+    "weather",
+    "calendar",
+    "research",
+    "economy",
+    "relationships",
+    "tallies",
+    "win",
+    "bulk"
+  ],
+  "strategies": [
+    "move-steps",
+    "calc-damage-types",
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "calc-damage-types": {
+      "types": "sharp, blunt and heat damage, each cut by the target's armour"
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "colonists",
+          "result": "lose",
+          "reads": [
+            "Tallies"
+          ],
+          "when": "Tallies['game']['colonistsAlive'].value <= 0"
+        },
+        {
+          "side": "colonists",
+          "result": "win",
+          "reads": [
+            "Flags",
+            "Structures"
+          ],
+          "when": "default(Flags['shipLaunched'].value, false) and count(where(Structures, 'structureId', 'ship-core')) > 0"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Calendar": "saved",
+    "Tiles": "saved",
+    "Structures": "saved",
+    "Inventories": "saved",
+    "WorldItems": "saved",
+    "Wallets": "saved",
+    "Machines": "saved",
+    "Queues": "saved",
+    "NeedState": "saved",
+    "AttributeState": "saved",
+    "LifeState": "saved",
+    "Affinity": "saved",
+    "ResearchState": "saved",
+    "Weather": "saved",
+    "Flags": "saved",
+    "Tallies": "saved"
+  },
+  "needs": [],
+  "links": [
+    {
+      "id": "colony-start",
+      "on": "RoundStarted",
+      "send": "SetTally",
+      "set": {
+        "for": "game",
+        "name": "colonistsAlive",
+        "key": "",
+        "value": 3
+      },
+      "line": "The colony starts with three colonists alive; the tally is what the lose condition reads."
+    },
+    {
+      "id": "colonist-lost",
+      "on": "Died",
+      "send": "AddTally",
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'colonist'"
+      },
+      "set": {
+        "for": "game",
+        "name": "colonistsAlive",
+        "key": "",
+        "amount": -1
+      },
+      "line": "Each colonist death takes one off the living colonists tally, so the lose condition can see the last one go."
+    },
+    {
+      "id": "days-survived",
+      "on": "DayStarted",
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "days",
+        "key": "",
+        "amount": 1
+      },
+      "line": "Each new day counts towards the colony's age, which the storyteller reads as its depth."
+    },
+    {
+      "id": "storyteller-raid",
+      "on": "IntensityChanged",
+      "send": "StartEncounter",
+      "if": {
+        "reads": [
+          "Tallies",
+          "EncounterPools"
+        ],
+        "test": "event.phase == 'strike'"
+      },
+      "expr": {
+        "encounterId": "if(default(Tallies['game']['days'].value, 0) >= 4, 'raid-large', 'raid-small')"
+      },
+      "line": "When the storyteller moves to strike, the raid is chosen by the colony's age (raid-large from age 4), because StartEncounter does not draw from the raids pool: it uses the pool id as the encounter id, so this rule repeats the pool's depth ranges."
+    },
+    {
+      "id": "meal-to-stores",
+      "on": "ItemProduced",
+      "send": "AddItem",
+      "map": {
+        "itemId": "event.itemId"
+      },
+      "set": {
+        "containerId": "p1",
+        "count": 1
+      },
+      "line": "A finished item goes to the player's stores. Production makes the item; nothing else puts it in the stores."
+    },
+    {
+      "id": "hungry-chooses",
+      "on": "NeedChanged",
+      "send": "ChooseAction",
+      "if": {
+        "reads": [],
+        "test": "event.low"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "line": "A need that falls to its low mark makes the colonist choose the advert that satisfies its needs best."
+    },
+    {
+      "id": "eat-done",
+      "on": "ActionChosen",
+      "send": "SatisfyNeed",
+      "if": {
+        "reads": [],
+        "test": "event.advertId == 'eat-meal'"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "set": {
+        "needId": "hunger",
+        "amount": 40,
+        "source": "eat-meal"
+      },
+      "line": "Eating at a table satisfies hunger by 40. The amount is typed here; AdvertDefs.satisfies is not read by the link."
+    },
+    {
+      "id": "sleep-done",
+      "on": "ActionChosen",
+      "send": "SatisfyNeed",
+      "if": {
+        "reads": [],
+        "test": "event.advertId == 'sleep'"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "set": {
+        "needId": "energy",
+        "amount": 60,
+        "source": "sleep"
+      },
+      "line": "A bed satisfies rest by 60 (typed here)."
+    },
+    {
+      "id": "relax-done",
+      "on": "ActionChosen",
+      "send": "SatisfyNeed",
+      "if": {
+        "reads": [],
+        "test": "event.advertId == 'relax'"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "set": {
+        "needId": "fun",
+        "amount": 30,
+        "source": "relax"
+      },
+      "line": "Relaxing at a bench satisfies recreation by 30 (typed here)."
+    },
+    {
+      "id": "ship-reactor-done",
+      "on": "ResearchCompleted",
+      "send": "SetFlag",
+      "if": {
+        "reads": [],
+        "test": "event.techId == 'ship-reactor'"
+      },
+      "set": {
+        "key": "shipLaunched",
+        "value": true
+      },
+      "line": "Finishing the ship reactor research sets the launch flag; the win condition also needs a built ship core."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Storyteller strike: a raid starts and its raiders spawn, drawn from the raids pool at colony age 2",
+      "state": {
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "days",
+            "key": "",
+            "value": 2
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "raid-small",
+            "groups": [
+              [
+                "raider",
+                "raider"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "raid"
+            ],
+            "rewardPool": ""
+          },
+          {
+            "encounterId": "raid-large",
+            "groups": [
+              [
+                "raider",
+                "raider",
+                "raider",
+                "raider"
+              ]
+            ],
+            "kind": "elite",
+            "tags": [
+              "raid"
+            ],
+            "rewardPool": ""
+          }
+        ],
+        "EncounterPools": [
+          {
+            "poolId": "raids",
+            "entries": [
+              {
+                "encounterId": "raid-small",
+                "weight": 3,
+                "minDepth": 0,
+                "maxDepth": 3,
+                "tags": [
+                  "raid"
+                ]
+              },
+              {
+                "encounterId": "raid-large",
+                "weight": 1,
+                "minDepth": 4,
+                "maxDepth": 999,
+                "tags": [
+                  "raid"
+                ]
+              }
+            ],
+            "noRepeat": 0
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "raider",
+            "startTags": [
+              "enemy",
+              "raider"
+            ],
+            "startAttributes": {
+              "health": 70,
+              "armour": 20
+            },
+            "startAbilities": [
+              "shoot"
+            ],
+            "dataLifetime": "entity",
+            "movementProfile": "raider",
+            "bounty": 30,
+            "livesCost": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "IntensityChanged",
+          "payload": {
+            "phase": "strike"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "IntensityChanged",
+          "payload": {
+            "phase": "strike"
+          }
+        },
+        {
+          "id": "EncounterStarted",
+          "payload": {
+            "encounterId": "raid-small"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "raider"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Hungry colonist: a day of decay drops hunger under its low mark, she chooses the table, and eating restores it",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Colony",
+            "ready": true,
+            "connected": true,
+            "location": "colony",
+            "entityId": "col1"
+          }
+        ],
+        "NeedDefs": [
+          {
+            "needId": "hunger",
+            "decayPerHour": 4,
+            "min": 0,
+            "max": 100,
+            "low": 30,
+            "atZero": "die"
+          },
+          {
+            "needId": "energy",
+            "decayPerHour": 3,
+            "min": 0,
+            "max": 100,
+            "low": 30,
+            "atZero": "none"
+          },
+          {
+            "needId": "fun",
+            "decayPerHour": 2,
+            "min": 0,
+            "max": 100,
+            "low": 25,
+            "atZero": "none"
+          },
+          {
+            "needId": "social",
+            "decayPerHour": 2,
+            "min": 0,
+            "max": 100,
+            "low": 25,
+            "atZero": "none"
+          },
+          {
+            "needId": "bladder",
+            "decayPerHour": 6,
+            "min": 0,
+            "max": 100,
+            "low": 20,
+            "atZero": "none"
+          }
+        ],
+        "AdvertDefs": [
+          {
+            "advertId": "eat-meal",
+            "defId": "dining-table",
+            "action": "eat a meal",
+            "satisfies": {
+              "hunger": 40
+            },
+            "minutes": 10,
+            "requires": []
+          },
+          {
+            "advertId": "sleep",
+            "defId": "bed",
+            "action": "sleep",
+            "satisfies": {
+              "energy": 60
+            },
+            "minutes": 120,
+            "requires": []
+          },
+          {
+            "advertId": "relax",
+            "defId": "bench",
+            "action": "relax",
+            "satisfies": {
+              "fun": 30
+            },
+            "minutes": 60,
+            "requires": []
+          },
+          {
+            "advertId": "socialise",
+            "defId": "bench",
+            "action": "chat",
+            "satisfies": {
+              "social": 25
+            },
+            "minutes": 30,
+            "requires": []
+          },
+          {
+            "advertId": "use-toilet",
+            "defId": "latrine",
+            "action": "use the toilet",
+            "satisfies": {
+              "bladder": 80
+            },
+            "minutes": 5,
+            "requires": []
+          }
+        ],
+        "NeedState": [
+          {
+            "entityId": "col1",
+            "needId": "hunger",
+            "current": 20
+          },
+          {
+            "entityId": "col1",
+            "needId": "energy",
+            "current": 80
+          },
+          {
+            "entityId": "col1",
+            "needId": "fun",
+            "current": 80
+          },
+          {
+            "entityId": "col1",
+            "needId": "social",
+            "current": 80
+          },
+          {
+            "entityId": "col1",
+            "needId": "bladder",
+            "current": 80
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "DecayNeeds",
+          "fields": {
+            "hours": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "NeedChanged",
+          "payload": {
+            "entityId": "col1",
+            "needId": "hunger"
+          }
+        },
+        {
+          "id": "ActionChosen",
+          "payload": {
+            "entityId": "col1",
+            "advertId": "eat-meal"
+          }
+        }
+      ],
+      "expectState": [
+        "NeedState['col1']['hunger'].current == 56"
+      ]
+    },
+    {
+      "name": "Workbench: placement is refused without the silver, then built; a recipe with its wood makes two meals into the stores",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Colony",
+            "ready": true,
+            "connected": true,
+            "location": "colony",
+            "entityId": "col1"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "silver",
+            "amount": 40
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "wood",
+                "count": 30,
+                "state": "",
+                "quality": ""
+              }
+            ]
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "workbench",
+            "footprint": [
+              "0,0",
+              "1,0"
+            ],
+            "cost": 60,
+            "entityDef": "workbench",
+            "upgradesTo": "",
+            "refund": 0.5,
+            "skills": [],
+            "currency": "silver",
+            "materials": [
+              {
+                "itemId": "wood",
+                "count": 30
+              }
+            ],
+            "tuning": {
+              "craftSpeed": 1
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "workbench",
+            "startTags": [
+              "structure"
+            ],
+            "startAttributes": {},
+            "startAbilities": [],
+            "dataLifetime": "entity",
+            "movementProfile": "",
+            "bounty": 0,
+            "livesCost": 0
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "simple-meal",
+            "inputs": [
+              {
+                "itemId": "rice",
+                "count": 4
+              }
+            ],
+            "outputs": [
+              {
+                "itemId": "meal",
+                "count": 1
+              }
+            ],
+            "seconds": 2,
+            "where": "machine",
+            "requires": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "workbench",
+            "at": "10,10",
+            "facing": "north",
+            "frame": 1
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "silver",
+            "amount": 200
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "workbench",
+            "at": "10,10",
+            "facing": "north",
+            "frame": 2
+          }
+        },
+        {
+          "send": "SetRecipe",
+          "fields": {
+            "entityId": "workbench#1",
+            "recipeId": "simple-meal"
+          }
+        },
+        {
+          "send": "RunMachines",
+          "fields": {
+            "seconds": 4
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlaceStructure",
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "structureId": "workbench"
+          }
+        },
+        {
+          "id": "ItemProduced",
+          "payload": {
+            "itemId": "meal"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "meal"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['silver'].amount == 240 - 60",
+        "Machines['workbench#1'].made == 2"
+      ]
+    },
+    {
+      "name": "Raider shots: the first shot leaves a colonist at 6 health, the second downs her at zero, and a kill then ends her (a shot at zero changes nothing, so the kill is sent)",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Colony",
+            "ready": true,
+            "connected": true,
+            "location": "colony",
+            "entityId": "col1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "col1",
+            "defId": "colonist",
+            "owner": "p1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "colony"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "down"
+          },
+          {
+            "attribute": "armour",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "col1",
+            "attribute": "health",
+            "base": 20,
+            "current": 20,
+            "max": 100
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "col1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "shot-rifle",
+            "duration": "instant",
+            "damageType": "sharp",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 14,
+            "resistedBy": "armour"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "shot-rifle",
+            "target": "col1",
+            "source": "raider#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "shot-rifle",
+            "target": "col1",
+            "source": "raider#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "col1",
+            "cause": "bleeding",
+            "by": ""
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "col1",
+            "attribute": "health",
+            "to": 6
+          }
+        },
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "col1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "col1",
+            "defId": "colonist"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['col1'].alive == false"
+      ]
+    },
+    {
+      "name": "A day ends: the watered rice crop grows a day, the colony age goes up by one, and the weather is rolled",
+      "state": {
+        "Calendar": [
+          {
+            "day": 4,
+            "season": "summer",
+            "timeOfDay": 23.5,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "days",
+            "key": "",
+            "value": 3
+          }
+        ],
+        "Tiles": [
+          {
+            "map": "colony",
+            "cell": "5,5",
+            "layer": "crop",
+            "tileId": "rice-crop",
+            "state": "watered",
+            "age": 5
+          }
+        ],
+        "TileDefs": [
+          {
+            "tileId": "rice-crop",
+            "layer": "crop",
+            "walkable": true,
+            "states": [
+              "seedling",
+              "watered",
+              "ready"
+            ],
+            "growth": 6,
+            "harvest": {
+              "itemId": "rice",
+              "count": 12,
+              "state": "seedling"
+            },
+            "needsWater": true
+          }
+        ],
+        "Weather": [
+          {
+            "today": "clear",
+            "tomorrow": "rain"
+          }
+        ],
+        "WeatherDefs": [
+          {
+            "season": "summer",
+            "kinds": {
+              "clear": 0.6,
+              "rain": 0.4
+            },
+            "forcedDays": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 60,
+            "reason": "the night passes"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimeAdvanced"
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 5
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "days",
+            "value": 4
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['game']['days'].value == 4",
+        "Tiles['colony']['crop']['5,5'].age == 6",
+        "Tiles['colony']['crop']['5,5'].state == 'ready'"
+      ]
+    },
+    {
+      "name": "Colony lost: the last living colonist dies, the living tally reaches zero, and the colonists lose",
+      "state": {
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "colonistsAlive",
+            "key": "",
+            "value": 1
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "col1",
+            "defId": "colonist",
+            "owner": "p1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "colony"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "col1",
+            "by": "raider#1",
+            "defId": "colonist",
+            "cause": "shot"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "name": "colonistsAlive",
+            "value": 0
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "loser": "colonists"
+          }
+        }
+      ],
+      "expectState": [
+        "Tallies['game']['colonistsAlive'].value == 0"
+      ]
+    },
+    {
+      "name": "Ship: finishing the ship reactor research sets the launch flag, and with a ship core built the colonists win",
+      "state": {
+        "Structures": [
+          {
+            "entityId": "ship-core#1",
+            "structureId": "ship-core",
+            "owner": "p1",
+            "at": "20,20",
+            "facing": "north",
+            "skillRanks": [],
+            "cells": [
+              "20,20"
+            ]
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "colonistsAlive",
+            "key": "",
+            "value": 3
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "ResearchCompleted",
+          "payload": {
+            "team": "game",
+            "techId": "ship-reactor"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ResearchCompleted",
+          "payload": {
+            "techId": "ship-reactor"
+          }
+        },
+        {
+          "id": "FlagChanged",
+          "payload": {
+            "key": "shipLaunched",
+            "value": true
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "colonists"
+          }
+        }
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "One row: continuous mode, one day scope, one colony phase."
+    },
+    {
+      "table": "GameRules",
+      "rows": "One row: no round timer, no score target, no lives pool; the colony's starting colonists and silver are named tuning numbers."
+    },
+    {
+      "table": "GenDefs",
+      "rows": "One row: a 250 by 250 temperate map, rock and soil, steel ore in the rock."
+    },
+    {
+      "table": "TileDefs",
+      "rows": "Soil, rock, steel ore, and a rice crop that needs water and ripens in six days."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Steel, wood, rice, meal (a stack of ten), and the workbench's wood."
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "Workbench, bed, solar panel and the ship core: footprint, silver cost, wood or steel materials, craft speed."
+    },
+    {
+      "table": "RecipeDefs",
+      "rows": "Simple meal from four rice in two seconds at a machine."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Colonist, raider, and the bodies of the workbench, bed, solar panel and ship core."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "Health (down at zero), consciousness, moving, manipulation, armour, and the skills shooting, cooking and growing."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Rifle shot, blunt melee hit, and bleeding over thirty seconds."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Shoot (rifle range, two-second cooldown) and melee; both blocked while downed."
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "Rifle and club."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "Colonist and raider walk one tile per step (move-steps) at 3.5 tiles per second."
+    },
+    {
+      "table": "NeedDefs",
+      "rows": "Hunger, energy (rest), fun (recreation), social and bladder, each with a decay per hour and a low mark."
+    },
+    {
+      "table": "AdvertDefs",
+      "rows": "Eat a meal at the table, sleep in a bed, relax and chat at a bench, use the latrine."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Colonist (needs first, then work) and raider (walk in, shoot the nearest colonist)."
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "Raid small (two raiders) and raid large (four raiders, elite)."
+    },
+    {
+      "table": "EncounterPools",
+      "rows": "Raids: small at colony age 0 to 3, large from age 4."
+    },
+    {
+      "table": "DirectorDefs",
+      "rows": "The storyteller's pacing: inputs (colony age, wealth), thresholds for strike and relax, and what each phase does."
+    },
+    {
+      "table": "WeatherDefs",
+      "rows": "Summer and winter weather by weight."
+    },
+    {
+      "table": "TechDefs",
+      "rows": "Stonecutting (300 points) and ship reactor (2000 points, after stonecutting)."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "Silver: start, cap, kept for the whole save."
+    },
+    {
+      "table": "RelationshipDefs",
+      "rows": "Colonist opinions: levels, gifts loved, liked and disliked, a daily gift limit, and decay."
+    },
+    {
+      "table": "NetworkDefs",
+      "rows": "Power networks: capacity in watts."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "Stockpile zone, and a roofed bedroom with a temperature property."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Colonists and their needs",
+      "to": "EntityRegistry, NeedState and NeedDefs (needs); ChooseAction picks an advert",
+      "how": "NeedChanged below its low mark sends ChooseAction; ActionChosen links send SatisfyNeed for eat, sleep and relax"
+    },
+    {
+      "concept": "Colonist skills and body parts",
+      "to": "AttributeState and AttributeDefs (health, moving, manipulation, consciousness, shooting, cooking, growing)",
+      "how": "Skills and body capacities are attributes; ChangeAttribute adds skill points; effects change health"
+    },
+    {
+      "concept": "Downed and dead colonists",
+      "to": "AttributeDefs.health atZero down (vitals, LifeState)",
+      "how": "Health at zero knocks (tag downed); a shot at a knocked colonist kills"
+    },
+    {
+      "concept": "Combat and raiders",
+      "to": "combat (WeaponDefs, Loadouts), abilities (AbilityDefs shoot, melee), EffectDefs with resistedBy armour and damageType",
+      "how": "Shoot is refused while downed or cooling down; damage is cut by armour per damage type"
+    },
+    {
+      "concept": "Storyteller pacing",
+      "to": "director (pacing system, DirectorDefs, DirectorState)",
+      "how": "SetDirectorPhase strike emits IntensityChanged; the storyteller-raid link starts an encounter"
+    },
+    {
+      "concept": "Raids",
+      "to": "encounters (EncounterDefs, EncounterPools, StartEncounter)",
+      "how": "The raids pool draws by colony age (days counted on DayStarted); the encounters system spawns the raiders"
+    },
+    {
+      "concept": "Bounty for raiders",
+      "to": "economy.bounty (EntityDefs.bounty, GrantCurrency)",
+      "how": "A kill on Died pays the bounty into silver"
+    },
+    {
+      "concept": "Colony lost",
+      "to": "win (win-conditions, Tallies colonistsAlive)",
+      "how": "colonist-lost link on Died; the lose condition fires at zero living colonists"
+    },
+    {
+      "concept": "Build and cost",
+      "to": "building (Structures, StructureDefs cost and materials)",
+      "how": "PlaceStructure is refused without the silver or the wood, and checks the footprint is free"
+    },
+    {
+      "concept": "Crafting at a workbench",
+      "to": "production (Machines, RecipeDefs, RunMachines)",
+      "how": "SetRecipe then RunMachines; ItemProduced goes to the player's stores by a link"
+    },
+    {
+      "concept": "Farming and the calendar",
+      "to": "tilemap (Tiles, TileDefs growth, GrowCrops on DayStarted) and calendar",
+      "how": "A watered crop grows one day each day and is ready at its growth days"
+    },
+    {
+      "concept": "Weather and seasons",
+      "to": "weather (WeatherDefs by season) and calendar",
+      "how": "WeatherChanged each day from the season's weights"
+    },
+    {
+      "concept": "Power",
+      "to": "bulk (Networks of kind power, ConnectNetwork)",
+      "how": "A placed structure joins the power network next to it (bulk.connect-placed); satisfaction is reported"
+    },
+    {
+      "concept": "Research and the ship",
+      "to": "research (TechDefs, ResearchState) and the win condition",
+      "how": "ResearchCompleted of ship-reactor sets the flag; the ship core must stand for the colonists to win"
+    },
+    {
+      "concept": "Opinions between colonists",
+      "to": "relationships (Affinity, AdjustAffinity, RelationshipDefs)",
+      "how": "Gifts and conversations adjust affinity per pair; levels are named in RelationshipDefs"
+    },
+    {
+      "concept": "The map",
+      "to": "procgen (Generate, GenDefs), tilemap (ground, ore and crop layers), zones (ZoneDefs)",
+      "how": "One map is generated from a seed at the start; rooms are zones with properties"
+    },
+    {
+      "concept": "Pawn movement on the tile grid",
+      "to": "motion (move-steps) and pathfinding (FindPath)",
+      "how": "Colonists and raiders step one tile at a time along a path"
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "work-priorities",
+      "name": "Work priorities",
+      "layer": "systems",
+      "pattern": "Priority matrix",
+      "instance": "game",
+      "role": "saved",
+      "phase": "persistence",
+      "owns": [
+        "WorkPriorities"
+      ],
+      "reads": [],
+      "listens": [],
+      "sends": [],
+      "emits": [],
+      "uses": [],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Keeps each colonist's priority (1 to 4, 0 off) for each kind of work, and checks SetWorkPriority.",
+      "why": "The model has no per-colonist, per-work-type priority. ChooseAction ranks adverts by needs only, so the game's work tab has no home. The priorities are stored here; nothing in the model picks the job from them yet.",
+      "handles": [
+        "SetWorkPriority"
+      ]
+    },
+    {
+      "kind": "data",
+      "id": "WorkPriorities",
+      "lifetime": "saved",
+      "authority": "server",
+      "keyedBy": "entity",
+      "fields": [
+        "entityId",
+        "workType",
+        "priority"
+      ],
+      "why": "One row per colonist and work type; the work tab reads them. Saved with the colony."
+    },
+    {
+      "kind": "command",
+      "id": "SetWorkPriority",
+      "payload": [
+        "entityId",
+        "workType",
+        "priority"
+      ],
+      "effect": [
+        {
+          "data": "WorkPriorities",
+          "op": "upsert",
+          "match": {
+            "entityId": "cmd.entityId",
+            "workType": "cmd.workType"
+          },
+          "set": {
+            "priority": "cmd.priority"
+          }
+        }
+      ],
+      "why": "The player sets how much a colonist should do each kind of work."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Colony manager: Tallies, Flags, Calendar, Weather, Wallets, Structures and Tiles",
+      "home": "A server-only manager on the game's match object, saved with the colony file (Unity: ScriptableObject data and a server-only manager; save file for everything saved)"
+    },
+    {
+      "thing": "Colonists and raiders (EntityRegistry, AttributeState, NeedState, LifeState, Loadouts)",
+      "home": "A pawn prefab with a NetworkBehaviour; the attributes, needs and life state live on the manager, keyed by entity id"
+    },
+    {
+      "thing": "Tile map (Tiles, TileDefs, layers ground, ore, crop)",
+      "home": "A Tilemap per layer, with the state in a server dictionary keyed by map, layer and cell; saved in chunks"
+    },
+    {
+      "thing": "Structures and machines (Structures, Machines, PlaceStructure, RunMachines)",
+      "home": "Building prefabs placed on the tile grid; Machines state on the building component"
+    },
+    {
+      "thing": "Storyteller (DirectorState, pacing system) and encounters",
+      "home": "A server-side director component ticking on the game clock; raider spawn points by a spawner in the scene"
+    },
+    {
+      "thing": "Pawn movement on the grid (move-steps, pathfinding)",
+      "home": "NavMesh-free grid A* on the tile map (Unity's navmesh needs a baked grid); the pathfinding system reads the tile map"
+    },
+    {
+      "thing": "Pawn job choice (ChooseAction, WorkPriorities extension)",
+      "home": "A server-side utility AI per pawn; the work tab writes WorkPriorities"
+    }
+  ],
+  "review": {
+    "score": 4,
+    "fitPercent": 38,
+    "verdict": "strains",
+    "summary": "The model carries RimWorld's skeleton: needs with a utility choice, attributes with a downed state, a storyteller that paces encounters, tiles with growing crops, production, power networks and a win rule. It strains where the colony sim's detail lives. ChooseAction is hard-wired to six need ids. StartEncounter does not draw from a pool, so the raid choice is written in a link. SetDirectorPhase has no effect, so the storyteller's strike is started from its event. A shot at zero health changes nothing, so damage alone cannot kill a downed colonist. Mood is not a stored value, and no system picks a colonist's job from work priorities, so those need an extension.",
+    "strengths": [
+      "The storyteller maps onto director (pacing): the change to strike is a clean event, and the raid starts through encounters.",
+      "Needs, adverts and ChooseAction give a working utility loop: the dry run follows a decayed need to the advert that restores it.",
+      "Attributes carry the downed state with no extra code: health at zero knocks, and the downed tag blocks the shot and melee abilities.",
+      "Crops that grow on DayStarted, production with RunMachines, and power networks cover the base-building loop."
+    ],
+    "scenariosProve": "Seven scenarios pass. The storyteller's strike (an IntensityChanged event) starts a raid chosen by colony age, and two raiders spawn. A hungry colonist's decay leads to ChooseAction, the eat advert and hunger at 56. A workbench is refused without silver and then built, and its recipe makes two meals into the stores. Two rifle shots take a colonist to 0 and down; a sent Kill then ends her. A day ends, the watered crop grows a day and the colony age goes up by one. The last colonist's death is an outcome, and the ship reactor flag with a standing ship core is a colonist win. They prove the chains run end to end. They do not prove the numbers are right, RimWorld's raid sizing, or that damage alone can finish a downed colonist.",
+    "gaps": [
+      "StartEncounter with a poolId does not draw from the pool: its effect uses the pool id as the encounter id, so EncounterStarted names 'raids' and the spawn reaction finds no EncounterDefs row. Nothing spawns. Scenario 1 avoids this by choosing the encounter in the link by colony age, which repeats the pool's depth ranges.",
+      "SetDirectorPhase has no effect (not modelled), so the storyteller cannot be driven to strike. Scenario 1 starts from an IntensityChanged event, and the pacing rule itself is only text in DirectorDefs.",
+      "A shot at a downed colonist at zero health changes nothing: the atZero rule runs only when the value changes, so damage never finishes a downed colonist (scenario 4 sends Kill).",
+      "AddTally and SetTally with no key write a new row beside the one named, because a missing key is not the empty key. A link that leaves out key splits the tally silently; this file passes key \"\" everywhere.",
+      "ChooseAction hard-codes its need ids (hunger, energy, fun, social, hygiene, bladder) in its effect. RimWorld's comfort, beauty and outdoors cannot be added as NeedDefs rows, and hygiene has no NeedDefs row here (scenario 2).",
+      "The advert's satisfies table is not read: the eat, sleep and relax links type amounts 40, 60 and 30 (scenario 2).",
+      "RunMachines makes the meal without consuming RecipeDefs.inputs, so the stores gain two meals from four rice that never leave stock. Craft consumes inputs but is not on the production path (scenario 3).",
+      "Mood is an average of needs with no stored value, so mental breaks at a mood threshold cannot be written, and nothing gives a colonist a break state.",
+      "Job choice by skill and priority: no system picks which colonist does which work. The WorkPriorities extension stores the matrix; the picker is still missing (no scenario).",
+      "Raid size is a pool or a rule by colony age, not the storyteller's points budget.",
+      "Body parts: injuries are attributes (health, moving, manipulation, consciousness), so a hit to a leg does not reduce moving. Bleeding is an effect with no clotting.",
+      "Fire and hazards: nothing spreads fire over the tile map (hazards touch only entities).",
+      "Rooms and temperature: zones hold typed properties, with no room detection from walls and no temperature from the weather.",
+      "World map, caravans and traders: there is no map to travel, so caravans and trade visits are not in the file; the shop module is left out.",
+      "Stockpile zones: items land in containers at once. Hauling by colonists (a job) and the zone filter on what a stockpile takes are missing.",
+      "Crafted quality: RollCheck gives pass or fail only; RimWorld's quality tiers have no field.",
+      "Engine: ability-system is build (not built in) on Unity, so attributes, abilities and combat need the Forge adapter before this runs."
+    ],
+    "recommendations": [
+      "Let StartEncounter draw from poolId when no encounterId is given (weighted, by depth), so the raids pool is used and the link need not repeat its ranges.",
+      "Give SetDirectorPhase an effect that sets DirectorState and emits IntensityChanged, so a scenario can drive the storyteller.",
+      "Run the atZero rule on every hit to a zero or downed attribute, not only on a change, so a downed entity can be killed by damage.",
+      "Default a missing key on tally commands to the empty key, so no silent second row appears.",
+      "Make ChooseAction read the need ids from NeedDefs (every row with a decay), so comfort, beauty and outdoors need no extension.",
+      "Let SatisfyNeed read AdvertDefs[advert].satisfies per need (a forEach over its pairs) instead of typed amounts in each link.",
+      "Let RunMachines consume RecipeDefs.inputs when a cycle completes (or make Craft the only path), so production cannot make output from nothing.",
+      "Add an optional work-queue picker to the queues module: a queue head that needs a skill and a priority, so job choice has a home without an extension.",
+      "Allow a mood need that is the mean of other needs (an expression in NeedDefs), so mental breaks can be a threshold rule.",
+      "Give the director an optional points budget per strike (a formula over inputs), not only a choice by depth.",
+      "Add a body-part model: attributes with a parent part and a derived capacity (moving from legs, consciousness from the head)."
+    ],
+    "extensions": 3,
+    "genrePattern": {
+      "genre": "Colony sim: a storyteller-paced base builder with colonists, raids and a long survival arc",
+      "signatureMechanics": [
+        "Colonists with needs that decay and a utility choice of what to do next",
+        "A storyteller that paces raids and events by a hidden intensity curve",
+        "Build, craft and farm on a tile map, with power and research",
+        "Injuries: knocked down, bleeding, then dead; skills that grow with use",
+        "Relationships and mental breaks between colonists"
+      ],
+      "modulesThatMatter": [
+        "needs (ChooseAction, AdvertDefs, NeedDefs)",
+        "director (pacing, DirectorDefs)",
+        "encounters (EncounterDefs, EncounterPools)",
+        "attributes and vitals (downed and dead)",
+        "building, production and tilemap (the base)",
+        "bulk (power networks)",
+        "research (TechDefs)",
+        "relationships (Affinity)",
+        "win (win-conditions)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do the people in your game have needs like hunger, rest and fun that run down on their own and must be met?",
+        "Does an unseen storyteller decide when attacks and events arrive, based on how the colony is doing?",
+        "Do you place buildings on a grid, then craft and farm from them over days and seasons?",
+        "Do characters get knocked down by injuries before they die, and do their skills rise with use?",
+        "Do the characters have opinions of each other that rise and fall with gifts and conversations?",
+        "Do you win by finishing a long project (a ship) rather than by a score?"
+      ],
+      "missingSettings": [
+        "Storyteller personality: how often and how hard threats arrive, as a game setting rather than DirectorDefs text",
+        "Map size and biome, chosen at the start (the procgen settings have no biome or size catalogue)",
+        "Difficulty of the colony (raid size scaling, starting wealth), as a setting"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "continuous",
+        "scopes": [
+          "day"
+        ],
+        "phases": [
+          "colony"
+        ],
+        "roundsToPlay": 0
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 0,
+        "teamCount": 1,
+        "seed": 7,
+        "respawnSeconds": 0,
+        "tuning": {
+          "startColonists": 3,
+          "startSilver": 300,
+          "dayMinutes": 1440
+        }
+      }
+    ],
+    "GenDefs": [
+      {
+        "pieces": [
+          "soil-and-rock"
+        ],
+        "rules": {
+          "biome": "temperate forest",
+          "rockShare": 0.2
+        },
+        "size": "250x250",
+        "chunkSize": 0,
+        "generateAhead": 0,
+        "resources": {
+          "steel-ore": "2 to 5 per rock cell"
+        }
+      }
+    ],
+    "TileDefs": [
+      {
+        "tileId": "soil",
+        "layer": "ground",
+        "walkable": true,
+        "states": [
+          "dry",
+          "watered"
+        ]
+      },
+      {
+        "tileId": "rock",
+        "layer": "ground",
+        "walkable": false,
+        "states": [
+          "solid"
+        ]
+      },
+      {
+        "tileId": "steel-ore",
+        "layer": "ore",
+        "walkable": false,
+        "states": [
+          "ore",
+          "mined"
+        ],
+        "harvest": {
+          "itemId": "steel",
+          "count": 6,
+          "state": "mined"
+        }
+      },
+      {
+        "tileId": "rice-crop",
+        "layer": "crop",
+        "walkable": true,
+        "states": [
+          "seedling",
+          "watered",
+          "ready"
+        ],
+        "growth": 6,
+        "harvest": {
+          "itemId": "rice",
+          "count": 12,
+          "state": "seedling"
+        },
+        "needsWater": true
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "steel",
+        "stack": 75,
+        "price": 3,
+        "sellPrice": 2,
+        "consumedOnUse": false
+      },
+      {
+        "itemId": "wood",
+        "stack": 75,
+        "price": 1,
+        "sellPrice": 0.5,
+        "consumedOnUse": false
+      },
+      {
+        "itemId": "rice",
+        "stack": 75,
+        "price": 1.5,
+        "sellPrice": 1,
+        "consumedOnUse": false,
+        "tileAction": "plant a crop"
+      },
+      {
+        "itemId": "meal",
+        "stack": 10,
+        "price": 6,
+        "sellPrice": 3,
+        "consumedOnUse": true
+      }
+    ],
+    "StructureDefs": [
+      {
+        "structureId": "workbench",
+        "footprint": [
+          "0,0",
+          "1,0"
+        ],
+        "cost": 60,
+        "entityDef": "workbench",
+        "upgradesTo": "",
+        "refund": 0.5,
+        "skills": [],
+        "currency": "silver",
+        "materials": [
+          {
+            "itemId": "wood",
+            "count": 30
+          }
+        ],
+        "tuning": {
+          "craftSpeed": 1
+        }
+      },
+      {
+        "structureId": "bed",
+        "footprint": [
+          "0,0",
+          "1,0"
+        ],
+        "cost": 80,
+        "entityDef": "bed",
+        "upgradesTo": "",
+        "refund": 0.5,
+        "skills": [],
+        "currency": "silver",
+        "materials": [
+          {
+            "itemId": "wood",
+            "count": 20
+          }
+        ],
+        "tuning": {}
+      },
+      {
+        "structureId": "solar-panel",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 200,
+        "entityDef": "solar-panel",
+        "upgradesTo": "",
+        "refund": 0.5,
+        "skills": [],
+        "currency": "silver",
+        "materials": [
+          {
+            "itemId": "steel",
+            "count": 40
+          }
+        ],
+        "tuning": {
+          "power": 420
+        }
+      },
+      {
+        "structureId": "ship-core",
+        "footprint": [
+          "0,0",
+          "1,0",
+          "0,1",
+          "1,1"
+        ],
+        "cost": 3000,
+        "entityDef": "ship-core",
+        "upgradesTo": "",
+        "refund": 0,
+        "skills": [],
+        "currency": "silver",
+        "materials": [
+          {
+            "itemId": "steel",
+            "count": 300
+          }
+        ],
+        "tuning": {}
+      }
+    ],
+    "RecipeDefs": [
+      {
+        "recipeId": "simple-meal",
+        "inputs": [
+          {
+            "itemId": "rice",
+            "count": 4
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "meal",
+            "count": 1
+          }
+        ],
+        "seconds": 2,
+        "where": "machine",
+        "requires": []
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "colonist",
+        "prefab": "colonist",
+        "startTags": [
+          "colonist",
+          "player"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "consciousness": 100,
+          "moving": 100,
+          "manipulation": 100,
+          "armour": 0,
+          "shooting": 3,
+          "cooking": 2,
+          "growing": 2
+        },
+        "startAbilities": [
+          "shoot",
+          "melee"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "saved",
+        "movementProfile": "pawn",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": {
+          "weapon": "rifle"
+        },
+        "maxAttributes": {
+          "health": 100
+        },
+        "tuning": {
+          "walkSpeedTilesPerSecond": 3.5
+        }
+      },
+      {
+        "defId": "raider",
+        "prefab": "raider",
+        "startTags": [
+          "enemy",
+          "raider"
+        ],
+        "startAttributes": {
+          "health": 70,
+          "consciousness": 100,
+          "moving": 100,
+          "manipulation": 100,
+          "armour": 20
+        },
+        "startAbilities": [
+          "shoot"
+        ],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "raider",
+        "bounty": 30,
+        "livesCost": 0,
+        "startLoadout": {
+          "weapon": "rifle"
+        },
+        "tuning": {
+          "walkSpeedTilesPerSecond": 3.5
+        }
+      },
+      {
+        "defId": "workbench",
+        "prefab": "workbench",
+        "startTags": [
+          "structure"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "tuning": {}
+      },
+      {
+        "defId": "bed",
+        "prefab": "bed",
+        "startTags": [
+          "structure"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "tuning": {}
+      },
+      {
+        "defId": "solar-panel",
+        "prefab": "solar-panel",
+        "startTags": [
+          "structure"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "tuning": {}
+      },
+      {
+        "defId": "ship-core",
+        "prefab": "ship-core",
+        "startTags": [
+          "structure"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 0,
+        "dataLifetime": "entity",
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "tuning": {}
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "down"
+      },
+      {
+        "attribute": "consciousness",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "none"
+      },
+      {
+        "attribute": "moving",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "none"
+      },
+      {
+        "attribute": "manipulation",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "none"
+      },
+      {
+        "attribute": "armour",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "shooting",
+        "min": 0,
+        "max": 20,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "cooking",
+        "min": 0,
+        "max": 20,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "growing",
+        "min": 0,
+        "max": 20,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "shot-rifle",
+        "duration": "instant",
+        "damageType": "sharp",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 14,
+        "amountMax": 22,
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "melee-blunt",
+        "duration": "instant",
+        "damageType": "blunt",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 8,
+        "resistedBy": "armour"
+      },
+      {
+        "effectId": "bleeding",
+        "duration": "seconds",
+        "seconds": 30,
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "shoot",
+        "cost": 0,
+        "cooldown": 2,
+        "blockedBy": [
+          "downed"
+        ],
+        "effects": [
+          "shot-rifle"
+        ],
+        "tags": [
+          "ranged"
+        ],
+        "targets": "enemy, range 25",
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "melee",
+        "cost": 0,
+        "cooldown": 1.5,
+        "blockedBy": [
+          "downed"
+        ],
+        "effects": [
+          "melee-blunt"
+        ],
+        "tags": [
+          "melee"
+        ],
+        "targets": "enemy, range 1",
+        "costAttribute": ""
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "rifle",
+        "ability": "shoot",
+        "damageEffect": "shot-rifle",
+        "range": 25
+      },
+      {
+        "weaponId": "club",
+        "ability": "melee",
+        "damageEffect": "melee-blunt",
+        "range": 1
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "pawn",
+        "rule": "move-steps",
+        "speed": 3.5,
+        "jump": false,
+        "dash": false
+      },
+      {
+        "profileId": "raider",
+        "rule": "move-steps",
+        "speed": 3.5,
+        "jump": false,
+        "dash": false
+      }
+    ],
+    "NeedDefs": [
+      {
+        "needId": "hunger",
+        "decayPerHour": 4,
+        "min": 0,
+        "max": 100,
+        "low": 30,
+        "atZero": "die"
+      },
+      {
+        "needId": "energy",
+        "decayPerHour": 3,
+        "min": 0,
+        "max": 100,
+        "low": 30,
+        "atZero": "none"
+      },
+      {
+        "needId": "fun",
+        "decayPerHour": 2,
+        "min": 0,
+        "max": 100,
+        "low": 25,
+        "atZero": "none"
+      },
+      {
+        "needId": "social",
+        "decayPerHour": 2,
+        "min": 0,
+        "max": 100,
+        "low": 25,
+        "atZero": "none"
+      },
+      {
+        "needId": "bladder",
+        "decayPerHour": 6,
+        "min": 0,
+        "max": 100,
+        "low": 20,
+        "atZero": "none"
+      }
+    ],
+    "AdvertDefs": [
+      {
+        "advertId": "eat-meal",
+        "defId": "dining-table",
+        "action": "eat a meal",
+        "satisfies": {
+          "hunger": 40
+        },
+        "minutes": 10,
+        "requires": []
+      },
+      {
+        "advertId": "sleep",
+        "defId": "bed",
+        "action": "sleep",
+        "satisfies": {
+          "energy": 60
+        },
+        "minutes": 120,
+        "requires": []
+      },
+      {
+        "advertId": "relax",
+        "defId": "bench",
+        "action": "relax",
+        "satisfies": {
+          "fun": 30
+        },
+        "minutes": 60,
+        "requires": []
+      },
+      {
+        "advertId": "socialise",
+        "defId": "bench",
+        "action": "chat",
+        "satisfies": {
+          "social": 25
+        },
+        "minutes": 30,
+        "requires": []
+      },
+      {
+        "advertId": "use-toilet",
+        "defId": "latrine",
+        "action": "use the toilet",
+        "satisfies": {
+          "bladder": 80
+        },
+        "minutes": 5,
+        "requires": []
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "colonist",
+        "behaviour": "needs first: choose the best advert for the lowest need; otherwise work the queue",
+        "senses": [
+          "sight",
+          "hearing"
+        ],
+        "abilities": [
+          "shoot",
+          "melee"
+        ],
+        "schedule": "sleep 22:00 to 06:00 by default; work 06:00 to 22:00"
+      },
+      {
+        "aiId": "raider",
+        "behaviour": "raid: walk to the colony edge, then shoot the nearest colonist",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "shoot"
+        ],
+        "schedule": ""
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "raid-small",
+        "groups": [
+          [
+            "raider",
+            "raider"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "raid"
+        ],
+        "rewardPool": ""
+      },
+      {
+        "encounterId": "raid-large",
+        "groups": [
+          [
+            "raider",
+            "raider",
+            "raider",
+            "raider"
+          ],
+          [
+            "raider",
+            "raider",
+            "raider"
+          ]
+        ],
+        "kind": "elite",
+        "tags": [
+          "raid"
+        ],
+        "rewardPool": ""
+      }
+    ],
+    "EncounterPools": [
+      {
+        "poolId": "raids",
+        "entries": [
+          {
+            "encounterId": "raid-small",
+            "weight": 3,
+            "minDepth": 0,
+            "maxDepth": 3,
+            "tags": [
+              "raid"
+            ]
+          },
+          {
+            "encounterId": "raid-large",
+            "weight": 1,
+            "minDepth": 4,
+            "maxDepth": 999,
+            "tags": [
+              "raid"
+            ]
+          }
+        ],
+        "noRepeat": 0
+      }
+    ],
+    "DirectorDefs": [
+      {
+        "inputs": [
+          {
+            "read": "Tallies days (the colony's age)",
+            "weight": 1
+          },
+          {
+            "read": "Currency silver held by the colony",
+            "weight": 0.5
+          }
+        ],
+        "thresholds": {
+          "strikeAbove": 60,
+          "relaxBelow": 30,
+          "notBeforeDays": 3,
+          "minSecondsBetweenRaids": 60
+        },
+        "actions": {
+          "build": "colonists work and build; no raid",
+          "strike": "a raid from the raids pool",
+          "relax": "quiet; colonists rest"
+        },
+        "perType": {}
+      }
+    ],
+    "WeatherDefs": [
+      {
+        "season": "summer",
+        "kinds": {
+          "clear": 0.6,
+          "rain": 0.3,
+          "thunderstorm": 0.1
+        },
+        "forcedDays": []
+      },
+      {
+        "season": "winter",
+        "kinds": {
+          "clear": 0.5,
+          "snow": 0.4,
+          "cold snap": 0.1
+        },
+        "forcedDays": []
+      }
+    ],
+    "TechDefs": [
+      {
+        "techId": "stonecutting",
+        "requires": [],
+        "cost": 300,
+        "seconds": 0,
+        "unlocks": [
+          "stone-block"
+        ]
+      },
+      {
+        "techId": "ship-reactor",
+        "requires": [
+          "stonecutting"
+        ],
+        "cost": 2000,
+        "seconds": 0,
+        "unlocks": [
+          "ship-core"
+        ]
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "silver",
+        "start": 300,
+        "max": 999999,
+        "keptAcross": "saved"
+      }
+    ],
+    "RelationshipDefs": [
+      {
+        "with": "colonist",
+        "levels": [
+          "rival",
+          "neutral",
+          "friend",
+          "lover"
+        ],
+        "gifts": {
+          "loved": [
+            "meal"
+          ],
+          "liked": [
+            "silver"
+          ],
+          "disliked": []
+        },
+        "dailyLimit": 1,
+        "weeklyLimit": 0,
+        "decay": 1,
+        "birthday": ""
+      }
+    ],
+    "NetworkDefs": [
+      {
+        "kind": "power",
+        "capacity": 5000,
+        "speed": 0,
+        "reach": ""
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "stockpile",
+        "volume": "",
+        "properties": {
+          "accepts": "any"
+        },
+        "enterEffect": "",
+        "leaveEffect": "",
+        "scores": ""
+      },
+      {
+        "zoneId": "bedroom",
+        "volume": "",
+        "properties": {
+          "temperature": 20,
+          "roofed": true
+        },
+        "enterEffect": "",
+        "leaveEffect": "",
+        "scores": ""
+      }
+    ]
+  },
+  "tuningNote": "Numbers are approximate and designed to fit RimWorld's feel from memory (a colonist's health near 100, raiders with rifles and 70 health, silver at a few hundred to start, a rice crop about six days, needs that run down over hours). They are not the game's published values; the owner should check them against the real game.",
+  "tuningGaps": [
+    "Body-part health: head, torso and limbs each with their own pool and capacities (moving from legs, consciousness from the head); the model has only one health attribute per entity plus free attributes.",
+    "Mood as a stored value that is the mean of needs, with thresholds for mental breaks.",
+    "Per-colonist work priorities used by a job picker (WorkPriorities is an extension, and nothing reads it).",
+    "Crop yield that depends on the growing skill and on soil fertility (TileDefs has one harvest count).",
+    "Quality tiers for crafted items (RollCheck gives only pass or fail).",
+    "Temperature from the weather applied to zones and rooms."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Movement needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkGenerated (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkGenerated"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkLoaded (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkUnloaded (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkUnloaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemsTransferred (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemsTransferred"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemDropped (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemDropped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ZoneEntered (from Rooms and zones).",
+        "ids": [
+          "zones",
+          "ZoneEntered"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ZoneLeft (from Rooms and zones).",
+        "ids": [
+          "zones",
+          "ZoneLeft"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TileChanged (from Tile map).",
+        "ids": [
+          "tilemap",
+          "TileChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CellActed (from Tile map).",
+        "ids": [
+          "tilemap",
+          "CellActed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to QueueChanged (from Queues).",
+        "ids": [
+          "queues",
+          "QueueChanged"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "relationships",
+      "space",
+      "zones",
+      "tilemap",
+      "procgen",
+      "building",
+      "weather",
+      "calendar",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "pathfinding",
+      "director",
+      "inventory",
+      "economy",
+      "production",
+      "bulk",
+      "tallies",
+      "win",
+      "encounters",
+      "research",
+      "needs",
+      "queues"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "space",
+      "procgen",
+      "building",
+      "calendar",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "inventory",
+      "economy",
+      "production",
+      "win",
+      "motion",
+      "pathfinding",
+      "bulk",
+      "zones",
+      "tilemap",
+      "relationships",
+      "tallies",
+      "encounters",
+      "pacing",
+      "weather",
+      "research",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "needs",
+      "queues",
+      "work-priorities"
+    ],
+    "capabilities": [
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "many-entities",
+        "name": "Tens of thousands of simulated things",
+        "by": "Bulk simulation",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 39,
+    "totalSystems": 81,
+    "usedPercent": 48,
+    "usedModules": 26,
+    "totalModules": 68,
+    "extensionCount": 3,
+    "extensionSystems": 1,
+    "scenarios": [
+      {
+        "name": "Storyteller strike: a raid starts and its raiders spawn, drawn from the raids pool at colony age 2",
+        "sent": [
+          {
+            "link": "storyteller-raid",
+            "send": "StartEncounter",
+            "fields": {
+              "encounterId": "raid-small"
+            },
+            "on": "IntensityChanged"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "raider",
+              "owner": "raid-small"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "raider",
+              "owner": "raid-small"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "raid-small",
+              "entityId": "raider#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "raid-small",
+              "entityId": "raider#2"
+            },
+            "on": "EntitySpawned"
+          }
+        ],
+        "events": [
+          "IntensityChanged",
+          "EncounterStarted",
+          "EntitySpawned",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Hungry colonist: a day of decay drops hunger under its low mark, she chooses the table, and eating restores it",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "DecayNeeds",
+            "fields": {
+              "hours": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "hungry-chooses",
+            "send": "ChooseAction",
+            "fields": {
+              "entityId": "col1"
+            },
+            "on": "NeedChanged"
+          },
+          {
+            "link": "eat-done",
+            "send": "SatisfyNeed",
+            "fields": {
+              "needId": "hunger",
+              "amount": 40,
+              "source": "eat-meal",
+              "entityId": "col1"
+            },
+            "on": "ActionChosen"
+          },
+          {
+            "link": "needs.chosen",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "col1",
+              "queue": "actions",
+              "defId": "eat-meal",
+              "cost": 10
+            },
+            "on": "ActionChosen"
+          }
+        ],
+        "events": [
+          "NeedChanged",
+          "NeedChanged",
+          "NeedChanged",
+          "NeedChanged",
+          "NeedChanged",
+          "ActionChosen",
+          "NeedChanged",
+          "QueueChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Workbench: placement is refused without the silver, then built; a recipe with its wood makes two meals into the stores",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "workbench",
+              "at": "10,10",
+              "facing": "north",
+              "frame": 1
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "silver",
+              "amount": 200
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PlaceStructure",
+            "fields": {
+              "playerId": "p1",
+              "structureId": "workbench",
+              "at": "10,10",
+              "facing": "north",
+              "frame": 2
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "building.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "workbench",
+              "entityId": "workbench#1",
+              "owner": "p1",
+              "at": "10,10"
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "scenario",
+            "send": "SetRecipe",
+            "fields": {
+              "entityId": "workbench#1",
+              "recipeId": "simple-meal"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": 4
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "meal-to-stores",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "count": 1,
+              "itemId": "meal"
+            },
+            "on": "ItemProduced"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "StructurePlaced",
+          "CurrencyChanged",
+          "EntitySpawned",
+          "ItemProduced",
+          "ItemAdded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Raider shots: the first shot leaves a colonist at 6 health, the second downs her at zero, and a kill then ends her (a shot at zero changes nothing, so the kill is sent)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "shot-rifle",
+              "target": "col1",
+              "source": "raider#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "shot-rifle",
+              "target": "col1",
+              "source": "raider#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "col1",
+              "by": "raider#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "col1",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "col1",
+              "cause": "bleeding",
+              "by": ""
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "colonist-lost",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "colonistsAlive",
+              "key": "",
+              "amount": -1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "colonists",
+              "reason": "colonists lose condition"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "Died",
+          "TallyChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A day ends: the watered rice crop grows a day, the colony age goes up by one, and the weather is rolled",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 60,
+              "reason": "the night passes"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "needs.time-advances",
+            "send": "DecayNeeds",
+            "fields": {
+              "hours": 1
+            },
+            "on": "TimeAdvanced"
+          },
+          {
+            "link": "days-survived",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "days",
+              "key": "",
+              "amount": 1
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "tilemap.grow",
+            "send": "GrowCrops",
+            "fields": {},
+            "on": "DayStarted"
+          },
+          {
+            "link": "weather.roll",
+            "send": "SetWeather",
+            "fields": {
+              "kind": "sunny",
+              "day": 5
+            },
+            "on": "DayStarted"
+          }
+        ],
+        "events": [
+          "TimeAdvanced",
+          "DayStarted",
+          "TallyChanged",
+          "TileChanged",
+          "WeatherChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Colony lost: the last living colonist dies, the living tally reaches zero, and the colonists lose",
+        "sent": [
+          {
+            "link": "colonist-lost",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "colonistsAlive",
+              "key": "",
+              "amount": -1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "colonists",
+              "reason": "colonists lose condition"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "Died",
+          "TallyChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Ship: finishing the ship reactor research sets the launch flag, and with a ship core built the colonists win",
+        "sent": [
+          {
+            "link": "ship-reactor-done",
+            "send": "SetFlag",
+            "fields": {
+              "key": "shipLaunched",
+              "value": true
+            },
+            "on": "ResearchCompleted"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "colonists",
+              "loser": "",
+              "reason": "colonists win condition"
+            },
+            "on": "ResearchCompleted"
+          }
+        ],
+        "events": [
+          "ResearchCompleted",
+          "FlagChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

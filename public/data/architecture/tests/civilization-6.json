@@ -1,0 +1,4809 @@
+{
+  "id": "civilization-6",
+  "name": "Civilization VI",
+  "type": "Turn-based 4X civilization strategy",
+  "preset": "sim_tycoon",
+  "engine": "unity",
+  "players": "1-12 (AI and humans)",
+  "summary": "A bounded Civilization VI architecture slice on v1.2. Core turns now own simultaneous submission, hot-seat handoff and transitive settlement; core vision owns current and remembered cells; core queues own build ordering and removal. Extensions retain hex legality, city growth, production overflow and wonder claims, executable parallel knowledge tracks, limited strength combat and capital conquest. This is not a complete Civilization VI ruleset.",
+  "modules": [
+    "online",
+    "teams",
+    "turns",
+    "queues",
+    "space",
+    "grid",
+    "tilemap",
+    "procgen",
+    "motion",
+    "vision",
+    "reveals",
+    "building",
+    "economy",
+    "attributes",
+    "vitals",
+    "ai",
+    "relationships",
+    "voting",
+    "tallies",
+    "scoring",
+    "win"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "teams-chosen",
+    "grid-free",
+    "turns-simultaneous",
+    "civ-hex-movement",
+    "calc-add-multiply",
+    "points-direct",
+    "civ-capital-victory"
+  ],
+  "ruleSettings": {
+    "net-authoritative": {},
+    "teams-chosen": {},
+    "grid-free": {},
+    "turns-simultaneous": {},
+    "civ-hex-movement": {},
+    "calc-add-multiply": {},
+    "points-direct": {},
+    "civ-capital-victory": {}
+  },
+  "lifetimes": {
+    "EntityRegistry": "match",
+    "Tags": "match",
+    "Flags": "match",
+    "Timers": "match",
+    "GridState": "match",
+    "AttributeState": "match",
+    "ActiveEffects": "match",
+    "LifeState": "match",
+    "Lives": "match",
+    "Motion": "match",
+    "Visibility": "match",
+    "Reveals": "match",
+    "TurnState": "match",
+    "Queues": "match",
+    "QueueProgress": "match",
+    "Votes": "match",
+    "AiState": "match",
+    "Tiles": "match",
+    "Structures": "match"
+  },
+  "needs": [
+    "replication",
+    "hidden-info",
+    "runtime-spawn",
+    "many-entities",
+    "lockstep",
+    "per-player-vision",
+    "world-pointer",
+    "custom-ui"
+  ],
+  "links": [
+    {
+      "id": "move-projects-position",
+      "on": "CivUnitMoved",
+      "send": "MoveEntity",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "expr": {
+        "to": "[CivHexes[event.to].q, 0, CivHexes[event.to].r]"
+      },
+      "copy": false
+    },
+    {
+      "id": "arrival-updates-current-and-remembered-cells",
+      "on": "CivUnitMoved",
+      "send": "RevealCells",
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "expr": {
+        "cells": "cellsWithin([CivHexes[event.to].q, CivHexes[event.to].r], 1, 'hex')"
+      },
+      "set": {
+        "keep": true
+      },
+      "copy": false
+    },
+    {
+      "id": "melee-applies-both-snapshotted-damages",
+      "on": "CivMeleeResolved",
+      "sends": [
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "melee-damage"
+          },
+          "map": {
+            "target": "event.defender",
+            "source": "event.attacker",
+            "magnitude": "event.outgoing"
+          },
+          "copy": false
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "melee-damage"
+          },
+          "map": {
+            "target": "event.attacker",
+            "source": "event.defender",
+            "magnitude": "event.incoming"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "death-releases-hex",
+      "on": "Died",
+      "order": 0,
+      "send": "CivRetireUnit",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "death-removes-unit-entity",
+      "on": "Died",
+      "order": 1,
+      "send": "DespawnEntity",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "settlement-resolves-cities",
+      "on": "RoundSettling",
+      "order": 0,
+      "forEach": "CivCities",
+      "send": "CivResolveCity",
+      "map": {
+        "cityId": "row.cityId",
+        "epoch": "event.turnNumber"
+      },
+      "copy": false
+    },
+    {
+      "id": "settlement-refreshes-units",
+      "on": "RoundSettling",
+      "order": 10,
+      "forEach": "CivUnits",
+      "send": "CivResetUnit",
+      "map": {
+        "entityId": "row.entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "new-turn-publishes-settled-city-snapshot",
+      "on": "TurnStarted",
+      "forEach": "CivCities",
+      "send": "RevealTo",
+      "map": {
+        "playerId": "row.owner",
+        "what": "row.cityId"
+      },
+      "set": {
+        "summary": "value"
+      },
+      "expr": {
+        "value": "[event.turnNumber, row.lastResolved, count(Structures), row.population]"
+      },
+      "copy": false
+    },
+    {
+      "id": "accepted-build-enters-model-queue",
+      "on": "CivBuildQueued",
+      "send": "Enqueue",
+      "map": {
+        "holder": "event.cityId",
+        "defId": "event.buildId"
+      },
+      "set": {
+        "queue": "construction",
+        "cost": 1,
+        "front": false
+      },
+      "copy": false
+    },
+    {
+      "id": "city-yields-credit-both-tracks",
+      "on": "CivCityYielded",
+      "order": 0,
+      "sends": [
+        {
+          "send": "CivCreditKnowledge",
+          "set": {
+            "track": "science"
+          },
+          "map": {
+            "playerId": "event.playerId",
+            "amount": "event.science"
+          },
+          "copy": false
+        },
+        {
+          "send": "CivCreditKnowledge",
+          "set": {
+            "track": "culture"
+          },
+          "map": {
+            "playerId": "event.playerId",
+            "amount": "event.culture"
+          },
+          "copy": false
+        }
+      ]
+    },
+    {
+      "id": "city-yields-attempt-head-completion",
+      "on": "CivCityYielded",
+      "order": 1,
+      "send": "CivCompleteBuild",
+      "if": {
+        "reads": [
+          "CivCities",
+          "CivBuildDefs",
+          "Queues"
+        ],
+        "test": "count(default(Queues[event.cityId]['construction'].items, [])) > 0 and CivCities[event.cityId].production >= CivBuildDefs[first(Queues[event.cityId]['construction'].items)].cost"
+      },
+      "map": {
+        "cityId": "event.cityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "paid-build-completes-model-queue-head",
+      "on": "CivBuildCompleted",
+      "order": 0,
+      "send": "AdvanceQueue",
+      "map": {
+        "holder": "event.cityId"
+      },
+      "set": {
+        "queue": "construction",
+        "amount": 1,
+        "cost": 1
+      },
+      "copy": false
+    },
+    {
+      "id": "completed-build-creates-structure",
+      "on": "CivBuildCompleted",
+      "order": 1,
+      "send": "PlaceStructure",
+      "map": {
+        "playerId": "event.playerId",
+        "at": "event.plot"
+      },
+      "expr": {
+        "structureId": "CivBuildDefs[event.buildId].structureId"
+      },
+      "set": {
+        "facing": 0
+      },
+      "copy": false
+    },
+    {
+      "id": "knowledge-credit-attempts-completion",
+      "on": "CivKnowledgeCredited",
+      "send": "CivCompleteKnowledge",
+      "if": {
+        "reads": [
+          "CivKnowledge",
+          "CivKnowledgeDefs"
+        ],
+        "test": "CivKnowledge[event.playerId][event.track].current != '' and CivKnowledge[event.playerId][event.track].progress >= CivKnowledgeDefs[CivKnowledge[event.playerId][event.track].current].cost"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "track": "event.track"
+      },
+      "copy": false
+    },
+    {
+      "id": "capture-spends-unit-action",
+      "on": "CivCityCaptured",
+      "order": 0,
+      "send": "CivSpendUnitAction",
+      "map": {
+        "entityId": "event.unitId"
+      },
+      "copy": false
+    },
+    {
+      "id": "capture-restores-prototype-defense",
+      "on": "CivCityCaptured",
+      "order": 1,
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "occupied-city-defense"
+      },
+      "map": {
+        "target": "event.cityId",
+        "source": "event.playerId"
+      },
+      "copy": false
+    },
+    {
+      "id": "capture-transfers-capital-credit",
+      "on": "CivCityCaptured",
+      "order": 2,
+      "send": "CivTransferCapital",
+      "if": {
+        "reads": [],
+        "test": "event.originalCapital == true"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "previousOwner": "event.previousOwner"
+      },
+      "copy": false
+    },
+    {
+      "id": "all-original-capitals-win",
+      "on": "CivCapitalCountChanged",
+      "send": "DeclareOutcome",
+      "if": {
+        "reads": [
+          "TurnState"
+        ],
+        "test": "count(TurnState.participants) > 1 and event.count >= count(TurnState.participants)"
+      },
+      "map": {
+        "winner": "event.playerId"
+      },
+      "set": {
+        "loser": "",
+        "reason": "domination: controls every original major-civilization capital"
+      },
+      "copy": false
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Hex movement and remembered exploration",
+      "state": {
+        "TurnState": [
+          {
+            "participants": [
+              "p1",
+              "p2"
+            ],
+            "order": [
+              "p1",
+              "p2"
+            ],
+            "current": "",
+            "turnNumber": 1,
+            "mode": "simultaneous",
+            "ended": []
+          }
+        ],
+        "CivUnits": [
+          {
+            "entityId": "warrior-a",
+            "owner": "p1",
+            "cellId": "a",
+            "moves": 2,
+            "maxMoves": 2,
+            "strength": 20,
+            "attacked": false
+          }
+        ],
+        "CivHexes": [
+          {
+            "cellId": "a",
+            "q": 0,
+            "r": 0,
+            "cost": 1,
+            "passable": true,
+            "occupant": "warrior-a"
+          },
+          {
+            "cellId": "b",
+            "q": 1,
+            "r": 0,
+            "cost": 2,
+            "passable": true,
+            "occupant": ""
+          },
+          {
+            "cellId": "c",
+            "q": 2,
+            "r": 0,
+            "cost": 1,
+            "passable": true,
+            "occupant": ""
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "warrior-a",
+            "defId": "warrior",
+            "owner": "p1",
+            "location": [
+              0,
+              0,
+              0
+            ]
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "warrior-a",
+            "position": [
+              0,
+              0,
+              0
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "warrior-a",
+            "alive": true
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CivMoveUnit",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "warrior-a",
+            "to": "b"
+          }
+        },
+        {
+          "send": "CivMoveUnit",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "warrior-a",
+            "to": "c"
+          }
+        },
+        {
+          "send": "RevealCells",
+          "fields": {
+            "playerId": "p1",
+            "cells": [
+              "4,0"
+            ],
+            "keep": true
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CivMoveUnit",
+          "fields": {
+            "to": "b"
+          },
+          "refused": false
+        },
+        {
+          "send": "MoveEntity",
+          "fields": {
+            "entityId": "warrior-a",
+            "to": [
+              1,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "send": "RevealCells",
+          "fields": {
+            "playerId": "p1",
+            "keep": true
+          }
+        },
+        {
+          "send": "CivMoveUnit",
+          "fields": {
+            "to": "c"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CivUnitMoved",
+          "payload": {
+            "entityId": "warrior-a",
+            "from": "a",
+            "to": "b",
+            "remaining": 0
+          }
+        },
+        {
+          "id": "EntityMoved",
+          "payload": {
+            "entityId": "warrior-a",
+            "to": [
+              1,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "id": "CellsRevealed",
+          "payload": {
+            "playerId": "p1",
+            "cells": [
+              "4,0"
+            ]
+          }
+        }
+      ],
+      "expectState": [
+        "CivUnits['warrior-a'].cellId == 'b'",
+        "CivUnits['warrior-a'].moves == 0",
+        "CivHexes['a'].occupant == ''",
+        "CivHexes['b'].occupant == 'warrior-a'",
+        "CivHexes['c'].occupant == ''",
+        "count(Visibility['p1'].seen) == 1",
+        "'4,0' in Visibility['p1'].seen",
+        "'1,0' in Visibility['p1'].explored",
+        "not ('1,0' in Visibility['p1'].seen)",
+        "count(Visibility['p1'].explored) == 8"
+      ]
+    },
+    {
+      "name": "Simultaneous settlement finishes before the next turn",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "teamCount": 2,
+            "seed": 6,
+            "tuning": {
+              "foodPerCitizen": 2
+            }
+          }
+        ],
+        "TurnState": [
+          {
+            "participants": [
+              "p1",
+              "p2"
+            ],
+            "order": [
+              "p1",
+              "p2"
+            ],
+            "current": "",
+            "turnNumber": 1,
+            "mode": "simultaneous",
+            "ended": []
+          }
+        ],
+        "CivCities": [
+          {
+            "cityId": "rome",
+            "owner": "p1",
+            "cellId": "a",
+            "originalCapital": true,
+            "population": 1,
+            "food": 11,
+            "foodYield": 6,
+            "production": 50,
+            "productionYield": 8,
+            "scienceYield": 4,
+            "cultureYield": 2,
+            "lastResolved": 0
+          }
+        ],
+        "CivKnowledge": [
+          {
+            "playerId": "p1",
+            "track": "science",
+            "current": "mining",
+            "progress": 23,
+            "completed": [
+              "pottery",
+              "writing",
+              "masonry"
+            ]
+          },
+          {
+            "playerId": "p1",
+            "track": "culture",
+            "current": "code-of-laws",
+            "progress": 19,
+            "completed": []
+          }
+        ],
+        "CivBuildDefs": [
+          {
+            "buildId": "campus",
+            "kind": "district",
+            "cost": 54,
+            "structureId": "campus",
+            "prerequisiteTrack": "science",
+            "prerequisite": "writing"
+          },
+          {
+            "buildId": "pyramids",
+            "kind": "wonder",
+            "cost": 220,
+            "structureId": "pyramids",
+            "prerequisiteTrack": "science",
+            "prerequisite": "masonry"
+          }
+        ],
+        "CivPopulationDefs": [
+          {
+            "population": 1,
+            "threshold": 15
+          },
+          {
+            "population": 2,
+            "threshold": 24
+          }
+        ],
+        "CivKnowledgeDefs": [
+          {
+            "knowledgeId": "mining",
+            "track": "science",
+            "cost": 25,
+            "requires": []
+          },
+          {
+            "knowledgeId": "code-of-laws",
+            "track": "culture",
+            "cost": 20,
+            "requires": []
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "campus",
+            "footprint": [
+              [
+                0,
+                0
+              ]
+            ],
+            "cost": 0,
+            "entityDef": "campus-site",
+            "upgradesTo": [],
+            "refund": 0,
+            "currency": "gold",
+            "materials": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "campus-site",
+            "prefab": "CampusSite",
+            "startTags": [
+              "District"
+            ],
+            "startAttributes": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CivQueueBuild",
+          "fields": {
+            "playerId": "p1",
+            "cityId": "rome",
+            "buildId": "campus",
+            "plot": [
+              1,
+              0
+            ]
+          }
+        },
+        {
+          "send": "CivQueueBuild",
+          "fields": {
+            "playerId": "p1",
+            "cityId": "rome",
+            "buildId": "pyramids",
+            "plot": [
+              2,
+              0
+            ]
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p2"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "rome",
+            "queue": "construction",
+            "defId": "campus"
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "rome",
+            "queue": "construction",
+            "defId": "pyramids"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": false
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": true
+        },
+        {
+          "send": "CivResolveCity",
+          "fields": {
+            "cityId": "rome",
+            "epoch": 1
+          }
+        },
+        {
+          "send": "CivCompleteBuild",
+          "fields": {
+            "cityId": "rome"
+          },
+          "refused": false
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "rome",
+            "queue": "construction",
+            "amount": 1,
+            "cost": 1
+          }
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "campus",
+            "at": [
+              1,
+              0
+            ]
+          }
+        },
+        {
+          "send": "PopQueue",
+          "fields": {
+            "holder": "rome",
+            "queue": "construction"
+          }
+        },
+        {
+          "send": "StartNextRound"
+        },
+        {
+          "send": "RevealTo",
+          "fields": {
+            "playerId": "p1",
+            "what": "rome",
+            "value": [
+              2,
+              1,
+              1,
+              2
+            ]
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "RoundSettling",
+          "payload": {
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "CivCityGrew",
+          "payload": {
+            "cityId": "rome",
+            "population": 2
+          }
+        },
+        {
+          "id": "CivBuildCompleted",
+          "payload": {
+            "cityId": "rome",
+            "buildId": "campus"
+          }
+        },
+        {
+          "id": "CivKnowledgeCompleted",
+          "payload": {
+            "playerId": "p1",
+            "track": "science",
+            "knowledgeId": "mining"
+          }
+        },
+        {
+          "id": "CivKnowledgeCompleted",
+          "payload": {
+            "playerId": "p1",
+            "track": "culture",
+            "knowledgeId": "code-of-laws"
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "rome",
+            "queue": "construction",
+            "defId": "campus"
+          }
+        },
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "structureId": "campus"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "campus-site",
+            "owner": "p1"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "turnNumber": 2
+          }
+        }
+      ],
+      "expectState": [
+        "CivCities['rome'].population == 2",
+        "CivCities['rome'].food == 0",
+        "CivCities['rome'].production == 4",
+        "CivCities['rome'].lastResolved == 1",
+        "count(Queues['rome']['construction'].items) == 1",
+        "first(Queues['rome']['construction'].items) == 'pyramids'",
+        "CivKnowledge['p1']['science'].progress == 2",
+        "CivKnowledge['p1']['science'].current == ''",
+        "'mining' in CivKnowledge['p1']['science'].completed",
+        "CivKnowledge['p1']['culture'].progress == 1",
+        "'code-of-laws' in CivKnowledge['p1']['culture'].completed",
+        "count(Structures) == 1",
+        "TurnState.turnNumber == 2",
+        "count(TurnState.ended) == 0"
+      ]
+    },
+    {
+      "name": "Competing wonders preserve the losing queue and production",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "teamCount": 2,
+            "seed": 6,
+            "tuning": {
+              "foodPerCitizen": 2
+            }
+          }
+        ],
+        "TurnState": [
+          {
+            "participants": [
+              "p1",
+              "p2"
+            ],
+            "order": [
+              "p1",
+              "p2"
+            ],
+            "current": "",
+            "turnNumber": 4,
+            "mode": "simultaneous",
+            "ended": []
+          }
+        ],
+        "CivCities": [
+          {
+            "cityId": "memphis",
+            "owner": "p1",
+            "cellId": "a",
+            "originalCapital": false,
+            "population": 1,
+            "food": 0,
+            "foodYield": 2,
+            "production": 220,
+            "productionYield": 0,
+            "scienceYield": 0,
+            "cultureYield": 0,
+            "lastResolved": 3
+          },
+          {
+            "cityId": "thebes",
+            "owner": "p2",
+            "cellId": "b",
+            "originalCapital": false,
+            "population": 1,
+            "food": 0,
+            "foodYield": 2,
+            "production": 220,
+            "productionYield": 0,
+            "scienceYield": 0,
+            "cultureYield": 0,
+            "lastResolved": 3
+          }
+        ],
+        "CivKnowledge": [
+          {
+            "playerId": "p1",
+            "track": "science",
+            "current": "",
+            "progress": 0,
+            "completed": [
+              "mining",
+              "masonry"
+            ]
+          },
+          {
+            "playerId": "p1",
+            "track": "culture",
+            "current": "",
+            "progress": 0,
+            "completed": []
+          },
+          {
+            "playerId": "p2",
+            "track": "science",
+            "current": "",
+            "progress": 0,
+            "completed": [
+              "mining",
+              "masonry"
+            ]
+          },
+          {
+            "playerId": "p2",
+            "track": "culture",
+            "current": "",
+            "progress": 0,
+            "completed": []
+          }
+        ],
+        "CivBuildDefs": [
+          {
+            "buildId": "pyramids",
+            "kind": "wonder",
+            "cost": 220,
+            "structureId": "pyramids",
+            "prerequisiteTrack": "science",
+            "prerequisite": "masonry"
+          }
+        ],
+        "CivPopulationDefs": [
+          {
+            "population": 1,
+            "threshold": 15
+          },
+          {
+            "population": 2,
+            "threshold": 24
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "pyramids",
+            "footprint": [
+              [
+                0,
+                0
+              ]
+            ],
+            "cost": 0,
+            "entityDef": "pyramids-site",
+            "upgradesTo": [],
+            "refund": 0,
+            "currency": "gold",
+            "materials": []
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pyramids-site",
+            "prefab": "PyramidsSite",
+            "startTags": [
+              "Wonder"
+            ],
+            "startAttributes": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CivQueueBuild",
+          "fields": {
+            "playerId": "p1",
+            "cityId": "memphis",
+            "buildId": "pyramids",
+            "plot": [
+              2,
+              0
+            ]
+          }
+        },
+        {
+          "send": "CivQueueBuild",
+          "fields": {
+            "playerId": "p2",
+            "cityId": "thebes",
+            "buildId": "pyramids",
+            "plot": [
+              3,
+              0
+            ]
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p2"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CivCompleteBuild",
+          "fields": {
+            "cityId": "memphis"
+          },
+          "refused": false
+        },
+        {
+          "send": "CivCompleteBuild",
+          "fields": {
+            "cityId": "thebes"
+          },
+          "refused": true
+        },
+        {
+          "send": "PlaceStructure",
+          "fields": {
+            "playerId": "p1",
+            "structureId": "pyramids",
+            "at": [
+              2,
+              0
+            ]
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CivBuildCompleted",
+          "payload": {
+            "cityId": "memphis",
+            "buildId": "pyramids"
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "memphis",
+            "defId": "pyramids"
+          }
+        },
+        {
+          "id": "StructurePlaced",
+          "payload": {
+            "structureId": "pyramids"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "turnNumber": 5
+          }
+        }
+      ],
+      "expectState": [
+        "CivWonders['pyramids'].cityId == 'memphis'",
+        "CivWonders['pyramids'].owner == 'p1'",
+        "CivCities['memphis'].production == 0",
+        "CivCities['thebes'].production == 220",
+        "count(Queues['memphis']['construction'].items) == 0",
+        "first(Queues['thebes']['construction'].items) == 'pyramids'",
+        "count(Structures) == 1",
+        "CivCities['memphis'].lastResolved == 4",
+        "CivCities['thebes'].lastResolved == 4",
+        "TurnState.turnNumber == 5"
+      ]
+    },
+    {
+      "name": "Independent knowledge tracks enforce prerequisites",
+      "state": {
+        "TurnState": [
+          {
+            "participants": [
+              "p1",
+              "p2"
+            ],
+            "order": [
+              "p1",
+              "p2"
+            ],
+            "current": "p1",
+            "turnNumber": 1,
+            "mode": "alternate",
+            "ended": []
+          }
+        ],
+        "CivKnowledge": [
+          {
+            "playerId": "p1",
+            "track": "science",
+            "current": "",
+            "progress": 0,
+            "completed": []
+          },
+          {
+            "playerId": "p1",
+            "track": "culture",
+            "current": "",
+            "progress": 0,
+            "completed": []
+          }
+        ],
+        "CivKnowledgeDefs": [
+          {
+            "knowledgeId": "pottery",
+            "track": "science",
+            "cost": 25,
+            "requires": []
+          },
+          {
+            "knowledgeId": "writing",
+            "track": "science",
+            "cost": 50,
+            "requires": [
+              "pottery"
+            ]
+          },
+          {
+            "knowledgeId": "code-of-laws",
+            "track": "culture",
+            "cost": 20,
+            "requires": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CivSelectKnowledge",
+          "fields": {
+            "playerId": "p1",
+            "track": "science",
+            "knowledgeId": "writing"
+          }
+        },
+        {
+          "send": "CivSelectKnowledge",
+          "fields": {
+            "playerId": "p1",
+            "track": "science",
+            "knowledgeId": "pottery"
+          }
+        },
+        {
+          "send": "CivSelectKnowledge",
+          "fields": {
+            "playerId": "p1",
+            "track": "culture",
+            "knowledgeId": "code-of-laws"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CivSelectKnowledge",
+          "fields": {
+            "knowledgeId": "writing"
+          },
+          "refused": true
+        },
+        {
+          "send": "CivSelectKnowledge",
+          "fields": {
+            "knowledgeId": "pottery"
+          },
+          "refused": false
+        },
+        {
+          "send": "CivSelectKnowledge",
+          "fields": {
+            "knowledgeId": "code-of-laws"
+          },
+          "refused": false
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CivKnowledgeSelected",
+          "payload": {
+            "playerId": "p1",
+            "track": "science",
+            "knowledgeId": "pottery"
+          }
+        },
+        {
+          "id": "CivKnowledgeSelected",
+          "payload": {
+            "playerId": "p1",
+            "track": "culture",
+            "knowledgeId": "code-of-laws"
+          }
+        }
+      ],
+      "expectState": [
+        "CivKnowledge['p1']['science'].current == 'pottery'",
+        "CivKnowledge['p1']['culture'].current == 'code-of-laws'",
+        "count(CivKnowledge['p1']['science'].completed) == 0"
+      ]
+    },
+    {
+      "name": "Melee snapshots retaliation and releases a defeated hex",
+      "state": {
+        "TurnState": [
+          {
+            "participants": [
+              "p1",
+              "p2"
+            ],
+            "order": [
+              "p1",
+              "p2"
+            ],
+            "current": "",
+            "turnNumber": 3,
+            "mode": "simultaneous",
+            "ended": []
+          }
+        ],
+        "CivUnits": [
+          {
+            "entityId": "warrior-a",
+            "owner": "p1",
+            "cellId": "a",
+            "moves": 2,
+            "maxMoves": 2,
+            "strength": 20,
+            "attacked": false
+          },
+          {
+            "entityId": "barbarian-a",
+            "owner": "barbarians",
+            "cellId": "b",
+            "moves": 2,
+            "maxMoves": 2,
+            "strength": 20,
+            "attacked": false
+          }
+        ],
+        "CivHexes": [
+          {
+            "cellId": "a",
+            "q": 0,
+            "r": 0,
+            "cost": 1,
+            "passable": true,
+            "occupant": "warrior-a"
+          },
+          {
+            "cellId": "b",
+            "q": 1,
+            "r": 0,
+            "cost": 1,
+            "passable": true,
+            "occupant": "barbarian-a"
+          }
+        ],
+        "CivCombatCurve": [
+          {
+            "delta": -5,
+            "damage": 25
+          },
+          {
+            "delta": 0,
+            "damage": 30
+          },
+          {
+            "delta": 5,
+            "damage": 37
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "warrior-a",
+            "defId": "warrior",
+            "owner": "p1"
+          },
+          {
+            "entityId": "barbarian-a",
+            "defId": "warrior",
+            "owner": "barbarians"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "warrior-a",
+            "alive": true
+          },
+          {
+            "entityId": "barbarian-a",
+            "alive": true
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "warrior-a",
+            "attribute": "health",
+            "base": 100,
+            "current": 100,
+            "max": 100
+          },
+          {
+            "entityId": "barbarian-a",
+            "attribute": "health",
+            "base": 100,
+            "current": 20,
+            "max": 100
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "melee-damage",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 30
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CivMeleeAttack",
+          "fields": {
+            "playerId": "p1",
+            "attacker": "warrior-a",
+            "defender": "barbarian-a"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CivMeleeAttack",
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "target": "barbarian-a",
+            "magnitude": 30
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "target": "warrior-a",
+            "magnitude": 30
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "barbarian-a",
+            "by": "warrior-a"
+          }
+        },
+        {
+          "send": "CivRetireUnit",
+          "fields": {
+            "entityId": "barbarian-a"
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "barbarian-a"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CivMeleeResolved",
+          "payload": {
+            "attacker": "warrior-a",
+            "defender": "barbarian-a",
+            "outgoing": 30,
+            "incoming": 30
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "warrior-a",
+            "attribute": "health",
+            "to": 70
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "barbarian-a",
+            "by": "warrior-a"
+          }
+        },
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "barbarian-a"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['warrior-a']['health'].current == 70",
+        "CivUnits['warrior-a'].attacked == true",
+        "CivUnits['warrior-a'].moves == 0",
+        "not exists(CivUnits['barbarian-a'])",
+        "CivHexes['b'].occupant == ''",
+        "not exists(EntityRegistry['barbarian-a'])"
+      ]
+    },
+    {
+      "name": "Final original-capital capture reaches domination",
+      "state": {
+        "TurnState": [
+          {
+            "participants": [
+              "p1",
+              "p2"
+            ],
+            "order": [
+              "p1",
+              "p2"
+            ],
+            "current": "p1",
+            "turnNumber": 20,
+            "mode": "alternate",
+            "ended": []
+          }
+        ],
+        "CivUnits": [
+          {
+            "entityId": "warrior-a",
+            "owner": "p1",
+            "cellId": "a",
+            "moves": 2,
+            "maxMoves": 2,
+            "strength": 20,
+            "attacked": false
+          }
+        ],
+        "CivHexes": [
+          {
+            "cellId": "a",
+            "q": 0,
+            "r": 0,
+            "cost": 1,
+            "passable": true,
+            "occupant": "warrior-a"
+          },
+          {
+            "cellId": "b",
+            "q": 1,
+            "r": 0,
+            "cost": 1,
+            "passable": true,
+            "occupant": ""
+          }
+        ],
+        "CivCities": [
+          {
+            "cityId": "capital-b",
+            "owner": "p2",
+            "cellId": "b",
+            "originalCapital": true,
+            "population": 2,
+            "food": 0,
+            "foodYield": 4,
+            "production": 0,
+            "productionYield": 0,
+            "scienceYield": 0,
+            "cultureYield": 0,
+            "lastResolved": 19
+          }
+        ],
+        "CivCapitalCounts": [
+          {
+            "playerId": "p1",
+            "count": 1
+          },
+          {
+            "playerId": "p2",
+            "count": 1
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "city-defense",
+            "min": 0,
+            "max": 200,
+            "default": 200,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "capital-b",
+            "attribute": "city-defense",
+            "base": 200,
+            "current": 0,
+            "max": 200
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "occupied-city-defense",
+            "duration": "instant",
+            "attribute": "city-defense",
+            "attributeChange": "set",
+            "amount": 50
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CivCaptureCity",
+          "fields": {
+            "playerId": "p1",
+            "cityId": "capital-b",
+            "unitId": "warrior-a"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CivCaptureCity",
+          "refused": false
+        },
+        {
+          "send": "CivSpendUnitAction",
+          "fields": {
+            "entityId": "warrior-a"
+          }
+        },
+        {
+          "send": "CivTransferCapital",
+          "fields": {
+            "playerId": "p1",
+            "previousOwner": "p2"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "p1",
+            "reason": "domination: controls every original major-civilization capital"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CivCityCaptured",
+          "payload": {
+            "cityId": "capital-b",
+            "playerId": "p1",
+            "previousOwner": "p2",
+            "originalCapital": true
+          }
+        },
+        {
+          "id": "CivCapitalCountChanged",
+          "payload": {
+            "playerId": "p1",
+            "count": 2
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "p1"
+          }
+        }
+      ],
+      "expectState": [
+        "CivCities['capital-b'].owner == 'p1'",
+        "CivCapitalCounts['p1'].count == 2",
+        "CivCapitalCounts['p2'].count == 0",
+        "CivUnits['warrior-a'].moves == 0",
+        "AttributeState['capital-b']['city-defense'].current == 50",
+        "Outcome.winner == 'p1'"
+      ]
+    },
+    {
+      "name": "Hot-seat handoff preserves the world without cities",
+      "state": {
+        "TurnState": [
+          {
+            "participants": [
+              "p1",
+              "p2"
+            ],
+            "order": [
+              "p1",
+              "p2"
+            ],
+            "current": "p1",
+            "turnNumber": 7,
+            "mode": "alternate",
+            "ended": []
+          }
+        ],
+        "CivUnits": [
+          {
+            "entityId": "warrior-a",
+            "owner": "p1",
+            "cellId": "a",
+            "moves": 0,
+            "maxMoves": 2,
+            "strength": 20,
+            "attacked": true
+          }
+        ],
+        "CivHexes": [
+          {
+            "cellId": "a",
+            "q": 0,
+            "r": 0,
+            "cost": 1,
+            "passable": true,
+            "occupant": "warrior-a"
+          }
+        ],
+        "CivKnowledge": [
+          {
+            "playerId": "p1",
+            "track": "science",
+            "current": "writing",
+            "progress": 17,
+            "completed": [
+              "pottery"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p2"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p2"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p2"
+          },
+          "refused": true
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": false
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": true
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p2"
+          },
+          "refused": false
+        },
+        {
+          "send": "CivResetUnit",
+          "fields": {
+            "entityId": "warrior-a"
+          }
+        },
+        {
+          "send": "StartNextRound"
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p2",
+            "turnNumber": 7
+          }
+        },
+        {
+          "id": "RoundSettling",
+          "payload": {
+            "turnNumber": 7
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 8
+          }
+        }
+      ],
+      "expectState": [
+        "TurnState.turnNumber == 8",
+        "TurnState.current == 'p1'",
+        "count(TurnState.ended) == 0",
+        "CivUnits['warrior-a'].moves == 2",
+        "CivUnits['warrior-a'].attacked == false",
+        "CivHexes['a'].occupant == 'warrior-a'",
+        "CivKnowledge['p1']['science'].progress == 17"
+      ]
+    },
+    {
+      "name": "Queue cost and overflow probe",
+      "state": {},
+      "events": [
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "probe-city",
+            "queue": "probe",
+            "defId": "campus",
+            "cost": 54
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "probe-city",
+            "queue": "probe",
+            "amount": 1
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "probe-city",
+            "queue": "probe",
+            "defId": "pyramids",
+            "cost": 220
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "probe-city",
+            "queue": "probe",
+            "amount": 225,
+            "cost": 220
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Enqueue",
+          "fields": {
+            "defId": "campus",
+            "cost": 54
+          },
+          "refused": false
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "amount": 1
+          },
+          "refused": false
+        },
+        {
+          "send": "PopQueue",
+          "fields": {
+            "holder": "probe-city",
+            "queue": "probe"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "probe-city",
+            "queue": "probe",
+            "defId": "campus"
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "probe-city",
+            "queue": "probe",
+            "defId": "pyramids"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Queues['probe-city']['probe'].items) == 0",
+        "QueueProgress['probe-city']['probe'].progress == 0",
+        "QueueProgress['probe-city']['probe'].cost == 220"
+      ]
+    },
+    {
+      "name": "Simultaneous EndTurn admits an outsider",
+      "state": {
+        "TurnState": [
+          {
+            "participants": [
+              "p1",
+              "p2"
+            ],
+            "order": [
+              "p1",
+              "p2"
+            ],
+            "current": "",
+            "turnNumber": 1,
+            "mode": "simultaneous",
+            "ended": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "outsider"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "outsider"
+          },
+          "refused": false
+        },
+        {
+          "send": "StartNextRound"
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TurnEnded",
+          "payload": {
+            "playerId": "outsider"
+          }
+        },
+        {
+          "id": "RoundSettling",
+          "payload": {
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "turnNumber": 2
+          }
+        }
+      ],
+      "expectState": [
+        "TurnState.turnNumber == 2",
+        "count(TurnState.ended) == 0",
+        "not ('outsider' in TurnState.participants)"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "Duel fixture configuration and food consumption per citizen; this is not a player-count maximum."
+    },
+    {
+      "table": "FlowDef",
+      "rows": "One persistent match with core RoundSettling and deferred StartNextRound; player turns are not reset scopes."
+    },
+    {
+      "table": "GridDefs",
+      "rows": "Display-board bounds; grid-free does not own hex movement legality."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "hex-unit projects accepted logical steps into the view."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "Unit, District and Wonder presentation classifications."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "warrior, campus-site and pyramids-site representative runtime prefabs."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "Unit health and simplified city-defense capture gate."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "melee-damage and occupied-city-defense use the generic attribute owner."
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "campus and pyramids have no currency price because accepted completion pays production separately."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold placeholder treasury for the building adapter."
+    },
+    {
+      "table": "TileDefs",
+      "rows": "plains and plains-hills rendering tiles; logical terrain cost remains in CivHexes."
+    },
+    {
+      "table": "CivBuildDefs",
+      "rows": "campus and pyramids are ordered by core Queues; these rows supply production prices and prerequisite gates."
+    },
+    {
+      "table": "CivPopulationDefs",
+      "rows": "Growth thresholds for populations 1 and 2."
+    },
+    {
+      "table": "CivKnowledgeDefs",
+      "rows": "pottery, mining, writing and masonry on science; code-of-laws and craftsmanship on culture. Core research commands remain opaque, so no unused TechDefs facade is introduced."
+    },
+    {
+      "table": "CivCombatCurve",
+      "rows": "Illustrative deterministic damage at strength differences -5, 0 and 5; other differences are refused."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Civilization turn, hot-seat and simultaneous submission",
+      "to": "turns, TurnState, StartTurns, EndTurn, RoundSettling, StartNextRound",
+      "how": "StartTurns.mode selects alternate or simultaneous play. Core turns replaces the entire custom coordinator, ledger, submission commands and turn events. RoundSettling links settle cities and units; the core settle reaction opens the next round after transitive work."
+    },
+    {
+      "concept": "Hex terrain and unit occupancy",
+      "to": "CivHexes, CivUnits, CivMoveUnit, hexDistance, Tiles, Motion",
+      "how": "Core hexDistance replaces handwritten axial distance arithmetic. The extension still validates terrain budgets and occupancy atomically before projecting accepted positions."
+    },
+    {
+      "concept": "Current visibility and exploration memory",
+      "to": "vision, RevealCells, Visibility, cellsWithin",
+      "how": "A single moving observer supplies a radius-one axial footprint. Core seen is replaced and explored accumulates. The scenario also replaces the visible footprint to prove memory persists. Multi-observer aggregation, terrain occlusion and network recipient filtering are not claimed."
+    },
+    {
+      "concept": "City growth and production accounting",
+      "to": "CivCities, CivPopulationDefs, CivResolveCity",
+      "how": "RoundSettling settles supplied yields, population consumption and one growth threshold exactly once per city. Production remains a custom bank because AdvanceQueue discards overflow and cannot conditionally commit a wonder claim."
+    },
+    {
+      "concept": "Ordered construction",
+      "to": "queues, Queues, Enqueue, AdvanceQueue, QueueItemDone, PopQueue",
+      "how": "Core Queues is the sole ordered build list. CivQueueBuild validates the game-specific prerequisite and records a site; its event enqueues the definition. A successful paid completion advances one unit of completion credit with an explicit cost of one. Core late PopQueue removes the head. There is no parallel custom queue."
+    },
+    {
+      "concept": "District sites and world-unique wonders",
+      "to": "CivBuildDefs, CivBuildSites, CivWonders, CivCompleteBuild, building",
+      "how": "Per-city/build site metadata is separate from the generic list of definition IDs. Completion atomically deducts stored production and claims a wonder before allowing the generic queue head to complete. Structure placement remains a separate, non-transactional command."
+    },
+    {
+      "concept": "Technology and civic trees",
+      "to": "CivKnowledgeDefs, CivKnowledge, CivSelectKnowledge, CivCreditKnowledge, CivCompleteKnowledge",
+      "how": "The retained owner supplies executable prerequisite validation, parallel tracks and overflow. v1.2 QueueResearch and FeedResearch still have no effects, and ResearchState still lacks a track key; merely enabling research would not replace this implementation."
+    },
+    {
+      "concept": "Strength combat and death",
+      "to": "CivCombatCurve, CivMeleeAttack, ApplyEffect, Kill",
+      "how": "Limited damage lookup snapshots retaliation before effects execute. Generic health and death handle consequences; extension cleanup releases logical occupancy."
+    },
+    {
+      "concept": "Capital conquest and domination",
+      "to": "CivCaptureCity, CivCapitalCounts, CivTransferCapital, DeclareOutcome",
+      "how": "A defeated city transfers ownership and conserved original-capital counts. A link compares the result with the core turn roster. Other victory paths are not implemented."
+    },
+    {
+      "concept": "Diplomacy, religion and strategic AI",
+      "to": "relationships, voting, teams, ai",
+      "how": "These remain substrate candidates, not implementations of treaties, city-states, religious pressure or empire planning."
+    },
+    {
+      "concept": "World creation and persistence",
+      "to": "procgen, tilemap, match lifetimes, serializable",
+      "how": "Scenarios still seed the authoritative world. Model lifetime overrides preserve turns, queues, visibility and entities across civilization turns. Save/load and procedural world generation are not proved."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "civ-hex-rules",
+      "name": "Hex unit rules",
+      "layer": "systems",
+      "pattern": "state-machine",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "commands",
+      "owns": [
+        "CivUnits",
+        "CivHexes"
+      ],
+      "reads": [
+        "TurnState",
+        "CivCombatCurve",
+        "LifeState"
+      ],
+      "handles": [
+        "CivMoveUnit",
+        "CivMeleeAttack",
+        "CivRetireUnit",
+        "CivResetUnit",
+        "CivSpendUnitAction"
+      ],
+      "sends": [],
+      "emits": [
+        "CivUnitMoved",
+        "CivMeleeResolved"
+      ],
+      "listens": [],
+      "uses": [],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Owns logical occupancy, movement budgets and the limited melee decision.",
+      "why": "v1.2 supplies hexDistance but MoveEntity still has no atomic terrain-budget and occupancy admission; strength-based retaliation is not supplied by generic attribute effects."
+    },
+    {
+      "kind": "system",
+      "id": "civ-city-simulation",
+      "name": "City settlement and capital control",
+      "layer": "systems",
+      "pattern": "state-machine",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "simulation",
+      "owns": [
+        "CivCities",
+        "CivBuildSites",
+        "CivWonders",
+        "CivCapitalCounts"
+      ],
+      "reads": [
+        "GameRules",
+        "TurnState",
+        "Queues",
+        "CivBuildDefs",
+        "CivPopulationDefs",
+        "CivKnowledge",
+        "CivUnits",
+        "CivHexes",
+        "AttributeState"
+      ],
+      "handles": [
+        "CivQueueBuild",
+        "CivResolveCity",
+        "CivCompleteBuild",
+        "CivCaptureCity",
+        "CivTransferCapital"
+      ],
+      "sends": [],
+      "emits": [
+        "CivBuildQueued",
+        "CivCityYielded",
+        "CivCityGrew",
+        "CivBuildCompleted",
+        "CivCityCaptured",
+        "CivCapitalCountChanged"
+      ],
+      "listens": [],
+      "uses": [],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Settles supplied city yields, gates construction, claims wonders and transfers capitals; core queues owns build ordering.",
+      "why": "Queues does not provide city population, production overflow, transactional conditional completion, per-job sites or world-unique claims. Its cost-initialization and overflow faults are explicitly probed rather than silently treated as working production."
+    },
+    {
+      "kind": "system",
+      "id": "civ-knowledge-rules",
+      "name": "Technology and civic tracks",
+      "layer": "systems",
+      "pattern": "state-machine",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "simulation",
+      "owns": [
+        "CivKnowledge"
+      ],
+      "reads": [
+        "CivKnowledgeDefs",
+        "TurnState"
+      ],
+      "handles": [
+        "CivSelectKnowledge",
+        "CivCreditKnowledge",
+        "CivCompleteKnowledge"
+      ],
+      "sends": [],
+      "emits": [
+        "CivKnowledgeSelected",
+        "CivKnowledgeCredited",
+        "CivKnowledgeCompleted"
+      ],
+      "listens": [],
+      "uses": [],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Maintains independent science and civic selections, prerequisites and progress.",
+      "why": "QueueResearch and FeedResearch remain effectless in v1.2, and ResearchState has no parallel-track key. The model cannot execute this two-track slice."
+    },
+    {
+      "kind": "data",
+      "id": "CivUnits",
+      "lifetime": "match",
+      "authority": "server",
+      "keyedBy": "entity",
+      "key": [
+        "entityId"
+      ],
+      "fields": [
+        "entityId",
+        "owner",
+        "cellId",
+        "moves",
+        "maxMoves",
+        "strength",
+        "attacked"
+      ],
+      "why": "Core Motion does not own logical hex occupancy, movement points and once-per-turn attack admission together."
+    },
+    {
+      "kind": "data",
+      "id": "CivHexes",
+      "lifetime": "match",
+      "authority": "server",
+      "keyedBy": "location",
+      "key": [
+        "cellId"
+      ],
+      "fields": [
+        "cellId",
+        "q",
+        "r",
+        "cost",
+        "passable",
+        "occupant"
+      ],
+      "why": "Core coordinate helpers do not provide authoritative terrain-entry costs and military occupancy."
+    },
+    {
+      "kind": "data",
+      "id": "CivCities",
+      "lifetime": "match",
+      "authority": "server",
+      "keyedBy": "entity",
+      "key": [
+        "cityId"
+      ],
+      "holder": "cityId",
+      "fields": [
+        "cityId",
+        "owner",
+        "cellId",
+        "originalCapital",
+        "population",
+        "food",
+        "foodYield",
+        "production",
+        "productionYield",
+        "scienceYield",
+        "cultureYield",
+        "lastResolved"
+      ],
+      "why": "Population, stored food and per-turn yields have no model city owner. Production retains overflow that AdvanceQueue resets to zero; build order itself is no longer duplicated here."
+    },
+    {
+      "kind": "data",
+      "id": "CivBuildSites",
+      "lifetime": "match",
+      "authority": "server",
+      "keyedBy": "entity",
+      "key": [
+        "cityId",
+        "buildId"
+      ],
+      "holder": "cityId",
+      "fields": [
+        "cityId",
+        "buildId",
+        "plot"
+      ],
+      "why": "Queues stores only definition IDs, not per-order placement metadata. This representative slice permits one site per build definition per city."
+    },
+    {
+      "kind": "data",
+      "id": "CivWonders",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "key": [
+        "buildId"
+      ],
+      "fields": [
+        "buildId",
+        "cityId",
+        "owner"
+      ],
+      "why": "World-unique claims are not equivalent to local building footprint collision or unconditional queue completion."
+    },
+    {
+      "kind": "data",
+      "id": "CivCapitalCounts",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "player",
+      "key": [
+        "playerId"
+      ],
+      "fields": [
+        "playerId",
+        "count"
+      ],
+      "why": "Capital counts transfer together with an explicit conservation guard; two independent AddTally commands do not provide this atomic transfer."
+    },
+    {
+      "kind": "data",
+      "id": "CivKnowledge",
+      "lifetime": "match",
+      "authority": "owner",
+      "keyedBy": "player",
+      "key": [
+        "playerId",
+        "track"
+      ],
+      "fields": [
+        "playerId",
+        "track",
+        "current",
+        "progress",
+        "completed"
+      ],
+      "why": "ResearchState does not supply independently keyed science/civic selections or executable progress effects."
+    },
+    {
+      "kind": "data",
+      "id": "CivBuildDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "key": [
+        "buildId"
+      ],
+      "fields": [
+        "buildId",
+        "kind",
+        "cost",
+        "structureId",
+        "prerequisiteTrack",
+        "prerequisite"
+      ],
+      "why": "Production price, world uniqueness and knowledge prerequisites are distinct from StructureDefs currency prices and Queues definition IDs."
+    },
+    {
+      "kind": "data",
+      "id": "CivPopulationDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "key": [
+        "population"
+      ],
+      "fields": [
+        "population",
+        "threshold"
+      ],
+      "why": "The model has no configurable city population growth thresholds."
+    },
+    {
+      "kind": "data",
+      "id": "CivKnowledgeDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "key": [
+        "knowledgeId"
+      ],
+      "fields": [
+        "knowledgeId",
+        "track",
+        "cost",
+        "requires"
+      ],
+      "why": "The executable extension needs explicit parallel-track prerequisite graphs; effectless research commands and its unkeyed track state cannot consume these rules."
+    },
+    {
+      "kind": "data",
+      "id": "CivCombatCurve",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "key": [
+        "delta"
+      ],
+      "fields": [
+        "delta",
+        "damage"
+      ],
+      "why": "v1.2 does not add an exponential strength-difference damage rule; the slice uses a deliberately bounded deterministic lookup."
+    },
+    {
+      "kind": "command",
+      "id": "CivMoveUnit",
+      "payload": [
+        "playerId",
+        "entityId",
+        "to"
+      ],
+      "refuse": "not exists(CivUnits[cmd.entityId]) or not exists(CivHexes[cmd.to]) or CivUnits[cmd.entityId].owner != cmd.playerId or not (cmd.playerId in TurnState.participants) or cmd.playerId in TurnState.ended or (TurnState.mode == 'alternate' and TurnState.current != cmd.playerId) or default(LifeState[cmd.entityId].alive, true) == false or CivHexes[cmd.to].passable != true or CivHexes[cmd.to].occupant != '' or CivHexes[cmd.to].cost <= 0 or CivUnits[cmd.entityId].moves < CivHexes[cmd.to].cost or hexDistance([CivHexes[cmd.to].q, CivHexes[cmd.to].r], [CivHexes[CivUnits[cmd.entityId].cellId].q, CivHexes[CivUnits[cmd.entityId].cellId].r]) != 1",
+      "effect": [
+        {
+          "data": "CivUnits",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.entityId"
+          },
+          "set": {
+            "cellId": "cmd.to",
+            "moves": "old.moves - CivHexes[cmd.to].cost"
+          },
+          "emits": [
+            {
+              "event": "CivUnitMoved",
+              "map": {
+                "playerId": "cmd.playerId",
+                "entityId": "cmd.entityId",
+                "from": "old.cellId",
+                "to": "row.cellId",
+                "remaining": "row.moves"
+              }
+            }
+          ]
+        },
+        {
+          "data": "CivHexes",
+          "op": "update",
+          "match": {
+            "occupant": "cmd.entityId"
+          },
+          "set": {
+            "occupant": "''"
+          }
+        },
+        {
+          "data": "CivHexes",
+          "op": "update",
+          "match": {
+            "cellId": "cmd.to"
+          },
+          "set": {
+            "occupant": "cmd.entityId"
+          }
+        }
+      ],
+      "why": "hexDistance now handles topology, but MoveEntity still cannot atomically validate and spend terrain cost while transferring logical occupancy."
+    },
+    {
+      "kind": "command",
+      "id": "CivMeleeAttack",
+      "payload": [
+        "playerId",
+        "attacker",
+        "defender"
+      ],
+      "refuse": "not exists(CivUnits[cmd.attacker]) or not exists(CivUnits[cmd.defender]) or CivUnits[cmd.attacker].owner != cmd.playerId or CivUnits[cmd.defender].owner == cmd.playerId or not (cmd.playerId in TurnState.participants) or cmd.playerId in TurnState.ended or (TurnState.mode == 'alternate' and TurnState.current != cmd.playerId) or CivUnits[cmd.attacker].attacked == true or CivUnits[cmd.attacker].moves <= 0 or default(LifeState[cmd.attacker].alive, true) == false or default(LifeState[cmd.defender].alive, true) == false or hexDistance([CivHexes[CivUnits[cmd.attacker].cellId].q, CivHexes[CivUnits[cmd.attacker].cellId].r], [CivHexes[CivUnits[cmd.defender].cellId].q, CivHexes[CivUnits[cmd.defender].cellId].r]) != 1 or not exists(CivCombatCurve[CivUnits[cmd.attacker].strength - CivUnits[cmd.defender].strength]) or not exists(CivCombatCurve[CivUnits[cmd.defender].strength - CivUnits[cmd.attacker].strength])",
+      "effect": [
+        {
+          "data": "CivUnits",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.attacker"
+          },
+          "set": {
+            "moves": "0",
+            "attacked": "true"
+          },
+          "emits": [
+            {
+              "event": "CivMeleeResolved",
+              "map": {
+                "attacker": "cmd.attacker",
+                "defender": "cmd.defender",
+                "outgoing": "CivCombatCurve[row.strength - CivUnits[cmd.defender].strength].damage",
+                "incoming": "CivCombatCurve[CivUnits[cmd.defender].strength - row.strength].damage"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Core combat does not supply this turn-admitted strength lookup with retaliation snapshotted before either combatant dies."
+    },
+    {
+      "kind": "command",
+      "id": "CivRetireUnit",
+      "payload": [
+        "entityId"
+      ],
+      "effect": [
+        {
+          "data": "CivHexes",
+          "op": "update",
+          "match": {
+            "occupant": "cmd.entityId"
+          },
+          "set": {
+            "occupant": "''"
+          }
+        },
+        {
+          "data": "CivUnits",
+          "op": "remove",
+          "match": {
+            "entityId": "cmd.entityId"
+          }
+        }
+      ],
+      "why": "Generic despawn does not release the extension's logical hex occupancy; this internal owner command performs that cleanup."
+    },
+    {
+      "kind": "command",
+      "id": "CivResetUnit",
+      "payload": [
+        "entityId"
+      ],
+      "effect": [
+        {
+          "data": "CivUnits",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.entityId"
+          },
+          "set": {
+            "moves": "old.maxMoves",
+            "attacked": "false"
+          }
+        }
+      ],
+      "why": "Core RoundSettling now schedules this internal refresh, but it does not define a Civilization unit's per-turn movement and attack resources."
+    },
+    {
+      "kind": "command",
+      "id": "CivSpendUnitAction",
+      "payload": [
+        "entityId"
+      ],
+      "effect": [
+        {
+          "data": "CivUnits",
+          "op": "update",
+          "match": {
+            "entityId": "cmd.entityId"
+          },
+          "set": {
+            "moves": "0",
+            "attacked": "true"
+          }
+        }
+      ],
+      "why": "Capture consumes both custom action resources through their owner; ChangeAttribute does not update these logical unit fields."
+    },
+    {
+      "kind": "command",
+      "id": "CivQueueBuild",
+      "payload": [
+        "playerId",
+        "cityId",
+        "buildId",
+        "plot"
+      ],
+      "refuse": "not exists(CivCities[cmd.cityId]) or not exists(CivBuildDefs[cmd.buildId]) or CivCities[cmd.cityId].owner != cmd.playerId or exists(CivBuildSites[cmd.cityId][cmd.buildId]) or not (cmd.playerId in TurnState.participants) or cmd.playerId in TurnState.ended or (TurnState.mode == 'alternate' and TurnState.current != cmd.playerId) or not (CivBuildDefs[cmd.buildId].prerequisite in CivKnowledge[cmd.playerId][CivBuildDefs[cmd.buildId].prerequisiteTrack].completed) or (CivBuildDefs[cmd.buildId].kind == 'wonder' and exists(CivWonders[cmd.buildId]))",
+      "effect": [
+        {
+          "data": "CivBuildSites",
+          "op": "insert",
+          "set": {
+            "cityId": "cmd.cityId",
+            "buildId": "cmd.buildId",
+            "plot": "cmd.plot"
+          },
+          "emits": [
+            {
+              "event": "CivBuildQueued",
+              "map": {
+                "cityId": "cmd.cityId",
+                "playerId": "cmd.playerId",
+                "buildId": "cmd.buildId"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "This is only a game-specific admission/site adapter. Core Enqueue owns the ordered list, but cannot validate knowledge, ownership and world-wonder eligibility or retain a plot."
+    },
+    {
+      "kind": "command",
+      "id": "CivResolveCity",
+      "payload": [
+        "cityId",
+        "epoch"
+      ],
+      "refuse": "not exists(CivCities[cmd.cityId]) or cmd.epoch != TurnState.turnNumber or CivCities[cmd.cityId].lastResolved >= cmd.epoch",
+      "effect": [
+        {
+          "data": "CivCities",
+          "op": "update",
+          "match": {
+            "cityId": "cmd.cityId"
+          },
+          "set": {
+            "food": "max(0, old.food + old.foodYield - old.population * GameRules.tuning.foodPerCitizen)",
+            "production": "old.production + old.productionYield",
+            "lastResolved": "cmd.epoch"
+          },
+          "emits": [
+            {
+              "event": "CivCityYielded",
+              "map": {
+                "cityId": "row.cityId",
+                "playerId": "row.owner",
+                "science": "row.scienceYield",
+                "culture": "row.cultureYield",
+                "epoch": "cmd.epoch"
+              }
+            }
+          ]
+        },
+        {
+          "data": "CivCities",
+          "op": "update",
+          "match": {
+            "cityId": "cmd.cityId"
+          },
+          "if": "exists(CivPopulationDefs[old.population]) and old.food >= CivPopulationDefs[old.population].threshold",
+          "set": {
+            "food": "old.food - CivPopulationDefs[old.population].threshold",
+            "population": "old.population + 1"
+          },
+          "emits": [
+            {
+              "event": "CivCityGrew",
+              "map": {
+                "cityId": "row.cityId",
+                "population": "row.population"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "RoundSettling supplies the barrier, not population consumption or growth. This internal command must not be client-callable; TurnState does not expose a settling authorization flag."
+    },
+    {
+      "kind": "command",
+      "id": "CivCompleteBuild",
+      "payload": [
+        "cityId"
+      ],
+      "refuse": "not exists(CivCities[cmd.cityId]) or count(default(Queues[cmd.cityId]['construction'].items, [])) == 0 or not exists(CivBuildSites[cmd.cityId][first(Queues[cmd.cityId]['construction'].items)]) or CivCities[cmd.cityId].production < CivBuildDefs[first(Queues[cmd.cityId]['construction'].items)].cost or (CivBuildDefs[first(Queues[cmd.cityId]['construction'].items)].kind == 'wonder' and exists(CivWonders[first(Queues[cmd.cityId]['construction'].items)]))",
+      "effect": [
+        {
+          "data": "CivWonders",
+          "op": "insert",
+          "if": "CivBuildDefs[first(Queues[cmd.cityId]['construction'].items)].kind == 'wonder'",
+          "set": {
+            "buildId": "first(Queues[cmd.cityId]['construction'].items)",
+            "cityId": "cmd.cityId",
+            "owner": "CivCities[cmd.cityId].owner"
+          }
+        },
+        {
+          "data": "CivCities",
+          "op": "update",
+          "match": {
+            "cityId": "cmd.cityId"
+          },
+          "set": {
+            "production": "old.production - CivBuildDefs[first(Queues[cmd.cityId]['construction'].items)].cost"
+          },
+          "emits": [
+            {
+              "event": "CivBuildCompleted",
+              "map": {
+                "cityId": "row.cityId",
+                "playerId": "row.owner",
+                "buildId": "first(Queues[cmd.cityId]['construction'].items)",
+                "plot": "CivBuildSites[cmd.cityId][first(Queues[cmd.cityId]['construction'].items)].plot"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "AdvanceQueue loses production overflow and automatically pops completed items even if a downstream wonder claim fails. This internal gate retains overflow and claims before sending one completion credit to the model queue. Placement is still a separate non-atomic step, recorded as a gap."
+    },
+    {
+      "kind": "command",
+      "id": "CivCaptureCity",
+      "payload": [
+        "playerId",
+        "cityId",
+        "unitId"
+      ],
+      "refuse": "not exists(CivCities[cmd.cityId]) or not exists(CivUnits[cmd.unitId]) or CivCities[cmd.cityId].owner == cmd.playerId or CivUnits[cmd.unitId].moves <= 0 or CivUnits[cmd.unitId].attacked == true or not exists(AttributeState[cmd.cityId]['city-defense']) or AttributeState[cmd.cityId]['city-defense'].current > 0 or not (cmd.playerId in TurnState.participants) or cmd.playerId in TurnState.ended or (TurnState.mode == 'alternate' and TurnState.current != cmd.playerId) or hexDistance([CivHexes[CivUnits[cmd.unitId].cellId].q, CivHexes[CivUnits[cmd.unitId].cellId].r], [CivHexes[CivCities[cmd.cityId].cellId].q, CivHexes[CivCities[cmd.cityId].cellId].r]) != 1",
+      "effect": [
+        {
+          "data": "CivCities",
+          "op": "update",
+          "match": {
+            "cityId": "cmd.cityId"
+          },
+          "set": {
+            "owner": "cmd.playerId"
+          },
+          "emits": [
+            {
+              "event": "CivCityCaptured",
+              "map": {
+                "cityId": "row.cityId",
+                "playerId": "row.owner",
+                "previousOwner": "old.owner",
+                "originalCapital": "row.originalCapital",
+                "unitId": "cmd.unitId"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Generic building and vitals commands do not transfer a defeated city's ownership while preserving its population and production. Siege and automatic occupation movement remain outside the slice."
+    },
+    {
+      "kind": "command",
+      "id": "CivTransferCapital",
+      "payload": [
+        "playerId",
+        "previousOwner"
+      ],
+      "refuse": "not exists(CivCapitalCounts[cmd.playerId]) or not exists(CivCapitalCounts[cmd.previousOwner]) or cmd.playerId == cmd.previousOwner or CivCapitalCounts[cmd.previousOwner].count <= 0",
+      "effect": [
+        {
+          "data": "CivCapitalCounts",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.previousOwner"
+          },
+          "set": {
+            "count": "old.count - 1"
+          }
+        },
+        {
+          "data": "CivCapitalCounts",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId"
+          },
+          "set": {
+            "count": "old.count + 1"
+          },
+          "emits": [
+            {
+              "event": "CivCapitalCountChanged",
+              "map": {
+                "playerId": "row.playerId",
+                "count": "row.count"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Two AddTally calls cannot jointly validate and atomically conserve the original-capital total. This internal transfer does not let a client supply a winning count."
+    },
+    {
+      "kind": "command",
+      "id": "CivSelectKnowledge",
+      "payload": [
+        "playerId",
+        "track",
+        "knowledgeId"
+      ],
+      "refuse": "not exists(CivKnowledge[cmd.playerId][cmd.track]) or not exists(CivKnowledgeDefs[cmd.knowledgeId]) or CivKnowledgeDefs[cmd.knowledgeId].track != cmd.track or CivKnowledge[cmd.playerId][cmd.track].current != '' or cmd.knowledgeId in CivKnowledge[cmd.playerId][cmd.track].completed or not hasAll(CivKnowledge[cmd.playerId][cmd.track].completed, CivKnowledgeDefs[cmd.knowledgeId].requires) or not (cmd.playerId in TurnState.participants) or cmd.playerId in TurnState.ended or (TurnState.mode == 'alternate' and TurnState.current != cmd.playerId)",
+      "effect": [
+        {
+          "data": "CivKnowledge",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId",
+            "track": "cmd.track"
+          },
+          "set": {
+            "current": "cmd.knowledgeId"
+          },
+          "emits": [
+            {
+              "event": "CivKnowledgeSelected",
+              "map": {
+                "playerId": "row.playerId",
+                "track": "row.track",
+                "knowledgeId": "row.current"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "QueueResearch remains opaque; this command supplies executable prerequisite and parallel-track admission rather than adding a facade over a no-op."
+    },
+    {
+      "kind": "command",
+      "id": "CivCreditKnowledge",
+      "payload": [
+        "playerId",
+        "track",
+        "amount"
+      ],
+      "refuse": "not exists(CivKnowledge[cmd.playerId][cmd.track]) or cmd.amount < 0",
+      "effect": [
+        {
+          "data": "CivKnowledge",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId",
+            "track": "cmd.track"
+          },
+          "set": {
+            "progress": "old.progress + cmd.amount"
+          },
+          "emits": [
+            {
+              "event": "CivKnowledgeCredited",
+              "map": {
+                "playerId": "row.playerId",
+                "track": "row.track",
+                "progress": "row.progress"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "FeedResearch still has no executable effect, nor a track argument. This internal command credits science or culture."
+    },
+    {
+      "kind": "command",
+      "id": "CivCompleteKnowledge",
+      "payload": [
+        "playerId",
+        "track"
+      ],
+      "refuse": "not exists(CivKnowledge[cmd.playerId][cmd.track]) or CivKnowledge[cmd.playerId][cmd.track].current == '' or CivKnowledge[cmd.playerId][cmd.track].progress < CivKnowledgeDefs[CivKnowledge[cmd.playerId][cmd.track].current].cost",
+      "effect": [
+        {
+          "data": "CivKnowledge",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId",
+            "track": "cmd.track"
+          },
+          "set": {
+            "progress": "old.progress - CivKnowledgeDefs[old.current].cost",
+            "completed": "append(old.completed, old.current)",
+            "current": "''"
+          },
+          "emits": [
+            {
+              "event": "CivKnowledgeCompleted",
+              "map": {
+                "playerId": "row.playerId",
+                "track": "row.track",
+                "knowledgeId": "old.current"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "v1.2 research has no executable completion effect. The retained command records the prerequisite and preserves overflow on the appropriate track."
+    },
+    {
+      "kind": "event",
+      "id": "CivUnitMoved",
+      "payload": [
+        "playerId",
+        "entityId",
+        "from",
+        "to",
+        "remaining"
+      ],
+      "why": "Core EntityMoved reports physical movement, not an accepted terrain-paid logical step and its remaining budget."
+    },
+    {
+      "kind": "event",
+      "id": "CivMeleeResolved",
+      "payload": [
+        "attacker",
+        "defender",
+        "outgoing",
+        "incoming"
+      ],
+      "why": "Carries both pre-death strength-derived damage snapshots to generic effects."
+    },
+    {
+      "kind": "event",
+      "id": "CivBuildQueued",
+      "payload": [
+        "cityId",
+        "playerId",
+        "buildId"
+      ],
+      "why": "Signals successful game-specific eligibility and site admission before core Enqueue; QueueChanged alone cannot validate those rules."
+    },
+    {
+      "kind": "event",
+      "id": "CivCityYielded",
+      "payload": [
+        "cityId",
+        "playerId",
+        "science",
+        "culture",
+        "epoch"
+      ],
+      "why": "Core RoundSettling has no per-city yield payload; this bridges city settlement to independent knowledge and build owners."
+    },
+    {
+      "kind": "event",
+      "id": "CivCityGrew",
+      "payload": [
+        "cityId",
+        "population"
+      ],
+      "why": "The model has no population-growth event."
+    },
+    {
+      "kind": "event",
+      "id": "CivBuildCompleted",
+      "payload": [
+        "cityId",
+        "playerId",
+        "buildId",
+        "plot"
+      ],
+      "why": "Reports accepted production payment and wonder claim before queue removal; QueueItemDone cannot veto a losing wonder or carry its site."
+    },
+    {
+      "kind": "event",
+      "id": "CivCityCaptured",
+      "payload": [
+        "cityId",
+        "playerId",
+        "previousOwner",
+        "originalCapital",
+        "unitId"
+      ],
+      "why": "No core event reports a persistent city's ownership transfer and original-capital status."
+    },
+    {
+      "kind": "event",
+      "id": "CivCapitalCountChanged",
+      "payload": [
+        "playerId",
+        "count"
+      ],
+      "why": "Reports the result of a guarded conserved transfer, not an arbitrary unvalidated tally adjustment."
+    },
+    {
+      "kind": "event",
+      "id": "CivKnowledgeSelected",
+      "payload": [
+        "playerId",
+        "track",
+        "knowledgeId"
+      ],
+      "why": "The opaque research commands provide no executable parallel-track selection event."
+    },
+    {
+      "kind": "event",
+      "id": "CivKnowledgeCredited",
+      "payload": [
+        "playerId",
+        "track",
+        "progress"
+      ],
+      "why": "Signals executable track-specific progress for completion checking, absent from FeedResearch."
+    },
+    {
+      "kind": "event",
+      "id": "CivKnowledgeCompleted",
+      "payload": [
+        "playerId",
+        "track",
+        "knowledgeId"
+      ],
+      "why": "ResearchCompleted lacks a track payload and has no executing core completion path in v1.2."
+    },
+    {
+      "kind": "strategy",
+      "id": "civ-hex-movement",
+      "name": "Authoritative axial steps",
+      "implements": "movementrule",
+      "line": "CivMoveUnit uses core hexDistance but retains terrain-budget and occupancy validation; MoveEntity only projects an accepted position.",
+      "why": "v1.2 coordinate functions are not an atomic hex movement rule."
+    },
+    {
+      "kind": "strategy",
+      "id": "civ-capital-victory",
+      "name": "Original-capital domination slice",
+      "implements": "winrule",
+      "line": "The all-original-capitals-win link compares conserved capital ownership with TurnState.participants and sends DeclareOutcome.",
+      "why": "Core outcome rules do not derive original-capital ownership. This does not claim science, culture, religion or diplomatic victories."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Content definitions",
+      "home": "Unity 6 ScriptableObjects generated from tuning tables with schema and identifier validation."
+    },
+    {
+      "thing": "Turn and simulation authority",
+      "home": "Server-side GameManager NetworkBehaviour hosting the core turns and queues owners plus three custom rule owners. Preserve core settle and late reaction semantics in the command/event scheduler."
+    },
+    {
+      "thing": "Authoritative hex world",
+      "home": "Stable cell/entity dictionaries; axial distance and radius helpers mirror the model. DOTS or Native containers are an optimization after profiling, not an alternative authority."
+    },
+    {
+      "thing": "Map view and picking",
+      "home": "Instanced hex meshes or a custom Tilemap renderer converts axial coordinates into Unity world positions. Picking returns stable cell IDs."
+    },
+    {
+      "thing": "Units, districts and wonders",
+      "home": "Prefabs project accepted state. Construction UI reads core Queues and custom production/site metadata; it must not invoke internal completion commands."
+    },
+    {
+      "thing": "Combat",
+      "home": "Generic stats and vitals mirror AttributeState and LifeState. Custom strength decisions precede presentation animation and preserve both damage snapshots."
+    },
+    {
+      "thing": "Private knowledge and fog",
+      "home": "Core Visibility.seen and explored drive separate current-fog and remembered-terrain layers. A server visibility service must aggregate observers and filter replication; visual fog is not sufficient."
+    },
+    {
+      "thing": "Input and command admission",
+      "home": "UI Toolkit and input adapters bind authenticated players to admitted commands. EndTurn needs roster validation at the model boundary; the outsider probe records the current core defect. Internal settlement, queue completion and bookkeeping commands must not be public RPCs."
+    },
+    {
+      "thing": "Persistence and hot-seat",
+      "home": "Versioned match snapshots include core queues, turn state, visibility, extension tables and pending settlement work. Hot-seat uses a privacy curtain. Persistence round trips and reconnect filtering remain untested."
+    }
+  ],
+  "review": {
+    "score": 5,
+    "fitPercent": 45,
+    "verdict": "strains",
+    "summary": "v1.2 materially improves the orchestration fit: turns, settlement, exploration memory and ordered queues now use real model behavior. The score remains limited because the model still needs three custom owners for this narrow 4X slice, research remains opaque, and queue production semantics are defective. Nine scenarios distinguish working mechanics from explicit model-fault probes; passing those probes means documenting actual faulty behavior, not endorsing it. Full city yields, diplomacy, religion, strategic AI and non-domination victories remain outside this executable slice.",
+    "fixed": [
+      "Removed the custom turn coordinator, CivTurnLedger, CivSubmitTurn, CivOpenNextTurn, three custom turn events and civ-turn-modes strategy.",
+      "Core simultaneous EndTurn now tracks submissions and rejects repeated submissions from the same player before settlement.",
+      "Core alternate turns supplies hot-seat handoff without resetting the persistent world.",
+      "RoundSettling with the core settle reaction replaces the incorrect high-order next-turn link. The next-turn city snapshot observes the completed structure and grown population.",
+      "RevealCells supplies distinct current and explored cells; discovery is no longer only a RevealTo marker.",
+      "hexDistance and cellsWithin replace handwritten axial distance arithmetic and supply a reusable hex sight footprint.",
+      "Core Queues now owns construction ordering and head removal, replacing the single custom project slot. The settlement scenario queues both a campus and a wonder.",
+      "All catalogue settings are explicitly selected, including free strategy camera, persistent saves, turns and small online/hot-seat play."
+    ],
+    "strengths": [
+      "The model now expresses a genuine transitive settlement barrier rather than relying on link priority.",
+      "Core queues can be reused for ordered jobs even where production payment must remain conditional and preserve overflow.",
+      "Current and remembered visibility have separate authoritative state with reusable hex geometry helpers.",
+      "Generic attribute effects, death, structure spawning and outcomes remain executable reusable components.",
+      "Explicit match lifetimes retain the world, queues and visibility across civilization turns.",
+      "Retained extensions name the specific missing behavior rather than duplicating the new turn or visibility APIs."
+    ],
+    "scenariosProve": [
+      "Hex movement and remembered exploration: terrain spending, axial adjacency, occupancy transfer, exhaustion refusal and separate current/remembered cells.",
+      "Simultaneous settlement finishes before the next turn: duplicate-submission refusal, city growth, ordered construction, production overflow, independent science/civic completions and a next-turn snapshot after structure creation.",
+      "Competing wonders preserve the losing queue and production: one world claim succeeds; the losing city retains both its production bank and model queue head. Both cities settle before the next turn.",
+      "Independent knowledge tracks enforce prerequisites: science and culture remain separately selected, and missing prerequisites refuse selection.",
+      "Melee snapshots retaliation and releases a defeated hex: deterministic equal-strength damage, generic death and authoritative occupancy cleanup.",
+      "Final original-capital capture reaches domination: capture of an already-defeated capital conserves counts and reaches the implemented outcome.",
+      "Hot-seat handoff preserves the world without cities: core alternate admission, duplicate rejection, zero-city settlement, unit refresh and retained unrelated knowledge.",
+      "Queue cost and overflow probe: documents early completion after Enqueue loses its supplied cost and zero retained overflow after explicit-cost completion.",
+      "Simultaneous EndTurn admits an outsider: documents missing roster validation and an incorrectly early round settlement."
+    ],
+    "gaps": [
+      "Queue cost and overflow probe: Enqueue tests whether the queue is empty after adding the item, so its initial QueueProgress row is not initialized from the supplied cost. AdvanceQueue without an explicit cost can complete a cost-54 job with one point. Pending items also have no per-item cost storage.",
+      "Queue cost and overflow probe: AdvanceQueue sets progress to zero on completion, losing the five excess points in a 225/220 completion. It cannot transfer overflow to the next item. This is why the layout uses queues for ordering and retains a production bank; the limitation is not silently hidden.",
+      "Competing wonders preserve the losing queue and production: QueueItemDone unconditionally schedules PopQueue. There is no accepted/rejected completion handshake, so a direct production-to-AdvanceQueue implementation would remove a losing wonder even when the claim command refuses.",
+      "Competing wonders preserve the losing queue and production: the model has no cross-owner transaction spanning wonder reservation, production payment, queue advancement and PlaceStructure. The tested plots are free; a placement refusal would still leave a paid, claimed wonder without its structure.",
+      "Independent knowledge tracks enforce prerequisites and Simultaneous settlement finishes before the next turn: QueueResearch and FeedResearch still have no effects, and ResearchState has no independent science/civic track key. The retained extension, not the research module, performs selection, progress and completion.",
+      "Simultaneous EndTurn admits an outsider: EndTurn has no participant-membership refusal. An outsider contributes to count(ended), allowing a round to settle without every actual participant submitting. This is a core defect, not fixed by restoring the old turn extension.",
+      "Simultaneous settlement finishes before the next turn: TurnState has no explicit planning/settling admission flag, and StartNextRound has no internal-caller or phase guard. Deferred reaction ordering is fixed, but the schema does not enforce command authorization or external-command exclusion during settlement.",
+      "Hex movement and remembered exploration: geometry helpers and MoveEntity do not provide a hex-world movement authority with terrain domains, occupancy classes, roads, rivers, wrapping or zone of control. The extension proves only a single military occupant and simple entry costs.",
+      "Hex movement and remembered exploration: RevealCells accepts a complete visible-cell set and stores memory, but the supplied model effects do not derive that set from multiple observers, terrain occlusion or ownership changes, nor demonstrate recipient-filtered Motion replication. The scenario uses one observer and an explicit replacement footprint, not a full fog simulation.",
+      "Simultaneous settlement finishes before the next turn: no model city owner derives citizen work, adjacency, housing, amenities, starvation or loyalty. The extension consumes supplied yield totals and uses intentionally small growth fixtures.",
+      "Melee snapshots retaliation and releases a defeated hex: the model lacks a strength-difference combat rule with exponential damage, configurable randomness and explicit retaliation semantics. The bounded lookup is not full Civilization combat.",
+      "Final original-capital capture reaches domination: the generic outcome sink does not derive original-capital ownership or the other 4X victory metrics. The slice starts with defeated city defense and does not demonstrate siege, automatic occupation, science travel, tourism or religious-majority victory.",
+      "Hot-seat handoff preserves the world without cities: match lifetimes prove in-memory retention only. The model's serializable declarations and settings do not by themselves establish save migration, deterministic replay, private hot-seat views or consistent reconnect snapshots.",
+      "The v1.2 checker expression operator 'in' uses Array.includes rather than structural equality. Array-valued coordinates cannot be tested for membership using fresh array literals. Scenario 1 now consistently uses canonical 'q,r' strings for visibility cells; movement coordinates remain arrays."
+    ],
+    "recommendations": [
+      "Fix Enqueue's empty-head initialization using the pre-insertion state; store costs and instance metadata per queue item, preserve overflow and define cancellation/front-insertion progress semantics.",
+      "Add a queue completion prepare/accept/reject protocol and a transactional or compensating building reservation API so production, uniqueness, queue removal and placement cannot diverge.",
+      "Implement research effects with team/player plus track keys, point currencies, prerequisite checks, overflow, boosts and unlock bundles.",
+      "Reject EndTurn from nonparticipants; expose explicit planning and settling phases and enforce internal-only StartNextRound and settlement commands.",
+      "Add a hex-world authority with configurable movement domains, occupancy classes, path costs, wrapping and observer aggregation.",
+      "Add a city simulation module for worked cells, yields, population, housing, amenities, loyalty and district legality.",
+      "Provide strength-based attack/retaliation rules and authoritative city ownership transfer.",
+      "Add diplomatic-state, religion and independently measured 4X victory modules rather than treating affinity, voting or a final outcome flag as complete mechanics.",
+      "Expand verification to placement-refusal compensation, queue cancellation and reorder cases, multi-observer fog, settlement command interleaving, save/load and deterministic replay."
+    ],
+    "extensions": 40,
+    "genrePattern": {
+      "genre": "Civilization-style turn-based 4X",
+      "signatureMechanics": [
+        "Explore a persistent hex world with private knowledge",
+        "Grow cities and convert tile yields into population and construction",
+        "Advance separate technology and civic trees",
+        "Spend unit movement and resolve strength-based warfare",
+        "Negotiate with civilizations and city-states while spreading religion",
+        "Compete through several independently measured victory paths"
+      ],
+      "modulesThatMatter": [
+        "turns",
+        "queues",
+        "tilemap",
+        "procgen",
+        "motion",
+        "vision",
+        "building",
+        "research",
+        "attributes",
+        "ai",
+        "relationships",
+        "voting",
+        "win"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players build an empire across many turns on a persistent map?",
+        "Do cities work nearby tiles and grow populations?",
+        "Are military movement and combat constrained by hexes?",
+        "Do science and culture unlock different trees?",
+        "Does each player discover the map separately?",
+        "Are diplomacy, city-states or religion major systems?",
+        "Can players win through different long-term achievements?",
+        "Can humans submit turns simultaneously or share one hot-seat screen?"
+      ],
+      "missingSettings": [
+        "No missing baseline gameSettings category; view, camera, platform, input, session, save, world, time and players are selected.",
+        "The catalogue still has no genre options for hex wrapping, movement domains, roads, rivers, zone of control or stacking classes.",
+        "Citizen assignment, district scaling, housing, amenities, loyalty and wonder compensation remain game-specific configuration.",
+        "Parallel knowledge tracks, boosts, policy slots and era/game-speed scaling remain outside the settings catalogue.",
+        "Diplomatic deals, grievances, envoys, favor, religious pressure and follower thresholds remain outside the settings catalogue.",
+        "Victory metrics, simultaneous conflict priority, disconnect handling and private replication policies remain unspecified by the broad catalogue options."
+      ]
+    }
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "teamCount": 2,
+        "seed": 6,
+        "tuning": {
+          "foodPerCitizen": 2
+        }
+      }
+    ],
+    "FlowDef": [
+      {
+        "mode": "turns",
+        "scopes": [
+          "match"
+        ],
+        "settleOrder": [],
+        "phases": [
+          "play",
+          "ended"
+        ],
+        "eventOrder": [
+          "RoundSettling",
+          "CivCityYielded",
+          "CivBuildCompleted",
+          "QueueItemDone",
+          "TurnStarted"
+        ]
+      }
+    ],
+    "GridDefs": [
+      {
+        "width": 8,
+        "height": 6,
+        "pieces": [],
+        "stepMs": 0,
+        "lockDelayMs": 0,
+        "rotation": false,
+        "sequence": []
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "hex-unit",
+        "rule": "civ-hex-movement",
+        "speed": 1,
+        "accel": 0,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": [],
+        "tuning": {
+          "displayStepSeconds": 0.2
+        }
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "Unit",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "District",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Wonder",
+        "parent": "",
+        "blocks": []
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "warrior",
+        "prefab": "Warrior",
+        "startTags": [
+          "Unit"
+        ],
+        "startAttributes": {
+          "health": 100
+        },
+        "maxAttributes": {
+          "health": 100
+        },
+        "movementProfile": "hex-unit",
+        "tuning": {
+          "baseStrength": 20,
+          "movementPoints": 2
+        }
+      },
+      {
+        "defId": "campus-site",
+        "prefab": "CampusSite",
+        "startTags": [
+          "District"
+        ],
+        "startAttributes": {}
+      },
+      {
+        "defId": "pyramids-site",
+        "prefab": "PyramidsSite",
+        "startTags": [
+          "Wonder"
+        ],
+        "startAttributes": {}
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "city-defense",
+        "min": 0,
+        "max": 200,
+        "default": 200,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "melee-damage",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 30
+      },
+      {
+        "effectId": "occupied-city-defense",
+        "duration": "instant",
+        "attribute": "city-defense",
+        "attributeChange": "set",
+        "amount": 50
+      }
+    ],
+    "StructureDefs": [
+      {
+        "structureId": "campus",
+        "footprint": [
+          [
+            0,
+            0
+          ]
+        ],
+        "cost": 0,
+        "entityDef": "campus-site",
+        "upgradesTo": [],
+        "refund": 0,
+        "currency": "gold",
+        "materials": []
+      },
+      {
+        "structureId": "pyramids",
+        "footprint": [
+          [
+            0,
+            0
+          ]
+        ],
+        "cost": 0,
+        "entityDef": "pyramids-site",
+        "upgradesTo": [],
+        "refund": 0,
+        "currency": "gold",
+        "materials": []
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": [
+          "match"
+        ]
+      }
+    ],
+    "TileDefs": [
+      {
+        "tileId": "plains",
+        "layer": "terrain",
+        "walkable": true,
+        "states": [],
+        "needsWater": false
+      },
+      {
+        "tileId": "plains-hills",
+        "layer": "terrain",
+        "walkable": true,
+        "states": [],
+        "needsWater": false
+      }
+    ],
+    "CivBuildDefs": [
+      {
+        "buildId": "campus",
+        "kind": "district",
+        "cost": 54,
+        "structureId": "campus",
+        "prerequisiteTrack": "science",
+        "prerequisite": "writing"
+      },
+      {
+        "buildId": "pyramids",
+        "kind": "wonder",
+        "cost": 220,
+        "structureId": "pyramids",
+        "prerequisiteTrack": "science",
+        "prerequisite": "masonry"
+      }
+    ],
+    "CivPopulationDefs": [
+      {
+        "population": 1,
+        "threshold": 15
+      },
+      {
+        "population": 2,
+        "threshold": 24
+      }
+    ],
+    "CivKnowledgeDefs": [
+      {
+        "knowledgeId": "pottery",
+        "track": "science",
+        "cost": 25,
+        "requires": []
+      },
+      {
+        "knowledgeId": "mining",
+        "track": "science",
+        "cost": 25,
+        "requires": []
+      },
+      {
+        "knowledgeId": "writing",
+        "track": "science",
+        "cost": 50,
+        "requires": [
+          "pottery"
+        ]
+      },
+      {
+        "knowledgeId": "masonry",
+        "track": "science",
+        "cost": 80,
+        "requires": [
+          "mining"
+        ]
+      },
+      {
+        "knowledgeId": "code-of-laws",
+        "track": "culture",
+        "cost": 20,
+        "requires": []
+      },
+      {
+        "knowledgeId": "craftsmanship",
+        "track": "culture",
+        "cost": 40,
+        "requires": [
+          "code-of-laws"
+        ]
+      }
+    ],
+    "CivCombatCurve": [
+      {
+        "delta": -5,
+        "damage": 25
+      },
+      {
+        "delta": 0,
+        "damage": 30
+      },
+      {
+        "delta": 5,
+        "damage": 37
+      }
+    ]
+  },
+  "tuningNote": "These are bounded architecture fixtures, not a complete or version-certified Civilization VI balance database. Movement uses axial hex steps and positive terrain movement-point costs; displayStepSeconds is presentation time only. Food, production, science and culture are per-world-turn point quantities. CivBuildDefs.cost is production; CivKnowledgeDefs.cost is points on its named track. Core construction queues use one completion credit with an explicit cost of one only after custom payment and claim admission; those credits are not production points. Queue ordering is core-owned, while the custom bank preserves production overflow. Radius one in the exploration link is a fixture sight radius, not a claim about all unit sight rules. Growth thresholds and damage samples are deliberately tiny illustrative tables; unsupported strength differences are refused. Structure currency prices are zero because production has already been paid. FlowDef describes the flow; the core turns settle reaction, not eventOrder metadata, enforces next-round timing. All listed content tables and every named definition row have tuning entries.",
+  "tuningGaps": [
+    "CivHexes has one military occupant and entry cost, without movement domains, civilian/support stacking, roads, rivers or zone of control.",
+    "CivCities consumes precomputed yields; it does not configure citizen assignment, terrain adjacency, housing, amenities, starvation or loyalty.",
+    "Core Queues stores definition IDs, not per-instance sites or prices. CivBuildSites supplies one plot per build definition per city; repeated unit builds, cancellation cleanup and site replacement are not implemented.",
+    "The production-bank adapter explicitly compensates for core queue cost initialization, overflow and unconditional-pop limitations. There is no configured cross-owner building transaction.",
+    "CivBuildDefs lacks terrain eligibility, district population limits, dynamic cost scaling, resources, unit outputs and losing-wonder compensation.",
+    "CivKnowledgeDefs lacks boosts, unlock bundles, government/policy slots and speed or era modifiers; core research remains non-executable.",
+    "CivCombatCurve lacks full strength-difference coverage, randomness, modifiers and attack-mode distinctions.",
+    "No content table here supplies diplomatic treaty lifecycle, deals, grievances, envoys, suzerainty or favor-based resolution.",
+    "No content table here supplies religious beliefs, pressure, followers, conversion or theological combat.",
+    "No content table here supplies tourism, science travel, religious-majority denominators, diplomatic victory or score-at-turn-limit.",
+    "TurnState has no configurable timeout, roster-elimination policy, conflict arbitration or authorization boundary; the outsider scenario records a core admission fault.",
+    "RevealCells now stores current and remembered cells, but observer aggregation, map bounds, occlusion and recipient-filtered replication policies remain untuned."
+  ],
+  "round": 2,
+  "laidOutBy": {
+    "model": "openai/gpt-6-astra",
+    "via": "GenMedia (Hodor) -> OpenRouter chat completions; Claude subagent relayed files and checker output",
+    "harnessEdits": [
+      "The model was sent to Astra condensed, not as the full core.json: prose stripped; only the core systems and the 25 modules Astra picked in its planning call, with their data fields and events in full; command effects/refuses paraphrased in short prose rather than verbatim JSON (Tetris, card, crop and held-action effects and the grid Tetris reactions omitted as irrelevant); ids of the remaining modules, commands and data listed. The relay also answered Astra's planning questions from check.js.",
+      "Two relay mistakes: the planning prompt and the first layout prompt were each sent once truncated (without the catalogue / model pack) and resent complete; the outputs of the truncated sends were discarded.",
+      "Fix round 1 was merged mechanically from Astra's reply (needs, scenario 2, appended review gaps and recommendations). The file was re-serialised with 2-space indentation; review.extensions recomputed as the count of extensions (unchanged at 47).",
+      "No content, score or review text was written by the relay.",
+      "v1.2 re-run (2026-12-13), relayed the same way (GenMedia via Hodor, OpenRouter chat completions). Astra was sent the brief section \"Re-run on v1.2\" (lightly shortened for other genres), the gameSettings catalogue compressed to option ids with their needs and modules, every module id with its line, the turns, queues, research and vision modules verbatim from core.json (systems, data, commands, events, strategies), one-line command signatures for the other modules the layout uses, and its own v1.1 file without checker, laidOutBy, round and the long tuningNote (marked as omitted and kept unchanged unless Astra replaced it; it did). Astra returned the changed top-level fields whole; the relay merged them mechanically, set previous from the v1.1 review (4/10, 25%, strains, 47 extensions) and recomputed review.extensions as the count of extensions (40). Fix round 1: the relay sent the checker errors plus two facts from the checker source (expect and expectEvents match in order; the in operator uses Array.includes) and the actual send/event order; it merged Astra's scenario 1 and its first added gap, and left out a second added entry that was a note to the relay asking for scenario 2 in full (a relay omission, not a model gap). Fix round 2: the relay sent scenario 2 in full and merged Astra's replacement (expectations reordered). Result: 0 errors, 9/9 scenarios, tuning 0 problems. No content, score or review text was written by the relay."
+    ]
+  },
+  "previous": {
+    "modelVersion": "1.1.0-draft",
+    "score": 4,
+    "fitPercent": 25,
+    "verdict": "strains",
+    "extensions": 47
+  },
+  "settings": {
+    "view": "isometric",
+    "camera": "free",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": "turns",
+    "players": [
+      "solo",
+      "couch",
+      "online-small"
+    ]
+  },
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do different view of the world per player (fog of war) (needed by Line of sight). Check the limits before building.",
+        "ids": [
+          "per-player-vision"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CellsChanged (from Grid or board).",
+        "ids": [
+          "grid",
+          "CellsChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkGenerated (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkGenerated"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkLoaded (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkUnloaded (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkUnloaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to StructureRemoved (from Building).",
+        "ids": [
+          "building",
+          "StructureRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CellsRevealed (from Line of sight).",
+        "ids": [
+          "vision",
+          "CellsRevealed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to QueueChanged (from Queues).",
+        "ids": [
+          "queues",
+          "QueueChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CivCityGrew (from City settlement and capital control).",
+        "ids": [
+          "civ-city-simulation",
+          "CivCityGrew"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CivKnowledgeSelected (from Technology and civic tracks).",
+        "ids": [
+          "civ-knowledge-rules",
+          "CivKnowledgeSelected"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CivKnowledgeCompleted (from Technology and civic tracks).",
+        "ids": [
+          "civ-knowledge-rules",
+          "CivKnowledgeCompleted"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in deterministic lockstep simulation; Forge's adapter has to provide it (needed by this game).",
+        "ids": [
+          "lockstep"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for CivUnitMoved and not all have an order, so they run in file order.",
+        "ids": [
+          "CivUnitMoved"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "reveals",
+      "voting",
+      "relationships",
+      "space",
+      "grid",
+      "tilemap",
+      "procgen",
+      "building",
+      "motion",
+      "vision",
+      "attributes",
+      "vitals",
+      "ai",
+      "economy",
+      "tallies",
+      "scoring",
+      "win",
+      "turns",
+      "queues"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "voting",
+      "space",
+      "grid",
+      "procgen",
+      "building",
+      "attributes",
+      "vitals",
+      "ai",
+      "economy",
+      "scoring",
+      "win",
+      "turns",
+      "motion",
+      "vision",
+      "tilemap",
+      "relationships",
+      "tallies",
+      "reveals",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "queues",
+      "civ-hex-rules",
+      "civ-city-simulation",
+      "civ-knowledge-rules"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "Reveals",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "per-player-vision",
+        "name": "Different view of the world per player (fog of war)",
+        "by": "Line of sight",
+        "support": "partial"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "many-entities",
+        "name": "Tens of thousands of simulated things",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "lockstep",
+        "name": "Deterministic lockstep simulation",
+        "by": "this game",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 34,
+    "totalSystems": 81,
+    "usedPercent": 42,
+    "usedModules": 21,
+    "totalModules": 68,
+    "extensionCount": 40,
+    "extensionSystems": 3,
+    "scenarios": [
+      {
+        "name": "Hex movement and remembered exploration",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CivMoveUnit",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "warrior-a",
+              "to": "b"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "move-projects-position",
+            "send": "MoveEntity",
+            "fields": {
+              "entityId": "warrior-a",
+              "to": [
+                1,
+                0,
+                0
+              ]
+            },
+            "on": "CivUnitMoved"
+          },
+          {
+            "link": "arrival-updates-current-and-remembered-cells",
+            "send": "RevealCells",
+            "fields": {
+              "keep": true,
+              "playerId": "p1",
+              "cells": [
+                "0,0",
+                "0,1",
+                "1,-1",
+                "1,0",
+                "1,1",
+                "2,-1",
+                "2,0"
+              ]
+            },
+            "on": "CivUnitMoved"
+          },
+          {
+            "link": "scenario",
+            "send": "CivMoveUnit",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "warrior-a",
+              "to": "c"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "RevealCells",
+            "fields": {
+              "playerId": "p1",
+              "cells": [
+                "4,0"
+              ],
+              "keep": true
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "CivUnitMoved",
+          "EntityMoved",
+          "CellsRevealed",
+          "CellsRevealed"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Simultaneous settlement finishes before the next turn",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CivQueueBuild",
+            "fields": {
+              "playerId": "p1",
+              "cityId": "rome",
+              "buildId": "campus",
+              "plot": [
+                1,
+                0
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "accepted-build-enters-model-queue",
+            "send": "Enqueue",
+            "fields": {
+              "queue": "construction",
+              "cost": 1,
+              "front": false,
+              "holder": "rome",
+              "defId": "campus"
+            },
+            "on": "CivBuildQueued"
+          },
+          {
+            "link": "scenario",
+            "send": "CivQueueBuild",
+            "fields": {
+              "playerId": "p1",
+              "cityId": "rome",
+              "buildId": "pyramids",
+              "plot": [
+                2,
+                0
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "accepted-build-enters-model-queue",
+            "send": "Enqueue",
+            "fields": {
+              "queue": "construction",
+              "cost": 1,
+              "front": false,
+              "holder": "rome",
+              "defId": "pyramids"
+            },
+            "on": "CivBuildQueued"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "settlement-resolves-cities",
+            "send": "CivResolveCity",
+            "fields": {
+              "cityId": "rome",
+              "epoch": 1
+            },
+            "on": "RoundSettling"
+          },
+          {
+            "link": "city-yields-credit-both-tracks",
+            "send": "CivCreditKnowledge",
+            "fields": {
+              "track": "science",
+              "playerId": "p1",
+              "amount": 4
+            },
+            "on": "CivCityYielded"
+          },
+          {
+            "link": "city-yields-credit-both-tracks",
+            "send": "CivCreditKnowledge",
+            "fields": {
+              "track": "culture",
+              "playerId": "p1",
+              "amount": 2
+            },
+            "on": "CivCityYielded"
+          },
+          {
+            "link": "city-yields-attempt-head-completion",
+            "send": "CivCompleteBuild",
+            "fields": {
+              "cityId": "rome"
+            },
+            "on": "CivCityYielded"
+          },
+          {
+            "link": "knowledge-credit-attempts-completion",
+            "send": "CivCompleteKnowledge",
+            "fields": {
+              "playerId": "p1",
+              "track": "science"
+            },
+            "on": "CivKnowledgeCredited"
+          },
+          {
+            "link": "knowledge-credit-attempts-completion",
+            "send": "CivCompleteKnowledge",
+            "fields": {
+              "playerId": "p1",
+              "track": "culture"
+            },
+            "on": "CivKnowledgeCredited"
+          },
+          {
+            "link": "paid-build-completes-model-queue-head",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "construction",
+              "amount": 1,
+              "cost": 1,
+              "holder": "rome"
+            },
+            "on": "CivBuildCompleted"
+          },
+          {
+            "link": "completed-build-creates-structure",
+            "send": "PlaceStructure",
+            "fields": {
+              "facing": 0,
+              "playerId": "p1",
+              "at": [
+                1,
+                0
+              ],
+              "structureId": "campus"
+            },
+            "on": "CivBuildCompleted"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "rome",
+              "queue": "construction"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "building.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "campus-site",
+              "entityId": "campus#1",
+              "owner": "p1",
+              "at": [
+                1,
+                0
+              ]
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "turns.next-round",
+            "send": "StartNextRound",
+            "fields": {},
+            "on": "RoundSettling"
+          },
+          {
+            "link": "new-turn-publishes-settled-city-snapshot",
+            "send": "RevealTo",
+            "fields": {
+              "summary": "value",
+              "playerId": "p1",
+              "what": "rome",
+              "value": [
+                2,
+                1,
+                1,
+                2
+              ]
+            },
+            "on": "TurnStarted"
+          }
+        ],
+        "events": [
+          "CivBuildQueued",
+          "QueueChanged",
+          "CivBuildQueued",
+          "QueueChanged",
+          "TurnEnded",
+          "TurnEnded",
+          "RoundSettling",
+          "CivCityYielded",
+          "CivCityGrew",
+          "CivKnowledgeCredited",
+          "CivKnowledgeCredited",
+          "CivBuildCompleted",
+          "CivKnowledgeCompleted",
+          "CivKnowledgeCompleted",
+          "QueueItemDone",
+          "StructurePlaced",
+          "QueueChanged",
+          "EntitySpawned",
+          "TurnStarted",
+          "Revealed"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Competing wonders preserve the losing queue and production",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CivQueueBuild",
+            "fields": {
+              "playerId": "p1",
+              "cityId": "memphis",
+              "buildId": "pyramids",
+              "plot": [
+                2,
+                0
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "accepted-build-enters-model-queue",
+            "send": "Enqueue",
+            "fields": {
+              "queue": "construction",
+              "cost": 1,
+              "front": false,
+              "holder": "memphis",
+              "defId": "pyramids"
+            },
+            "on": "CivBuildQueued"
+          },
+          {
+            "link": "scenario",
+            "send": "CivQueueBuild",
+            "fields": {
+              "playerId": "p2",
+              "cityId": "thebes",
+              "buildId": "pyramids",
+              "plot": [
+                3,
+                0
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "accepted-build-enters-model-queue",
+            "send": "Enqueue",
+            "fields": {
+              "queue": "construction",
+              "cost": 1,
+              "front": false,
+              "holder": "thebes",
+              "defId": "pyramids"
+            },
+            "on": "CivBuildQueued"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "settlement-resolves-cities",
+            "send": "CivResolveCity",
+            "fields": {
+              "cityId": "memphis",
+              "epoch": 4
+            },
+            "on": "RoundSettling"
+          },
+          {
+            "link": "settlement-resolves-cities",
+            "send": "CivResolveCity",
+            "fields": {
+              "cityId": "thebes",
+              "epoch": 4
+            },
+            "on": "RoundSettling"
+          },
+          {
+            "link": "city-yields-credit-both-tracks",
+            "send": "CivCreditKnowledge",
+            "fields": {
+              "track": "science",
+              "playerId": "p1",
+              "amount": 0
+            },
+            "on": "CivCityYielded"
+          },
+          {
+            "link": "city-yields-credit-both-tracks",
+            "send": "CivCreditKnowledge",
+            "fields": {
+              "track": "culture",
+              "playerId": "p1",
+              "amount": 0
+            },
+            "on": "CivCityYielded"
+          },
+          {
+            "link": "city-yields-attempt-head-completion",
+            "send": "CivCompleteBuild",
+            "fields": {
+              "cityId": "memphis"
+            },
+            "on": "CivCityYielded"
+          },
+          {
+            "link": "city-yields-credit-both-tracks",
+            "send": "CivCreditKnowledge",
+            "fields": {
+              "track": "science",
+              "playerId": "p2",
+              "amount": 0
+            },
+            "on": "CivCityYielded"
+          },
+          {
+            "link": "city-yields-credit-both-tracks",
+            "send": "CivCreditKnowledge",
+            "fields": {
+              "track": "culture",
+              "playerId": "p2",
+              "amount": 0
+            },
+            "on": "CivCityYielded"
+          },
+          {
+            "link": "city-yields-attempt-head-completion",
+            "send": "CivCompleteBuild",
+            "fields": {
+              "cityId": "thebes"
+            },
+            "on": "CivCityYielded",
+            "refused": true
+          },
+          {
+            "link": "paid-build-completes-model-queue-head",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "construction",
+              "amount": 1,
+              "cost": 1,
+              "holder": "memphis"
+            },
+            "on": "CivBuildCompleted"
+          },
+          {
+            "link": "completed-build-creates-structure",
+            "send": "PlaceStructure",
+            "fields": {
+              "facing": 0,
+              "playerId": "p1",
+              "at": [
+                2,
+                0
+              ],
+              "structureId": "pyramids"
+            },
+            "on": "CivBuildCompleted"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "memphis",
+              "queue": "construction"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "building.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "pyramids-site",
+              "entityId": "pyramids#1",
+              "owner": "p1",
+              "at": [
+                2,
+                0
+              ]
+            },
+            "on": "StructurePlaced"
+          },
+          {
+            "link": "turns.next-round",
+            "send": "StartNextRound",
+            "fields": {},
+            "on": "RoundSettling"
+          },
+          {
+            "link": "new-turn-publishes-settled-city-snapshot",
+            "send": "RevealTo",
+            "fields": {
+              "summary": "value",
+              "playerId": "p1",
+              "what": "memphis",
+              "value": [
+                5,
+                4,
+                1,
+                1
+              ]
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "new-turn-publishes-settled-city-snapshot",
+            "send": "RevealTo",
+            "fields": {
+              "summary": "value",
+              "playerId": "p2",
+              "what": "thebes",
+              "value": [
+                5,
+                4,
+                1,
+                1
+              ]
+            },
+            "on": "TurnStarted"
+          }
+        ],
+        "events": [
+          "CivBuildQueued",
+          "QueueChanged",
+          "CivBuildQueued",
+          "QueueChanged",
+          "TurnEnded",
+          "TurnEnded",
+          "RoundSettling",
+          "CivCityYielded",
+          "CivCityYielded",
+          "CivKnowledgeCredited",
+          "CivKnowledgeCredited",
+          "CivBuildCompleted",
+          "CivKnowledgeCredited",
+          "CivKnowledgeCredited",
+          "QueueItemDone",
+          "StructurePlaced",
+          "QueueChanged",
+          "EntitySpawned",
+          "TurnStarted",
+          "Revealed",
+          "Revealed"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Independent knowledge tracks enforce prerequisites",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CivSelectKnowledge",
+            "fields": {
+              "playerId": "p1",
+              "track": "science",
+              "knowledgeId": "writing"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "CivSelectKnowledge",
+            "fields": {
+              "playerId": "p1",
+              "track": "science",
+              "knowledgeId": "pottery"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "CivSelectKnowledge",
+            "fields": {
+              "playerId": "p1",
+              "track": "culture",
+              "knowledgeId": "code-of-laws"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "CivKnowledgeSelected",
+          "CivKnowledgeSelected"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Melee snapshots retaliation and releases a defeated hex",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CivMeleeAttack",
+            "fields": {
+              "playerId": "p1",
+              "attacker": "warrior-a",
+              "defender": "barbarian-a"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "melee-applies-both-snapshotted-damages",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "melee-damage",
+              "target": "barbarian-a",
+              "source": "warrior-a",
+              "magnitude": 30
+            },
+            "on": "CivMeleeResolved"
+          },
+          {
+            "link": "melee-applies-both-snapshotted-damages",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "melee-damage",
+              "target": "warrior-a",
+              "source": "barbarian-a",
+              "magnitude": 30
+            },
+            "on": "CivMeleeResolved"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "barbarian-a",
+              "cause": "health",
+              "by": "warrior-a"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "death-releases-hex",
+            "send": "CivRetireUnit",
+            "fields": {
+              "entityId": "barbarian-a"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "death-removes-unit-entity",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "barbarian-a"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "CivMeleeResolved",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "EntityDespawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Final original-capital capture reaches domination",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CivCaptureCity",
+            "fields": {
+              "playerId": "p1",
+              "cityId": "capital-b",
+              "unitId": "warrior-a"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "capture-spends-unit-action",
+            "send": "CivSpendUnitAction",
+            "fields": {
+              "entityId": "warrior-a"
+            },
+            "on": "CivCityCaptured"
+          },
+          {
+            "link": "capture-restores-prototype-defense",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "occupied-city-defense",
+              "target": "capital-b",
+              "source": "p1"
+            },
+            "on": "CivCityCaptured"
+          },
+          {
+            "link": "capture-transfers-capital-credit",
+            "send": "CivTransferCapital",
+            "fields": {
+              "playerId": "p1",
+              "previousOwner": "p2"
+            },
+            "on": "CivCityCaptured"
+          },
+          {
+            "link": "all-original-capitals-win",
+            "send": "DeclareOutcome",
+            "fields": {
+              "loser": "",
+              "reason": "domination: controls every original major-civilization capital",
+              "winner": "p1"
+            },
+            "on": "CivCapitalCountChanged"
+          }
+        ],
+        "events": [
+          "CivCityCaptured",
+          "AttributeChanged",
+          "EffectApplied",
+          "CivCapitalCountChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Hot-seat handoff preserves the world without cities",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p2"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "settlement-refreshes-units",
+            "send": "CivResetUnit",
+            "fields": {
+              "entityId": "warrior-a"
+            },
+            "on": "RoundSettling"
+          },
+          {
+            "link": "turns.next-round",
+            "send": "StartNextRound",
+            "fields": {},
+            "on": "RoundSettling"
+          }
+        ],
+        "events": [
+          "TurnEnded",
+          "TurnStarted",
+          "TurnEnded",
+          "RoundSettling",
+          "TurnStarted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Queue cost and overflow probe",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "probe-city",
+              "queue": "probe",
+              "defId": "campus",
+              "cost": 54
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "AdvanceQueue",
+            "fields": {
+              "holder": "probe-city",
+              "queue": "probe",
+              "amount": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "probe-city",
+              "queue": "probe"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "probe-city",
+              "queue": "probe",
+              "defId": "pyramids",
+              "cost": 220
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "AdvanceQueue",
+            "fields": {
+              "holder": "probe-city",
+              "queue": "probe",
+              "amount": 225,
+              "cost": 220
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "probe-city",
+              "queue": "probe"
+            },
+            "on": "QueueItemDone"
+          }
+        ],
+        "events": [
+          "QueueChanged",
+          "QueueItemDone",
+          "QueueChanged",
+          "QueueChanged",
+          "QueueItemDone",
+          "QueueChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Simultaneous EndTurn admits an outsider",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "outsider"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "turns.next-round",
+            "send": "StartNextRound",
+            "fields": {},
+            "on": "RoundSettling"
+          }
+        ],
+        "events": [
+          "TurnEnded",
+          "TurnEnded",
+          "RoundSettling",
+          "TurnStarted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

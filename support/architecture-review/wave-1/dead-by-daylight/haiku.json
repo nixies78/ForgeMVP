@@ -1,0 +1,2482 @@
+{
+  "id": "dead-by-daylight",
+  "name": "Dead by Daylight",
+  "type": "Asymmetric horror: one killer hunts four survivors",
+  "preset": "survival_horror",
+  "engine": "ue",
+  "players": "5",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 1)"
+  },
+  "summary": "Online 1v4 asymmetric match on one generated map: one killer and four survivors on separate sides (RoleDefs). Survivors have health 2 (healthy, injured, downed by AttributeDefs.atZero down), a bleed-out timer, and carry one item from a locker. The killer's attack is an ability with a cooldown whose effect injures its target. Downed survivors are hooked (three hook stages on a hookStage attribute, the third kills as a sacrifice). Survivors repair five generators (80 s each, one survivor at a time in this layout), which opens the exit gate; escaping costs the survivors' lives pool and tallies an escape. The survivors win when they escape with the last of their lives gone; the killer wins when no survivor escapes.",
+  "settings": {
+    "view": "third-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "gamepad",
+      "mouse-keyboard"
+    ],
+    "session": "match",
+    "save": "scores",
+    "world": "match",
+    "time": "realtime",
+    "players": "online-small"
+  },
+  "modules": [
+    "online",
+    "roles",
+    "vitals",
+    "attributes",
+    "abilities",
+    "combat",
+    "motion",
+    "space",
+    "interaction",
+    "objectives",
+    "inventory",
+    "reveals",
+    "tallies",
+    "scoring",
+    "triggers",
+    "win"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "move-character",
+    "calc-add-multiply",
+    "points-formula",
+    "win-roles",
+    "payout-formula"
+  ],
+  "ruleSettings": {
+    "points-formula": {
+      "on": "Knocked",
+      "who": "'killer'",
+      "points": "base",
+      "reads": [
+        "GameRules"
+      ],
+      "let": {
+        "base": "GameRules.tuning.knockBloodpoints"
+      },
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.by != \"\""
+      }
+    },
+    "win-roles": {
+      "conditions": [
+        {
+          "side": "killer",
+          "result": "win",
+          "reads": [
+            "Lives",
+            "Tallies"
+          ],
+          "when": "Lives['survivors'].left == 0 and default(Tallies['game']['escaped'].value, 0) == 0"
+        },
+        {
+          "side": "survivors",
+          "result": "win",
+          "reads": [
+            "Lives",
+            "Tallies"
+          ],
+          "when": "Lives['survivors'].left == 0 and default(Tallies['game']['escaped'].value, 0) >= 1"
+        }
+      ]
+    },
+    "payout-formula": {
+      "reads": [
+        "Tallies",
+        "Roles"
+      ],
+      "currency": "bloodpoints",
+      "let": {
+        "esc": "default(Tallies['game']['escaped'].value, 0)"
+      },
+      "amount": "if(Roles[row.playerId].roleId == 'survivor', 100 + 100 * esc, 200)"
+    }
+  },
+  "links": [
+    {
+      "id": "round-start",
+      "on": "RoundStarted",
+      "sends": [
+        {
+          "send": "SetLives",
+          "set": {
+            "pool": "survivors"
+          },
+          "map": {
+            "left": "GameRules.tuning.survivorCount"
+          },
+          "copy": false
+        },
+        {
+          "send": "AssignRoles",
+          "copy": false
+        }
+      ],
+      "line": "A new match gives the survivors their lives pool (one per survivor) and deals the killer and survivor roles from RoleDefs counts."
+    },
+    {
+      "id": "attack-lands",
+      "on": "AbilityActivated",
+      "if": {
+        "test": "event.abilityId == 'attack'"
+      },
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "injure"
+      },
+      "map": {
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "line": "The killer's attack applies the injure effect to the target it was aimed at. There is no hit or miss test: the target is chosen by the input."
+    },
+    {
+      "id": "bleedout-start",
+      "on": "Knocked",
+      "send": "StartTimer",
+      "set": {
+        "name": "bleedout"
+      },
+      "map": {
+        "for": "event.entityId",
+        "seconds": "GameRules.tuning.bleedoutSeconds"
+      },
+      "copy": false,
+      "line": "A downed survivor starts a bleed-out timer on game time."
+    },
+    {
+      "id": "bleedout-out",
+      "on": "TimerExpired",
+      "if": {
+        "test": "event.name == 'bleedout'"
+      },
+      "send": "Kill",
+      "set": {
+        "cause": "bleedout"
+      },
+      "map": {
+        "entityId": "event.for"
+      },
+      "copy": false,
+      "line": "When the bleed-out timer runs out the survivor dies."
+    },
+    {
+      "id": "hook-stage",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "LifeState"
+        ],
+        "test": "event.defId == 'survivor' and LifeState[event.entityId].downed == true"
+      },
+      "send": "ChangeAttribute",
+      "set": {
+        "attribute": "hookStage",
+        "by": 1
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "source": "Players[event.playerId].entityId"
+      },
+      "copy": false,
+      "line": "A hook (the killer's completed hold on a downed survivor) adds one hook stage."
+    },
+    {
+      "id": "sacrifice",
+      "on": "AttributeChanged",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.attribute == 'hookStage' and event.to >= GameRules.tuning.hookStagesToSacrifice"
+      },
+      "send": "Kill",
+      "set": {
+        "cause": "sacrifice"
+      },
+      "map": {
+        "entityId": "event.entityId",
+        "by": "event.source"
+      },
+      "copy": false,
+      "line": "The third hook stage kills the survivor as a sacrifice."
+    },
+    {
+      "id": "survivor-dies",
+      "on": "Died",
+      "if": {
+        "test": "event.defId == 'survivor'"
+      },
+      "send": "LoseLife",
+      "set": {
+        "pool": "survivors",
+        "count": 1
+      },
+      "copy": false,
+      "line": "Each dead survivor costs one of the survivors' lives."
+    },
+    {
+      "id": "generator-repaired",
+      "on": "InteractionCompleted",
+      "if": {
+        "test": "event.defId == 'generator'"
+      },
+      "send": "AdvanceObjective",
+      "set": {
+        "objectiveId": "repair-generators",
+        "amount": 1,
+        "playerId": ""
+      },
+      "copy": false,
+      "line": "A finished generator repair adds one to the shared repair objective."
+    },
+    {
+      "id": "generators-done",
+      "on": "ObjectiveUpdated",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.objectiveId == 'repair-generators' and event.count >= GameRules.tuning.generatorsToOpen"
+      },
+      "send": "CompleteObjective",
+      "set": {
+        "objectiveId": "repair-generators",
+        "playerId": ""
+      },
+      "copy": false
+    },
+    {
+      "id": "gates-open",
+      "on": "ObjectiveCompleted",
+      "if": {
+        "test": "event.objectiveId == 'repair-generators'"
+      },
+      "send": "SetFixture",
+      "set": {
+        "entityId": "exit-gate-a",
+        "state": "open"
+      },
+      "copy": false,
+      "line": "Five repaired generators open the exit gate."
+    },
+    {
+      "id": "escape",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Fixtures"
+        ],
+        "test": "event.defId == 'exit-gate' and Fixtures['exit-gate-a'].state == 'open'"
+      },
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "escaped",
+            "amount": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "LoseLife",
+          "set": {
+            "pool": "survivors",
+            "count": 1
+          },
+          "copy": false
+        }
+      ],
+      "line": "A survivor who completes the exit gate escapes: the escape tally rises and the survivors lose one life from the pool. The gate check is on this link only; the interaction itself is not refused by the gate."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Two attacks down a survivor, who then bleeds out: the first attack injures (health 2 to 1), the second (after the cooldown) knocks them down, which starts the bleed-out timer; when it runs out the survivor dies and the survivors lose a life",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 1200,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "vote": "none",
+          "defaultRole": "survivor",
+          "tuning": {
+            "survivorCount": 4,
+            "generatorsToOpen": 5,
+            "bleedoutSeconds": 96,
+            "hookStagesToSacrifice": 3,
+            "knockBloodpoints": 100
+          },
+          "cardCost": ""
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 2,
+            "default": 2,
+            "atZero": "down"
+          },
+          {
+            "attribute": "hookStage",
+            "min": 0,
+            "max": 3,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "injure",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "attack",
+            "cost": 0,
+            "cooldown": 1.5,
+            "effects": [
+              "injure"
+            ],
+            "costAttribute": ""
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "killer-1",
+            "defId": "killer",
+            "owner": "p1"
+          },
+          {
+            "entityId": "surv-1",
+            "defId": "survivor",
+            "owner": "p2"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Hunter",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "killer-1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Runner",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "surv-1"
+          }
+        ],
+        "Roles": [
+          {
+            "playerId": "p1",
+            "roleId": "killer"
+          },
+          {
+            "playerId": "p2",
+            "roleId": "survivor"
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "killer-1",
+            "abilityId": "attack",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "surv-1",
+            "attribute": "health",
+            "base": 2,
+            "current": 2,
+            "max": 2
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "surv-1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "survivors",
+            "left": 4
+          }
+        ],
+        "ClockState": {
+          "now": 0
+        }
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "killer-1",
+            "abilityId": "attack",
+            "target": "surv-1"
+          }
+        },
+        {
+          "wait": 2
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "killer-1",
+            "abilityId": "attack",
+            "target": "surv-1"
+          }
+        },
+        {
+          "wait": 96
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "killer-1",
+            "abilityId": "attack"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "injure",
+            "target": "surv-1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "injure",
+            "target": "surv-1"
+          }
+        },
+        {
+          "send": "Knock",
+          "fields": {
+            "entityId": "surv-1"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "bleedout",
+            "for": "surv-1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "surv-1",
+            "cause": "bleedout"
+          }
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "survivors",
+            "count": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "killer-1",
+            "abilityId": "attack"
+          }
+        },
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "surv-1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "surv-1"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['surv-1']['health'].current == 0",
+        "LifeState['surv-1'].alive == false",
+        "Lives['survivors'].left == 3"
+      ]
+    },
+    {
+      "name": "Third hook is a sacrifice: a survivor already downed with two hook stages is hooked by the killer (a 3 s hold on the downed survivor completes the interaction), the third stage kills them and costs the survivors a life",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 1200,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "vote": "none",
+          "defaultRole": "survivor",
+          "tuning": {
+            "survivorCount": 4,
+            "generatorsToOpen": 5,
+            "bleedoutSeconds": 96,
+            "hookStagesToSacrifice": 3,
+            "knockBloodpoints": 100
+          },
+          "cardCost": ""
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 2,
+            "default": 2,
+            "atZero": "down"
+          },
+          {
+            "attribute": "hookStage",
+            "min": 0,
+            "max": 3,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "survivor",
+            "holdSeconds": 3,
+            "range": 2,
+            "result": ""
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "killer-1",
+            "defId": "killer",
+            "owner": "p1"
+          },
+          {
+            "entityId": "surv-2",
+            "defId": "survivor",
+            "owner": "p3"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Hunter",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "killer-1"
+          },
+          {
+            "playerId": "p3",
+            "name": "Medic",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "surv-2"
+          }
+        ],
+        "Roles": [
+          {
+            "playerId": "p1",
+            "roleId": "killer"
+          },
+          {
+            "playerId": "p3",
+            "roleId": "survivor"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "surv-2",
+            "attribute": "health",
+            "base": 0,
+            "current": 0,
+            "max": 2
+          },
+          {
+            "entityId": "surv-2",
+            "attribute": "hookStage",
+            "base": 2,
+            "current": 2,
+            "max": 3
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "surv-2",
+            "alive": true,
+            "downed": true,
+            "lives": 0
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "survivors",
+            "left": 4
+          }
+        ],
+        "ClockState": {
+          "now": 0
+        }
+      },
+      "events": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "surv-2",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 3
+        }
+      ],
+      "expect": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "surv-2",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "CompleteInteraction",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "surv-2"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "surv-2",
+            "attribute": "hookStage",
+            "by": 1
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "surv-2",
+            "cause": "sacrifice"
+          }
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "survivors",
+            "count": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "surv-2",
+            "defId": "survivor"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "surv-2",
+            "attribute": "hookStage",
+            "to": 3
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "surv-2"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['surv-2']['hookStage'].current == 3",
+        "LifeState['surv-2'].alive == false",
+        "Lives['survivors'].left == 3"
+      ]
+    },
+    {
+      "name": "Five generators open the gate: four are already repaired on the shared objective, a survivor finishes the fifth after 80 s of holding Interact, and the objective completes, which sets the exit gate open",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 1200,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "vote": "none",
+          "defaultRole": "survivor",
+          "tuning": {
+            "survivorCount": 4,
+            "generatorsToOpen": 5,
+            "bleedoutSeconds": 96,
+            "hookStagesToSacrifice": 3,
+            "knockBloodpoints": 100
+          },
+          "cardCost": ""
+        },
+        "InteractionDefs": [
+          {
+            "defId": "generator",
+            "holdSeconds": 80,
+            "range": 2,
+            "result": ""
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "repair-generators",
+            "counts": {
+              "event": "InteractionCompleted",
+              "target": "generator"
+            },
+            "required": 5,
+            "perPlayer": false,
+            "reward": {
+              "currency": "bloodpoints",
+              "amount": 0
+            },
+            "lists": [
+              "common"
+            ],
+            "total": true
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "",
+            "objectiveId": "repair-generators",
+            "count": 4,
+            "done": false,
+            "fake": false
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "gen-5",
+            "defId": "generator",
+            "owner": ""
+          },
+          {
+            "entityId": "exit-gate-a",
+            "defId": "exit-gate",
+            "owner": ""
+          },
+          {
+            "entityId": "surv-3",
+            "defId": "survivor",
+            "owner": "p4"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p4",
+            "name": "Mechanic",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "surv-3"
+          }
+        ],
+        "Fixtures": [
+          {
+            "entityId": "exit-gate-a",
+            "state": "closed",
+            "progress": 0,
+            "brokenBy": ""
+          }
+        ],
+        "ClockState": {
+          "now": 0
+        }
+      },
+      "events": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p4",
+            "entityId": "gen-5",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 80
+        }
+      ],
+      "expect": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p4",
+            "entityId": "gen-5",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "CompleteInteraction",
+          "fields": {
+            "playerId": "p4",
+            "entityId": "gen-5"
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "objectiveId": "repair-generators",
+            "amount": 1
+          }
+        },
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "objectiveId": "repair-generators"
+          }
+        },
+        {
+          "send": "SetFixture",
+          "fields": {
+            "entityId": "exit-gate-a",
+            "state": "open"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p4",
+            "entityId": "gen-5",
+            "defId": "generator"
+          }
+        },
+        {
+          "id": "ObjectiveUpdated",
+          "payload": {
+            "objectiveId": "repair-generators",
+            "count": 5
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "repair-generators"
+          }
+        },
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "exit-gate-a",
+            "state": "open"
+          }
+        }
+      ],
+      "expectState": [
+        "Fixtures[\"exit-gate-a\"].state == \"open\"",
+        "count(where(ObjectiveState, \"objectiveId\", \"repair-generators\")) == 1"
+      ]
+    },
+    {
+      "name": "Last survivor escapes: with one life left in the survivors' pool and the gate open, the survivor completes the exit gate, which tallies an escape and empties the pool; the win rule is met, the survivors win and each player is paid bloodpoints",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 1200,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "vote": "none",
+          "defaultRole": "survivor",
+          "tuning": {
+            "survivorCount": 4,
+            "generatorsToOpen": 5,
+            "bleedoutSeconds": 96,
+            "hookStagesToSacrifice": 3,
+            "knockBloodpoints": 100
+          },
+          "cardCost": ""
+        },
+        "InteractionDefs": [
+          {
+            "defId": "exit-gate",
+            "holdSeconds": 0,
+            "range": 2,
+            "result": ""
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "bloodpoints",
+            "start": 0,
+            "max": 0,
+            "keptAcross": "saved"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "exit-gate-a",
+            "defId": "exit-gate",
+            "owner": ""
+          },
+          {
+            "entityId": "surv-4",
+            "defId": "survivor",
+            "owner": "p5"
+          },
+          {
+            "entityId": "killer-1",
+            "defId": "killer",
+            "owner": "p1"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Hunter",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "killer-1"
+          },
+          {
+            "playerId": "p5",
+            "name": "Last",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "surv-4"
+          }
+        ],
+        "Roles": [
+          {
+            "playerId": "p1",
+            "roleId": "killer"
+          },
+          {
+            "playerId": "p5",
+            "roleId": "survivor"
+          }
+        ],
+        "Fixtures": [
+          {
+            "entityId": "exit-gate-a",
+            "state": "open",
+            "progress": 0,
+            "brokenBy": ""
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "survivors",
+            "left": 1
+          }
+        ],
+        "Tallies": [],
+        "Outcome": [],
+        "ClockState": {
+          "now": 0
+        }
+      },
+      "events": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p5",
+            "entityId": "exit-gate-a",
+            "phase": "pressed"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p5",
+            "entityId": "exit-gate-a",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "escaped",
+            "amount": 1
+          }
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "survivors",
+            "count": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "survivors"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p5",
+            "currency": "bloodpoints"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p5",
+            "entityId": "exit-gate-a",
+            "defId": "exit-gate"
+          }
+        },
+        {
+          "id": "LivesOut",
+          "payload": {
+            "pool": "survivors"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "survivors"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p5",
+            "currency": "bloodpoints"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives[\"survivors\"].left == 0",
+        "Tallies[\"game\"][\"escaped\"].value == 1",
+        "Outcome.winner == \"survivors\""
+      ]
+    },
+    {
+      "name": "Killer wins when the last survivor dies: with no one escaped, the last survivor, already downed, bleeds out, the survivors' pool empties, and the killer wins",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 1200,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "vote": "none",
+          "defaultRole": "survivor",
+          "tuning": {
+            "survivorCount": 4,
+            "generatorsToOpen": 5,
+            "bleedoutSeconds": 96,
+            "hookStagesToSacrifice": 3,
+            "knockBloodpoints": 100
+          },
+          "cardCost": ""
+        },
+        "EntityRegistry": [
+          {
+            "entityId": "killer-1",
+            "defId": "killer",
+            "owner": "p1"
+          },
+          {
+            "entityId": "surv-4",
+            "defId": "survivor",
+            "owner": "p5"
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Hunter",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "killer-1"
+          },
+          {
+            "playerId": "p5",
+            "name": "Last",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "surv-4"
+          }
+        ],
+        "Roles": [
+          {
+            "playerId": "p1",
+            "roleId": "killer"
+          },
+          {
+            "playerId": "p5",
+            "roleId": "survivor"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "surv-4",
+            "attribute": "health",
+            "base": 0,
+            "current": 0,
+            "max": 2
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "surv-4",
+            "alive": true,
+            "downed": true,
+            "lives": 0
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "survivors",
+            "left": 1
+          }
+        ],
+        "Tallies": [],
+        "Outcome": [],
+        "ClockState": {
+          "now": 0
+        },
+        "Timers": [
+          {
+            "name": "bleedout",
+            "for": "surv-4",
+            "endsAt": 96,
+            "paused": false,
+            "clock": "game",
+            "every": 0,
+            "scope": "",
+            "data": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "wait": 96
+        }
+      ],
+      "expect": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "surv-4",
+            "cause": "bleedout"
+          }
+        },
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "survivors",
+            "count": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "killer"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "surv-4"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "killer"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives[\"survivors\"].left == 0",
+        "Outcome.winner == \"killer\""
+      ]
+    },
+    {
+      "name": "Attack on cooldown is refused: the killer attacks, and a second attack one second later is refused until the 1.5 s cooldown ends",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 1200,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "vote": "none",
+          "defaultRole": "survivor",
+          "tuning": {
+            "survivorCount": 4,
+            "generatorsToOpen": 5,
+            "bleedoutSeconds": 96,
+            "hookStagesToSacrifice": 3,
+            "knockBloodpoints": 100
+          },
+          "cardCost": ""
+        },
+        "AbilityDefs": [
+          {
+            "abilityId": "attack",
+            "cost": 0,
+            "cooldown": 1.5,
+            "effects": [
+              "injure"
+            ],
+            "costAttribute": ""
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "killer-1",
+            "defId": "killer",
+            "owner": "p1"
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "killer-1",
+            "abilityId": "attack",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "ClockState": {
+          "now": 0
+        }
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "killer-1",
+            "abilityId": "attack"
+          }
+        },
+        {
+          "wait": 1
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "killer-1",
+            "abilityId": "attack"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "killer-1",
+            "abilityId": "attack"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "killer-1",
+            "abilityId": "attack"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "killer-1",
+            "abilityId": "attack"
+          }
+        }
+      ],
+      "expectState": [
+        "GrantedAbilities['killer-1']['attack'].cooldownEndsAt == 1.5"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "One row: a 1-hour match cap, the survivor count (4), 5 generators to open the gate, the 96 s bleed-out, 3 hook stages to sacrifice, and the Bloodpoints for a knock."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Survivor (health 2, one starting item slot, walk profile), killer (attack and power abilities, walk profile), generator (repairable), exit gate (opened by generators)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health 0-2, reaching 0 knocks (down); hookStage 0-3, which has no zero action (the sacrifice is a link)."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "injure: one health off, instant."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "attack (1.5 s cooldown, applies injure) and power (the killer's special, cooldown and no damage here)."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "medkit (heals, consumed on use) and toolbox (no effect in this layout)."
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "survivor (hook, 3 s hold on a downed survivor), generator (repair, 80 s hold), exit-gate (open, no hold)."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "survivor-walk and killer-walk, both on the move-character rule, with a sprint action that drains stamina."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "repair-generators, a shared objective counting generator repairs, required 5."
+    },
+    {
+      "table": "RoleDefs",
+      "rows": "killer (1, win with the killer) and survivor (4, win with the survivors)."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "bloodpoints, kept across matches (saved)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Asymmetric 1v4 match",
+      "to": "RoleDefs and Roles (roles); Players and EntityRegistry for the characters",
+      "how": "AssignRoles deals one killer and four survivors; win-roles reads each side's condition."
+    },
+    {
+      "concept": "Health and downed state",
+      "to": "AttributeDefs.health (atZero down); AttributeState; LifeState.downed",
+      "how": "Hits lower health; at zero the attributes system knocks (Knock, Knocked) and a second hit kills."
+    },
+    {
+      "concept": "Killer's attack",
+      "to": "AbilityDefs.attack and GrantedAbilities cooldown (abilities)",
+      "how": "ActivateAbility is refused during the cooldown; attack-lands applies injure to the target."
+    },
+    {
+      "concept": "Bleed out",
+      "to": "Timers (bleedout) and Kill (combat)",
+      "how": "bleedout-start on Knocked; bleedout-out kills when the timer runs out."
+    },
+    {
+      "concept": "Hook and sacrifice",
+      "to": "InteractionDefs.survivor (holdSeconds 3); AttributeDefs.hookStage",
+      "how": "hook-stage adds a stage; the sacrifice link kills at the third stage (AttributeChanged to 3)."
+    },
+    {
+      "concept": "Survivors' lives pool",
+      "to": "Lives (pool survivors); LoseLife",
+      "how": "survivor-dies and escape each cost one life; LivesOut and win-roles read the pool."
+    },
+    {
+      "concept": "Generator repair",
+      "to": "InteractionDefs.generator (80 s hold); ObjectiveDefs.repair-generators (required 5)",
+      "how": "generator-repaired advances the shared objective; generators-done completes it at 5."
+    },
+    {
+      "concept": "Exit gate and escape",
+      "to": "Fixtures (exit-gate-a); escape link",
+      "how": "gates-open sets the gate open; a completed exit interaction tallies an escape and loses a life."
+    },
+    {
+      "concept": "Win and loss",
+      "to": "win-roles (ruleSettings) and DeclareOutcome",
+      "how": "Killer wins when the survivors' pool is empty and nobody escaped; survivors win when it is empty and someone escaped."
+    },
+    {
+      "concept": "Bloodpoints",
+      "to": "points-formula (killer on Knocked), payout-formula (survivors and killer on OutcomeReached), CurrencyDefs.bloodpoints (saved)",
+      "how": "The killer's side scores per knock; each player is paid at the outcome."
+    },
+    {
+      "concept": "Killer's aura and terror radius",
+      "to": "reveals module (RevealTo, Reveals)",
+      "how": "Can reveal another player's position as a value; distance-based terror is not modelled (see gaps)."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Match rules and roles (RoleDefs, Roles, win-roles)",
+      "home": "AGameModeBase (server only); the role of each player is a replicated field on APlayerState."
+    },
+    {
+      "thing": "Survivor and killer characters",
+      "home": "ACharacter subclasses with a UAbilitySystemComponent (GAS) holding health, hookStage and downed as attributes and tags."
+    },
+    {
+      "thing": "Generators, hooks and exit gate",
+      "home": "Replicated AActor interactables with a UInteractionComponent, holdSeconds set in a UDataAsset row."
+    },
+    {
+      "thing": "Lives pool, tallies and bloodpoints",
+      "home": "AGameStateBase for the shared lives and escape tally; bloodpoints in a USaveGame (saved, kept across matches)."
+    },
+    {
+      "thing": "Bleed-out and hook timers",
+      "home": "FTimerManager on the server, with end times in AGameStateBase."
+    },
+    {
+      "thing": "Aura reveals",
+      "home": "Per-player replicated component with a relevancy filter (owner-only); this is where the engine's visibility handles it."
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 60,
+    "verdict": "strains",
+    "summary": "The model carries the match skeleton well: asymmetric roles and a win rule per side, the health and downed states, abilities with cooldowns, timers for bleed-out, a shared objective for generators, and a lives pool that ends the match. Four scenarios that matter to the genre pass, plus a cooldown refusal. The strain is in the moment-to-moment: skill checks, shared repair, the terror radius and the body-and-pallet interactions have no place in the model, and the interaction command has no hook for a fixture's state (the escape check sits on a link). Most of the genre's feel lives in those gaps.",
+    "fixed": "Not applicable (fresh layout on v1.2).",
+    "strengths": [
+      "Roles plus win-roles express the asymmetric win: the killer side needs an empty survivors pool and no escape; the survivors side needs an empty pool with at least one escape.",
+      "AttributeDefs.atZero down plus Knock gives the injured and downed states without extra code; the bleed-out is a timer started on Knocked.",
+      "Abilities with a cooldown refuse an early second attack (scenario 6)."
+    ],
+    "scenariosProve": [
+      "Scenario 1: two attacks down a survivor, the bleed-out starts and kills, and a life is lost.",
+      "Scenario 2: the third hook stage sacrifices a downed survivor.",
+      "Scenario 3: five generators complete the objective and open the gate.",
+      "Scenario 4: an escape with the last life empties the pool and the survivors win, with a payout.",
+      "Scenario 5: the killer wins when the last survivor bleeds out with nobody escaped.",
+      "Scenario 6: an attack during cooldown is refused."
+    ],
+    "gaps": [
+      "Skill checks (scenarios: none; the game's repair and heal rhythm): a needle that passes through great, good and miss zones is not a dice check (checks, RollCheck) and not a song clock (timeline needs audio-sync, partial on ue). The model has no fixed-timing judgement without music.",
+      "Shared repair (scenario 3): several survivors on one generator do not speed it up. Interact reads holdSeconds and nothing else, so InteractionDefs has no field that makes more players faster; the repair counts one survivor at a time.",
+      "Escape gate (scenario 4): an interaction cannot be refused by another entity's state. The gate check is on the escape link, so the interaction still completes and the link alone decides whether an escape counts.",
+      "Hook stages (scenario 2): AttributeDefs.atZero has no threshold action above zero, so the third stage kills through a link on AttributeChanged, not data.",
+      "Attack hit test (scenario 1): ActivateAbility carries the target chosen by input; there is no hit, miss, lunge or swing box, so the model cannot say a melee attack missed.",
+      "Terror radius and heartbeat (no scenario): a distance-based intensity on each survivor that the killer's position drives. IntensityChanged belongs to the director (AI) and no module reports distance-scaled presence to the audio.",
+      "Auras (no scenario): reveals show a value to one player (RevealTo), but the aura needs a distance test and a per-pair visibility that the engine must filter; per-player vision is partial on ue.",
+      "Carry and pallets, vaulting and window jumps (no scenario): carrying a body and dropping a pallet are multi-step moves with state on the world. Only items and structures have state here; no module owns a carried body or a pallet's up or down state.",
+      "Perks (no scenario): a survivor's perks are passives that fire on events. Triggers (AbilityDefs.triggers) fit, but nothing in the file uses them; they stay unplayed here.",
+      "Bloodweb and character progress (no scenario): the persistent tree of spent points is a research-like tech tree kept per character. The research module is per match (ResearchState, match lifetime), and progression holds XP only. A lifetime override could do it, but the tree's shape has no table.",
+      "Public roles: the roles module needs hidden-info by default. In this game each side's identity is public, so the need is wrong for it, and the settings catalogue has no 'public sides' option.",
+      "Maps: pallets, windows, lockers and generator spots are hand-placed on fixed maps with random placement. The levels module loads a level, but nothing describes placed landmarks with their interaction state (GenDefs and procgen generate cells, not landmarks)."
+    ],
+    "recommendations": [
+      "Add a timing judgement without music: a 'needle' check where a hit against a moving window is judged (for example a TimedCheckDefs table with a window list and a speed), so skill checks have a home that is not the song clock.",
+      "Let InteractionDefs name a rate per extra player (for example 'playerSpeed') and let Interact count the players at it, so shared repairs speed up.",
+      "Let InteractionDefs name a refuse expression over fixtures and tags, so the exit gate can refuse an interaction, not just a link.",
+      "Give AbilityDefs an optional hit shape (range, arc, hit or miss) so melee attacks can miss.",
+      "Add a distance-scaled presence (a 'proximity' intensity per player, read by the feedback layer) for terror radius and heartbeats.",
+      "Add a 'carried' state and a pallet or window state on structures, so carry, drop and vault have a home.",
+      "Make the roles module's hidden-info need optional, so public sides do not need a hidden-info capability."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Asymmetric 1v4 online survival horror (chase, repair, escape)",
+      "signatureMechanics": [
+        "Asymmetric sides: one killer hunts and four survivors escape, each with its own win condition",
+        "Injury states: healthy, injured, downed, bled out, hooked and dead",
+        "Skill-check-driven repair of generators, shared by the survivors",
+        "Hook and sacrifice: three hook stages end a downed survivor",
+        "An exit gate opened by generators, where escape ends the match",
+        "A killer power and terror radius, with auras revealed to nearby players"
+      ],
+      "modulesThatMatter": [
+        "roles (RoleDefs, win-roles): the sides and their win conditions",
+        "vitals and attributes (health atZero down, hookStage): the injury states",
+        "abilities and combat (attack cooldown, injure): the killer's attack",
+        "interaction and objectives (generators, hook, exit gate, repair-generators): repair and escape",
+        "tallies and win (the lives pool, escaped tally): the outcome",
+        "scoring and payout (points-formula on knock, payout-formula): bloodpoints",
+        "reveals (RevealTo): auras, if extended with distance"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do the players take different sides, where one player hunts and the others try to get away?",
+        "Does the match end when the escapers are out, with the hunter winning if nobody gets away?",
+        "Does a hit wound a player before it knocks them down, and can the hunter carry them to a hook?",
+        "Do the players repair things together, and do the repairs open a way out?",
+        "Do the players earn a score that depends on what they did in the match?",
+        "Is there a timing mini-game, such as hitting a moving marker inside a zone?",
+        "Can a player see another's position as a glow when they are close, without seeing the map?",
+        "Are matches under half an hour, with progress kept between them?"
+      ],
+      "missingSettings": [
+        "An asymmetric sides setting: 'players' only counts people, so 'one hunter and four runners' has no option.",
+        "A per-side view or camera: the killer and survivors can use different cameras, and the catalogue gives one view for the whole game.",
+        "A timing-judgement input or tempo setting for skill checks, which the time and input options cannot describe.",
+        "Public versus secret sides: the roles module assumes hidden roles by default."
+      ]
+    }
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 1200,
+        "scoreToWin": 0,
+        "lives": 0,
+        "teamCount": 2,
+        "seed": 0,
+        "respawnSeconds": 0,
+        "vote": "none",
+        "defaultRole": "survivor",
+        "tuning": {
+          "survivorCount": 4,
+          "generatorsToOpen": 5,
+          "bleedoutSeconds": 96,
+          "hookStagesToSacrifice": 3,
+          "knockBloodpoints": 100
+        },
+        "cardCost": ""
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "survivor",
+        "startTags": [
+          "survivor"
+        ],
+        "startAttributes": {
+          "health": 2
+        },
+        "startAbilities": [],
+        "movementProfile": "survivor-walk",
+        "bounty": 0,
+        "livesCost": 0,
+        "tuning": {}
+      },
+      {
+        "defId": "killer",
+        "startTags": [
+          "killer"
+        ],
+        "startAttributes": {},
+        "startAbilities": [
+          "attack",
+          "power"
+        ],
+        "movementProfile": "killer-walk",
+        "bounty": 0,
+        "livesCost": 0,
+        "tuning": {}
+      },
+      {
+        "defId": "generator",
+        "startTags": [
+          "generator"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "tuning": {}
+      },
+      {
+        "defId": "exit-gate",
+        "startTags": [
+          "exit"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "movementProfile": "",
+        "bounty": 0,
+        "livesCost": 0,
+        "tuning": {}
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 2,
+        "default": 2,
+        "atZero": "down"
+      },
+      {
+        "attribute": "hookStage",
+        "min": 0,
+        "max": 3,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "injure",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "attack",
+        "cost": 0,
+        "cooldown": 1.5,
+        "effects": [
+          "injure"
+        ],
+        "costAttribute": ""
+      },
+      {
+        "abilityId": "power",
+        "cost": 0,
+        "cooldown": 30,
+        "effects": [],
+        "costAttribute": ""
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "medkit",
+        "stack": 1,
+        "useEffect": "",
+        "price": 0,
+        "consumedOnUse": true,
+        "sellPrice": 0
+      },
+      {
+        "itemId": "toolbox",
+        "stack": 1,
+        "useEffect": "",
+        "price": 0,
+        "consumedOnUse": false,
+        "sellPrice": 0
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "survivor",
+        "holdSeconds": 3,
+        "range": 2,
+        "result": ""
+      },
+      {
+        "defId": "generator",
+        "holdSeconds": 80,
+        "range": 2,
+        "result": ""
+      },
+      {
+        "defId": "exit-gate",
+        "holdSeconds": 0,
+        "range": 2,
+        "result": ""
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "survivor-walk",
+        "rule": "move-character",
+        "speed": 4.6,
+        "accel": 20,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 100,
+        "actions": {
+          "sprint": {
+            "resource": "stamina",
+            "drainPerSecond": 10
+          }
+        },
+        "tuning": {}
+      },
+      {
+        "profileId": "killer-walk",
+        "rule": "move-character",
+        "speed": 4.6,
+        "accel": 20,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 100,
+        "actions": {},
+        "tuning": {}
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "repair-generators",
+        "counts": {
+          "event": "InteractionCompleted",
+          "target": "generator"
+        },
+        "required": 5,
+        "perPlayer": false,
+        "reward": {
+          "currency": "bloodpoints",
+          "amount": 0
+        },
+        "lists": [
+          "common"
+        ],
+        "total": true
+      }
+    ],
+    "RoleDefs": [
+      {
+        "roleId": "killer",
+        "count": 1,
+        "abilities": [
+          "attack",
+          "power"
+        ],
+        "winsWith": "killer",
+        "fakeObjectives": false
+      },
+      {
+        "roleId": "survivor",
+        "count": 4,
+        "abilities": [],
+        "winsWith": "survivors",
+        "fakeObjectives": false
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "bloodpoints",
+        "start": 0,
+        "max": 0,
+        "keptAcross": "saved"
+      }
+    ]
+  },
+  "tuningNote": "Designed to fit the match, not copied from the game. Known from memory with reasonable confidence: four survivors and one killer, five generators to open the exit gates, about 80 s per generator repair, three hook stages to sacrifice, and a bleed-out of about 96 s. The survivor walk and killer walk speeds (4.6 m/s), the attack cooldown (1.5 s), the power cooldown (30 s) and the Bloodpoints amounts are designed values. Times are seconds, speeds are metres per second, Bloodpoints are the currency points.",
+  "tuningGaps": [
+    "Skill check timing: a needle with great, good and miss zones and a speed that changes with the check. No table has a timing window field without a song clock.",
+    "Shared repair speed: each extra survivor on a generator makes it faster. InteractionDefs has no per-player rate.",
+    "Terror radius: a distance-scaled heartbeat and chase music per survivor. No field sets an intensity by distance to the killer.",
+    "Hit shape: range, arc and a chance to miss for melee attacks. AbilityDefs has no hit shape.",
+    "Carry and drop: a carried body with its own state, and pallet up or down states. Items and structures have state, but not a carried body or a placed pallet.",
+    "Hook stages: a per-survivor counter with a kill at the third stage, read from data rather than a link.",
+    "Bloodweb: a persistent tree that spends points, per character. The research module is per match."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "3 links wait for InteractionCompleted and not all have an order, so they run in file order.",
+        "ids": [
+          "InteractionCompleted"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "reveals",
+      "roles",
+      "space",
+      "interaction",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "inventory",
+      "triggers",
+      "objectives",
+      "tallies",
+      "scoring",
+      "win"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "roles",
+      "space",
+      "interaction",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "inventory",
+      "objectives",
+      "scoring",
+      "win",
+      "motion",
+      "triggers",
+      "tallies",
+      "reveals",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "Reveals",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 29,
+    "totalSystems": 81,
+    "usedPercent": 36,
+    "usedModules": 16,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Two attacks down a survivor, who then bleeds out: the first attack injures (health 2 to 1), the second (after the cooldown) knocks them down, which starts the bleed-out timer; when it runs out the survivor dies and the survivors lose a life",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "killer-1",
+              "abilityId": "attack",
+              "target": "surv-1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attack-lands",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "injure",
+              "target": "surv-1",
+              "source": "killer-1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "killer-1",
+              "abilityId": "attack",
+              "target": "surv-1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attack-lands",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "injure",
+              "target": "surv-1",
+              "source": "killer-1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "surv-1",
+              "by": "killer-1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "bleedout-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "bleedout",
+              "for": "surv-1",
+              "seconds": 96
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "surv-1",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "rule:points-formula",
+            "send": "AwardPoints",
+            "fields": {
+              "reason": "formula",
+              "who": "killer",
+              "points": 100
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "bleedout-out",
+            "send": "Kill",
+            "fields": {
+              "cause": "bleedout",
+              "entityId": "surv-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "survivor-dies",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "survivors",
+              "count": 1
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "ScoreChanged",
+          "TimerExpired",
+          "Died"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Third hook is a sacrifice: a survivor already downed with two hook stages is hooked by the killer (a 3 s hold on the downed survivor completes the interaction), the third stage kills them and costs the survivors a life",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "surv-2",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "surv-2"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "hook-stage",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "hookStage",
+              "by": 1,
+              "entityId": "surv-2",
+              "source": "killer-1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "sacrifice",
+            "send": "Kill",
+            "fields": {
+              "cause": "sacrifice",
+              "entityId": "surv-2",
+              "by": "killer-1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "survivor-dies",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "survivors",
+              "count": 1
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "Interacted",
+          "TimerExpired",
+          "InteractionCompleted",
+          "AttributeChanged",
+          "Died"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Five generators open the gate: four are already repaired on the shared objective, a survivor finishes the fifth after 80 s of holding Interact, and the objective completes, which sets the exit gate open",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p4",
+              "entityId": "gen-5",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p4",
+              "entityId": "gen-5"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "generator-repaired",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "repair-generators",
+              "amount": 1,
+              "playerId": ""
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "generators-done",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "repair-generators",
+              "playerId": ""
+            },
+            "on": "ObjectiveUpdated"
+          },
+          {
+            "link": "gates-open",
+            "send": "SetFixture",
+            "fields": {
+              "entityId": "exit-gate-a",
+              "state": "open"
+            },
+            "on": "ObjectiveCompleted"
+          }
+        ],
+        "events": [
+          "Interacted",
+          "TimerExpired",
+          "InteractionCompleted",
+          "ObjectiveUpdated",
+          "ObjectiveCompleted",
+          "FixtureChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Last survivor escapes: with one life left in the survivors' pool and the gate open, the survivor completes the exit gate, which tallies an escape and empties the pool; the win rule is met, the survivors win and each player is paid bloodpoints",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p5",
+              "entityId": "exit-gate-a",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "escape",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "escaped",
+              "amount": 1
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "escape",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "survivors",
+              "count": 1
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "rule:win-roles",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "survivors",
+              "loser": "",
+              "reason": "survivors win condition"
+            },
+            "on": "Interacted"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "bloodpoints",
+              "playerId": "p1",
+              "amount": 200
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "bloodpoints",
+              "playerId": "p5",
+              "amount": 200
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "Interacted",
+          "InteractionCompleted",
+          "TallyChanged",
+          "LivesOut",
+          "OutcomeReached",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Killer wins when the last survivor dies: with no one escaped, the last survivor, already downed, bleeds out, the survivors' pool empties, and the killer wins",
+        "sent": [
+          {
+            "link": "bleedout-out",
+            "send": "Kill",
+            "fields": {
+              "cause": "bleedout",
+              "entityId": "surv-4"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "survivor-dies",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "survivors",
+              "count": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-roles",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "killer",
+              "loser": "",
+              "reason": "killer win condition"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "bloodpoints",
+              "playerId": "p1",
+              "amount": 200
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "bloodpoints",
+              "playerId": "p5",
+              "amount": 100
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "Died",
+          "LivesOut",
+          "OutcomeReached",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Attack on cooldown is refused: the killer attacks, and a second attack one second later is refused until the 1.5 s cooldown ends",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "killer-1",
+              "abilityId": "attack"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attack-lands",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "injure",
+              "source": "killer-1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "killer-1",
+              "abilityId": "attack"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

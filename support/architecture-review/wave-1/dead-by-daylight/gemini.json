@@ -1,0 +1,4776 @@
+{
+  "id": "dead-by-daylight",
+  "name": "Dead by Daylight",
+  "type": "Asymmetric 1v4 online survival horror: four survivors repair generators to power exit gates while one killer hunts, downs, and sacrifices them on hooks",
+  "preset": "survival_horror",
+  "engine": "ue",
+  "players": "5 (1v4)",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "1v4 online survival horror in Unreal Engine: four third-person survivors repair five generators, trigger Endgame Collapse at the exit gates, and escape through exit zones while one first-person killer stalks, hits, downs (atZero down), hooks (hookStage tallies and sacrifice timers), and sacrifices them, with perks and addons as data-driven content triggers and Bloodpoints paid out by formula.",
+  "settings": {
+    "view": [
+      "third-person",
+      "first-person"
+    ],
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "match",
+    "save": "server",
+    "world": "match",
+    "time": "realtime",
+    "players": "online-small"
+  },
+  "modules": [
+    "online",
+    "teams",
+    "spawning",
+    "motion",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "interaction",
+    "zones",
+    "objectives",
+    "tallies",
+    "inventory",
+    "pickups",
+    "triggers",
+    "economy",
+    "shop",
+    "progression",
+    "win",
+    "hazards",
+    "reveals",
+    "levels",
+    "procgen"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "teams-chosen",
+    "spawn-farthest",
+    "move-character",
+    "calc-add-multiply",
+    "win-conditions",
+    "payout-formula"
+  ],
+  "ruleSettings": {
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "survivors",
+          "result": "win",
+          "reads": [
+            "Tallies",
+            "GameRules"
+          ],
+          "when": "default(Tallies['game']['escaped'].value, 0) + default(Tallies['game']['sacrificed'].value, 0) >= default(GameRules.tuning.survivorCount, 4) and default(Tallies['game']['escaped'].value, 0) >= 3",
+          "reason": "survivors escaped"
+        },
+        {
+          "side": "draw",
+          "result": "win",
+          "reads": [
+            "Tallies",
+            "GameRules"
+          ],
+          "when": "default(Tallies['game']['escaped'].value, 0) + default(Tallies['game']['sacrificed'].value, 0) >= default(GameRules.tuning.survivorCount, 4) and default(Tallies['game']['escaped'].value, 0) == 2",
+          "reason": "two escaped, two sacrificed"
+        },
+        {
+          "side": "killer",
+          "result": "win",
+          "reads": [
+            "Tallies",
+            "GameRules"
+          ],
+          "when": "default(Tallies['game']['escaped'].value, 0) + default(Tallies['game']['sacrificed'].value, 0) >= default(GameRules.tuning.survivorCount, 4) and default(Tallies['game']['escaped'].value, 0) <= 1",
+          "reason": "entity pleased"
+        }
+      ]
+    },
+    "payout-formula": {
+      "reads": [
+        "Tallies",
+        "Teams",
+        "Tags"
+      ],
+      "currency": "bloodpoints",
+      "let": {},
+      "amount": "if(default(Teams[row.playerId].teamId, 'survivors') == 'killer', default(Tallies['game']['sacrificed'].value, 0) * 5000, default(Tallies['game']['gensDone'].value, 0) * 1250 + if(hasTag(row.entityId, 'Escaped'), 5000, 0))"
+    }
+  },
+  "lifetimes": {
+    "Wallets": "saved",
+    "Inventories": "saved",
+    "Profile": "saved",
+    "ShopStock": "saved",
+    "Tallies": "round",
+    "TallyBests": "saved",
+    "Outcome": "round",
+    "ObjectiveState": "round",
+    "EntityRegistry": {
+      "default": "round",
+      "player": "round"
+    },
+    "AttributeState": "round",
+    "ActiveEffects": "round",
+    "GrantedAbilities": "round",
+    "LifeState": "round",
+    "Tags": "round",
+    "Motion": "round",
+    "Timers": "round"
+  },
+  "needs": [
+    "cloud-saves"
+  ],
+  "tags": {
+    "commands": {
+      "UseItem": [
+        "choice"
+      ],
+      "Interact": [
+        "choice"
+      ]
+    },
+    "events": {
+      "Hit": [
+        "trigger"
+      ],
+      "FlagChanged": [
+        "trigger"
+      ],
+      "ZoneEntered": [
+        "trigger"
+      ]
+    },
+    "data": {
+      "Tallies": [
+        "hud"
+      ],
+      "Fixtures": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "killer-hit",
+      "on": "Hit",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.target, 'survivor')"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "expr": {
+        "effectId": "if(hasTag(event.target, 'Exposed') or hasTag(event.source, 'NoedActive'), 'killerDownHit', 'killerSlash')"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "A killer hit on a survivor deals 1 health damage (Healthy -> Injured -> Downed via atZero down), or 2 damage if the survivor is Exposed or NOED is active."
+    },
+    {
+      "id": "survivor-hit-burst",
+      "on": "Hit",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.target, 'survivor') and not hasTag(event.target, 'Downed')"
+      },
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "hitSprint"
+      },
+      "map": {
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Surviving a hit grants a brief post-hit speed burst (hitSprint)."
+    },
+    {
+      "id": "trap-triggered",
+      "on": "HazardTriggered",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.victim, 'survivor') and event.hazardId == 'bearTrap'"
+      },
+      "send": "AddTag",
+      "set": {
+        "tag": "Trapped"
+      },
+      "map": {
+        "entityId": "event.victim"
+      },
+      "copy": false,
+      "line": "Stepping into a killer's bear trap immobilizes the survivor with the Trapped tag until freed."
+    },
+    {
+      "id": "generator-repaired",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'generator')"
+      },
+      "sends": [
+        {
+          "send": "SetFixture",
+          "set": {
+            "state": "repaired"
+          },
+          "map": {
+            "entityId": "event.entityId",
+            "by": "event.playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "gensDone",
+            "amount": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "AdvanceObjective",
+          "set": {
+            "objectiveId": "repair-gens",
+            "amount": 1
+          },
+          "map": {
+            "playerId": "event.playerId"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "Completing a generator sets its fixture to repaired, increments gensDone, and advances the repair-gens objective."
+    },
+    {
+      "id": "power-exit-gates",
+      "on": "TallyChanged",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.for == 'game' and event.name == 'gensDone' and event.value >= default(GameRules.tuning.gensRequired, 5) and default(event.previous, 0) < default(GameRules.tuning.gensRequired, 5)"
+      },
+      "send": "SetFlag",
+      "set": {
+        "key": "gatesPowered",
+        "value": true
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Once 5 generators are repaired, gatesPowered becomes true, enabling exit gate switches and endgame perks."
+    },
+    {
+      "id": "open-exit-gate",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags",
+          "Flags"
+        ],
+        "test": "hasTag(event.entityId, 'exitGate') and default(Flags['gatesPowered'].value, false) == true"
+      },
+      "reads": [
+        "GameRules"
+      ],
+      "sends": [
+        {
+          "send": "SetFixture",
+          "set": {
+            "state": "open"
+          },
+          "map": {
+            "entityId": "event.entityId",
+            "by": "event.playerId"
+          },
+          "copy": false
+        },
+        {
+          "send": "SetVolumeActive",
+          "set": {
+            "volumeId": "exitZone",
+            "active": true
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "endgameCollapse",
+            "for": "game"
+          },
+          "expr": {
+            "seconds": "default(GameRules.tuning.endgameSeconds, 120)"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "Opening a powered exit gate opens the fixture, activates the exit zone volume, and starts the 120s Endgame Collapse timer."
+    },
+    {
+      "id": "survivor-escapes",
+      "on": "ZoneEntered",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.zoneId == 'exitZone' and hasTag(event.entityId, 'survivor') and not hasTag(event.entityId, 'Escaped')"
+      },
+      "sends": [
+        {
+          "send": "AddTag",
+          "set": {
+            "tag": "Escaped"
+          },
+          "map": {
+            "entityId": "event.entityId"
+          },
+          "copy": false
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "escaped",
+            "amount": 1
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "A survivor entering the active exit zone escapes the trial."
+    },
+    {
+      "id": "endgame-collapse-kills",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.name == 'endgameCollapse' and row.alive == true and hasTag(row.entityId, 'survivor') and not hasTag(row.entityId, 'Escaped')"
+      },
+      "forEach": "LifeState",
+      "send": "Kill",
+      "map": {
+        "entityId": "row.entityId"
+      },
+      "set": {
+        "cause": "endgameCollapse",
+        "by": "entity"
+      },
+      "copy": false,
+      "line": "When Endgame Collapse expires, the Entity sacrifices every living survivor who has not escaped."
+    },
+    {
+      "id": "hook-stage-up",
+      "on": "TagChanged",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.tag == 'Hooked' and event.added == true"
+      },
+      "sends": [
+        {
+          "send": "AddTally",
+          "set": {
+            "name": "hookStage",
+            "amount": 1
+          },
+          "map": {
+            "for": "event.entityId"
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "sacrifice"
+          },
+          "map": {
+            "for": "event.entityId"
+          },
+          "expr": {
+            "seconds": "default(GameRules.tuning.sacrificeSeconds, 60)"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "Hooking a survivor increments their hookStage tally and starts their 60s sacrifice timer."
+    },
+    {
+      "id": "hook-stage-three-kills",
+      "on": "TallyChanged",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.name == 'hookStage' and event.value >= default(GameRules.tuning.maxHookStages, 3)"
+      },
+      "send": "Kill",
+      "map": {
+        "entityId": "event.for"
+      },
+      "set": {
+        "cause": "sacrifice",
+        "by": "entity"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Reaching the 3rd hook stage sacrifices the survivor immediately."
+    },
+    {
+      "id": "unhook-cancels-sacrifice",
+      "on": "TagChanged",
+      "if": {
+        "reads": [],
+        "test": "event.tag == 'Hooked' and event.added == false"
+      },
+      "send": "CancelTimer",
+      "set": {
+        "name": "sacrifice"
+      },
+      "map": {
+        "for": "event.entityId"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Unhooking a survivor cancels their active sacrifice timer."
+    },
+    {
+      "id": "sacrifice-timer-kills",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.name == 'sacrifice' and hasTag(event.for, 'Hooked')"
+      },
+      "send": "Kill",
+      "map": {
+        "entityId": "event.for"
+      },
+      "set": {
+        "cause": "sacrifice",
+        "by": "entity"
+      },
+      "copy": false,
+      "line": "If a hooked survivor's sacrifice timer runs out, the Entity claims them."
+    },
+    {
+      "id": "count-sacrifice",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'survivor')"
+      },
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "sacrificed",
+        "amount": 1
+      },
+      "copy": false,
+      "line": "Each survivor death increments the game's sacrificed tally for win-conditions and Bloodpoint payout."
+    },
+    {
+      "id": "heal-downed-revive",
+      "on": "ItemUsed",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.itemId == 'medkit' and hasTag(event.target, 'Downed')"
+      },
+      "sends": [
+        {
+          "send": "Revive",
+          "set": {
+            "health": 1
+          },
+          "map": {
+            "entityId": "event.target"
+          },
+          "copy": false
+        },
+        {
+          "send": "RemoveTag",
+          "set": {
+            "tag": "Downed"
+          },
+          "map": {
+            "entityId": "event.target"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Using a Med-Kit on a Downed survivor revives them to Injured (health 1) and clears Downed (RemoveTag is sent explicitly because v1.2 Revive only emits Revived when old.alive == false)."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Chase, health states (Healthy -> Injured -> Downed), Exhaustion perk block, and Med-Kit revive",
+      "state": {
+        "ClockState": {
+          "now": 0
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Dwight",
+            "ready": true,
+            "connected": true,
+            "location": "trial",
+            "entityId": "surv1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Meg",
+            "ready": true,
+            "connected": true,
+            "location": "trial",
+            "entityId": "surv2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "surv1",
+            "defId": "survivor",
+            "owner": "p1"
+          },
+          {
+            "entityId": "surv2",
+            "defId": "survivor",
+            "owner": "p2"
+          },
+          {
+            "entityId": "killer1",
+            "defId": "trapper",
+            "owner": "p5"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "surv1",
+            "tags": [
+              "survivor"
+            ]
+          },
+          {
+            "entityId": "surv2",
+            "tags": [
+              "survivor"
+            ]
+          },
+          {
+            "entityId": "killer1",
+            "tags": [
+              "killer"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "surv1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "surv2",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 2,
+            "default": 2,
+            "atZero": "down"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "surv1",
+            "attribute": "health",
+            "base": 2,
+            "current": 2,
+            "max": 2
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "killerSlash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1
+          },
+          {
+            "effectId": "hitSprint",
+            "duration": "seconds",
+            "seconds": 1.8,
+            "modifiers": [
+              {
+                "stat": "speed",
+                "op": "add",
+                "value": 1.5
+              }
+            ]
+          },
+          {
+            "effectId": "exhausted",
+            "duration": "seconds",
+            "seconds": 40,
+            "grantsTags": [
+              "Exhausted"
+            ]
+          },
+          {
+            "effectId": "healOne",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 1
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "surv1",
+            "abilityId": "sprintBurst",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "surv1",
+            "abilityId": "deadHard",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "sprintBurst",
+            "cost": 0,
+            "cooldown": 0,
+            "blockedBy": [
+              "Exhausted"
+            ],
+            "effects": [
+              "exhausted"
+            ],
+            "triggers": [
+              {
+                "on": "AbilityActivated",
+                "match": "event.abilityId == 'sprintBurst'",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "exhausted"
+                },
+                "map": {
+                  "target": "holder",
+                  "source": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "abilityId": "deadHard",
+            "cost": 0,
+            "cooldown": 0,
+            "blockedBy": [
+              "Exhausted"
+            ],
+            "effects": [
+              "exhausted"
+            ]
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": []
+          },
+          {
+            "containerId": "p2",
+            "slots": [
+              {
+                "itemId": "medkit",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "medkit",
+            "stack": 1,
+            "useEffect": "healOne",
+            "consumedOnUse": true
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "surv1",
+            "abilityId": "sprintBurst"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "surv1",
+            "abilityId": "deadHard"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "killer1",
+            "target": "surv1",
+            "weaponId": "killer-machete",
+            "abilityId": "attack"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "killer1",
+            "target": "surv1",
+            "weaponId": "killer-machete",
+            "abilityId": "attack"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "medkit",
+            "target": "surv1"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p2",
+            "itemId": "medkit",
+            "target": "surv1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "surv1",
+            "abilityId": "sprintBurst"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "exhausted",
+            "target": "surv1"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "surv1",
+            "tag": "Exhausted"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "surv1",
+            "abilityId": "deadHard"
+          },
+          "refused": true
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "killerSlash",
+            "target": "surv1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "hitSprint",
+            "target": "surv1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "killerSlash",
+            "target": "surv1"
+          }
+        },
+        {
+          "send": "Knock",
+          "fields": {
+            "entityId": "surv1",
+            "by": "killer1"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "surv1",
+            "tag": "Downed"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "medkit"
+          },
+          "refused": true
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p2",
+            "itemId": "medkit",
+            "target": "surv1"
+          },
+          "refused": false
+        },
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "surv1",
+            "health": 1
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "surv1",
+            "tag": "Downed"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "healOne",
+            "target": "surv1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "surv1",
+            "abilityId": "sprintBurst"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "surv1",
+            "tag": "Exhausted",
+            "added": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "surv1",
+            "attribute": "health",
+            "from": 2,
+            "to": 1
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "surv1",
+            "attribute": "health",
+            "from": 1,
+            "to": 0
+          }
+        },
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "surv1",
+            "by": "killer1"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "surv1",
+            "tag": "Downed",
+            "added": true
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p2",
+            "itemId": "medkit",
+            "target": "surv1",
+            "consumed": true
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "surv1",
+            "tag": "Downed",
+            "added": false
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "surv1",
+            "attribute": "health",
+            "from": 0,
+            "to": 1
+          }
+        }
+      ],
+      "expectState": [
+        "hasTag('surv1', 'Exhausted')",
+        "not hasTag('surv1', 'Downed')",
+        "LifeState['surv1'].alive == true",
+        "LifeState['surv1'].downed == false",
+        "AttributeState['surv1']['health'].current == 1",
+        "count(Inventories['p2'].slots) == 0"
+      ]
+    },
+    {
+      "name": "Hooking, unhook timer cancel, sacrifice timer expiry, and 3rd hook stage immediate sacrifice",
+      "state": {
+        "ClockState": {
+          "now": 0
+        },
+        "GameRules": {
+          "tuning": {
+            "maxHookStages": 3,
+            "sacrificeSeconds": 60
+          }
+        },
+        "EntityRegistry": [
+          {
+            "entityId": "surv1",
+            "defId": "survivor",
+            "owner": "p1"
+          },
+          {
+            "entityId": "surv2",
+            "defId": "survivor",
+            "owner": "p2"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "surv1",
+            "tags": [
+              "survivor"
+            ]
+          },
+          {
+            "entityId": "surv2",
+            "tags": [
+              "survivor"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "surv1",
+            "alive": true,
+            "downed": true
+          },
+          {
+            "entityId": "surv2",
+            "alive": true,
+            "downed": true
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "surv2",
+            "name": "hookStage",
+            "value": 2
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "surv1",
+            "tag": "Hooked"
+          }
+        },
+        {
+          "wait": 30
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "surv1",
+            "tag": "Hooked"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "surv1",
+            "tag": "Hooked"
+          }
+        },
+        {
+          "wait": 60
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "surv2",
+            "tag": "Hooked"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "surv1",
+            "name": "hookStage",
+            "amount": 1
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "sacrifice",
+            "for": "surv1",
+            "seconds": 60
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "sacrifice",
+            "for": "surv1"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "surv1",
+            "name": "hookStage",
+            "amount": 1
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "sacrifice",
+            "for": "surv1",
+            "seconds": 60
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "surv1",
+            "cause": "sacrifice",
+            "by": "entity"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "sacrificed",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "surv2",
+            "name": "hookStage",
+            "amount": 1
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "surv2",
+            "cause": "sacrifice",
+            "by": "entity"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "sacrificed",
+            "amount": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "surv1",
+            "name": "hookStage",
+            "value": 1
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "surv1",
+            "tag": "Hooked",
+            "added": false
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "surv1",
+            "name": "hookStage",
+            "value": 2
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "sacrifice",
+            "for": "surv1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "surv1",
+            "cause": "sacrifice"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "sacrificed",
+            "value": 1
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "surv2",
+            "name": "hookStage",
+            "value": 3
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "surv2",
+            "cause": "sacrifice"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "sacrificed",
+            "value": 2
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['surv1'].alive == false",
+        "LifeState['surv2'].alive == false",
+        "Tallies['surv1']['hookStage'].value == 2",
+        "Tallies['surv2']['hookStage'].value == 3",
+        "Tallies['game']['sacrificed'].value == 2",
+        "not exists(Timers['sacrifice']['surv1'])"
+      ]
+    },
+    {
+      "name": "5th generator completion powers exit gates and triggers Adrenaline and NOED perks",
+      "state": {
+        "ClockState": {
+          "now": 0
+        },
+        "GameRules": {
+          "tuning": {
+            "gensRequired": 5
+          }
+        },
+        "EntityRegistry": [
+          {
+            "entityId": "surv1",
+            "defId": "survivor",
+            "owner": "p1"
+          },
+          {
+            "entityId": "surv2",
+            "defId": "survivor",
+            "owner": "p2"
+          },
+          {
+            "entityId": "killer1",
+            "defId": "trapper",
+            "owner": "p5"
+          },
+          {
+            "entityId": "gen5",
+            "defId": "generator",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "surv1",
+            "tags": [
+              "survivor"
+            ]
+          },
+          {
+            "entityId": "surv2",
+            "tags": [
+              "survivor"
+            ]
+          },
+          {
+            "entityId": "killer1",
+            "tags": [
+              "killer"
+            ]
+          },
+          {
+            "entityId": "gen5",
+            "tags": [
+              "generator"
+            ]
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "generator",
+            "holdSeconds": 90
+          }
+        ],
+        "Fixtures": [
+          {
+            "entityId": "gen5",
+            "state": "broken"
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "gensDone",
+            "value": 4
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "repair-gens",
+            "count": 4,
+            "done": false
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "surv1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "surv2",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 2,
+            "default": 2,
+            "atZero": "down"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "surv1",
+            "attribute": "health",
+            "base": 2,
+            "current": 1,
+            "max": 2
+          },
+          {
+            "entityId": "surv2",
+            "attribute": "health",
+            "base": 2,
+            "current": 2,
+            "max": 2
+          }
+        ],
+        "ActiveEffects": [
+          {
+            "effectId": "adrenaline",
+            "target": "surv1",
+            "source": "perk",
+            "stacks": 1
+          },
+          {
+            "effectId": "noed",
+            "target": "killer1",
+            "source": "perk",
+            "stacks": 1
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "adrenaline",
+            "duration": "forever",
+            "triggers": [
+              {
+                "on": "FlagChanged",
+                "if": {
+                  "reads": [],
+                  "test": "event.key == 'gatesPowered' and event.value == true"
+                },
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "adrenalineHeal",
+                  "source": "adrenaline"
+                },
+                "map": {
+                  "target": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "effectId": "adrenalineHeal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 1
+          },
+          {
+            "effectId": "noed",
+            "duration": "forever",
+            "triggers": [
+              {
+                "on": "FlagChanged",
+                "if": {
+                  "reads": [],
+                  "test": "event.key == 'gatesPowered' and event.value == true"
+                },
+                "send": "AddTag",
+                "set": {
+                  "tag": "NoedActive"
+                },
+                "map": {
+                  "entityId": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "effectId": "killerDownHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "hitSprint",
+            "duration": "seconds",
+            "seconds": 1.8,
+            "modifiers": [
+              {
+                "stat": "speed",
+                "op": "add",
+                "value": 1.5
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "gen5",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 90
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "killer1",
+            "target": "surv2",
+            "weaponId": "killer-machete",
+            "abilityId": "attack"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "CompleteInteraction",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "gen5"
+          }
+        },
+        {
+          "send": "SetFixture",
+          "fields": {
+            "entityId": "gen5",
+            "state": "repaired",
+            "by": "p1"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "gensDone",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "repair-gens",
+            "amount": 1
+          }
+        },
+        {
+          "send": "SetFlag",
+          "fields": {
+            "key": "gatesPowered",
+            "value": true
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "adrenalineHeal",
+            "target": "surv1",
+            "source": "adrenaline"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "killer1",
+            "tag": "NoedActive"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "killerDownHit",
+            "target": "surv2",
+            "source": "killer1"
+          }
+        },
+        {
+          "send": "Knock",
+          "fields": {
+            "entityId": "surv2",
+            "by": "killer1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "gen5"
+          }
+        },
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "gen5",
+            "state": "repaired"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "gensDone",
+            "value": 5
+          }
+        },
+        {
+          "id": "FlagChanged",
+          "payload": {
+            "key": "gatesPowered",
+            "value": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "surv1",
+            "attribute": "health",
+            "from": 1,
+            "to": 2
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "killer1",
+            "tag": "NoedActive",
+            "added": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "surv2",
+            "attribute": "health",
+            "from": 2,
+            "to": 0
+          }
+        },
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "surv2",
+            "by": "killer1"
+          }
+        }
+      ],
+      "expectState": [
+        "Fixtures['gen5'].state == 'repaired'",
+        "Tallies['game']['gensDone'].value == 5",
+        "Flags['gatesPowered'].value == true",
+        "AttributeState['surv1']['health'].current == 2",
+        "hasTag('killer1', 'NoedActive')",
+        "LifeState['surv2'].downed == true",
+        "hasTag('surv2', 'Downed')"
+      ]
+    },
+    {
+      "name": "Exit gate opening, Endgame Collapse, 3 escapes + 1 collapse sacrifice, survivor win and Bloodpoints payout",
+      "state": {
+        "ClockState": {
+          "now": 0
+        },
+        "GameRules": {
+          "tuning": {
+            "survivorCount": 4,
+            "endgameSeconds": 120
+          }
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Dwight",
+            "ready": true,
+            "connected": true,
+            "location": "trial",
+            "entityId": "surv1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Meg",
+            "ready": true,
+            "connected": true,
+            "location": "trial",
+            "entityId": "surv2"
+          },
+          {
+            "playerId": "p3",
+            "name": "Claudette",
+            "ready": true,
+            "connected": true,
+            "location": "trial",
+            "entityId": "surv3"
+          },
+          {
+            "playerId": "p4",
+            "name": "Jake",
+            "ready": true,
+            "connected": true,
+            "location": "trial",
+            "entityId": "surv4"
+          },
+          {
+            "playerId": "p5",
+            "name": "Trapper",
+            "ready": true,
+            "connected": true,
+            "location": "trial",
+            "entityId": "killer1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "survivors"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "survivors"
+          },
+          {
+            "playerId": "p3",
+            "teamId": "survivors"
+          },
+          {
+            "playerId": "p4",
+            "teamId": "survivors"
+          },
+          {
+            "playerId": "p5",
+            "teamId": "killer"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "surv1",
+            "defId": "survivor",
+            "owner": "p1"
+          },
+          {
+            "entityId": "surv2",
+            "defId": "survivor",
+            "owner": "p2"
+          },
+          {
+            "entityId": "surv3",
+            "defId": "survivor",
+            "owner": "p3"
+          },
+          {
+            "entityId": "surv4",
+            "defId": "survivor",
+            "owner": "p4"
+          },
+          {
+            "entityId": "killer1",
+            "defId": "trapper",
+            "owner": "p5"
+          },
+          {
+            "entityId": "gate1",
+            "defId": "exitGate",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "surv1",
+            "tags": [
+              "survivor"
+            ]
+          },
+          {
+            "entityId": "surv2",
+            "tags": [
+              "survivor"
+            ]
+          },
+          {
+            "entityId": "surv3",
+            "tags": [
+              "survivor"
+            ]
+          },
+          {
+            "entityId": "surv4",
+            "tags": [
+              "survivor"
+            ]
+          },
+          {
+            "entityId": "killer1",
+            "tags": [
+              "killer"
+            ]
+          },
+          {
+            "entityId": "gate1",
+            "tags": [
+              "exitGate"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "surv1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "surv2",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "surv3",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "surv4",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "exitGate",
+            "holdSeconds": 20
+          }
+        ],
+        "Fixtures": [
+          {
+            "entityId": "gate1",
+            "state": "closed"
+          }
+        ],
+        "Volumes": [
+          {
+            "volumeId": "exitZone",
+            "shape": "box",
+            "active": false
+          }
+        ],
+        "Flags": [
+          {
+            "key": "gatesPowered",
+            "value": false
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "gensDone",
+            "value": 5
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "gate1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 20
+        },
+        {
+          "send": "SetFlag",
+          "fields": {
+            "key": "gatesPowered",
+            "value": true
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "gate1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 20
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "exitZone",
+            "entityId": "surv1"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "exitZone",
+            "entityId": "surv2"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "exitZone",
+            "entityId": "surv3"
+          }
+        },
+        {
+          "wait": 120
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetFixture",
+          "fields": {
+            "entityId": "gate1",
+            "state": "open",
+            "by": "p1"
+          }
+        },
+        {
+          "send": "SetVolumeActive",
+          "fields": {
+            "volumeId": "exitZone",
+            "active": true
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "endgameCollapse",
+            "for": "game",
+            "seconds": 120
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "surv1",
+            "tag": "Escaped"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "escaped",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "surv2",
+            "tag": "Escaped"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "escaped",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "surv3",
+            "tag": "Escaped"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "escaped",
+            "amount": 1
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "surv4",
+            "cause": "endgameCollapse",
+            "by": "entity"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "sacrificed",
+            "amount": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "survivors",
+            "reason": "survivors escaped"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "bloodpoints",
+            "amount": 11250
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p5",
+            "currency": "bloodpoints",
+            "amount": 5000
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "gate1",
+            "state": "open"
+          }
+        },
+        {
+          "id": "VolumeChanged",
+          "payload": {
+            "volumeId": "exitZone",
+            "active": true
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "escaped",
+            "value": 3
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "endgameCollapse",
+            "for": "game"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "surv4",
+            "cause": "endgameCollapse"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "survivors",
+            "reason": "survivors escaped"
+          }
+        }
+      ],
+      "expectState": [
+        "Fixtures['gate1'].state == 'open'",
+        "Volumes['exitZone'].active == true",
+        "Tallies['game']['escaped'].value == 3",
+        "Tallies['game']['sacrificed'].value == 1",
+        "LifeState['surv4'].alive == false",
+        "Outcome.winner == 'survivors'",
+        "Wallets['p1']['bloodpoints'].amount == 11250",
+        "Wallets['p4']['bloodpoints'].amount == 6250",
+        "Wallets['p5']['bloodpoints'].amount == 5000"
+      ]
+    },
+    {
+      "name": "Bloodweb purchase, refused unaffordable purchase, and 4K killer win payout",
+      "state": {
+        "GameRules": {
+          "tuning": {
+            "survivorCount": 4
+          }
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Dwight",
+            "ready": true,
+            "connected": true,
+            "location": "trial",
+            "entityId": "surv1"
+          },
+          {
+            "playerId": "p5",
+            "name": "Trapper",
+            "ready": true,
+            "connected": true,
+            "location": "trial",
+            "entityId": "killer1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "survivors"
+          },
+          {
+            "playerId": "p5",
+            "teamId": "killer"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "surv1",
+            "defId": "survivor",
+            "owner": "p1"
+          },
+          {
+            "entityId": "killer1",
+            "defId": "trapper",
+            "owner": "p5"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "surv1",
+            "tags": [
+              "survivor"
+            ]
+          },
+          {
+            "entityId": "killer1",
+            "tags": [
+              "killer"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "surv1",
+            "alive": true,
+            "downed": true
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "sacrificed",
+            "value": 3
+          },
+          {
+            "for": "game",
+            "name": "gensDone",
+            "value": 2
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "bloodpoints",
+            "amount": 4000
+          },
+          {
+            "playerId": "p5",
+            "currency": "bloodpoints",
+            "amount": 0
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "bloodweb-medkit",
+            "sells": "medkit",
+            "price": 3000,
+            "currency": "bloodpoints",
+            "kind": "item",
+            "stock": 1,
+            "restocks": "never"
+          },
+          {
+            "offerId": "bloodweb-toolbox",
+            "sells": "toolbox",
+            "price": 4000,
+            "currency": "bloodpoints",
+            "kind": "item",
+            "stock": 1,
+            "restocks": "never"
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "bloodweb-medkit"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "bloodweb-toolbox"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "surv1",
+            "cause": "sacrifice",
+            "by": "killer1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "bloodweb-medkit"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "medkit",
+            "count": 1
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "bloodweb-toolbox"
+          },
+          "refused": true
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "surv1",
+            "cause": "sacrifice",
+            "by": "killer1"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "sacrificed",
+            "amount": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "killer",
+            "reason": "entity pleased"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "bloodpoints",
+            "amount": 2500
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p5",
+            "currency": "bloodpoints",
+            "amount": 20000
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "bloodweb-medkit"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "medkit",
+            "count": 1
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "surv1",
+            "by": "killer1",
+            "cause": "sacrifice"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "killer",
+            "reason": "entity pleased"
+          }
+        }
+      ],
+      "expectState": [
+        "sum(where(Inventories['p1'].slots, 'itemId', 'medkit').count) == 1",
+        "Tallies['game']['sacrificed'].value == 4",
+        "Outcome.winner == 'killer'",
+        "Wallets['p1']['bloodpoints'].amount == 3500",
+        "Wallets['p5']['bloodpoints'].amount == 20000"
+      ]
+    },
+    {
+      "name": "Bear trap hazard traps survivor and killer aura reveal (RevealTo)",
+      "state": {
+        "ClockState": {
+          "now": 0
+        },
+        "EntityRegistry": [
+          {
+            "entityId": "surv1",
+            "defId": "survivor",
+            "owner": "p1"
+          },
+          {
+            "entityId": "killer1",
+            "defId": "trapper",
+            "owner": "p5"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "surv1",
+            "tags": [
+              "survivor"
+            ]
+          },
+          {
+            "entityId": "killer1",
+            "tags": [
+              "killer"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "trap1",
+            "hazardId": "bearTrap",
+            "victim": "surv1"
+          }
+        },
+        {
+          "send": "RevealTo",
+          "fields": {
+            "playerId": "p5",
+            "what": "survivor-aura:surv1",
+            "summary": "value",
+            "seconds": 5,
+            "value": "shack"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "surv1",
+            "tag": "Trapped"
+          }
+        },
+        {
+          "send": "RevealTo",
+          "fields": {
+            "playerId": "p5",
+            "what": "survivor-aura:surv1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "surv1",
+            "tag": "Trapped",
+            "added": true
+          }
+        },
+        {
+          "id": "Revealed",
+          "payload": {
+            "playerId": "p5",
+            "what": "survivor-aura:surv1"
+          }
+        }
+      ],
+      "expectState": [
+        "hasTag('surv1', 'Trapped')",
+        "Reveals['p5']['survivor-aura:surv1'].value == 'shack'",
+        "Reveals['p5']['survivor-aura:surv1'].until == 5"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: continuous; scopes: round. Phases: lobby -> loading -> playing -> endgame -> results. One trial = one round; Tallies, Fixtures, ObjectiveState, LifeState, Tags, ActiveEffects and Timers reset per round."
+    },
+    {
+      "table": "GameRules",
+      "rows": "teamCount 2 (1 killer vs 4 survivors), survivorCount 4, gensRequired 5, maxHookStages 3, sacrificeSeconds 60, endgameSeconds 120, seed 0."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "survivor (health 2, max 2, movementProfile survivor-run, startTags [survivor]); killers (trapper, wraith, huntress, nurse; movementProfile killer-stalk, startTags [killer], startAbilities); props: generator (startTags [generator]), hook (startTags [hook]), exitGate (startTags [exitGate]), bearTrap (startTags [hazard])."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "survivor-run (4.0 m/s, actions crouch, vault, sprint), killer-stalk (4.6 m/s standard / 4.4 m/s ranged, actions lunge, vault), killer-nurse (3.85 m/s, blink)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (min 0, max 2, default 2, atZero down: 2=Healthy, 1=Injured, 0=Downed); terrorRadius (metres); repairCharge (0..90)."
+    },
+    {
+      "table": "WeaponDefs / AbilityDefs",
+      "rows": "killer-machete / killer-axe (attack, killerSlash); killer powers (bearTrapPlace, wraithCloak, huntressHatchet, nurseBlink); survivor exhaustion perks (sprintBurst, deadHard, lithe) blockedBy [Exhausted]."
+    },
+    {
+      "table": "EffectDefs / TagDefs / CueDefs",
+      "rows": "killerSlash (-1 health), killerDownHit (-2 health), hitSprint (+1.5 m/s for 1.8s), adrenaline (content trigger on gatesPowered -> heal + haste), noed (content trigger on gatesPowered -> adds NoedActive), exhausted (grantsTags [Exhausted], 40s), exposed (grantsTags [Exposed], 60s), mangled, blindness; Tags: survivor, killer, Downed, Hooked, Trapped, Escaped, Exhausted, Exposed, NoedActive, generator, hook, exitGate."
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "repair-gen (90s solo), heal-survivor (16s), unhook-survivor (1s), open-gate (20s), search-chest (10s), cleanse-totem (14s), disarm-trap (3.5s)."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "repair-gens (required 5, counts generators repaired), escape-trial (open gate and enter exitZone)."
+    },
+    {
+      "table": "ItemDefs / LootTables",
+      "rows": "medkit (useEffect healOne, consumedOnUse false with charges), flashlight (blind killer), toolbox (repair speed), key (hatch); chestLoot table."
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "bearTrap (effect trapSnap, interval 0)."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "exitZone (volume at exit gates, active once gate opens), basement (hook zone), terrorRadius."
+    },
+    {
+      "table": "CurrencyDefs / ShopDefs / UnlockDefs",
+      "rows": "bloodpoints (keptAcross saved, max 2000000), iridescentShards (saved), auricCells (saved); Bloodweb nodes (items, addons, offerings, perks) and Shrine of Secrets."
+    },
+    {
+      "table": "LevelDefs / GenDefs",
+      "rows": "Realms and maps (coalTower, autohavenWreckers, coldwindFarm, haddonfield); procedural tile layouts (killer shack, jungle gyms, LT walls, pallet/window RNG)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "1v4 Asymmetric Teams & Spawning",
+      "to": "teams (teams-chosen) + spawning (spawn-farthest)",
+      "how": "Players choose Killer (1) or Survivor (4) before the trial; spawn-farthest places survivors away from the killer on the generated map."
+    },
+    {
+      "concept": "Health States (Healthy -> Injured -> Downed)",
+      "to": "attributes (health max 2, atZero: down) + vitals (Knock, Revive) + tags (Downed)",
+      "how": "A killer Hit applies killerSlash (-1 health). Dropping to 0 triggers attributes.zero-knock -> Knock -> tags.downed adds Downed; hitting a Downed survivor or an Exposed survivor (killerDownHit) kills/downs immediately."
+    },
+    {
+      "concept": "Hooking, 3 Hook Stages & Sacrifice",
+      "to": "tags (Hooked) + tallies (hookStage) + timers (sacrifice) + vitals (Kill)",
+      "how": "Applying Hooked increments hookStage and starts a 60s sacrifice timer. Unhooking removes Hooked and cancels the timer; reaching stage 3 or timer expiry sends Kill (cause: sacrifice)."
+    },
+    {
+      "concept": "Generator Repair & Powering Exit Gates",
+      "to": "interaction (InteractionCompleted) + Fixtures + tallies (gensDone) + objectives + Flags (gatesPowered)",
+      "how": "Completing a generator interaction marks its fixture repaired, increments gensDone, and advances repair-gens. At 5 gens, power-exit-gates sets Flag gatesPowered = true."
+    },
+    {
+      "concept": "Exit Gates, Endgame Collapse & Escaping",
+      "to": "interaction (open-exit-gate) + zones (exitZone, ZoneEntered) + timers (endgameCollapse)",
+      "how": "Interacting with a powered exit gate opens it, activates exitZone, and starts the 120s endgameCollapse timer. Survivors entering exitZone gain Escaped and increment escaped; timer expiry kills remaining living survivors."
+    },
+    {
+      "concept": "Perks & Exhaustion Abilities",
+      "to": "triggers (EffectDefs.triggers) + abilities (AbilityDefs.blockedBy) + tags (Exhausted)",
+      "how": "Endgame perks like Adrenaline and NOED react to FlagChanged (gatesPowered) via EffectDefs.triggers. Exhaustion perks like Sprint Burst are abilities blockedBy [Exhausted] that apply a timed Exhausted effect."
+    },
+    {
+      "concept": "Items, Chests & Healing",
+      "to": "inventory (Inventories, UseItem) + pickups (SpawnPickup, LootTables) + heal-downed-revive",
+      "how": "Survivors bring a Med-Kit or loot one from chests; UseItem applies healOne or revives a Downed teammate via Revive (health: 1)."
+    },
+    {
+      "concept": "Killer Powers & Traps",
+      "to": "abilities + hazards (bearTrap, HazardTriggered -> trap-triggered)",
+      "how": "Trapper places bearTrap hazards; TriggerEntered triggers HazardTriggered, tagging the survivor Trapped."
+    },
+    {
+      "concept": "Aura Reading",
+      "to": "reveals (RevealTo, Reveals)",
+      "how": "Perks and addons reveal survivor or generator positions to the killer or allies via RevealTo with a duration."
+    },
+    {
+      "concept": "Trial Outcome & Bloodpoints",
+      "to": "win (win-conditions) + payout-formula + economy (Wallets keptAcross saved)",
+      "how": "When escaped + sacrificed == survivorCount, win-conditions declares survivors win (3-4), draw (2), or killer win (0-1). payout-formula awards Bloodpoints to each player's saved wallet."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Trial flow, win conditions, links & match state",
+      "home": "AGameModeBase (server authority) + AGameStateBase (replicated MatchState, Tallies, Flags, Fixtures, Timers). A UWorldSubsystem runs Links bound to the Gameplay Message Subsystem."
+    },
+    {
+      "thing": "Survivors & Killer (attributes, effects, abilities, tags)",
+      "home": "GAS: UAbilitySystemComponent on each ACharacter (survivors and killer) with UAttributeSet (health, terrorRadius, speed), UGameplayEffect (perks, status effects, hits), UGameplayAbility (powers, exhaustion perks), and FGameplayTagContainer."
+    },
+    {
+      "thing": "Asymmetric 1st/3rd person camera & controls",
+      "home": "APlayerController + Enhanced Input (Input Mapping Contexts per role); APlayerCameraManager switches between 1st-person camera component (killer) and 3rd-person spring-arm camera (survivors)."
+    },
+    {
+      "thing": "Procedural map tiles (shack, jungle gyms, loops)",
+      "home": "Custom UE level streaming / actor spawner subsystem placing pre-authored UWorld / LevelInstance tiles from GenDefs seed on match load."
+    },
+    {
+      "thing": "Generators, Hooks, Exit Gates & Exit Zones",
+      "home": "AActor interactables with UBoxComponent trigger volumes (Space) and replicated Fixture state; exit zones use ATriggerVolume activating on gate open."
+    },
+    {
+      "thing": "Perks, Items, Offerings & Bloodweb content tables",
+      "home": "UPrimaryDataAsset / UDataTable for EntityDefs, AbilityDefs, EffectDefs, ItemDefs, ShopDefs, and ObjectiveDefs."
+    },
+    {
+      "thing": "Saved Progression (Bloodpoints, Inventories, Profile)",
+      "home": "Dedicated backend persistence service (EOS / custom backend API, since UE cloud-saves is partial) backing Wallets, Inventories, Profile, and ShopStock."
+    },
+    {
+      "thing": "HUD, Bloodweb & Lobby UI",
+      "home": "UMG / CommonUI widgets reading replicated PlayerState/GameState (survivor status icons, gens remaining, endgame collapse bar, perk slots)."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 75,
+    "verdict": "fits",
+    "summary": "Forge v1.2 expresses Dead by Daylight's core 1v4 trial loop—asymmetric teams, Healthy/Injured/Downed health states, 3-stage hooking and sacrifice timers, generator repair to Endgame Collapse, data-driven perks, traps, aura reveals, and Bloodpoint payouts—using 24 modules and 37 systems with 0 extensions and 6/6 passing scenarios. However, a bug in Revive's event emission required a link workaround, and action-level nuances (co-op repair scaling, skill checks, carrying/wiggling, fractional item charges, and procedural Bloodweb graphs) remain outside the model.",
+    "strengths": [
+      "AttributeDefs.atZero 'down' paired with Knock, Revive, and Tags cleanly models Dead by Daylight's 3-state health loop (Healthy -> Injured -> Downed) without custom health state machines.",
+      "Triggers (EffectDefs.triggers and AbilityDefs.triggers) and TagDefs.blocks express perks like Adrenaline, NOED, and Exhaustion-blocked Sprint Burst/Dead Hard purely in content tables.",
+      "Interaction (holdSeconds + Fixtures), Zones (SetVolumeActive + ZoneEntered), Timers (sacrifice and endgameCollapse), and Tallies compose into the full generator -> exit gate -> Endgame Collapse loop.",
+      "RuleSettings (win-conditions for 4K/3E/2E2S draw and payout-formula for Bloodpoints) plus CurrencyDefs.keptAcross 'saved' handle asymmetric win evaluation and persistent progression."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves chase damage (Healthy -> Injured -> Downed via atZero 'down'), Exhausted tag blocking Dead Hard, and Med-Kit ItemUsed reviving a Downed survivor.",
+      "Scenario 2 proves hookStage tallying, 60s sacrifice timer start and unhook cancellation, timer expiry sacrifice, and immediate Kill on reaching hookStage 3.",
+      "Scenario 3 proves 90s held Interact completing the 5th generator, setting gatesPowered, and content triggers firing Adrenaline (heal) and NOED (2-damage killerDownHit).",
+      "Scenario 4 proves exit gate opening (SetFixture + SetVolumeActive + 120s endgameCollapse timer), ZoneEntered escaping 3 survivors, timer expiry killing the 4th, survivor win, and Bloodpoint payout.",
+      "Scenario 5 proves Bloodweb ShopDefs purchase, refused unaffordable purchase, and 4-kill killer win payout.",
+      "Scenario 6 proves HazardTriggered (bearTrap -> Trapped tag) and timed killer aura reveal via RevealTo."
+    ],
+    "gaps": [
+      "Model bug in v1.2 Revive (Scenario 1): core.json's Revive command only emits Revived when 'old.alive == false'. When reviving a Knocked/Downed entity (where alive is true and downed is true), Revived is never emitted and the tags.up reaction never removes the Downed tag; heal-downed-revive had to send RemoveTag explicitly.",
+      "No co-op progress or skill-check mechanics on interaction (generator repair / healing): Interact only tracks a single timer per playerId, so multiple survivors cannot contribute to a shared Fixtures.progress pool with diminishing co-op efficiency, nor can skill-check timing windows grant bonus progress or regress on failure.",
+      "No fractional item charge pool on ItemDefs (Scenario 1 / Med-Kit & Toolbox): UseItem only supports boolean consumedOnUse (whole stack decrement), whereas DbD items drain charges per second of held use and stay in inventory when partially depleted.",
+      "No entity carry/attachment or wiggle-escape mechanic: the model has no built-in way to attach a Downed survivor to the Killer, apply carrySpeed penalties, or run a survivor wiggle progress bar.",
+      "No dynamic proximity/distance-scaled zones for Terror Radius: ZoneDefs are static volumes and Vision/RevealCells are cell-based, so a moving 32m killer heartbeat/terror radius and asymmetric 1st-person/3rd-person camera occlusion must be handled outside the model.",
+      "Unreal Engine port/mapping limits: UE 'cloud-saves' is partial (checker warning) and 'persistent-backend' is 'build', requiring EOS or a custom backend for saved Bloodpoints/Inventories/ShopStock; also ShopDefs models flat offers rather than a procedural node-graph Bloodweb."
+    ],
+    "recommendations": [
+      "Fix Revive in core.json to emit Revived when 'old.alive == false or old.downed == true' so reviving a Downed entity triggers tags.up and attributes.revive-health without manual RemoveTag workarounds.",
+      "Extend interaction with shared target progress (multiple players contributing to one fixture/entity with an efficiency curve) and optional skill-check/QTE interrupts.",
+      "Add a charge/durability consumption model to ItemDefs and UseItem so tools and med-kits can spend partial charges per use or per second.",
+      "Add an entity-carry/attach command pair to motion or interaction so carrying downed players and wiggle-escape timers are first-class.",
+      "Allow gameSettings.view (or RoleDefs) to specify per-role camera views (e.g., first-person for killer, third-person for survivors) rather than a single game-wide setting."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Asymmetric 1v4 survival horror",
+      "signatureMechanics": [
+        "Asymmetric 1v4 roles and camera views (first-person hunter vs third-person survivors)",
+        "Multi-stage health and elimination state machine (Healthy -> Injured -> Downed -> Hooked stages -> Sacrificed)",
+        "Cooperative objective completion (generators) unlocking exit zones and a match-ending collapse timer",
+        "Perks and status effects as data-driven event triggers and tag-blocked abilities (Exhaustion, Exposed)",
+        "Asymmetric information via aura reveals, traps/hazards, and killer terror radius"
+      ],
+      "modulesThatMatter": [
+        "teams",
+        "spawning",
+        "attributes",
+        "vitals",
+        "interaction",
+        "zones",
+        "tallies",
+        "triggers",
+        "abilities",
+        "hazards",
+        "reveals",
+        "win",
+        "economy",
+        "shop",
+        "progression"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players play on unequal sides, such as one powerful hunter against a small team of survivors?",
+        "Do characters enter a downed or incapacitated state where teammates can rescue or revive them before permanent elimination?",
+        "Must one team complete a set of world objectives (such as repairing generators) to power and open the escape exit?",
+        "Do players equip perks or passive abilities that react automatically to match events (like all objectives finishing)?",
+        "Is there a ticking endgame or sacrifice timer that eliminates anyone still left in the match when it expires?",
+        "Do players earn currency from matches to buy items, addons, or character unlocks in a persistent progression shop?"
+      ],
+      "missingSettings": [
+        "Per-role or asymmetric camera view (assigning first-person to one role and third-person to another)",
+        "Asymmetric team ratio / role-slot counts (e.g., 1v4 rather than symmetric teams)",
+        "Role-based matchmaking queue (queuing specifically as Killer or Survivor)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "continuous",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "win",
+            "economy",
+            "progression"
+          ]
+        },
+        "phases": [
+          "lobby",
+          "loading",
+          "playing",
+          "endgame",
+          "results"
+        ],
+        "roundsToPlay": 1,
+        "eventOrder": {}
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 0,
+        "teamCount": 2,
+        "seed": 0,
+        "respawnSeconds": 0,
+        "defaultRole": "survivor",
+        "tuning": {
+          "survivorCount": 4,
+          "gensRequired": 5,
+          "maxHookStages": 3,
+          "sacrificeSeconds": 60,
+          "endgameSeconds": 120
+        }
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 2,
+        "default": 2,
+        "atZero": "down"
+      },
+      {
+        "attribute": "terrorRadius",
+        "min": 0,
+        "max": 64,
+        "default": 32,
+        "atZero": "none"
+      },
+      {
+        "attribute": "repairCharge",
+        "min": 0,
+        "max": 90,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "speed",
+        "min": 0,
+        "max": 10,
+        "default": 4,
+        "atZero": "none"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "survivor-run",
+        "rule": "move-character",
+        "speed": 4,
+        "accel": 20,
+        "jump": 0,
+        "dash": 0,
+        "actions": {
+          "crouch": {
+            "resource": "stamina",
+            "drainPerSecond": 0
+          },
+          "vault": {
+            "resource": "stamina",
+            "drainPerSecond": 0
+          },
+          "sprint": {
+            "resource": "stamina",
+            "drainPerSecond": 0
+          }
+        },
+        "tuning": {
+          "crouchSpeed": 2.26,
+          "walkSpeed": 2.26,
+          "injuredSpeed": 4
+        }
+      },
+      {
+        "profileId": "killer-stalk",
+        "rule": "move-character",
+        "speed": 4.6,
+        "accel": 24,
+        "jump": 0,
+        "dash": 0,
+        "actions": {
+          "lunge": {
+            "resource": "stamina",
+            "drainPerSecond": 0
+          },
+          "vault": {
+            "resource": "stamina",
+            "drainPerSecond": 0
+          }
+        },
+        "tuning": {
+          "carrySpeed": 3.68,
+          "lungeSpeed": 6.9,
+          "lungeSeconds": 0.5
+        }
+      },
+      {
+        "profileId": "killer-ranged",
+        "rule": "move-character",
+        "speed": 4.4,
+        "accel": 24,
+        "jump": 0,
+        "dash": 0,
+        "actions": {
+          "lunge": {
+            "resource": "stamina",
+            "drainPerSecond": 0
+          },
+          "vault": {
+            "resource": "stamina",
+            "drainPerSecond": 0
+          }
+        },
+        "tuning": {
+          "carrySpeed": 3.68
+        }
+      },
+      {
+        "profileId": "killer-nurse",
+        "rule": "move-character",
+        "speed": 3.85,
+        "accel": 20,
+        "jump": 0,
+        "dash": 1,
+        "actions": {
+          "blink": {
+            "resource": "blinkCharges",
+            "drainPerSecond": 0
+          }
+        },
+        "tuning": {
+          "blinkSpeed": 13.33,
+          "fatigueSeconds": 2
+        }
+      },
+      {
+        "profileId": "prop-static",
+        "rule": "move-character",
+        "speed": 0,
+        "accel": 0,
+        "jump": 0,
+        "dash": 0
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "killerSlash",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "cue": "slashHit"
+      },
+      {
+        "effectId": "killerDownHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 2,
+        "cue": "slashHit"
+      },
+      {
+        "effectId": "hitSprint",
+        "duration": "seconds",
+        "seconds": 1.8,
+        "attribute": "speed",
+        "attributeChange": "add",
+        "amount": 1.5,
+        "reverts": true,
+        "cue": "hasteBurst"
+      },
+      {
+        "effectId": "exhausted",
+        "duration": "seconds",
+        "seconds": 40,
+        "grantsTags": [
+          "Exhausted"
+        ]
+      },
+      {
+        "effectId": "exposed",
+        "duration": "seconds",
+        "seconds": 60,
+        "grantsTags": [
+          "Exposed"
+        ],
+        "cue": "exposedAlert"
+      },
+      {
+        "effectId": "healOne",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 1,
+        "cue": "healComplete"
+      },
+      {
+        "effectId": "adrenalineHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "adrenaline",
+        "duration": "forever",
+        "triggers": [
+          {
+            "on": "FlagChanged",
+            "if": {
+              "reads": [],
+              "test": "event.key == 'gatesPowered' and event.value == true"
+            },
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "adrenalineHeal",
+              "source": "adrenaline"
+            },
+            "map": {
+              "target": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "effectId": "noed",
+        "duration": "forever",
+        "triggers": [
+          {
+            "on": "FlagChanged",
+            "if": {
+              "reads": [],
+              "test": "event.key == 'gatesPowered' and event.value == true"
+            },
+            "send": "AddTag",
+            "set": {
+              "tag": "NoedActive"
+            },
+            "map": {
+              "entityId": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "effectId": "trapSnap",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "grantsTags": [
+          "Trapped"
+        ],
+        "cue": "trapSnapCue"
+      },
+      {
+        "effectId": "hatchetHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "cue": "slashHit"
+      },
+      {
+        "effectId": "mangled",
+        "duration": "seconds",
+        "seconds": 70,
+        "grantsTags": [
+          "Mangled"
+        ]
+      },
+      {
+        "effectId": "blindness",
+        "duration": "seconds",
+        "seconds": 60,
+        "grantsTags": [
+          "Blindness"
+        ]
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "attack",
+        "cost": 0,
+        "cooldown": 2.7,
+        "effects": [
+          "killerSlash"
+        ],
+        "targets": "survivor"
+      },
+      {
+        "abilityId": "bearTrapPlace",
+        "cost": 0,
+        "cooldown": 2,
+        "spawns": "bearTrap"
+      },
+      {
+        "abilityId": "wraithCloak",
+        "cost": 0,
+        "cooldown": 1.5,
+        "effects": []
+      },
+      {
+        "abilityId": "huntressHatchet",
+        "cost": 0,
+        "cooldown": 1.25,
+        "effects": [
+          "hatchetHit"
+        ],
+        "targets": "survivor"
+      },
+      {
+        "abilityId": "nurseBlink",
+        "cost": 0,
+        "cooldown": 3,
+        "effects": []
+      },
+      {
+        "abilityId": "sprintBurst",
+        "cost": 0,
+        "cooldown": 0,
+        "blockedBy": [
+          "Exhausted"
+        ],
+        "effects": [
+          "exhausted"
+        ],
+        "triggers": [
+          {
+            "on": "AbilityActivated",
+            "match": "event.abilityId == 'sprintBurst'",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "exhausted"
+            },
+            "map": {
+              "target": "holder",
+              "source": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "abilityId": "deadHard",
+        "cost": 0,
+        "cooldown": 0,
+        "blockedBy": [
+          "Exhausted"
+        ],
+        "effects": [
+          "exhausted"
+        ]
+      },
+      {
+        "abilityId": "lithe",
+        "cost": 0,
+        "cooldown": 0,
+        "blockedBy": [
+          "Exhausted"
+        ],
+        "effects": [
+          "exhausted"
+        ]
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "killer-machete",
+        "ability": "attack",
+        "damageEffect": "killerSlash",
+        "range": 2.2
+      },
+      {
+        "weaponId": "killer-axe",
+        "ability": "attack",
+        "damageEffect": "killerSlash",
+        "range": 2.2
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "survivor",
+        "prefab": "BP_Survivor",
+        "startTags": [
+          "survivor"
+        ],
+        "startAttributes": {
+          "health": 2,
+          "speed": 4
+        },
+        "maxAttributes": {
+          "health": 2,
+          "speed": 6.5
+        },
+        "startAbilities": [
+          "sprintBurst"
+        ],
+        "movementProfile": "survivor-run",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "trapper",
+        "prefab": "BP_Trapper",
+        "startTags": [
+          "killer"
+        ],
+        "startAttributes": {
+          "terrorRadius": 32,
+          "speed": 4.6
+        },
+        "startAbilities": [
+          "attack",
+          "bearTrapPlace"
+        ],
+        "movementProfile": "killer-stalk",
+        "dataLifetime": "round",
+        "tuning": {
+          "lungeRange": 2.2
+        }
+      },
+      {
+        "defId": "wraith",
+        "prefab": "BP_Wraith",
+        "startTags": [
+          "killer"
+        ],
+        "startAttributes": {
+          "terrorRadius": 32,
+          "speed": 4.6
+        },
+        "startAbilities": [
+          "attack",
+          "wraithCloak"
+        ],
+        "movementProfile": "killer-stalk",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "huntress",
+        "prefab": "BP_Huntress",
+        "startTags": [
+          "killer"
+        ],
+        "startAttributes": {
+          "terrorRadius": 20,
+          "speed": 4.4
+        },
+        "startAbilities": [
+          "attack",
+          "huntressHatchet"
+        ],
+        "movementProfile": "killer-ranged",
+        "dataLifetime": "round",
+        "tuning": {
+          "lullabyRadius": 45
+        }
+      },
+      {
+        "defId": "nurse",
+        "prefab": "BP_Nurse",
+        "startTags": [
+          "killer"
+        ],
+        "startAttributes": {
+          "terrorRadius": 32,
+          "speed": 3.85
+        },
+        "startAbilities": [
+          "attack",
+          "nurseBlink"
+        ],
+        "movementProfile": "killer-nurse",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "generator",
+        "prefab": "BP_Generator",
+        "startTags": [
+          "generator"
+        ],
+        "startAttributes": {
+          "repairCharge": 0
+        },
+        "maxAttributes": {
+          "repairCharge": 90
+        },
+        "movementProfile": "prop-static",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "hook",
+        "prefab": "BP_Hook",
+        "startTags": [
+          "hook"
+        ],
+        "movementProfile": "prop-static",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "exitGate",
+        "prefab": "BP_ExitGate",
+        "startTags": [
+          "exitGate"
+        ],
+        "movementProfile": "prop-static",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "bearTrap",
+        "prefab": "BP_BearTrap",
+        "startTags": [
+          "hazard"
+        ],
+        "movementProfile": "prop-static",
+        "dataLifetime": "round"
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "survivor",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "killer",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Downed",
+        "parent": "",
+        "blocks": [
+          "sprintBurst",
+          "deadHard",
+          "lithe"
+        ]
+      },
+      {
+        "tag": "Hooked",
+        "parent": "",
+        "blocks": [
+          "sprintBurst",
+          "deadHard",
+          "lithe"
+        ]
+      },
+      {
+        "tag": "Trapped",
+        "parent": "",
+        "blocks": [
+          "sprintBurst",
+          "deadHard",
+          "lithe"
+        ]
+      },
+      {
+        "tag": "Escaped",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Exhausted",
+        "parent": "",
+        "blocks": [
+          "sprintBurst",
+          "deadHard",
+          "lithe"
+        ]
+      },
+      {
+        "tag": "Exposed",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "NoedActive",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Mangled",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Blindness",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "generator",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "hook",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "exitGate",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "hazard",
+        "parent": "",
+        "blocks": []
+      }
+    ],
+    "CueDefs": [
+      {
+        "cue": "slashHit",
+        "sound": "SFX_KillerSlash",
+        "visual": "VFX_BloodSplatter"
+      },
+      {
+        "cue": "hasteBurst",
+        "sound": "SFX_SpeedBurst",
+        "visual": "VFX_SpeedLines"
+      },
+      {
+        "cue": "exposedAlert",
+        "sound": "SFX_ExposedStinger",
+        "visual": "UI_ExposedSkull"
+      },
+      {
+        "cue": "healComplete",
+        "sound": "SFX_HealChime",
+        "visual": "VFX_HealPulse"
+      },
+      {
+        "cue": "trapSnapCue",
+        "sound": "SFX_BearTrapSnap",
+        "visual": "VFX_TrapSpark"
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "generator",
+        "holdSeconds": 90,
+        "players": 1,
+        "range": 1.5,
+        "result": "SetFixture"
+      },
+      {
+        "defId": "heal-survivor",
+        "holdSeconds": 16,
+        "players": 1,
+        "range": 1.5,
+        "result": "Revive"
+      },
+      {
+        "defId": "unhook-survivor",
+        "holdSeconds": 1,
+        "players": 1,
+        "range": 1.5,
+        "result": "RemoveTag"
+      },
+      {
+        "defId": "exitGate",
+        "holdSeconds": 20,
+        "players": 1,
+        "range": 1.5,
+        "result": "SetFixture"
+      },
+      {
+        "defId": "search-chest",
+        "holdSeconds": 10,
+        "players": 1,
+        "range": 1.5,
+        "result": "SpawnPickup"
+      },
+      {
+        "defId": "cleanse-totem",
+        "holdSeconds": 14,
+        "players": 1,
+        "range": 1.5,
+        "result": "SetFixture"
+      },
+      {
+        "defId": "disarm-trap",
+        "holdSeconds": 3.5,
+        "players": 1,
+        "range": 1.5,
+        "result": "SetHazardActive"
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "repair-gens",
+        "counts": "InteractionCompleted",
+        "required": 5,
+        "perPlayer": false,
+        "reward": 1250,
+        "lists": [
+          "survivor"
+        ],
+        "total": true
+      },
+      {
+        "objectiveId": "escape-trial",
+        "counts": "ZoneEntered",
+        "required": 1,
+        "perPlayer": true,
+        "reward": 5000,
+        "lists": [
+          "survivor"
+        ],
+        "total": false
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "medkit",
+        "stack": 1,
+        "useEffect": "healOne",
+        "price": 3000,
+        "states": [
+          "full",
+          "depleted"
+        ],
+        "consumedOnUse": true,
+        "sellPrice": 0
+      },
+      {
+        "itemId": "flashlight",
+        "stack": 1,
+        "useEffect": "",
+        "price": 4000,
+        "states": [
+          "full",
+          "depleted"
+        ],
+        "consumedOnUse": false,
+        "sellPrice": 0
+      },
+      {
+        "itemId": "toolbox",
+        "stack": 1,
+        "useEffect": "",
+        "price": 4000,
+        "states": [
+          "full",
+          "depleted"
+        ],
+        "consumedOnUse": false,
+        "sellPrice": 0
+      },
+      {
+        "itemId": "key",
+        "stack": 1,
+        "useEffect": "",
+        "price": 5000,
+        "states": [
+          "full",
+          "depleted"
+        ],
+        "consumedOnUse": false,
+        "sellPrice": 0
+      }
+    ],
+    "LootTables": [
+      {
+        "tableId": "chestLoot",
+        "entries": [
+          {
+            "itemId": "medkit",
+            "weight": 40,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "toolbox",
+            "weight": 30,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "flashlight",
+            "weight": 20,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "key",
+            "weight": 10,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          }
+        ]
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "bearTrap",
+        "effect": "trapSnap",
+        "interval": 0
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "exitZone",
+        "volume": "exitGateTrigger",
+        "properties": {
+          "active": false
+        },
+        "enterEffect": "",
+        "leaveEffect": ""
+      },
+      {
+        "zoneId": "basement",
+        "volume": "basementBox",
+        "properties": {
+          "safe": false
+        },
+        "enterEffect": "",
+        "leaveEffect": ""
+      },
+      {
+        "zoneId": "terrorRadius",
+        "volume": "killerSphere",
+        "properties": {
+          "radius": 32
+        },
+        "enterEffect": "",
+        "leaveEffect": ""
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "bloodpoints",
+        "start": 0,
+        "max": 2000000,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "iridescentShards",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "auricCells",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": "saved"
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "bloodweb-medkit",
+        "sells": "medkit",
+        "price": 3000,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "bloodpoints",
+        "kind": "item"
+      },
+      {
+        "offerId": "bloodweb-toolbox",
+        "sells": "toolbox",
+        "price": 4000,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "bloodpoints",
+        "kind": "item"
+      },
+      {
+        "offerId": "bloodweb-flashlight",
+        "sells": "flashlight",
+        "price": 4000,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "bloodpoints",
+        "kind": "item"
+      },
+      {
+        "offerId": "shrine-sprintBurst",
+        "sells": "sprintBurst-teachable",
+        "price": 2000,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "iridescentShards",
+        "kind": "unlock"
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "sprintBurst-teachable",
+        "requires": [],
+        "grants": [
+          "sprintBurst"
+        ]
+      },
+      {
+        "unlockId": "adrenaline-teachable",
+        "requires": [],
+        "grants": [
+          "adrenaline"
+        ]
+      },
+      {
+        "unlockId": "noed-teachable",
+        "requires": [],
+        "grants": [
+          "noed"
+        ]
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "coalTower",
+        "map": "macmillan",
+        "tags": [
+          "indoor-main",
+          "outdoor"
+        ]
+      },
+      {
+        "levelId": "autohavenWreckers",
+        "map": "autohaven",
+        "tags": [
+          "outdoor",
+          "pallet-heavy"
+        ]
+      },
+      {
+        "levelId": "coldwindFarm",
+        "map": "coldwind",
+        "tags": [
+          "outdoor",
+          "cornfield"
+        ]
+      },
+      {
+        "levelId": "haddonfield",
+        "map": "lampkinLane",
+        "tags": [
+          "suburban",
+          "two-story"
+        ]
+      }
+    ],
+    "GenDefs": [
+      {
+        "pieces": [
+          "killerShack",
+          "jungleGymT",
+          "jungleGymL",
+          "palletLoop",
+          "mainBuilding"
+        ],
+        "rules": {
+          "minGenerators": 7,
+          "minHooks": 12,
+          "exitGates": 2
+        },
+        "size": "152x152",
+        "chunkSize": 16,
+        "generateAhead": 0,
+        "resources": {
+          "generators": 7,
+          "chests": 3,
+          "totems": 5
+        }
+      }
+    ]
+  },
+  "tuningNote": "Numbers match Dead by Daylight's standard trial values (4.0 m/s survivor, 4.6/4.4/3.85 m/s killers, 90s generator, 20s exit gate, 60s hook stage, 120s Endgame Collapse, 40s Exhaustion, 3000-4000 Bloodpoints); placeholder rates are used where exact killer lunge/blink sub-timings vary by addon. Units: seconds, metres per second, Bloodpoints/Shards/Cells.",
+  "tuningGaps": [
+    "No skill-check timing window/bonus-progress fields on InteractionDefs for generator repair skill checks (great vs good vs failed regression).",
+    "No multi-person co-op efficiency curve on InteractionDefs (solo 100% vs 2/3/4 survivors repairing together with per-extra-survivor penalty).",
+    "No item charge pool / consumption-rate field on ItemDefs (medkits/toolboxes/flashlights have charges drained per second of use rather than whole-stack consumption).",
+    "No carry/wiggle/hook-proximity or Bloodlust tier escalation fields on MovementDefs or EntityDefs.",
+    "No procedural Bloodweb graph generation table (ShopDefs models flat offers rather than a branching node tree where Entity consumes unpicked branches)."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do saves kept online across devices (needed by this game). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Spawning needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkGenerated (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkGenerated"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkLoaded (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkUnloaded (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkUnloaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PickupSpawned (from Pickups and loot).",
+        "ids": [
+          "pickups",
+          "PickupSpawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "reveals",
+      "space",
+      "interaction",
+      "zones",
+      "levels",
+      "procgen",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "triggers",
+      "objectives",
+      "tallies",
+      "win",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "space",
+      "interaction",
+      "levels",
+      "procgen",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "objectives",
+      "win",
+      "progression",
+      "motion",
+      "zones",
+      "triggers",
+      "tallies",
+      "reveals",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "Reveals",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Pickups and loot",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "this game",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 37,
+    "totalSystems": 81,
+    "usedPercent": 46,
+    "usedModules": 24,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Chase, health states (Healthy -> Injured -> Downed), Exhaustion perk block, and Med-Kit revive",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "surv1",
+              "abilityId": "sprintBurst"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:AbilityDefs.sprintBurst",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "exhausted",
+              "target": "surv1",
+              "source": "surv1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "surv1",
+              "tag": "Exhausted"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "surv1",
+              "abilityId": "deadHard"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "killer-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "target": "surv1",
+              "source": "killer1",
+              "effectId": "killerSlash"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "survivor-hit-burst",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "hitSprint",
+              "target": "surv1",
+              "source": "killer1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "killer-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "target": "surv1",
+              "source": "killer1",
+              "effectId": "killerSlash"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "survivor-hit-burst",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "hitSprint",
+              "target": "surv1",
+              "source": "killer1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "surv1",
+              "by": "killer1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "surv1",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "medkit",
+              "target": "surv1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p2",
+              "itemId": "medkit",
+              "target": "surv1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "heal-downed-revive",
+            "send": "Revive",
+            "fields": {
+              "health": 1,
+              "entityId": "surv1"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "heal-downed-revive",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "Downed",
+              "entityId": "surv1"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "inventory.use-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "healOne",
+              "target": "surv1",
+              "source": "medkit"
+            },
+            "on": "ItemUsed"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "EffectApplied",
+          "TagChanged",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "EffectApplied",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged",
+          "ItemUsed",
+          "TagChanged",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Hooking, unhook timer cancel, sacrifice timer expiry, and 3rd hook stage immediate sacrifice",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "surv1",
+              "tag": "Hooked"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "hook-stage-up",
+            "send": "AddTally",
+            "fields": {
+              "name": "hookStage",
+              "amount": 1,
+              "for": "surv1"
+            },
+            "on": "TagChanged"
+          },
+          {
+            "link": "hook-stage-up",
+            "send": "StartTimer",
+            "fields": {
+              "name": "sacrifice",
+              "for": "surv1",
+              "seconds": 60
+            },
+            "on": "TagChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "surv1",
+              "tag": "Hooked"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "unhook-cancels-sacrifice",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "sacrifice",
+              "for": "surv1"
+            },
+            "on": "TagChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "surv1",
+              "tag": "Hooked"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "hook-stage-up",
+            "send": "AddTally",
+            "fields": {
+              "name": "hookStage",
+              "amount": 1,
+              "for": "surv1"
+            },
+            "on": "TagChanged"
+          },
+          {
+            "link": "hook-stage-up",
+            "send": "StartTimer",
+            "fields": {
+              "name": "sacrifice",
+              "for": "surv1",
+              "seconds": 60
+            },
+            "on": "TagChanged"
+          },
+          {
+            "link": "sacrifice-timer-kills",
+            "send": "Kill",
+            "fields": {
+              "cause": "sacrifice",
+              "by": "entity",
+              "entityId": "surv1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "count-sacrifice",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "sacrificed",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "scenario",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "surv2",
+              "tag": "Hooked"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "hook-stage-up",
+            "send": "AddTally",
+            "fields": {
+              "name": "hookStage",
+              "amount": 1,
+              "for": "surv2"
+            },
+            "on": "TagChanged"
+          },
+          {
+            "link": "hook-stage-up",
+            "send": "StartTimer",
+            "fields": {
+              "name": "sacrifice",
+              "for": "surv2",
+              "seconds": 60
+            },
+            "on": "TagChanged"
+          },
+          {
+            "link": "hook-stage-three-kills",
+            "send": "Kill",
+            "fields": {
+              "cause": "sacrifice",
+              "by": "entity",
+              "entityId": "surv2"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "count-sacrifice",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "sacrificed",
+              "amount": 1
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "TagChanged",
+          "TallyChanged",
+          "TagChanged",
+          "TagChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "Died",
+          "TallyChanged",
+          "TagChanged",
+          "TallyChanged",
+          "Died",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "5th generator completion powers exit gates and triggers Adrenaline and NOED perks",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "gen5",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "gen5"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "generator-repaired",
+            "send": "SetFixture",
+            "fields": {
+              "state": "repaired",
+              "entityId": "gen5",
+              "by": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "generator-repaired",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "gensDone",
+              "amount": 1
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "generator-repaired",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "repair-gens",
+              "amount": 1,
+              "playerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "power-exit-gates",
+            "send": "SetFlag",
+            "fields": {
+              "key": "gatesPowered",
+              "value": true
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "trigger:EffectDefs.adrenaline",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "adrenalineHeal",
+              "source": "adrenaline",
+              "target": "surv1"
+            },
+            "on": "FlagChanged"
+          },
+          {
+            "link": "trigger:EffectDefs.noed",
+            "send": "AddTag",
+            "fields": {
+              "tag": "NoedActive",
+              "entityId": "killer1"
+            },
+            "on": "FlagChanged"
+          },
+          {
+            "link": "killer-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "target": "surv2",
+              "source": "killer1",
+              "effectId": "killerDownHit"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "survivor-hit-burst",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "hitSprint",
+              "target": "surv2",
+              "source": "killer1"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "attributes.zero-knock",
+            "send": "Knock",
+            "fields": {
+              "entityId": "surv2",
+              "by": "killer1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "surv2",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          }
+        ],
+        "events": [
+          "Interacted",
+          "TimerExpired",
+          "InteractionCompleted",
+          "FixtureChanged",
+          "TallyChanged",
+          "ObjectiveUpdated",
+          "FlagChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "TagChanged",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "EffectApplied",
+          "Knocked",
+          "TagChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Exit gate opening, Endgame Collapse, 3 escapes + 1 collapse sacrifice, survivor win and Bloodpoints payout",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "gate1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "gate1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "SetFlag",
+            "fields": {
+              "key": "gatesPowered",
+              "value": true
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "gate1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "gate1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "open-exit-gate",
+            "send": "SetFixture",
+            "fields": {
+              "state": "open",
+              "entityId": "gate1",
+              "by": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "open-exit-gate",
+            "send": "SetVolumeActive",
+            "fields": {
+              "volumeId": "exitZone",
+              "active": true
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "open-exit-gate",
+            "send": "StartTimer",
+            "fields": {
+              "name": "endgameCollapse",
+              "for": "game",
+              "seconds": 120
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "survivor-escapes",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Escaped",
+              "entityId": "surv1"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "survivor-escapes",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "escaped",
+              "amount": 1
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "survivor-escapes",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Escaped",
+              "entityId": "surv2"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "survivor-escapes",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "escaped",
+              "amount": 1
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "survivor-escapes",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Escaped",
+              "entityId": "surv3"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "survivor-escapes",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "escaped",
+              "amount": 1
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "endgame-collapse-kills",
+            "send": "Kill",
+            "fields": {
+              "cause": "endgameCollapse",
+              "by": "entity",
+              "entityId": "surv4"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "count-sacrifice",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "sacrificed",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "survivors",
+              "loser": "",
+              "reason": "survivors escaped"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "bloodpoints",
+              "playerId": "p1",
+              "amount": 11250
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "bloodpoints",
+              "playerId": "p2",
+              "amount": 11250
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "bloodpoints",
+              "playerId": "p3",
+              "amount": 11250
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "bloodpoints",
+              "playerId": "p4",
+              "amount": 6250
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "bloodpoints",
+              "playerId": "p5",
+              "amount": 5000
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "Interacted",
+          "TimerExpired",
+          "InteractionCompleted",
+          "FlagChanged",
+          "Interacted",
+          "TimerExpired",
+          "InteractionCompleted",
+          "FixtureChanged",
+          "VolumeChanged",
+          "ZoneEntered",
+          "TagChanged",
+          "TallyChanged",
+          "ZoneEntered",
+          "TagChanged",
+          "TallyChanged",
+          "ZoneEntered",
+          "TagChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "Died",
+          "TallyChanged",
+          "OutcomeReached",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Bloodweb purchase, refused unaffordable purchase, and 4K killer win payout",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "bloodweb-medkit"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "medkit",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "bloodweb-toolbox"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "surv1",
+              "cause": "sacrifice",
+              "by": "killer1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "count-sacrifice",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "sacrificed",
+              "amount": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "killer",
+              "loser": "",
+              "reason": "entity pleased"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "bloodpoints",
+              "playerId": "p1",
+              "amount": 2500
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "bloodpoints",
+              "playerId": "p5",
+              "amount": 20000
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded",
+          "Died",
+          "TallyChanged",
+          "OutcomeReached",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Bear trap hazard traps survivor and killer aura reveal (RevealTo)",
+        "sent": [
+          {
+            "link": "trap-triggered",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Trapped",
+              "entityId": "surv1"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "scenario",
+            "send": "RevealTo",
+            "fields": {
+              "playerId": "p5",
+              "what": "survivor-aura:surv1",
+              "summary": "value",
+              "seconds": 5,
+              "value": "shack"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "HazardTriggered",
+          "TagChanged",
+          "Revealed"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

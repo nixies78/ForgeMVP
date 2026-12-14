@@ -1,0 +1,4187 @@
+{
+  "id": "overcooked-2",
+  "name": "Overcooked! 2",
+  "type": "Co-op chaotic cooking: timed kitchen levels with chopping, cooking, plating, serving, washing dishes and throwing ingredients",
+  "preset": "party_minigames",
+  "engine": "unity",
+  "players": "1-4",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "One to four chefs cooperate locally or online in timed, hazard-filled kitchens: grabbing ingredients from crates, chopping, cooking in pots and pans without burning, assembling plated dishes against a live order queue, serving for tip combos, and washing returned dirty plates.",
+  "settings": {
+    "view": "top-down",
+    "camera": "fixed",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "gamepad",
+      "mouse-keyboard"
+    ],
+    "session": "minutes",
+    "save": "scores",
+    "world": [
+      "match",
+      "save"
+    ],
+    "time": "realtime",
+    "players": [
+      "solo",
+      "couch",
+      "online-small"
+    ]
+  },
+  "modules": [
+    "online",
+    "space",
+    "motion",
+    "spawning",
+    "vitals",
+    "hazards",
+    "interaction",
+    "levels",
+    "inventory",
+    "building",
+    "production",
+    "queues",
+    "scoring",
+    "tallies",
+    "economy",
+    "progression",
+    "win"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "move-character",
+    "spawn-fixed",
+    "points-direct",
+    "win-timer",
+    "payout-table"
+  ],
+  "ruleSettings": {
+    "win-timer": {
+      "timer": "round",
+      "winner": "'game'",
+      "tied": "false",
+      "overtime": "no",
+      "overtimeSeconds": 0
+    },
+    "payout-table": {
+      "reads": "Scores",
+      "currency": "stars",
+      "grades": [
+        {
+          "grade": "3 stars",
+          "when": "default(Scores['game'].points, 0) >= default(GameRules.tuning.star3, 400)",
+          "payout": 3
+        },
+        {
+          "grade": "2 stars",
+          "when": "default(Scores['game'].points, 0) >= default(GameRules.tuning.star2, 240)",
+          "payout": 2
+        },
+        {
+          "grade": "1 star",
+          "when": "default(Scores['game'].points, 0) >= default(GameRules.tuning.star1, 100)",
+          "payout": 1
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Scores": "round",
+    "Tallies": "round",
+    "Outcome": "round",
+    "Structures": "round",
+    "Wallets": "round",
+    "WorldUnlocks": "saved"
+  },
+  "needs": [
+    "physics-ball"
+  ],
+  "tags": {
+    "commands": {
+      "SetItemState": [
+        "choice"
+      ],
+      "CancelQueued": [
+        "choice"
+      ],
+      "TransferItems": [
+        "choice"
+      ]
+    },
+    "events": {
+      "ItemProduced": [
+        "cue"
+      ],
+      "ScoreChanged": [
+        "cue"
+      ]
+    },
+    "data": {
+      "Queues": [
+        "hud"
+      ],
+      "Machines": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "id": "kitchen-setup",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'round'"
+      },
+      "order": 1,
+      "copy": false,
+      "reads": [
+        "GameRules"
+      ],
+      "sends": [
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "round"
+          },
+          "expr": {
+            "seconds": "default(GameRules.roundSeconds, 180)"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "machines",
+            "seconds": 1,
+            "every": 1,
+            "data": "1"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "orders",
+            "seconds": 10,
+            "every": 10
+          }
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "combo",
+            "value": 0
+          }
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "ordersServed",
+            "value": 0
+          }
+        },
+        {
+          "send": "Enqueue",
+          "set": {
+            "holder": "game",
+            "queue": "orders",
+            "defId": "onion_soup",
+            "cost": 1
+          }
+        }
+      ],
+      "line": "When a kitchen round opens, start the level countdown, the 1s machine tick, the 10s order arrival timer, reset combo/served tallies, and enqueue the opening order."
+    },
+    {
+      "id": "chop-ingredient",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags",
+          "Inventories"
+        ],
+        "test": "hasTag(event.entityId, 'cuttingBoard') and count(default(Inventories[event.entityId].slots, [])) > 0"
+      },
+      "copy": false,
+      "reads": [
+        "Inventories"
+      ],
+      "send": "SetItemState",
+      "set": {
+        "state": "chopped"
+      },
+      "map": {
+        "containerId": "event.entityId",
+        "slot": "first(Inventories[event.entityId].slots).itemId"
+      },
+      "line": "Finishing a held Interact at a cutting board marks the ingredient on it as chopped."
+    },
+    {
+      "id": "wash-plate",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags",
+          "Inventories"
+        ],
+        "test": "hasTag(event.entityId, 'sink') and sum(where(default(Inventories[event.entityId].slots, []), 'itemId', 'dirty_plate').count) > 0"
+      },
+      "copy": false,
+      "sends": [
+        {
+          "send": "RemoveItem",
+          "set": {
+            "itemId": "dirty_plate",
+            "count": 1
+          },
+          "map": {
+            "containerId": "event.entityId"
+          }
+        },
+        {
+          "send": "AddItem",
+          "set": {
+            "itemId": "clean_plate",
+            "count": 1
+          },
+          "map": {
+            "containerId": "event.entityId"
+          }
+        }
+      ],
+      "line": "Finishing a held Interact at a sink washes one dirty plate into a clean plate."
+    },
+    {
+      "id": "start-burn-timer",
+      "on": "ItemProduced",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'stove')"
+      },
+      "copy": false,
+      "reads": [
+        "GameRules"
+      ],
+      "send": "StartTimer",
+      "set": {
+        "name": "burn"
+      },
+      "map": {
+        "for": "event.entityId"
+      },
+      "expr": {
+        "seconds": "default(GameRules.tuning.burnSeconds, 8)"
+      },
+      "line": "When a stove finishes cooking a dish, start its burn countdown."
+    },
+    {
+      "id": "cancel-burn-timer",
+      "on": "ItemsTransferred",
+      "if": {
+        "reads": [
+          "Timers"
+        ],
+        "test": "exists(Timers['burn'][event.from])"
+      },
+      "copy": false,
+      "send": "CancelTimer",
+      "set": {
+        "name": "burn"
+      },
+      "map": {
+        "for": "event.from"
+      },
+      "line": "Taking the cooked dish out of a stove cancels its burn timer."
+    },
+    {
+      "id": "food-burns",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [
+          "Inventories"
+        ],
+        "test": "event.name == 'burn' and count(default(Inventories[event.for].slots, [])) > 0"
+      },
+      "copy": false,
+      "reads": [
+        "Inventories"
+      ],
+      "sends": [
+        {
+          "send": "SetItemState",
+          "set": {
+            "state": "burnt"
+          },
+          "map": {
+            "containerId": "event.for",
+            "slot": "first(Inventories[event.for].slots).itemId"
+          }
+        },
+        {
+          "send": "SetHazardActive",
+          "set": {
+            "active": true
+          },
+          "map": {
+            "entityId": "event.for"
+          }
+        }
+      ],
+      "line": "When a stove's burn timer expires, the dish burns and activates a kitchen fire hazard on that stove."
+    },
+    {
+      "id": "extinguish-fire",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'fire')"
+      },
+      "copy": false,
+      "send": "SetHazardActive",
+      "set": {
+        "active": false
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "line": "Using the fire extinguisher (Interact) on a burning station puts out the fire hazard."
+    },
+    {
+      "id": "serve-dish",
+      "on": "ItemsTransferred",
+      "if": {
+        "reads": [
+          "Tags",
+          "Queues"
+        ],
+        "test": "hasTag(event.to, 'servingCounter') and has(default(Queues['game']['orders'].items, []), event.itemId)"
+      },
+      "let": {
+        "idx": "indexOf(Queues['game']['orders'].items, event.itemId)",
+        "combo": "if(idx == 0, default(Tallies['game']['combo'].value, 0) + 1, 0)",
+        "tip": "min(combo, 4) * default(GameRules.tuning.tipStep, 8)",
+        "base": "default(ItemDefs[event.itemId].sellPrice, 60)"
+      },
+      "reads": [
+        "Queues",
+        "Tallies",
+        "GameRules",
+        "ItemDefs"
+      ],
+      "copy": false,
+      "sends": [
+        {
+          "send": "CancelQueued",
+          "set": {
+            "holder": "game",
+            "queue": "orders"
+          },
+          "expr": {
+            "index": "idx"
+          }
+        },
+        {
+          "send": "RemoveItem",
+          "set": {
+            "count": 1
+          },
+          "map": {
+            "containerId": "event.to",
+            "itemId": "event.itemId"
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "set": {
+            "who": "game",
+            "reason": "order served"
+          },
+          "expr": {
+            "points": "base + tip"
+          }
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "combo"
+          },
+          "expr": {
+            "value": "combo"
+          }
+        },
+        {
+          "send": "AddTally",
+          "set": {
+            "for": "game",
+            "name": "ordersServed",
+            "amount": 1
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "plateReturn"
+          },
+          "map": {
+            "for": "event.to"
+          },
+          "expr": {
+            "seconds": "default(GameRules.tuning.plateReturnSeconds, 4)"
+          }
+        }
+      ],
+      "line": "Delivering a matching dish to the serving counter removes that order from the queue, awards base points plus streak tip (when serving the front order), increments ordersServed, and schedules a dirty plate return."
+    },
+    {
+      "id": "return-dirty-plate",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'plateReturn'"
+      },
+      "copy": false,
+      "send": "AddItem",
+      "set": {
+        "containerId": "plate_return",
+        "itemId": "dirty_plate",
+        "count": 1
+      },
+      "line": "A served plate returns as a dirty plate at the plate return counter."
+    },
+    {
+      "id": "spawn-order",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [
+          "Outcome",
+          "Queues",
+          "GameRules"
+        ],
+        "test": "event.name == 'orders' and count(Outcome) == 0 and count(default(Queues['game']['orders'].items, [])) < default(GameRules.tuning.maxOrders, 5)"
+      },
+      "copy": false,
+      "send": "Enqueue",
+      "set": {
+        "holder": "game",
+        "queue": "orders",
+        "defId": "onion_soup",
+        "cost": 1
+      },
+      "line": "Every order interval while the round is active and below maxOrders, enqueue a new customer order."
+    },
+    {
+      "id": "throw-item",
+      "on": "ItemDropped",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.containerId, 'chef')"
+      },
+      "copy": false,
+      "send": "ApplyForce",
+      "set": {
+        "force": "throw"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "line": "Dropping an ingredient from a chef's hand applies a throw impulse to the world item."
+    },
+    {
+      "use": "hazards.kill",
+      "map": {
+        "entityId": "event.victim",
+        "cause": "event.hazardId",
+        "by": "event.entityId"
+      },
+      "copy": false,
+      "line": "Touching a deadly kitchen hazard kills the victim chef."
+    },
+    {
+      "use": "spawning.respawn",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'chef')"
+      },
+      "set": {
+        "at": "kitchen_spawn",
+        "owner": "p1"
+      },
+      "copy": [
+        "defId"
+      ],
+      "line": "A chef killed by a kitchen hazard respawns at the kitchen spawn point."
+    },
+    {
+      "id": "save-level-best",
+      "on": "OutcomeReached",
+      "if": {
+        "reads": [
+          "Scores",
+          "LevelState"
+        ],
+        "test": "event.winner == 'game'"
+      },
+      "order": 1,
+      "copy": false,
+      "reads": [
+        "Scores",
+        "LevelState"
+      ],
+      "sends": [
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "machines"
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "orders"
+          }
+        },
+        {
+          "send": "SetTally",
+          "set": {
+            "for": "game",
+            "name": "levelScore"
+          },
+          "map": {
+            "key": "LevelState['main'].levelId",
+            "value": "default(Scores['game'].points, 0)"
+          }
+        },
+        {
+          "send": "RecordBest",
+          "set": {
+            "for": "game",
+            "name": "levelScore"
+          },
+          "map": {
+            "key": "LevelState['main'].levelId"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "map": {
+            "levelId": "LevelState['main'].levelId"
+          }
+        }
+      ],
+      "line": "When the round timer ends, stop kitchen timers, record the best score for the level, and mark the level completed."
+    },
+    {
+      "id": "start-burn-timer",
+      "on": "ItemProduced",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'stove')"
+      },
+      "copy": false,
+      "reads": [
+        "GameRules"
+      ],
+      "sends": [
+        {
+          "send": "SetRecipe",
+          "set": {
+            "recipeId": ""
+          },
+          "map": {
+            "entityId": "event.entityId"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "burn"
+          },
+          "map": {
+            "for": "event.entityId"
+          },
+          "expr": {
+            "seconds": "default(GameRules.tuning.burnSeconds, 8)"
+          }
+        }
+      ],
+      "line": "When a stove finishes cooking a dish, stop the stove's cooking recipe and start its burn countdown."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Kitchen round start, chopping at a cutting board, and hand-crafting a salad",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 180,
+          "tuning": {
+            "maxOrders": 5
+          }
+        },
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        },
+        "EntityRegistry": [
+          {
+            "entityId": "chef1",
+            "defId": "chef",
+            "owner": "p1"
+          },
+          {
+            "entityId": "board1",
+            "defId": "cutting_board",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "board1",
+            "tags": [
+              "cuttingBoard"
+            ]
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "cutting_board",
+            "holdSeconds": 2.5
+          }
+        ],
+        "WorldItems": [
+          {
+            "entityId": "w_tomato",
+            "itemId": "tomato",
+            "count": 1,
+            "state": "raw",
+            "heldBy": ""
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "chef1",
+            "slots": [
+              {
+                "itemId": "lettuce",
+                "count": 1,
+                "state": "chopped"
+              }
+            ]
+          },
+          {
+            "containerId": "board1",
+            "slots": []
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "tomato_salad",
+            "inputs": [
+              {
+                "itemId": "tomato",
+                "count": 1
+              },
+              {
+                "itemId": "lettuce",
+                "count": 1
+              }
+            ],
+            "outputs": [
+              {
+                "itemId": "tomato_salad",
+                "count": 1
+              }
+            ],
+            "seconds": 0,
+            "requires": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "1-1"
+          }
+        },
+        {
+          "send": "PickUpItem",
+          "fields": {
+            "entityId": "w_tomato",
+            "containerId": "chef1"
+          }
+        },
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "chef1",
+                "to": "board1",
+                "itemId": "tomato",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "board1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 2.5
+        },
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "board1",
+                "to": "chef1",
+                "itemId": "tomato",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "send": "Craft",
+          "fields": {
+            "containerId": "chef1",
+            "recipeId": "burger",
+            "count": 1
+          }
+        },
+        {
+          "send": "Craft",
+          "fields": {
+            "containerId": "chef1",
+            "recipeId": "tomato_salad",
+            "count": 1
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "1-1"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "1-1"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "round",
+            "seconds": 180
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "game",
+            "queue": "orders",
+            "defId": "onion_soup"
+          }
+        },
+        {
+          "send": "SetItemState",
+          "fields": {
+            "containerId": "board1",
+            "slot": "tomato",
+            "state": "chopped"
+          }
+        },
+        {
+          "send": "Craft",
+          "fields": {
+            "containerId": "chef1",
+            "recipeId": "burger"
+          },
+          "refused": true
+        },
+        {
+          "send": "Craft",
+          "fields": {
+            "containerId": "chef1",
+            "recipeId": "tomato_salad"
+          },
+          "refused": false
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "1-1"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "1-1"
+          }
+        },
+        {
+          "id": "ItemPickedUp",
+          "payload": {
+            "containerId": "chef1",
+            "itemId": "tomato"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "board1"
+          }
+        },
+        {
+          "id": "ItemStateChanged",
+          "payload": {
+            "containerId": "board1",
+            "slot": "tomato",
+            "state": "chopped"
+          }
+        },
+        {
+          "id": "ItemProduced",
+          "payload": {
+            "entityId": "chef1",
+            "itemId": "tomato_salad"
+          }
+        }
+      ],
+      "expectState": [
+        "sum(where(Inventories['chef1'].slots, 'itemId', 'tomato_salad').count) == 1",
+        "Tallies['game']['combo'].value == 0",
+        "first(Queues['game']['orders'].items) == 'onion_soup'",
+        "ClockState.now == 2.5"
+      ]
+    },
+    {
+      "name": "Cooking onion soup in a stove pot, overcooking into a kitchen fire, and extinguishing it",
+      "state": {
+        "GameRules": {
+          "tuning": {
+            "burnSeconds": 8
+          }
+        },
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        },
+        "EntityRegistry": [
+          {
+            "entityId": "pot1",
+            "defId": "stove_pot",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "pot1",
+            "tags": [
+              "stove",
+              "fire"
+            ]
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "stove_pot",
+            "holdSeconds": 1.5
+          }
+        ],
+        "StructureDefs": [
+          {
+            "structureId": "stove_pot",
+            "tuning": {
+              "craftSpeed": 1
+            }
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "pot1",
+            "structureId": "stove_pot"
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "onion_soup",
+            "inputs": [
+              {
+                "itemId": "onion",
+                "count": 3
+              }
+            ],
+            "outputs": [
+              {
+                "itemId": "onion_soup",
+                "count": 1
+              }
+            ],
+            "seconds": 4,
+            "requires": []
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "chef1",
+            "slots": [
+              {
+                "itemId": "onion",
+                "count": 3,
+                "state": "chopped"
+              }
+            ]
+          },
+          {
+            "containerId": "pot1",
+            "slots": []
+          }
+        ],
+        "Timers": [
+          {
+            "name": "machines",
+            "endsAt": 1,
+            "every": 1,
+            "paused": false,
+            "for": "",
+            "data": "1",
+            "clock": "game",
+            "scope": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "chef1",
+                "to": "pot1",
+                "itemId": "onion",
+                "count": 3
+              }
+            ]
+          }
+        },
+        {
+          "send": "SetRecipe",
+          "fields": {
+            "entityId": "pot1",
+            "recipeId": "onion_soup"
+          }
+        },
+        {
+          "wait": 4
+        },
+        {
+          "wait": 8
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "pot1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 1.5
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetRecipe",
+          "fields": {
+            "entityId": "pot1",
+            "recipeId": "onion_soup"
+          }
+        },
+        {
+          "send": "RunMachines"
+        },
+        {
+          "send": "SetRecipe",
+          "fields": {
+            "entityId": "pot1",
+            "recipeId": ""
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "burn",
+            "for": "pot1",
+            "seconds": 8
+          }
+        },
+        {
+          "send": "SetItemState",
+          "fields": {
+            "containerId": "pot1",
+            "slot": "onion",
+            "state": "burnt"
+          }
+        },
+        {
+          "send": "SetHazardActive",
+          "fields": {
+            "entityId": "pot1",
+            "active": true
+          }
+        },
+        {
+          "send": "SetHazardActive",
+          "fields": {
+            "entityId": "pot1",
+            "active": false
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemsTransferred",
+          "payload": {
+            "from": "chef1",
+            "to": "pot1",
+            "itemId": "onion",
+            "count": 3
+          }
+        },
+        {
+          "id": "ItemProduced",
+          "payload": {
+            "entityId": "pot1",
+            "itemId": "onion_soup"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "burn",
+            "for": "pot1"
+          }
+        },
+        {
+          "id": "ItemStateChanged",
+          "payload": {
+            "containerId": "pot1",
+            "slot": "onion",
+            "state": "burnt"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "pot1"
+          }
+        }
+      ],
+      "expectState": [
+        "first(Inventories['pot1'].slots).state == 'burnt'",
+        "not exists(Timers['burn'])",
+        "Machines['pot1'].made == 1",
+        "ClockState.now == 13.5"
+      ]
+    },
+    {
+      "name": "Serving orders from the queue for combo tips, returning dirty plates, and washing them at the sink",
+      "state": {
+        "GameRules": {
+          "tuning": {
+            "tipStep": 8,
+            "plateReturnSeconds": 4
+          }
+        },
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        },
+        "Queues": [
+          {
+            "holder": "game",
+            "queue": "orders",
+            "items": [
+              "onion_soup",
+              "tomato_salad"
+            ],
+            "limit": 5
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "sink1",
+            "defId": "sink",
+            "owner": ""
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "sink",
+            "holdSeconds": 2
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "counter1",
+            "tags": [
+              "servingCounter"
+            ]
+          },
+          {
+            "entityId": "sink1",
+            "tags": [
+              "sink"
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "onion_soup",
+            "sellPrice": 60
+          },
+          {
+            "itemId": "tomato_salad",
+            "sellPrice": 50
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "chef1",
+            "slots": [
+              {
+                "itemId": "onion_soup",
+                "count": 1
+              },
+              {
+                "itemId": "tomato_salad",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "containerId": "counter1",
+            "slots": []
+          },
+          {
+            "containerId": "plate_return",
+            "slots": []
+          },
+          {
+            "containerId": "sink1",
+            "slots": []
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "combo",
+            "value": 0
+          },
+          {
+            "for": "game",
+            "name": "ordersServed",
+            "value": 0
+          }
+        ],
+        "Scores": [
+          {
+            "who": "game",
+            "points": 0
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "chef1",
+                "to": "counter1",
+                "itemId": "burger",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "chef1",
+                "to": "counter1",
+                "itemId": "onion_soup",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "chef1",
+                "to": "counter1",
+                "itemId": "tomato_salad",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "wait": 4
+        },
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "plate_return",
+                "to": "sink1",
+                "itemId": "dirty_plate",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "sink1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 2
+        }
+      ],
+      "expect": [
+        {
+          "send": "TransferItems",
+          "refused": true
+        },
+        {
+          "send": "CancelQueued",
+          "fields": {
+            "holder": "game",
+            "queue": "orders",
+            "index": 0
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 68,
+            "reason": "order served"
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "game",
+            "points": 66,
+            "reason": "order served"
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "plate_return",
+            "itemId": "dirty_plate",
+            "count": 1
+          }
+        },
+        {
+          "send": "RemoveItem",
+          "fields": {
+            "containerId": "sink1",
+            "itemId": "dirty_plate",
+            "count": 1
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "sink1",
+            "itemId": "clean_plate",
+            "count": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 68,
+            "previous": 0
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "game",
+            "points": 134,
+            "previous": 68
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "plateReturn",
+            "for": "counter1"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "sink1"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "sink1",
+            "itemId": "clean_plate",
+            "count": 1
+          }
+        }
+      ],
+      "expectState": [
+        "Scores['game'].points == 134",
+        "Tallies['game']['combo'].value == 2",
+        "Tallies['game']['ordersServed'].value == 2",
+        "count(Queues['game']['orders'].items) == 0",
+        "sum(where(Inventories['sink1'].slots, 'itemId', 'clean_plate').count) == 1",
+        "sum(where(Inventories['sink1'].slots, 'itemId', 'dirty_plate').count) == 0"
+      ]
+    },
+    {
+      "name": "Throwing an ingredient with DropItem and ApplyForce, plus chef dash",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "chef1"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "chef2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "chef1",
+            "defId": "chef",
+            "owner": "p1"
+          },
+          {
+            "entityId": "chef2",
+            "defId": "chef",
+            "owner": "p2"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "chef",
+            "movementProfile": "chef",
+            "startTags": [
+              "chef"
+            ]
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "chef",
+            "rule": "move-character",
+            "actions": {
+              "dash": {
+                "resource": "dash"
+              }
+            }
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "chef1",
+            "resources": {
+              "dash": 1
+            },
+            "moveState": "idle"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "chef1",
+            "tags": [
+              "chef"
+            ]
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "chef1",
+            "slots": [
+              {
+                "itemId": "onion",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "containerId": "chef2",
+            "slots": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "chef1",
+            "action": "dash",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "chef1",
+            "action": "dash",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "DropItem",
+          "fields": {
+            "containerId": "chef1",
+            "itemId": "onion",
+            "count": 1,
+            "at": "3,4"
+          }
+        },
+        {
+          "send": "PickUpItem",
+          "fields": {
+            "entityId": "item#1",
+            "containerId": "chef2"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "chef1",
+            "action": "dash"
+          },
+          "refused": false
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "chef1",
+            "action": "dash"
+          },
+          "refused": true
+        },
+        {
+          "send": "DropItem",
+          "fields": {
+            "containerId": "chef1",
+            "itemId": "onion"
+          }
+        },
+        {
+          "send": "ApplyForce",
+          "fields": {
+            "entityId": "item#1",
+            "force": "throw"
+          }
+        },
+        {
+          "send": "PickUpItem",
+          "fields": {
+            "entityId": "item#1",
+            "containerId": "chef2"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "MoveStateChanged",
+          "payload": {
+            "entityId": "chef1",
+            "from": "idle",
+            "to": "dash"
+          }
+        },
+        {
+          "id": "ItemDropped",
+          "payload": {
+            "containerId": "chef1",
+            "itemId": "onion",
+            "entityId": "item#1"
+          }
+        },
+        {
+          "id": "ItemPickedUp",
+          "payload": {
+            "containerId": "chef2",
+            "itemId": "onion",
+            "entityId": "item#1"
+          }
+        }
+      ],
+      "expectState": [
+        "Motion['chef1'].resources.dash == 0",
+        "sum(where(Inventories['chef2'].slots, 'itemId', 'onion').count) == 1",
+        "not exists(WorldItems['item#1'])"
+      ]
+    },
+    {
+      "name": "Kitchen hazard kills a chef and spawning.respawn returns them at kitchen_spawn",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "chef1"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "chef1",
+            "defId": "chef",
+            "owner": "p1"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "chef",
+            "startTags": [
+              "chef"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "chef1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "chef1",
+            "tags": [
+              "chef"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "pit1",
+            "hazardId": "pit_fall",
+            "victim": "chef1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "chef1",
+            "cause": "pit_fall",
+            "by": "pit1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "chef1",
+            "cause": "pit_fall",
+            "by": "pit1"
+          },
+          "refused": false
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "chef",
+            "at": "kitchen_spawn",
+            "owner": "p1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "chef1"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "pit1",
+            "hazardId": "pit_fall",
+            "victim": "chef1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "chef1",
+            "by": "pit1",
+            "cause": "pit_fall",
+            "defId": "chef"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "chef#1",
+            "defId": "chef",
+            "owner": "p1"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['chef1'].alive == false",
+        "exists(EntityRegistry['chef#1'])",
+        "has(Tags['chef#1'].tags, 'chef')"
+      ]
+    },
+    {
+      "name": "Order spawning, round timer expiry, 3-star payout, and level completion",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "entityId": "chef1"
+          },
+          {
+            "playerId": "p2",
+            "entityId": "chef2"
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "1-1",
+            "loaded": true,
+            "completed": false
+          }
+        ],
+        "Scores": [
+          {
+            "who": "game",
+            "points": 420
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "game",
+            "queue": "orders",
+            "items": [
+              "onion_soup"
+            ],
+            "limit": 5
+          }
+        ],
+        "Timers": [
+          {
+            "name": "round",
+            "endsAt": 15,
+            "every": 0,
+            "paused": false,
+            "for": "",
+            "data": "",
+            "clock": "game",
+            "scope": "round"
+          },
+          {
+            "name": "orders",
+            "endsAt": 10,
+            "every": 10,
+            "paused": false,
+            "for": "",
+            "data": "",
+            "clock": "game",
+            "scope": "round"
+          },
+          {
+            "name": "machines",
+            "endsAt": 1,
+            "every": 1,
+            "paused": false,
+            "for": "",
+            "data": "1",
+            "clock": "game",
+            "scope": "round"
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        },
+        "GameRules": {
+          "roundSeconds": 180,
+          "tuning": {
+            "star1": 100,
+            "star2": 240,
+            "star3": 400,
+            "maxOrders": 5
+          }
+        },
+        "CurrencyDefs": [
+          {
+            "currency": "stars",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ]
+      },
+      "events": [
+        {
+          "wait": 10
+        },
+        {
+          "wait": 5
+        }
+      ],
+      "expect": [
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "game",
+            "queue": "orders",
+            "defId": "onion_soup"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "game",
+            "reason": "time"
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "for": "game",
+            "name": "levelScore",
+            "key": "1-1"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "1-1"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "stars",
+            "amount": 3
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p2",
+            "currency": "stars",
+            "amount": 3
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "QueueChanged",
+          "payload": {
+            "holder": "game",
+            "queue": "orders"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "round"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "game",
+            "reason": "time"
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "for": "game",
+            "name": "levelScore",
+            "best": 420,
+            "key": "1-1"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "1-1"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Queues['game']['orders'].items) == 2",
+        "Outcome.winner == 'game'",
+        "Outcome.reason == 'time'",
+        "LevelState['main'].completed == true",
+        "Wallets['p1']['stars'].amount == 3",
+        "Wallets['p2']['stars'].amount == 3",
+        "TallyBests['game']['levelScore']['1-1'].best == 420",
+        "not exists(Timers['machines'])",
+        "not exists(Timers['orders'])"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: rounds; scopes: round (one kitchen attempt); phases: map, kitchen, results. settleOrder for round: scoring, queues, tallies, progression."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "stars: start 0, keptAcross saved (earned per level via payout-table to unlock later world chapters and Kevin levels)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "chef (1-4 players, dataLifetime round, movementProfile chef, startTags [chef]); station entities (cutting_board, stove, sink, serving_counter, plate_return, bin); world item pickups."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "chef: move-character, crisp top-down movement with dash action (dash cooldown/charges) and no jump."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Campaign kitchens (1-1 Onion Kingdom, 1-2 Moving Trucks, 1-3 Hot Air Balloon, 2-1 Rapids, Kevin-1, etc.) with round duration, star thresholds, and next level."
+    },
+    {
+      "table": "StructureDefs",
+      "rows": "Kitchen stations placed in levels: cutting_board, stove_pot, stove_pan, oven, mixer, sink, serving_counter, plate_return, ingredient_crate, bin; tuning craftSpeed."
+    },
+    {
+      "table": "RecipeDefs",
+      "rows": "Cooking and assembly recipes: onion_soup (3x chopped_onion, 12s in pot), tomato_salad (chopped_lettuce + chopped_tomato, hand/plate), pepperoni_pizza (dough + tomato + cheese + pepperoni, 14s in oven), steamed_rice, sushi_roll, burger."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Raw and processed ingredients (onion, tomato, lettuce, meat, dough, cheese, fish, rice) with states [raw, chopped, cooked, burnt]; clean_plate, dirty_plate; finished dishes with sellPrice (base points)."
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "cutting_board (holdSeconds 2.5), sink (holdSeconds 2.0), fire_extinguish (holdSeconds 1.5), switch_platform (holdSeconds 0)."
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "pit_fall (instant kill/respawn), stove_fire (spreads if not extinguished), river_current."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "chef, cuttingBoard, stove, sink, servingCounter, fire, chopped, cooked, burnt."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "World chapters, Kevin secret levels, and cosmetic chef avatars unlocked by stars."
+    },
+    {
+      "table": "GameRules",
+      "rows": "roundSeconds (180), respawnSeconds (3), tuning: star1 (100), star2 (240), star3 (400), burnSeconds (8), plateReturnSeconds (4), tipStep (8), maxOrders (5)."
+    },
+    {
+      "table": "PhaseDefs",
+      "rows": "map -> kitchen -> results -> map."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "1-4 player co-op chefs & dash",
+      "to": "online + motion (MovementDefs chef) + MoveAction dash",
+      "how": "Each player controls a chef entity in a shared kitchen; MoveEntity moves them and MoveAction dash gives a burst of speed to cross kitchens or bump teammates."
+    },
+    {
+      "concept": "Carrying, picking up, dropping & throwing ingredients",
+      "to": "Inventories (1-slot chef hand & station slots) + PickUpItem / DropItem / TransferItems + ApplyForce",
+      "how": "Chefs pick up raw ingredients from crates or counters, transfer them to boards/pots/plates, or drop them with throw-item sending ApplyForce to toss ingredients across gaps."
+    },
+    {
+      "concept": "Chopping at cutting boards & washing dirty plates",
+      "to": "interaction (Interact with holdSeconds) + InteractionCompleted -> SetItemState / RemoveItem + AddItem",
+      "how": "Holding Interact at a cutting board runs the interact timer and sets the item state to chopped; holding Interact at the sink turns dirty_plate into clean_plate."
+    },
+    {
+      "concept": "Cooking in pots, pans & ovens over time",
+      "to": "production (Machines, RecipeDefs, SetRecipe, RunMachines) + Timer machines (every 1s)",
+      "how": "Putting ingredients into a stove sets its recipe; the 1s machines timer advances Machines.progress by craftSpeed / RecipeDefs.seconds and emits ItemProduced when ready."
+    },
+    {
+      "concept": "Overcooking, burning & kitchen fires",
+      "to": "Timers (burn) + SetItemState (burnt) + hazards (SetHazardActive)",
+      "how": "ItemProduced on a stove starts an 8s burn timer; transferring the dish out cancels it, while expiry marks the dish burnt and activates a fire hazard until extinguished."
+    },
+    {
+      "concept": "Dish assembly / plating",
+      "to": "production (Craft) + Inventories",
+      "how": "Combining chopped/cooked ingredients onto a clean_plate executes a hand Craft recipe to produce the finished dish item."
+    },
+    {
+      "concept": "Customer order queue",
+      "to": "queues (Queues['game']['orders']) + Enqueue + CancelQueued",
+      "how": "kitchen-setup and the 10s orders timer enqueue requested dish ids; serving a dish cancels the matching index from the queue."
+    },
+    {
+      "concept": "Serving dishes, tip combos & plate return",
+      "to": "serve-dish link on ItemsTransferred + scoring (AwardPoints) + tallies (combo, ordersServed) + return-dirty-plate",
+      "how": "Delivering a matching dish to the serving counter pays base sellPrice plus a combo tip when serving the front order, and schedules a 4s timer to return a dirty_plate."
+    },
+    {
+      "concept": "Kitchen hazards & chef respawning",
+      "to": "hazards (hazards.kill) + spawning (spawning.respawn)",
+      "how": "Falling off a moving truck or touching a hazard triggers Kill, and spawning.respawn returns the chef to the kitchen spawn point after respawnSeconds."
+    },
+    {
+      "concept": "Timed round, 1-3 star ratings & campaign unlocks",
+      "to": "win-timer + payout-table (stars) + tallies (RecordBest) + progression (WorldUnlocks)",
+      "how": "When the round timer expires, win-timer declares the outcome, payout-table awards 1-3 stars from Scores['game'].points, and save-level-best stores the level's best score."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Director, Message Bus, Flow & Clock",
+      "home": "Persistent KitchenManager GameObject (DontDestroyOnLoad) with C# event channels for Bus, StateMachine for Flow, and Time.deltaTime end-time dictionary for Timers."
+    },
+    {
+      "thing": "Online co-op & player records",
+      "home": "Unity Netcode for GameObjects (NetworkManager + Lobby/Relay); Player NetworkObject with NetworkVariables for playerId, ready, and controlled chef entityId."
+    },
+    {
+      "thing": "Chef movement, dash & physics throwing",
+      "home": "Chef prefab with NetworkObject, CharacterController/Rigidbody, PlayerInput (Input System actions for Move, Dash, Grab/Drop, Chop/Throw), and NetworkTransform."
+    },
+    {
+      "thing": "Kitchen stations, inventories & production",
+      "home": "Station prefabs (CuttingBoard, Stove, Sink, ServingCounter, Crate) with MonoBehaviour NetworkBehaviours holding slot NetworkVariables, progress bars, and trigger colliders."
+    },
+    {
+      "thing": "Thrown ingredients & world items",
+      "home": "Pooled WorldItem prefabs with Rigidbody + Collider; server-authoritative impulse on DropItem/ApplyForce and trigger overlap detection for catching or landing in pots."
+    },
+    {
+      "thing": "Content tables (RecipeDefs, LevelDefs, ItemDefs, StructureDefs, HazardDefs)",
+      "home": "ScriptableObject assets loaded via Addressables per kitchen scene."
+    },
+    {
+      "thing": "HUD (order queue tickets, round timer, score, combo, station progress) & Menus",
+      "home": "uGUI Canvas / UI Toolkit document observing Queues, Timers, Scores, Machines, and Outcome; world-space progress sliders above chopping boards, stoves, and sinks."
+    },
+    {
+      "thing": "Fixed camera, audio & VFX cues",
+      "home": "Cinemachine Virtual Camera framed to the kitchen bounds; AudioSource + ParticleSystem listeners reacting to ItemProduced, ScoreChanged, HazardTriggered, and TimerExpired."
+    },
+    {
+      "thing": "Saved campaign progress & high scores",
+      "home": "Local JSON save file (Application.persistentDataPath) and platform Cloud Save storing Profile, WorldUnlocks, and TallyBests per level."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 78,
+    "verdict": "fits",
+    "summary": "Overcooked! 2 fits Forge v1.2's modular architecture with 0 extensions, 0 checker errors, and all 6 scenarios passing by combining production, queues, interaction, inventory, hazards, tallies, and win-timer/payout-table. However, the core cooking, order-patience, and throwing loops strain against v1.2's abstractions because RunMachines does not consume or output Inventories, Queues lack per-order timers, and SetHazardActive has no dry-run effect.",
+    "strengths": [
+      "17 built-in modules cover the entire co-op kitchen loop—from lobby/round flow and top-down dash movement to chopping holds, cooking timers, FIFO order queues, combo tips, dirty plate returns, hazard respawns, and 1-3 star payouts—without needing any custom extensions.",
+      "linkFormat's `let`, `sends`, and expression functions (`indexOf`, `hasTag`, `where`, `sum`, `default`) cleanly express Overcooked! 2's front-of-queue combo tip calculation and multi-step dish serving in a single atomic link (`serve-dish`).",
+      "v1.2's `CancelQueued` (by index), `DropItem`/`PickUpItem`, `RecordBest`, and `payout-table` with `GameRules.tuning` allow all 14 content tables to be tuned and verified with 0 problems."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves round initialization (`levels.open-scope` -> `kitchen-setup`), world item pickup (`PickUpItem`), held chopping (`Interact` + 2.5s wait -> `SetItemState` to `chopped`), and hand-crafting a `tomato_salad` (`Craft` with `refused: true` when missing ingredients for a `burger`).",
+      "Scenario 2 proves timed machine cooking (`SetRecipe` + 1s `machines` timer -> `RunMachines` -> `ItemProduced`), clearing `Machines.recipe` via `SetRecipe` to prevent infinite re-cooking, starting the 8s `burn` timer, burning the dish on `TimerExpired`, and extinguishing the fire hazard (`Interact` -> `SetHazardActive`).",
+      "Scenario 3 proves serving dishes against `Queues['game']['orders']` (`ItemsTransferred` -> `CancelQueued` + `AwardPoints` with combo tip + `SetTally`/`AddTally`), scheduled `dirty_plate` return (`plateReturn` timer -> `AddItem`), and washing at the sink (`Interact` -> `RemoveItem` + `AddItem`).",
+      "Scenario 4 proves chef dash resource spending and refusal at 0 (`MoveAction`), plus tossing an ingredient (`DropItem` -> `throw-item` sending `ApplyForce` -> `PickUpItem` by a second chef).",
+      "Scenario 5 proves deadly kitchen hazards (`HazardTriggered` -> `Kill`) with dead-entity kill refusal and automatic chef respawn (`spawning.respawn` -> `SpawnEntity` with `EntityDefs.startTags`).",
+      "Scenario 6 proves periodic order spawning (`orders` timer -> `Enqueue` capped by `maxOrders`), round timer expiry (`win-timer` -> `DeclareOutcome`), 3-star `payout-table` rewards (`GrantCurrency`), `RecordBest`, `CompleteLevel`, and round-scope cleanup of `Timers`."
+    ],
+    "gaps": [
+      "Production `RunMachines` does not consume `RecipeDefs.inputs` from `Inventories`, does not place `RecipeDefs.outputs` into `Inventories`, and does not clear `Machines.recipe` upon completion. Shown by Scenario 2 ('Cooking onion soup in a stove pot, overcooking into a kitchen fire, and extinguishing it'), where `start-burn-timer` had to send `SetRecipe` with `\"\"` on `ItemProduced` to stop endless re-cooking, and `pot1` retained `onion` instead of `onion_soup`.",
+      "`Queues` items have no per-item timer, patience decay, or expiration penalty. Shown by Scenario 3 ('Serving orders from the queue...') and Scenario 6 ('Order spawning, round timer expiry...'), where customer orders sit in `Queues['game']['orders']` indefinitely without individual countdowns or failed-order score deductions.",
+      "`SetHazardActive` has no `effect` in `core.json` (opaque in dry-run), so `HazardState` is never updated when a stove catches fire or is extinguished. Shown by Scenario 2, where `SetHazardActive` is verified as sent but `expectState` cannot assert `HazardState['pot1'].active == false`.",
+      "`Interact` does not check `Tags` for `blockedBy` or required held items (e.g., holding a fire extinguisher) and does not scale `holdSeconds` by multiple cooperating chefs, despite `InteractionDefs` declaring `players needed at once`. Shown by Scenario 1 and Scenario 2.",
+      "`ApplyForce` only records `Motion.lastForce` without projectile trajectory or trigger-overlap catching, so throwing ingredients into pots or across gaps cannot be simulated in dry-run. Shown by Scenario 4 ('Throwing an ingredient with DropItem and ApplyForce, plus chef dash'), which must send `PickUpItem` manually.",
+      "`payout-table` reads global `GameRules.tuning` rather than per-level or per-player-count star thresholds in `LevelDefs.rulesOverride`. Shown by Scenario 6, where 3-star thresholds had to be duplicated into `GameRules.tuning`.",
+      "`spawning.respawn` has no built-in respawn delay timer (using `GameRules.respawnSeconds`) and `Died` does not carry `owner`, forcing `spawning.respawn` in Scenario 5 to hardcode `owner: \"p1\"` and spawn immediately.",
+      "Unity engine-mapping problem: `Inventories` is marked `authority: \"owner\"` in `core.json` and `homes` maps `keyedBy: \"entity\"` to `\"Component on the GameObject\"`, which in Unity Netcode for GameObjects (`NetworkVariable`) would hide shared kitchen station contents (pots, cutting boards, counters) from co-op teammates unless overridden to `replicated`; additionally, Unity's `partial` support for `prediction` makes responsive network physics for thrown ingredients (`physics-ball`) and moving kitchen platforms require custom client prediction."
+    ],
+    "recommendations": [
+      "production / RunMachines: Add optional input consumption from and output insertion into `Inventories[entityId].slots`, and auto-clear `Machines.recipe` (or add a `continuous: false` flag on `RecipeDefs`) so single-batch cooking stations do not loop infinitely.",
+      "queues: Add optional `ttl` / `expiresAt` per queued item and a `QueueItemExpired` event so timed order queues can model patience bars and expiration penalties.",
+      "hazards / SetHazardActive: Give `SetHazardActive` a model `effect` that upserts `HazardState` and emits a `HazardStateChanged` event so fire creation and extinguishing are testable in `expectState`.",
+      "interaction / Interact: Support `InteractionDefs.requiresItem` / `blockedBy` tags and multi-chef speed scaling when multiple players hold `Interact` on the same station.",
+      "win / payout-table & spawning.respawn: Allow `payout-table` expressions to read `LevelDefs[LevelState['main'].levelId].rulesOverride`, and update `spawning.respawn` to honor `GameRules.respawnSeconds` via a `respawn` timer and read `EntityRegistry[event.entityId].owner`.",
+      "data / Inventories & Unity ports: Support `authorityBy` on `Inventories` (e.g., `replicated` for station entities, `owner` for private chests) so Unity NGO `NetworkVariable` permissions match co-op shared-station visibility."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Co-op chaotic time-management / kitchen sim",
+      "signatureMechanics": [
+        "Shared-kitchen station interaction (chopping, washing, extinguishing) with timed holds",
+        "Time-sensitive cooking production with overcooking and burn hazards",
+        "Live customer order queue with FIFO combo tips and dirty plate return loop",
+        "Single-slot carrying, dropping, and physics-based throwing between players",
+        "Timed rounds with 1-3 star score thresholds and campaign level progression"
+      ],
+      "modulesThatMatter": [
+        "online",
+        "motion",
+        "interaction",
+        "inventory",
+        "production",
+        "queues",
+        "hazards",
+        "spawning",
+        "scoring",
+        "tallies",
+        "economy",
+        "levels",
+        "win",
+        "win-timer",
+        "payout-table"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do 1 to 4 players share one screen locally or cooperate online in real time?",
+        "Do players pick up, carry, drop, and throw items between stations and teammates?",
+        "Do stations transform ingredients over time (cooking, brewing) and burn if left unattended?",
+        "Do timed customer orders arrive in a queue and award bonus tips for serving in order?",
+        "Does each level run on a countdown timer and award 1 to 3 stars from the final score?",
+        "Can hazards (fires, pits, moving platforms) block stations or knock out players until they respawn?"
+      ],
+      "missingSettings": [
+        "Local+online hybrid couch co-op / shared-controller split-pad input mode (settings.players lacks a hybrid couch+online option and capabilities lacks local-coop)",
+        "Player-count scaling mode (adjusting star thresholds and order arrival rates for 1 vs 2-4 players)",
+        "Dynamic level layout / moving-platform mode (static kitchens vs shifting trucks, rafts, or portals)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "rounds",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "scoring",
+            "queues",
+            "tallies",
+            "progression"
+          ]
+        },
+        "phases": [
+          "map",
+          "kitchen",
+          "results"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "stars",
+        "start": 0,
+        "max": 135,
+        "keptAcross": "saved"
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "chef",
+        "prefab": "ChefPrefab",
+        "startTags": [
+          "chef"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "chef",
+        "poolSize": 4
+      },
+      {
+        "defId": "cutting_board",
+        "prefab": "CuttingBoardPrefab",
+        "startTags": [
+          "cuttingBoard"
+        ],
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "stove_pot",
+        "prefab": "StovePotPrefab",
+        "startTags": [
+          "stove"
+        ],
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "stove_pan",
+        "prefab": "StovePanPrefab",
+        "startTags": [
+          "stove"
+        ],
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "oven",
+        "prefab": "OvenPrefab",
+        "startTags": [
+          "stove"
+        ],
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "sink",
+        "prefab": "SinkPrefab",
+        "startTags": [
+          "sink"
+        ],
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "serving_counter",
+        "prefab": "ServingCounterPrefab",
+        "startTags": [
+          "servingCounter"
+        ],
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "plate_return",
+        "prefab": "PlateReturnPrefab",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "world_item",
+        "prefab": "WorldItemPrefab",
+        "dataLifetime": "entity",
+        "poolSize": 32
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "chef",
+        "rule": "move-character",
+        "speed": 5.5,
+        "accel": 40,
+        "jump": 0,
+        "dash": 12,
+        "actions": {
+          "dash": {
+            "resource": "dash"
+          }
+        },
+        "tuning": {
+          "dashCooldown": 0.6,
+          "dashDuration": 0.18
+        }
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "1-1",
+        "map": "kitchen_1_1_onion_kingdom",
+        "next": "1-2",
+        "rulesOverride": {
+          "roundSeconds": 180,
+          "star1": 100,
+          "star2": 240,
+          "star3": 400
+        },
+        "tags": [
+          "world-1",
+          "campaign"
+        ]
+      },
+      {
+        "levelId": "1-2",
+        "map": "kitchen_1_2_moving_trucks",
+        "next": "1-3",
+        "rulesOverride": {
+          "roundSeconds": 180,
+          "star1": 120,
+          "star2": 280,
+          "star3": 440
+        },
+        "tags": [
+          "world-1",
+          "moving-platform"
+        ]
+      },
+      {
+        "levelId": "1-3",
+        "map": "kitchen_1_3_hot_air_balloon",
+        "next": "2-1",
+        "rulesOverride": {
+          "roundSeconds": 180,
+          "star1": 140,
+          "star2": 300,
+          "star3": 480
+        },
+        "tags": [
+          "world-1",
+          "dynamic-layout"
+        ]
+      },
+      {
+        "levelId": "2-1",
+        "map": "kitchen_2_1_rapids",
+        "next": "kevin-1",
+        "rulesOverride": {
+          "roundSeconds": 180,
+          "star1": 160,
+          "star2": 320,
+          "star3": 500
+        },
+        "tags": [
+          "world-2",
+          "river-hazard"
+        ]
+      },
+      {
+        "levelId": "kevin-1",
+        "map": "kitchen_kevin_1",
+        "next": "2-2",
+        "rulesOverride": {
+          "roundSeconds": 180,
+          "star1": 200,
+          "star2": 360,
+          "star3": 560
+        },
+        "tags": [
+          "secret",
+          "kevin"
+        ]
+      }
+    ],
+    "StructureDefs": [
+      {
+        "structureId": "cutting_board",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 0,
+        "entityDef": "cutting_board"
+      },
+      {
+        "structureId": "stove_pot",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 0,
+        "entityDef": "stove_pot",
+        "tuning": {
+          "craftSpeed": 1
+        }
+      },
+      {
+        "structureId": "stove_pan",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 0,
+        "entityDef": "stove_pan",
+        "tuning": {
+          "craftSpeed": 1
+        }
+      },
+      {
+        "structureId": "oven",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 0,
+        "entityDef": "oven",
+        "tuning": {
+          "craftSpeed": 1
+        }
+      },
+      {
+        "structureId": "sink",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 0,
+        "entityDef": "sink"
+      },
+      {
+        "structureId": "serving_counter",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 0,
+        "entityDef": "serving_counter"
+      },
+      {
+        "structureId": "plate_return",
+        "footprint": [
+          "0,0"
+        ],
+        "cost": 0,
+        "entityDef": "plate_return"
+      }
+    ],
+    "RecipeDefs": [
+      {
+        "recipeId": "onion_soup",
+        "inputs": [
+          {
+            "itemId": "onion",
+            "count": 3
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "onion_soup",
+            "count": 1
+          }
+        ],
+        "seconds": 4,
+        "where": "stove_pot",
+        "requires": []
+      },
+      {
+        "recipeId": "tomato_salad",
+        "inputs": [
+          {
+            "itemId": "tomato",
+            "count": 1
+          },
+          {
+            "itemId": "lettuce",
+            "count": 1
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "tomato_salad",
+            "count": 1
+          }
+        ],
+        "seconds": 0,
+        "where": "hand",
+        "requires": []
+      },
+      {
+        "recipeId": "burger",
+        "inputs": [
+          {
+            "itemId": "meat",
+            "count": 1
+          },
+          {
+            "itemId": "bun",
+            "count": 1
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "burger",
+            "count": 1
+          }
+        ],
+        "seconds": 0,
+        "where": "hand",
+        "requires": []
+      },
+      {
+        "recipeId": "pepperoni_pizza",
+        "inputs": [
+          {
+            "itemId": "dough",
+            "count": 1
+          },
+          {
+            "itemId": "tomato",
+            "count": 1
+          },
+          {
+            "itemId": "cheese",
+            "count": 1
+          },
+          {
+            "itemId": "pepperoni",
+            "count": 1
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "pepperoni_pizza",
+            "count": 1
+          }
+        ],
+        "seconds": 14,
+        "where": "oven",
+        "requires": []
+      },
+      {
+        "recipeId": "steamed_rice",
+        "inputs": [
+          {
+            "itemId": "rice",
+            "count": 1
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "steamed_rice",
+            "count": 1
+          }
+        ],
+        "seconds": 8,
+        "where": "stove_pot",
+        "requires": []
+      },
+      {
+        "recipeId": "sushi_roll",
+        "inputs": [
+          {
+            "itemId": "steamed_rice",
+            "count": 1
+          },
+          {
+            "itemId": "fish",
+            "count": 1
+          },
+          {
+            "itemId": "nori",
+            "count": 1
+          }
+        ],
+        "outputs": [
+          {
+            "itemId": "sushi_roll",
+            "count": 1
+          }
+        ],
+        "seconds": 0,
+        "where": "hand",
+        "requires": []
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "onion",
+        "stack": 3,
+        "states": [
+          "raw",
+          "chopped",
+          "cooked",
+          "burnt"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "tomato",
+        "stack": 3,
+        "states": [
+          "raw",
+          "chopped",
+          "cooked",
+          "burnt"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "lettuce",
+        "stack": 3,
+        "states": [
+          "raw",
+          "chopped"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "meat",
+        "stack": 2,
+        "states": [
+          "raw",
+          "chopped",
+          "cooked",
+          "burnt"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "bun",
+        "stack": 2,
+        "states": [
+          "raw"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "dough",
+        "stack": 2,
+        "states": [
+          "raw",
+          "chopped"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "cheese",
+        "stack": 2,
+        "states": [
+          "raw",
+          "chopped"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "pepperoni",
+        "stack": 2,
+        "states": [
+          "raw",
+          "chopped"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "rice",
+        "stack": 2,
+        "states": [
+          "raw",
+          "cooked",
+          "burnt"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "fish",
+        "stack": 2,
+        "states": [
+          "raw",
+          "chopped"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "nori",
+        "stack": 2,
+        "states": [
+          "raw"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "clean_plate",
+        "stack": 1,
+        "states": [
+          "clean"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "dirty_plate",
+        "stack": 1,
+        "states": [
+          "dirty"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "onion_soup",
+        "stack": 1,
+        "states": [
+          "cooked",
+          "burnt"
+        ],
+        "sellPrice": 60,
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "tomato_salad",
+        "stack": 1,
+        "states": [
+          "cooked"
+        ],
+        "sellPrice": 50,
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "burger",
+        "stack": 1,
+        "states": [
+          "cooked"
+        ],
+        "sellPrice": 80,
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "pepperoni_pizza",
+        "stack": 1,
+        "states": [
+          "cooked",
+          "burnt"
+        ],
+        "sellPrice": 100,
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "steamed_rice",
+        "stack": 1,
+        "states": [
+          "cooked",
+          "burnt"
+        ],
+        "worldEntity": "world_item"
+      },
+      {
+        "itemId": "sushi_roll",
+        "stack": 1,
+        "states": [
+          "cooked"
+        ],
+        "sellPrice": 90,
+        "worldEntity": "world_item"
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "cutting_board",
+        "holdSeconds": 2.5,
+        "players": 1,
+        "range": 1.5,
+        "result": "SetItemState"
+      },
+      {
+        "defId": "sink",
+        "holdSeconds": 2,
+        "players": 1,
+        "range": 1.5,
+        "result": "AddItem"
+      },
+      {
+        "defId": "stove_pot",
+        "holdSeconds": 1.5,
+        "players": 1,
+        "range": 2,
+        "result": "SetHazardActive"
+      },
+      {
+        "defId": "switch_platform",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 1.5,
+        "result": "SetFlag"
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "pit_fall",
+        "effect": "instant_kill",
+        "interval": 0
+      },
+      {
+        "hazardId": "stove_fire",
+        "effect": "block_station",
+        "interval": 1
+      },
+      {
+        "hazardId": "river_current",
+        "effect": "instant_kill",
+        "interval": 0
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "chef",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "cuttingBoard",
+        "parent": "station",
+        "blocks": []
+      },
+      {
+        "tag": "stove",
+        "parent": "station",
+        "blocks": []
+      },
+      {
+        "tag": "sink",
+        "parent": "station",
+        "blocks": []
+      },
+      {
+        "tag": "servingCounter",
+        "parent": "station",
+        "blocks": []
+      },
+      {
+        "tag": "fire",
+        "parent": "hazard",
+        "blocks": [
+          "cooking"
+        ]
+      },
+      {
+        "tag": "chopped",
+        "parent": "state",
+        "blocks": []
+      },
+      {
+        "tag": "cooked",
+        "parent": "state",
+        "blocks": []
+      },
+      {
+        "tag": "burnt",
+        "parent": "state",
+        "blocks": []
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "world_2",
+        "requires": {
+          "stars": 6
+        },
+        "grants": [
+          "2-1",
+          "2-2"
+        ]
+      },
+      {
+        "unlockId": "kevin_1",
+        "requires": {
+          "stars": 10
+        },
+        "grants": [
+          "kevin-1"
+        ]
+      },
+      {
+        "unlockId": "chef_racoon",
+        "requires": {
+          "stars": 15
+        },
+        "grants": [
+          "avatar_racoon"
+        ]
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 180,
+        "scoreToWin": 400,
+        "lives": 0,
+        "teamCount": 1,
+        "seed": 1,
+        "respawnSeconds": 3,
+        "tuning": {
+          "star1": 100,
+          "star2": 240,
+          "star3": 400,
+          "burnSeconds": 8,
+          "plateReturnSeconds": 4,
+          "tipStep": 8,
+          "maxOrders": 5
+        }
+      }
+    ],
+    "PhaseDefs": [
+      {
+        "phase": "map",
+        "next": "kitchen",
+        "seconds": 0
+      },
+      {
+        "phase": "kitchen",
+        "next": "results",
+        "seconds": 180
+      },
+      {
+        "phase": "results",
+        "next": "map",
+        "seconds": 0
+      }
+    ]
+  },
+  "tuningNote": "Numbers are designed to fit Overcooked! 2's 1-4 player co-op kitchen pacing (180s rounds, 50-100 point dishes, 8pt tip combo steps, 2-2.5s chop/wash holds, 8s burn countdown) with Scenario 2's 4s onion soup cook time; movement speed is in tiles/second and durations are in seconds.",
+  "tuningGaps": [
+    "Per-order patience countdown and expiration penalty (Queues items have no individual timer or expiry effect).",
+    "Per-level and per-player-count star thresholds (payout-table reads global GameRules.tuning instead of LevelDefs star thresholds).",
+    "Ingredient throw impulse, arc, and catch radius (no MovementDefs or ItemDefs fields for thrown item physics).",
+    "RecipeDefs input consumption and output placement during RunMachines (RunMachines tracks progress/made without modifying Inventories)."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to QueueChanged (from Queues).",
+        "ids": [
+          "queues",
+          "QueueChanged"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "3 links wait for InteractionCompleted and not all have an order, so they run in file order.",
+        "ids": [
+          "InteractionCompleted"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for ItemProduced and not all have an order, so they run in file order.",
+        "ids": [
+          "ItemProduced"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for ItemsTransferred and not all have an order, so they run in file order.",
+        "ids": [
+          "ItemsTransferred"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "3 links wait for TimerExpired and not all have an order, so they run in file order.",
+        "ids": [
+          "TimerExpired"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "spawning",
+      "space",
+      "interaction",
+      "levels",
+      "building",
+      "motion",
+      "vitals",
+      "hazards",
+      "inventory",
+      "economy",
+      "production",
+      "tallies",
+      "scoring",
+      "win",
+      "progression",
+      "queues"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "spawning",
+      "space",
+      "interaction",
+      "levels",
+      "building",
+      "vitals",
+      "hazards",
+      "inventory",
+      "economy",
+      "production",
+      "scoring",
+      "win",
+      "progression",
+      "motion",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "queues"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "Building",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "physics-ball",
+        "name": "Responsive physics objects (balls, crates)",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 30,
+    "totalSystems": 81,
+    "usedPercent": 37,
+    "usedModules": 17,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Kitchen round start, chopping at a cutting board, and hand-crafting a salad",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "1-1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "1-1"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "kitchen-setup",
+            "send": "StartTimer",
+            "fields": {
+              "name": "round",
+              "seconds": 180
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "kitchen-setup",
+            "send": "StartTimer",
+            "fields": {
+              "name": "machines",
+              "seconds": 1,
+              "every": 1,
+              "data": "1"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "kitchen-setup",
+            "send": "StartTimer",
+            "fields": {
+              "name": "orders",
+              "seconds": 10,
+              "every": 10
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "kitchen-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 0
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "kitchen-setup",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "ordersServed",
+              "value": 0
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "kitchen-setup",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "game",
+              "queue": "orders",
+              "defId": "onion_soup",
+              "cost": 1
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "PickUpItem",
+            "fields": {
+              "entityId": "w_tomato",
+              "containerId": "chef1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.picked-up",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "w_tomato"
+            },
+            "on": "ItemPickedUp"
+          },
+          {
+            "link": "scenario",
+            "send": "TransferItems",
+            "fields": {
+              "moves": [
+                {
+                  "from": "chef1",
+                  "to": "board1",
+                  "itemId": "tomato",
+                  "count": 1
+                }
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "board1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "board1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "chop-ingredient",
+            "send": "SetItemState",
+            "fields": {
+              "state": "chopped",
+              "containerId": "board1",
+              "slot": "tomato"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "TransferItems",
+            "fields": {
+              "moves": [
+                {
+                  "from": "board1",
+                  "to": "chef1",
+                  "itemId": "tomato",
+                  "count": 1
+                }
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "Craft",
+            "fields": {
+              "containerId": "chef1",
+              "recipeId": "burger",
+              "count": 1
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Craft",
+            "fields": {
+              "containerId": "chef1",
+              "recipeId": "tomato_salad",
+              "count": 1
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "QueueChanged",
+          "ItemPickedUp",
+          "ItemsTransferred",
+          "Interacted",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "InteractionCompleted",
+          "ItemStateChanged",
+          "ItemsTransferred",
+          "ItemProduced"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Cooking onion soup in a stove pot, overcooking into a kitchen fire, and extinguishing it",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "TransferItems",
+            "fields": {
+              "moves": [
+                {
+                  "from": "chef1",
+                  "to": "pot1",
+                  "itemId": "onion",
+                  "count": 3
+                }
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SetRecipe",
+            "fields": {
+              "entityId": "pot1",
+              "recipeId": "onion_soup"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "start-burn-timer",
+            "send": "StartTimer",
+            "fields": {
+              "name": "burn",
+              "for": "pot1",
+              "seconds": 8
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "start-burn-timer",
+            "send": "SetRecipe",
+            "fields": {
+              "recipeId": "",
+              "entityId": "pot1"
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "start-burn-timer",
+            "send": "StartTimer",
+            "fields": {
+              "name": "burn",
+              "for": "pot1",
+              "seconds": 8
+            },
+            "on": "ItemProduced"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "food-burns",
+            "send": "SetItemState",
+            "fields": {
+              "state": "burnt",
+              "containerId": "pot1",
+              "slot": "onion"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "food-burns",
+            "send": "SetHazardActive",
+            "fields": {
+              "active": true,
+              "entityId": "pot1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "pot1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "pot1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "extinguish-fire",
+            "send": "SetHazardActive",
+            "fields": {
+              "active": false,
+              "entityId": "pot1"
+            },
+            "on": "InteractionCompleted"
+          }
+        ],
+        "events": [
+          "ItemsTransferred",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemProduced",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "ItemStateChanged",
+          "Interacted",
+          "TimerExpired",
+          "TimerExpired",
+          "InteractionCompleted"
+        ],
+        "opaque": [
+          "SetHazardActive"
+        ],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Serving orders from the queue for combo tips, returning dirty plates, and washing them at the sink",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "TransferItems",
+            "fields": {
+              "moves": [
+                {
+                  "from": "chef1",
+                  "to": "counter1",
+                  "itemId": "burger",
+                  "count": 1
+                }
+              ]
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "TransferItems",
+            "fields": {
+              "moves": [
+                {
+                  "from": "chef1",
+                  "to": "counter1",
+                  "itemId": "onion_soup",
+                  "count": 1
+                }
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "serve-dish",
+            "send": "CancelQueued",
+            "fields": {
+              "holder": "game",
+              "queue": "orders",
+              "index": 0
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "serve-dish",
+            "send": "RemoveItem",
+            "fields": {
+              "count": 1,
+              "containerId": "counter1",
+              "itemId": "onion_soup"
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "serve-dish",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "order served",
+              "points": 68
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "serve-dish",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 1
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "serve-dish",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "ordersServed",
+              "amount": 1
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "serve-dish",
+            "send": "StartTimer",
+            "fields": {
+              "name": "plateReturn",
+              "for": "counter1",
+              "seconds": 4
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "scenario",
+            "send": "TransferItems",
+            "fields": {
+              "moves": [
+                {
+                  "from": "chef1",
+                  "to": "counter1",
+                  "itemId": "tomato_salad",
+                  "count": 1
+                }
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "serve-dish",
+            "send": "CancelQueued",
+            "fields": {
+              "holder": "game",
+              "queue": "orders",
+              "index": 0
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "serve-dish",
+            "send": "RemoveItem",
+            "fields": {
+              "count": 1,
+              "containerId": "counter1",
+              "itemId": "tomato_salad"
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "serve-dish",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "game",
+              "reason": "order served",
+              "points": 66
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "serve-dish",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "combo",
+              "value": 2
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "serve-dish",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "ordersServed",
+              "amount": 1
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "serve-dish",
+            "send": "StartTimer",
+            "fields": {
+              "name": "plateReturn",
+              "for": "counter1",
+              "seconds": 4
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "return-dirty-plate",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "plate_return",
+              "itemId": "dirty_plate",
+              "count": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "TransferItems",
+            "fields": {
+              "moves": [
+                {
+                  "from": "plate_return",
+                  "to": "sink1",
+                  "itemId": "dirty_plate",
+                  "count": 1
+                }
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "sink1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "sink1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "wash-plate",
+            "send": "RemoveItem",
+            "fields": {
+              "itemId": "dirty_plate",
+              "count": 1,
+              "containerId": "sink1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "wash-plate",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "clean_plate",
+              "count": 1,
+              "containerId": "sink1"
+            },
+            "on": "InteractionCompleted"
+          }
+        ],
+        "events": [
+          "ItemsTransferred",
+          "QueueChanged",
+          "ItemRemoved",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "ItemsTransferred",
+          "QueueChanged",
+          "ItemRemoved",
+          "ScoreChanged",
+          "TallyChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "ItemAdded",
+          "ItemsTransferred",
+          "Interacted",
+          "TimerExpired",
+          "InteractionCompleted",
+          "ItemRemoved",
+          "ItemAdded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Throwing an ingredient with DropItem and ApplyForce, plus chef dash",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "MoveAction",
+            "fields": {
+              "entityId": "chef1",
+              "action": "dash",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveAction",
+            "fields": {
+              "entityId": "chef1",
+              "action": "dash",
+              "phase": "pressed"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "DropItem",
+            "fields": {
+              "containerId": "chef1",
+              "itemId": "onion",
+              "count": 1,
+              "at": "3,4"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "throw-item",
+            "send": "ApplyForce",
+            "fields": {
+              "force": "throw",
+              "entityId": "item#1"
+            },
+            "on": "ItemDropped"
+          },
+          {
+            "link": "scenario",
+            "send": "PickUpItem",
+            "fields": {
+              "entityId": "item#1",
+              "containerId": "chef2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.picked-up",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "item#1"
+            },
+            "on": "ItemPickedUp"
+          }
+        ],
+        "events": [
+          "MoveStateChanged",
+          "ItemDropped",
+          "ItemPickedUp"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Kitchen hazard kills a chef and spawning.respawn returns them at kitchen_spawn",
+        "sent": [
+          {
+            "link": "hazards.kill",
+            "send": "Kill",
+            "fields": {
+              "entityId": "chef1",
+              "cause": "pit_fall",
+              "by": "pit1"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "spawning.respawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "at": "kitchen_spawn",
+              "owner": "p1",
+              "defId": "chef"
+            },
+            "on": "Died",
+            "copied": [
+              "defId"
+            ]
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "chef1",
+              "cause": "pit_fall",
+              "by": "pit1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "HazardTriggered",
+          "Died",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Order spawning, round timer expiry, 3-star payout, and level completion",
+        "sent": [
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "spawn-order",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "game",
+              "queue": "orders",
+              "defId": "onion_soup",
+              "cost": 1
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:win-timer#1",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "time",
+              "winner": "game"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "production.tick",
+            "send": "RunMachines",
+            "fields": {
+              "seconds": "1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "save-level-best",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "machines"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "save-level-best",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "orders"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "save-level-best",
+            "send": "SetTally",
+            "fields": {
+              "for": "game",
+              "name": "levelScore",
+              "key": "1-1",
+              "value": 420
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "save-level-best",
+            "send": "RecordBest",
+            "fields": {
+              "for": "game",
+              "name": "levelScore",
+              "key": "1-1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "save-level-best",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "1-1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stars",
+              "playerId": "p1",
+              "amount": 3
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-table",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "stars",
+              "playerId": "p2",
+              "amount": 3
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "QueueChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "TimerExpired",
+          "OutcomeReached",
+          "TallyChanged",
+          "NewBest",
+          "LevelCompleted",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

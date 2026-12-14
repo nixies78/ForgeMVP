@@ -1,0 +1,3754 @@
+{
+  "id": "vampire-survivors",
+  "name": "Vampire Survivors",
+  "type": "Bullet-heaven roguelite: auto-attacking survival",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 1)"
+  },
+  "preset": "adventure_rpg",
+  "engine": "godot",
+  "players": "1",
+  "summary": "One survivor walks a 2D arena while weapons fire on their own timers at the nearest enemy; enemies come in timed waves of six five-minute blocks, dropping gems that level the survivor up into a pick of three upgrades (the game pauses for each); three hits of contact with a short invulnerability window and a single life end the run, surviving to the Reaper's wave wins it, and gold coins buy weapons between runs.",
+  "settings": {
+    "view": "top-down",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "run",
+    "save": "scores",
+    "world": "run",
+    "time": "realtime",
+    "players": "solo"
+  },
+  "modules": [
+    "motion",
+    "attributes",
+    "abilities",
+    "combat",
+    "vitals",
+    "ai",
+    "spawning",
+    "waves",
+    "pickups",
+    "inventory",
+    "offers",
+    "tallies",
+    "win",
+    "economy",
+    "shop",
+    "progression"
+  ],
+  "strategies": [
+    "move-character",
+    "move-physics",
+    "spawn-random",
+    "calc-add-multiply",
+    "win-any",
+    "win-waves",
+    "win-lives-out"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-waves",
+        "win-lives-out"
+      ]
+    },
+    "win-waves": {
+      "side": "player"
+    },
+    "win-lives-out": {
+      "side": "player"
+    }
+  },
+  "lifetimes": {
+    "Profile": "saved",
+    "Wallets": "saved"
+  },
+  "needs": [
+    "two-d",
+    "many-entities",
+    "saved-per-player"
+  ],
+  "links": [
+    {
+      "id": "run-start",
+      "on": "RoundStarted",
+      "order": 1,
+      "copy": false,
+      "sends": [
+        {
+          "send": "SpawnEntity",
+          "set": {
+            "defId": "survivor",
+            "entityId": "survivor",
+            "owner": "p1",
+            "controlled": true,
+            "at": "0,0"
+          },
+          "copy": false
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "spawn",
+            "for": "game",
+            "seconds": 300,
+            "every": 300,
+            "clock": "game"
+          },
+          "copy": false
+        },
+        {
+          "send": "StartWave",
+          "set": {
+            "wave": 1
+          },
+          "copy": false
+        }
+      ],
+      "line": "A run spawns the survivor at the arena centre, starts the five-minute wave clock and sends wave 1."
+    },
+    {
+      "id": "auto-fire-start",
+      "on": "AbilityGranted",
+      "order": 2,
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "has(default(AbilityDefs[event.abilityId].tags, []), 'attack')"
+      },
+      "send": "StartTimer",
+      "expr": {
+        "name": "'auto:' + event.abilityId",
+        "for": "event.entityId",
+        "seconds": "AbilityDefs[event.abilityId].cooldown",
+        "every": "AbilityDefs[event.abilityId].cooldown",
+        "data": "event.abilityId"
+      },
+      "copy": false,
+      "line": "Each attack ability the survivor gets starts its own repeating timer, at its cooldown. Auto-fire is the timer."
+    },
+    {
+      "id": "auto-fire",
+      "on": "TimerExpired",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags",
+          "Motion"
+        ],
+        "test": "startsWith(event.name, 'auto:')"
+      },
+      "let": {
+        "foe": "nearest(whereIn(Motion, 'entityId', whereHas(Tags, 'tags', 'enemy').entityId), 'position', Motion[event.for].position)"
+      },
+      "send": "ActivateAbility",
+      "map": {
+        "entityId": "event.for",
+        "abilityId": "event.data"
+      },
+      "expr": {
+        "target": "if(event.data == 'garlic', event.for, default(foe.entityId, ''))"
+      },
+      "copy": false,
+      "line": "A weapon's timer fires it: the garlic aura centres on the survivor, every other weapon aims at the nearest enemy."
+    },
+    {
+      "id": "wave-clock",
+      "on": "TimerExpired",
+      "order": 2,
+      "if": {
+        "reads": [],
+        "test": "event.name == 'spawn'"
+      },
+      "send": "StartWave",
+      "expr": {
+        "wave": "min(default(Tallies['game']['wave'].value, 0) + 1, count(WaveDefs))"
+      },
+      "copy": false,
+      "line": "Each five minutes the next wave is sent, until the last one."
+    },
+    {
+      "id": "wave-count",
+      "on": "WaveStarted",
+      "order": 1,
+      "send": "AddTally",
+      "set": {
+        "for": "game",
+        "name": "wave",
+        "amount": 1,
+        "key": ""
+      },
+      "copy": false,
+      "line": "Counts waves started, so the clock knows which wave is next."
+    },
+    {
+      "id": "chase-on-spawn",
+      "on": "EntitySpawned",
+      "order": 1,
+      "if": {
+        "reads": [
+          "EntityDefs"
+        ],
+        "test": "has(default(EntityDefs[event.defId].startTags, []), 'enemy')"
+      },
+      "send": "SetAiGoal",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "set": {
+        "goal": "chase",
+        "target": "survivor"
+      },
+      "copy": false,
+      "line": "Every enemy that spawns is told to chase the survivor."
+    },
+    {
+      "use": "vitals.death-costs-life",
+      "if": {
+        "reads": [],
+        "test": "event.entityId == \"survivor\""
+      },
+      "set": {
+        "pool": "game",
+        "count": 1
+      },
+      "line": "Only the survivor's death spends the one life."
+    },
+    {
+      "use": "progression.payout-xp",
+      "set": {
+        "playerId": "p1",
+        "amount": 100,
+        "reason": "run"
+      },
+      "line": "The run pays its experience on the outcome."
+    },
+    {
+      "id": "gem-drop",
+      "on": "Died",
+      "order": 1,
+      "if": {
+        "reads": [
+          "EntityDefs"
+        ],
+        "test": "has(default(EntityDefs[event.defId].startTags, []), 'enemy')"
+      },
+      "send": "SpawnPickup",
+      "set": {
+        "tableId": "gem-drop"
+      },
+      "expr": {
+        "at": "Motion[event.entityId].position"
+      },
+      "copy": false,
+      "line": "A killed enemy drops from the gem loot table where it fell."
+    },
+    {
+      "id": "gem-collect",
+      "on": "Collided",
+      "order": 1,
+      "if": {
+        "reads": [
+          "PickupState"
+        ],
+        "test": "(exists(PickupState[event.a]) and event.b == 'survivor') or (exists(PickupState[event.b]) and event.a == 'survivor')"
+      },
+      "send": "PickUpItem",
+      "expr": {
+        "entityId": "if(exists(PickupState[event.a]), event.a, event.b)"
+      },
+      "set": {
+        "containerId": "survivor"
+      },
+      "copy": false,
+      "line": "Touching a gem puts it in the survivor's inventory. Gems do not fly to the survivor: see the magnet gap."
+    },
+    {
+      "id": "xp-gain",
+      "on": "ItemPickedUp",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.itemId == 'xp-gem'"
+      },
+      "send": "AddTally",
+      "set": {
+        "for": "p1",
+        "name": "xp",
+        "key": ""
+      },
+      "expr": {
+        "amount": "GameRules.tuning.gemXp"
+      },
+      "copy": false,
+      "line": "A gem adds its experience to the xp tally."
+    },
+    {
+      "id": "coin-gain",
+      "on": "ItemPickedUp",
+      "order": 2,
+      "if": {
+        "reads": [],
+        "test": "event.itemId == 'gold-coin'"
+      },
+      "send": "GrantCurrency",
+      "set": {
+        "playerId": "p1",
+        "currency": "gold"
+      },
+      "expr": {
+        "amount": "GameRules.tuning.coinValue"
+      },
+      "copy": false,
+      "line": "A gold coin adds to the wallet, which is kept between runs."
+    },
+    {
+      "id": "level-up",
+      "on": "TallyChanged",
+      "order": 1,
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.name == 'xp' and floor(event.value / GameRules.tuning.xpPerLevel) > floor(default(event.previous, 0) / GameRules.tuning.xpPerLevel)"
+      },
+      "sends": [
+        {
+          "send": "MakeOffer",
+          "map": {
+            "playerId": "event.for"
+          },
+          "set": {
+            "poolId": "levelup",
+            "count": 3
+          },
+          "copy": false
+        },
+        {
+          "send": "SetTimeScale",
+          "set": {
+            "layer": "levelup",
+            "scale": 0
+          },
+          "copy": false
+        }
+      ],
+      "line": "Each level pauses the run and offers three upgrades from the level-up pool."
+    },
+    {
+      "id": "level-resume",
+      "on": "OfferPicked",
+      "order": 1,
+      "send": "SetTimeScale",
+      "set": {
+        "layer": "levelup",
+        "scale": 1
+      },
+      "copy": false,
+      "line": "Picking an upgrade ends the pause."
+    },
+    {
+      "id": "contact-hit",
+      "on": "Collided",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "((hasTag(event.a, 'enemy') and event.b == 'survivor') or (hasTag(event.b, 'enemy') and event.a == 'survivor')) and not hasTag('survivor', 'invulnerable')"
+      },
+      "sends": [
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "contact-hit",
+            "target": "survivor"
+          },
+          "expr": {
+            "source": "if(hasTag(event.a, 'enemy'), event.a, event.b)"
+          },
+          "copy": false
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "iframe",
+            "target": "survivor",
+            "source": "survivor"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Touching an enemy hurts the survivor, then gives a short invulnerability window (the iframe effect grants the tag)."
+    },
+    {
+      "id": "bolt-hit",
+      "on": "Collided",
+      "order": 2,
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "(hasTag(event.a, 'bolt') and hasTag(event.b, 'enemy')) or (hasTag(event.b, 'bolt') and hasTag(event.a, 'enemy'))"
+      },
+      "sends": [
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "bolt-hit"
+          },
+          "expr": {
+            "target": "if(hasTag(event.a, 'enemy'), event.a, event.b)",
+            "source": "if(hasTag(event.a, 'bolt'), event.a, event.b)"
+          },
+          "copy": false
+        },
+        {
+          "send": "DespawnEntity",
+          "expr": {
+            "entityId": "if(hasTag(event.a, 'bolt'), event.a, event.b)"
+          },
+          "copy": false
+        }
+      ],
+      "line": "A magic-wand bolt that touches an enemy hurts it and is removed."
+    },
+    {
+      "id": "buy-garlic",
+      "on": "Purchased",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.offerId == 'buy-garlic'"
+      },
+      "send": "GrantUnlock",
+      "set": {
+        "unlockId": "garlic"
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "copy": false,
+      "line": "Buying the garlic offer in the shop unlocks garlic for the level-up pool."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Run start: the survivor spawns at the centre, the wave clock starts and wave 1 is sent",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Survivor",
+            "ready": true,
+            "connected": true,
+            "entityId": "survivor"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "survivor",
+            "startTags": [
+              "player"
+            ],
+            "dataLifetime": "run",
+            "startAttributes": {
+              "health": 100
+            }
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 100,
+            "atZero": "kill"
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 1
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "survivor",
+            "owner": "p1",
+            "entityId": "survivor"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "spawn",
+            "every": 300
+          }
+        },
+        {
+          "send": "StartWave",
+          "fields": {
+            "wave": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auto-fire: the whip's timer fires at the nearest bat, not the farther one",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Survivor",
+            "ready": true,
+            "connected": true,
+            "entityId": "survivor"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "survivor",
+            "defId": "survivor",
+            "owner": "p1"
+          },
+          {
+            "entityId": "bat#1",
+            "defId": "bat",
+            "owner": "wave#1"
+          },
+          {
+            "entityId": "bat#2",
+            "defId": "bat",
+            "owner": "wave#1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "survivor",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "bat#1",
+            "tags": [
+              "enemy"
+            ]
+          },
+          {
+            "entityId": "bat#2",
+            "tags": [
+              "enemy"
+            ]
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "survivor",
+            "position": "0,0",
+            "rotation": 0,
+            "velocity": "0,0",
+            "moveState": "none"
+          },
+          {
+            "entityId": "bat#1",
+            "position": "3,0",
+            "rotation": 0,
+            "velocity": "0,0",
+            "moveState": "none"
+          },
+          {
+            "entityId": "bat#2",
+            "position": "1,4",
+            "rotation": 0,
+            "velocity": "0,0",
+            "moveState": "none"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "whip",
+            "cost": 0,
+            "cooldown": 1,
+            "tags": [
+              "attack",
+              "whip"
+            ],
+            "effects": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "auto:whip",
+            "for": "survivor",
+            "data": "whip"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "survivor",
+            "abilityId": "whip",
+            "target": "bat#1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Garlic aura: its timer fires on the survivor itself, not at an enemy",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Survivor",
+            "ready": true,
+            "connected": true,
+            "entityId": "survivor"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "survivor",
+            "defId": "survivor",
+            "owner": "p1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "survivor",
+            "tags": [
+              "player"
+            ]
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "survivor",
+            "position": "0,0",
+            "rotation": 0,
+            "velocity": "0,0",
+            "moveState": "none"
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "garlic",
+            "cost": 0,
+            "cooldown": 0.5,
+            "tags": [
+              "attack",
+              "aura"
+            ],
+            "effects": [
+              {
+                "effectId": "garlic-aura",
+                "source": "survivor",
+                "base": 3
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "auto:garlic",
+            "for": "survivor",
+            "data": "garlic"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "survivor",
+            "abilityId": "garlic",
+            "target": "survivor"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Gems and level-up: a bat dies and drops a gem; the gem that takes xp over 20 opens a pick of three and pauses the run",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Survivor",
+            "ready": true,
+            "connected": true,
+            "entityId": "survivor"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "bat",
+            "startTags": [
+              "enemy"
+            ],
+            "dataLifetime": "entity",
+            "startAttributes": {
+              "health": 5
+            }
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "bat#1",
+            "defId": "bat",
+            "owner": "wave#1"
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "bat#1",
+            "position": "3,0",
+            "rotation": 0,
+            "velocity": "0,0",
+            "moveState": "none"
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "xp",
+            "key": "",
+            "value": 19,
+            "previous": 0
+          }
+        ],
+        "GameRules": {
+          "lives": 1,
+          "tuning": {
+            "xpPerLevel": 20,
+            "gemXp": 1,
+            "coinValue": 1
+          }
+        }
+      },
+      "events": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "bat#1",
+            "by": "survivor",
+            "defId": "bat",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "ItemPickedUp",
+          "payload": {
+            "containerId": "survivor",
+            "itemId": "xp-gem",
+            "entityId": "gem#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SpawnPickup",
+          "fields": {
+            "tableId": "gem-drop"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "xp",
+            "amount": 1
+          }
+        },
+        {
+          "send": "MakeOffer",
+          "fields": {
+            "playerId": "p1",
+            "poolId": "levelup",
+            "count": 3
+          }
+        },
+        {
+          "send": "SetTimeScale",
+          "fields": {
+            "layer": "levelup",
+            "scale": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Contact: a bat touches the survivor, who takes the hit and gets an invulnerability window; a second touch inside the window does nothing",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Survivor",
+            "ready": true,
+            "connected": true,
+            "entityId": "survivor"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "survivor",
+            "defId": "survivor",
+            "owner": "p1"
+          },
+          {
+            "entityId": "bat#1",
+            "defId": "bat",
+            "owner": "wave#1"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "survivor",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "bat#1",
+            "tags": [
+              "enemy"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "contact-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 10,
+            "damageType": "physical",
+            "absorbedBy": "armour"
+          },
+          {
+            "effectId": "iframe",
+            "duration": "seconds",
+            "seconds": 0.5,
+            "grantsTags": [
+              "invulnerable"
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "Collided",
+          "payload": {
+            "a": "bat#1",
+            "b": "survivor",
+            "impulse": 1
+          }
+        },
+        {
+          "id": "Collided",
+          "payload": {
+            "a": "bat#1",
+            "b": "survivor",
+            "impulse": 1
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "contact-hit",
+            "target": "survivor",
+            "source": "bat#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "iframe",
+            "target": "survivor"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "survivor",
+            "tag": "invulnerable"
+          }
+        }
+      ],
+      "exact": true
+    },
+    {
+      "name": "Last life: the survivor dies with one life left, the pool runs out and the run is lost",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Survivor",
+            "ready": true,
+            "connected": true,
+            "entityId": "survivor"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "survivor",
+            "defId": "survivor",
+            "owner": "p1"
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "game",
+            "left": 1
+          }
+        ],
+        "GameRules": {
+          "lives": 1,
+          "tuning": {}
+        }
+      },
+      "events": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "survivor",
+            "by": "bat#1",
+            "defId": "survivor",
+            "cause": "health"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoseLife",
+          "fields": {
+            "pool": "game",
+            "count": 1
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "player",
+            "reason": "out of lives"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "loser": "player"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Wave clock: five minutes later the next wave is sent; the wave after the last is not sent again",
+      "state": {
+        "Tallies": [
+          {
+            "for": "game",
+            "name": "wave",
+            "key": "",
+            "value": 5,
+            "previous": 4
+          }
+        ],
+        "WaveDefs": [
+          {
+            "wave": 1,
+            "groups": [
+              {
+                "defId": "bat",
+                "count": 10
+              }
+            ],
+            "delay": 0,
+            "levelId": ""
+          },
+          {
+            "wave": 2,
+            "groups": [
+              {
+                "defId": "bat",
+                "count": 10
+              }
+            ],
+            "delay": 0,
+            "levelId": ""
+          },
+          {
+            "wave": 3,
+            "groups": [
+              {
+                "defId": "bat",
+                "count": 10
+              }
+            ],
+            "delay": 0,
+            "levelId": ""
+          },
+          {
+            "wave": 4,
+            "groups": [
+              {
+                "defId": "bat",
+                "count": 10
+              }
+            ],
+            "delay": 0,
+            "levelId": ""
+          },
+          {
+            "wave": 5,
+            "groups": [
+              {
+                "defId": "zombie",
+                "count": 30
+              }
+            ],
+            "delay": 0,
+            "levelId": ""
+          },
+          {
+            "wave": 6,
+            "groups": [
+              {
+                "defId": "reaper",
+                "count": 1
+              },
+              {
+                "defId": "skeleton",
+                "count": 40
+              }
+            ],
+            "delay": 0,
+            "levelId": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "spawn",
+            "for": "game"
+          }
+        },
+        {
+          "id": "WaveStarted",
+          "payload": {
+            "wave": 6,
+            "calledEarlyBy": "",
+            "secondsEarly": 0
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "spawn",
+            "for": "game"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartWave",
+          "fields": {
+            "wave": 6
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "game",
+            "name": "wave",
+            "amount": 1
+          }
+        },
+        {
+          "send": "StartWave",
+          "fields": {
+            "wave": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "Win: the Reaper's wave is cleared after surviving to thirty minutes, and the run is won",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Survivor",
+            "ready": true,
+            "connected": true,
+            "entityId": "survivor"
+          }
+        ],
+        "WaveDefs": [
+          {
+            "wave": 1,
+            "groups": [
+              {
+                "defId": "bat",
+                "count": 20
+              }
+            ],
+            "delay": 0,
+            "levelId": ""
+          },
+          {
+            "wave": 6,
+            "groups": [
+              {
+                "defId": "reaper",
+                "count": 1
+              }
+            ],
+            "delay": 0,
+            "levelId": ""
+          }
+        ],
+        "WaveState": [
+          {
+            "wave": 6,
+            "cleared": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "WaveCleared",
+          "payload": {
+            "wave": 6
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "player",
+            "reason": "every wave cleared"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "player"
+          }
+        }
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "One row: one life (lives 1), seed random, and tuning: xpPerLevel 20 (one level per 20 xp), gemXp 1, coinValue 1"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "survivor (100 health, player, run-lived, whip at start, maxAttributes health 100); bat, skeleton, zombie (enemies, entity-lived); reaper (boss, 3000 health); bolt (the magic-wand projectile, 2.5 s lifespan)"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "survivor 3.0 tiles/s; bat 4.0; skeleton 2.0; zombie 1.2; reaper 2.5 (move-character, no jump); bolt 9.0 (move-physics)"
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health 0 to 1000, default 100, atZero kill; armour 0 to 100, default 0, atZero none"
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "whip (cooldown 1.0 s, melee), magic-wand (cooldown 1.5 s, spawns bolt), garlic (cooldown 0.5 s, aura effect)"
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "whip: melee range 1.8 tiles, damageEffect whip-hit"
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "whip-hit, bolt-hit and contact-hit (instant health subtracts); garlic-aura (instant, radius 2.5 tiles around the survivor); iframe (0.5 s, grants invulnerable); might (forever, +10% damage per rank)"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "chaser: steer straight at the survivor, with no path-finding"
+    },
+    {
+      "table": "WaveDefs",
+      "rows": "Six five-minute waves: bats; bats and skeletons; skeletons; zombies and skeletons; zombies, skeletons and bats; the Reaper with 40 skeletons (win on its clear)"
+    },
+    {
+      "table": "LootTables",
+      "rows": "gem-drop: xp-gem (weight 9) and gold-coin (weight 1)"
+    },
+    {
+      "table": "RewardPools",
+      "rows": "levelup: whip, magic-wand, garlic (after unlock) as abilities and might as an effect; three picks, no repeats"
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "garlic: bought in the shop, adds garlic to the level-up pool"
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "buy-garlic: unlock garlic for 500 gold, once"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold: starts at 0, kept between runs (saved)"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Survivor walking",
+      "to": "Motion (motion); MovementDefs.survivor",
+      "how": "Movement input moves the survivor by its profile; the engine's character movement underneath"
+    },
+    {
+      "concept": "Auto-fire of each weapon",
+      "to": "Timers auto:<ability>, started on AbilityGranted (auto-fire-start), fired by TimerExpired (auto-fire)",
+      "how": "Each attack ability's timer sends ActivateAbility at its cooldown; no button is pressed"
+    },
+    {
+      "concept": "Nearest-enemy targeting",
+      "to": "auto-fire link: nearest(whereIn(Motion, ...)) over Tags 'enemy'",
+      "how": "Each non-garlic activation takes the nearest enemy's entityId as its target"
+    },
+    {
+      "concept": "Whip melee hit",
+      "to": "WeaponDefs.whip; combat system; EffectDefs.whip-hit",
+      "how": "Activation traces the melee range in the world and applies the damage effect to what it hits"
+    },
+    {
+      "concept": "Magic-wand bolt",
+      "to": "AbilityDefs.magic-wand spawns bolt; bolt-hit link on Collided",
+      "how": "Activation spawns a bolt that moves on its own; a touch applies bolt-hit and despawns it"
+    },
+    {
+      "concept": "Garlic aura",
+      "to": "AbilityDefs.garlic; EffectDefs.garlic-aura (radius 2.5)",
+      "how": "Each pulse applies the aura to everything within radius of the survivor"
+    },
+    {
+      "concept": "Waves of enemies",
+      "to": "waves module; WaveDefs rows 1-6; wave-clock link on the spawn timer",
+      "how": "Every five minutes the next wave's groups spawn; the wave tally counts waves started"
+    },
+    {
+      "concept": "Enemies chase the survivor",
+      "to": "ai module; chase-on-spawn link sets SetAiGoal",
+      "how": "Each spawned enemy gets the chase goal and the survivor as target"
+    },
+    {
+      "concept": "Gem drops and pickup",
+      "to": "pickups module; LootTables.gem-drop; gem-collect link (PickUpItem)",
+      "how": "A killed enemy spawns a gem; touching it moves the gem into the survivor's inventory"
+    },
+    {
+      "concept": "Experience and level-up",
+      "to": "tallies module (xp tally); level-up link on TallyChanged; offers module (levelup pool)",
+      "how": "Each gem adds xp; crossing a multiple of xpPerLevel offers three upgrades and sets time scale 0"
+    },
+    {
+      "concept": "Picking an upgrade",
+      "to": "offers module (PickOffer, OfferPicked); level-resume link",
+      "how": "The picked ability is granted or ranked up; the pause layer is removed"
+    },
+    {
+      "concept": "Contact damage and invulnerability",
+      "to": "Collided link; EffectDefs.contact-hit and iframe (grantsTags invulnerable)",
+      "how": "A touch hurts the survivor once, then the iframe tag blocks further touches for half a second"
+    },
+    {
+      "concept": "Death and the single life",
+      "to": "vitals module (death-costs-life); LivesOut; win-lives-out",
+      "how": "Death spends the one life; with none left the run is lost"
+    },
+    {
+      "concept": "Winning at the Reaper's wave",
+      "to": "win-any [win-waves, win-lives-out]; WaveDefs.6",
+      "how": "Clearing the last wave wins; the survivor has to last the full thirty minutes to reach it"
+    },
+    {
+      "concept": "Gold between runs",
+      "to": "economy and shop modules; CurrencyDefs.gold (saved); UnlockDefs.garlic",
+      "how": "Gold coins add to the wallet, which the shop spends on an unlock kept across runs"
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Run flow, wave clock and level pause",
+      "home": "Autoload singleton (game manager) that owns the run state and the Timers/ClockState data; the pause layer is Engine.time_scale"
+    },
+    {
+      "thing": "Survivor, enemies and bolts (entities)",
+      "home": "CharacterBody2D scenes per EntityDefs row, pooled by the entities system; Motion as the body's own properties"
+    },
+    {
+      "thing": "Weapons and aura (abilities and combat)",
+      "home": "Node2D weapon children of the survivor that fire from timers; the garlic aura is an Area2D that reads the enemies inside it"
+    },
+    {
+      "thing": "Gems and coins (pickups)",
+      "home": "Area2D pickup scenes, dropped into a pooled Node2D layer under the arena"
+    },
+    {
+      "thing": "Level-up pick and shop (offers, shop, menus)",
+      "home": "CanvasLayer Control scenes that send PickOffer and Purchase commands"
+    },
+    {
+      "thing": "Saved gold, unlocks and XP (wallets, progression)",
+      "home": "A saved JSON file in user:// written at the end of a run, read at boot"
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 65,
+    "verdict": "strains",
+    "summary": "The survivor loop fits v1.2 with no extensions: weapons auto-fire from per-ability timers aimed at the nearest enemy, waves send the enemies, gems level the survivor up into a three-way pick that pauses the run, contact sets an invulnerability tag, one life ends the run and clearing the Reaper wave wins it. It strains where the genre feels right: gems do not fly to the survivor, waves arrive as blocks rather than a steady stream, spawns have no ring round the player, and the garlic aura hits the survivor. The Godot mapping needs an adapter for attributes and abilities and warns on crowds.",
+    "strengths": [
+      "Auto-fire needs no new system: AbilityGranted starts a timer per attack ability (auto-fire-start), and TimerExpired with nearest(...) targets it (auto-fire). Scenario: Auto-fire.",
+      "Level-up is a clean chain: AddTally emits TallyChanged, the level link opens MakeOffer and pauses time with SetTimeScale, and OfferPicked resumes it. Scenario: Gems and level-up.",
+      "Lives, outcome and waves compose from modules: vitals death-costs-life, LivesOut, win-lives-out, WaveStarted and win-waves with lastWave from WaveDefs. Scenarios: Last life, Wave clock, Win.",
+      "Shop and progression give the between-run layer (gold coins, buy-garlic unlock, payout-xp) without new commands."
+    ],
+    "scenariosProve": [
+      "Run start: the survivor spawns, the wave clock starts and wave 1 is sent.",
+      "Auto-fire: the whip timer fires at the nearer bat, not the farther one.",
+      "Garlic aura: its timer targets the survivor itself.",
+      "Gems and level-up: a kill drops a gem; the xp tally crossing 20 pauses the run and offers three upgrades.",
+      "Contact (exact): one hit, one invulnerability tag, and a second touch inside the window sends nothing.",
+      "Last life: a death with one life left loses the run.",
+      "Wave clock: the next wave is sent from the tally, and the last wave is not sent again.",
+      "Win: clearing wave 6 declares the player the winner."
+    ],
+    "gaps": [
+      "No magnet: gems only move when touched. Nothing in pickups or motion pulls a pickup toward a body inside a radius, and Collided fires on contact only (Gems and level-up; survivor tuning magnetRange is named but unused).",
+      "Waves are blocks: WaveDefs sends each group at once and the wave clock sends the next block every five minutes. The steady trickle that grows with time has no table (Wave clock).",
+      "Spawn ring: SpawnEntity takes one point, and spawnrule picks points for players only, so enemies cannot arrive off screen around the survivor (Run start uses a fixed point; the wave spawn has no at).",
+      "The garlic aura hits every entity in EffectDefs.radius, the survivor included; there is no filter for enemies or a source exclusion (Garlic aura proves only the timer target, not that the aura spares the survivor).",
+      "AddTally matches on the key, so a command that leaves key empty does not add to the row with an empty key. The first version of Gems and level-up failed until the link sent key ''. A default of '' in AddTally would fix it.",
+      "Module links are inert until named: vitals.death-costs-life had to be listed with use. It also spends the life on any death, so enemies would cost the player a life; the game needs an if on the survivor (Last life).",
+      "XP per level is one flat number (GameRules.tuning.xpPerLevel); the original curve needs a table or formula.",
+      "Stages: LevelDefs load in turn; there is no choice of map before a run starts (flow has no pre-run pick).",
+      "Engine: Godot is partial for many-entities (the checker warns on crowds), and ability-system is a build item, so attributes, effects and abilities need Forge's adapter. Move-character is ground walking with a jump; top-down free movement is not a rule of its own (jump is set false)."
+    ],
+    "recommendations": [
+      "Add a pickup magnet: a PickupDefs or GameRules tuning magnetRange and a timer link that moves pickups in range toward the holder (a MoveEntity with to, per tick), or a movement rule that homes.",
+      "Add a spawn-rate system: a SpawnRate table (group, rate per second, rise by time) read by the waves module, sending one batch SpawnEntity per tick; the model already has batch commands for thousands of things.",
+      "Add a ring spawn rule (spawnrule for entities, not players): a point at a radius from a named entity, chosen from the seeded stream.",
+      "EffectDefs.radius: add an affects field (a tag such as enemy) and a sourceExcluded flag.",
+      "AddTally: default key to '' when the command leaves it out, so a row is matched the same way every time.",
+      "Make module links active when their module is on, or have the checker name each module link a game has not listed; restrict vitals.death-costs-life by player in the module.",
+      "An XP curve table (per level thresholds) for the tallies or progression module, read by the level link instead of one tuning number.",
+      "A pre-run phase in flow where the player picks a level or character before the run starts (ChooseNext exists but only runs inside a run).",
+      "A crowd setting in gameSettings (hundreds of small enemies on screen) and an automatic-attack input option (the player moves; attacks fire on their own)."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Bullet-heaven roguelite: auto-attacking survival, one survivor, endless swarms, level-up picks",
+      "signatureMechanics": [
+        "Weapons fire automatically at the nearest enemy on their own timers; the player only moves",
+        "Enemies come in growing swarms over a fixed run length (about thirty minutes) with a boss at the end",
+        "Kills drop gems that fly in and add experience, and each level pauses the run for a pick of three upgrades",
+        "Weapons and passives are upgraded by repeat picks, and an aura weapon hits everything around the survivor",
+        "One life and a run that ends in death; between runs, gold buys unlocks kept for the next run"
+      ],
+      "modulesThatMatter": [
+        "abilities and combat with timers (auto-fire), and ai with SetAiGoal (chase)",
+        "waves and spawning (swarms in blocks), with win-waves for the boss wave",
+        "pickups and inventory (gems), tallies (xp, wave) and offers (the level-up pick)",
+        "attributes with effects (iframe tag, might, aura radius), vitals and win-lives-out",
+        "economy, shop and progression for the between-run layer"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do your weapons fire on their own, so the player only moves and never presses an attack button?",
+        "Do enemies keep arriving in a steady stream that grows the longer you last?",
+        "When you level up, do you pick one of a few upgrades while the game pauses?",
+        "Do the things you collect fly toward you once they are close enough?",
+        "Do you have one life, and when you die do you keep money or unlocks for the next run?",
+        "Do you win by lasting a fixed time, with a boss at the end?",
+        "Is the screen crowded with hundreds of small enemies at once?",
+        "Do you choose a map or character before the run starts?"
+      ],
+      "missingSettings": [
+        "A crowd or density setting for hundreds of enemies on screen (the checker only warns through the ports)",
+        "An automatic-attack input: the player moves and aims nothing, and the weapons fire on their own",
+        "A pick before the run starts (stage or character), separate from the in-run choices"
+      ]
+    }
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 1800,
+        "lives": 1,
+        "teamCount": 1,
+        "seed": "random",
+        "respawnSeconds": 0,
+        "tuning": {
+          "xpPerLevel": 20,
+          "gemXp": 1,
+          "coinValue": 1,
+          "waveSeconds": 300,
+          "iframeSeconds": 0.5
+        }
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "survivor",
+        "prefab": "survivor",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 100
+        },
+        "startAbilities": [
+          "whip"
+        ],
+        "dataLifetime": "run",
+        "movementProfile": "survivor",
+        "maxAttributes": {
+          "health": 100
+        },
+        "tuning": {
+          "magnetRange": 2
+        }
+      },
+      {
+        "defId": "bat",
+        "prefab": "bat",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 5
+        },
+        "dataLifetime": "entity",
+        "movementProfile": "bat",
+        "bounty": 0
+      },
+      {
+        "defId": "skeleton",
+        "prefab": "skeleton",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 15
+        },
+        "dataLifetime": "entity",
+        "movementProfile": "skeleton",
+        "bounty": 0
+      },
+      {
+        "defId": "zombie",
+        "prefab": "zombie",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 40
+        },
+        "dataLifetime": "entity",
+        "movementProfile": "zombie",
+        "bounty": 0
+      },
+      {
+        "defId": "reaper",
+        "prefab": "reaper",
+        "startTags": [
+          "enemy",
+          "boss"
+        ],
+        "startAttributes": {
+          "health": 3000
+        },
+        "dataLifetime": "entity",
+        "movementProfile": "reaper",
+        "bounty": 0
+      },
+      {
+        "defId": "bolt",
+        "prefab": "bolt",
+        "startTags": [
+          "bolt"
+        ],
+        "startAttributes": {},
+        "dataLifetime": "entity",
+        "movementProfile": "bolt",
+        "lifespan": 2.5
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "survivor",
+        "rule": "move-character",
+        "speed": 3,
+        "jump": false,
+        "dash": false
+      },
+      {
+        "profileId": "bat",
+        "rule": "move-character",
+        "speed": 4,
+        "jump": false,
+        "dash": false
+      },
+      {
+        "profileId": "skeleton",
+        "rule": "move-character",
+        "speed": 2,
+        "jump": false,
+        "dash": false
+      },
+      {
+        "profileId": "zombie",
+        "rule": "move-character",
+        "speed": 1.2,
+        "jump": false,
+        "dash": false
+      },
+      {
+        "profileId": "reaper",
+        "rule": "move-character",
+        "speed": 2.5,
+        "jump": false,
+        "dash": false
+      },
+      {
+        "profileId": "bolt",
+        "rule": "move-physics",
+        "speed": 9,
+        "jump": false,
+        "dash": false
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 1000,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "armour",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "whip",
+        "cost": 0,
+        "cooldown": 1,
+        "effects": [],
+        "tags": [
+          "attack",
+          "whip"
+        ],
+        "targets": "nearest enemy within 1.8 tiles"
+      },
+      {
+        "abilityId": "magic-wand",
+        "cost": 0,
+        "cooldown": 1.5,
+        "effects": [],
+        "tags": [
+          "attack",
+          "wand"
+        ],
+        "spawns": [
+          "bolt"
+        ],
+        "targets": "nearest enemy"
+      },
+      {
+        "abilityId": "garlic",
+        "cost": 0,
+        "cooldown": 0.5,
+        "effects": [
+          {
+            "effectId": "garlic-aura",
+            "source": "survivor",
+            "base": 3
+          }
+        ],
+        "tags": [
+          "attack",
+          "aura"
+        ],
+        "targets": "the survivor"
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "whip",
+        "ability": "whip",
+        "damageEffect": "whip-hit",
+        "range": 1.8
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "whip-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 12,
+        "damageType": "physical",
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "bolt-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 14,
+        "damageType": "magic"
+      },
+      {
+        "effectId": "contact-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10,
+        "damageType": "physical",
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "garlic-aura",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 3,
+        "damageType": "magic",
+        "radius": 2.5
+      },
+      {
+        "effectId": "iframe",
+        "duration": "seconds",
+        "seconds": 0.5,
+        "grantsTags": [
+          "invulnerable"
+        ]
+      },
+      {
+        "effectId": "might",
+        "duration": "forever",
+        "modifiers": [
+          {
+            "stat": "damage",
+            "op": "multiply",
+            "value": 1.1
+          }
+        ]
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "chaser",
+        "behaviour": "steer straight at the survivor at the enemy speed; no path-finding"
+      }
+    ],
+    "WaveDefs": [
+      {
+        "wave": 1,
+        "groups": [
+          {
+            "defId": "bat",
+            "count": 20
+          }
+        ],
+        "delay": 0,
+        "levelId": ""
+      },
+      {
+        "wave": 2,
+        "groups": [
+          {
+            "defId": "bat",
+            "count": 30
+          },
+          {
+            "defId": "skeleton",
+            "count": 5
+          }
+        ],
+        "delay": 0,
+        "levelId": ""
+      },
+      {
+        "wave": 3,
+        "groups": [
+          {
+            "defId": "skeleton",
+            "count": 20
+          },
+          {
+            "defId": "bat",
+            "count": 30
+          }
+        ],
+        "delay": 0,
+        "levelId": ""
+      },
+      {
+        "wave": 4,
+        "groups": [
+          {
+            "defId": "zombie",
+            "count": 20
+          },
+          {
+            "defId": "skeleton",
+            "count": 20
+          }
+        ],
+        "delay": 0,
+        "levelId": ""
+      },
+      {
+        "wave": 5,
+        "groups": [
+          {
+            "defId": "zombie",
+            "count": 30
+          },
+          {
+            "defId": "skeleton",
+            "count": 30
+          },
+          {
+            "defId": "bat",
+            "count": 40
+          }
+        ],
+        "delay": 0,
+        "levelId": ""
+      },
+      {
+        "wave": 6,
+        "groups": [
+          {
+            "defId": "reaper",
+            "count": 1
+          },
+          {
+            "defId": "skeleton",
+            "count": 40
+          }
+        ],
+        "delay": 0,
+        "levelId": ""
+      }
+    ],
+    "LootTables": [
+      {
+        "tableId": "gem-drop",
+        "entries": [
+          {
+            "itemId": "xp-gem",
+            "weight": 9,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          },
+          {
+            "itemId": "gold-coin",
+            "weight": 1,
+            "chance": 1,
+            "min": 1,
+            "max": 1
+          }
+        ]
+      }
+    ],
+    "RewardPools": [
+      {
+        "poolId": "levelup",
+        "entries": [
+          {
+            "reward": "whip",
+            "kind": "ability",
+            "weight": 3,
+            "rarity": "common"
+          },
+          {
+            "reward": "magic-wand",
+            "kind": "ability",
+            "weight": 3,
+            "rarity": "common"
+          },
+          {
+            "reward": "garlic",
+            "kind": "ability",
+            "weight": 2,
+            "rarity": "uncommon",
+            "requires": "garlic unlocked"
+          },
+          {
+            "reward": "might",
+            "kind": "effect",
+            "weight": 2,
+            "rarity": "common"
+          }
+        ],
+        "count": 3,
+        "unique": true
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "garlic",
+        "requires": "buy-garlic bought in the shop",
+        "grants": "garlic in the levelup pool"
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "buy-garlic",
+        "sells": "garlic",
+        "price": 500,
+        "stock": 1,
+        "restocks": "never",
+        "currency": "gold",
+        "kind": "unlock"
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": "saved"
+      }
+    ]
+  },
+  "tuningNote": "Vampire Survivors numbers are designed to fit the genre, not copied from the game: health, speeds and wave sizes are my estimates for a feel close to the original, not published values. Speeds are tiles per second; durations are seconds; the cooldowns and the 300 s wave spacing are my design. Gem XP is one per gem and the level step is a flat 20, which does not match the original curve.",
+  "tuningGaps": [
+    "XP per level rises with each level in the original; GameRules.tuning.xpPerLevel is one flat number, so a curve needs a table or formula.",
+    "Gems fly to the survivor once inside the magnet range (survivor tuning magnetRange): no movement rule homes a pickup, so magnetRange is named but unused.",
+    "Enemies arrive off screen in a ring around the survivor: SpawnEntity takes one point, and the spawn rule picks points for players only.",
+    "Continuous trickle spawns (a rate per second that climbs with time) are not a wave: WaveDefs sends each group at once, so the waves are blocks, not a steady stream.",
+    "The waves repeat with more enemies over the thirty minutes in the original; WaveDefs has six rows and StartWave stops at the sixth.",
+    "The garlic aura hits every entity inside its radius, the survivor included; EffectDefs.radius has no filter for enemies only.",
+    "Stage choice before a run (several maps with their own rules) has no pre-run pick: LevelDefs are loaded in turn, not chosen as the start of a run.",
+    "Curse (raising enemy numbers after a win) needs the difficulty module, which is not switched on here, and the wave counts are not scaled by it."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Godot can only partly do tens of thousands of simulated things (needed by this game). Check the limits before building.",
+        "ids": [
+          "many-entities"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Movement needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemsTransferred (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemsTransferred"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemDropped (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemDropped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PickupSpawned (from Pickups and loot).",
+        "ids": [
+          "pickups",
+          "PickupSpawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Sold (from Shop).",
+        "ids": [
+          "shop",
+          "Sold"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for Died and not all have an order, so they run in file order.",
+        "ids": [
+          "Died"
+        ]
+      }
+    ],
+    "modules": [
+      "spawning",
+      "space",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "offers",
+      "tallies",
+      "win",
+      "waves",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "spawning",
+      "space",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "win",
+      "waves",
+      "progression",
+      "motion",
+      "offers",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Pickups and loot",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "many-entities",
+        "name": "Tens of thousands of simulated things",
+        "by": "this game",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 30,
+    "totalSystems": 81,
+    "usedPercent": 37,
+    "usedModules": 17,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Run start: the survivor spawns at the centre, the wave clock starts and wave 1 is sent",
+        "sent": [
+          {
+            "link": "run-start",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "survivor",
+              "entityId": "survivor",
+              "owner": "p1",
+              "controlled": true,
+              "at": "0,0"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "run-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "spawn",
+              "for": "game",
+              "seconds": 300,
+              "every": 300,
+              "clock": "game"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "run-start",
+            "send": "StartWave",
+            "fields": {
+              "wave": 1
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "wave-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "wave",
+              "amount": 1,
+              "key": ""
+            },
+            "on": "WaveStarted"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "EntitySpawned",
+          "WaveStarted",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Auto-fire: the whip's timer fires at the nearest bat, not the farther one",
+        "sent": [
+          {
+            "link": "auto-fire",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "survivor",
+              "abilityId": "whip",
+              "target": "bat#1"
+            },
+            "on": "TimerExpired",
+            "refused": true
+          }
+        ],
+        "events": [
+          "TimerExpired"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Garlic aura: its timer fires on the survivor itself, not at an enemy",
+        "sent": [
+          {
+            "link": "auto-fire",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "survivor",
+              "abilityId": "garlic",
+              "target": "survivor"
+            },
+            "on": "TimerExpired",
+            "refused": true
+          }
+        ],
+        "events": [
+          "TimerExpired"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Gems and level-up: a bat dies and drops a gem; the gem that takes xp over 20 opens a pick of three and pauses the run",
+        "sent": [
+          {
+            "link": "gem-drop",
+            "send": "SpawnPickup",
+            "fields": {
+              "tableId": "gem-drop",
+              "at": "3,0"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "xp-gain",
+            "send": "AddTally",
+            "fields": {
+              "for": "p1",
+              "name": "xp",
+              "key": "",
+              "amount": 1
+            },
+            "on": "ItemPickedUp"
+          },
+          {
+            "link": "level-up",
+            "send": "MakeOffer",
+            "fields": {
+              "poolId": "levelup",
+              "count": 3,
+              "playerId": "p1"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "level-up",
+            "send": "SetTimeScale",
+            "fields": {
+              "layer": "levelup",
+              "scale": 0
+            },
+            "on": "TallyChanged"
+          }
+        ],
+        "events": [
+          "Died",
+          "ItemPickedUp",
+          "TallyChanged",
+          "OfferMade",
+          "TimeScaled"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Contact: a bat touches the survivor, who takes the hit and gets an invulnerability window; a second touch inside the window does nothing",
+        "sent": [
+          {
+            "link": "contact-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "contact-hit",
+              "target": "survivor",
+              "source": "bat#1"
+            },
+            "on": "Collided"
+          },
+          {
+            "link": "contact-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "iframe",
+              "target": "survivor",
+              "source": "survivor"
+            },
+            "on": "Collided"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "survivor",
+              "tag": "invulnerable"
+            },
+            "on": "EffectApplied"
+          }
+        ],
+        "events": [
+          "Collided",
+          "AttributeChanged",
+          "EffectApplied",
+          "EffectApplied",
+          "TagChanged",
+          "Collided"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Last life: the survivor dies with one life left, the pool runs out and the run is lost",
+        "sent": [
+          {
+            "link": "vitals.death-costs-life",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "game",
+              "count": 1
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-lives-out",
+            "send": "DeclareOutcome",
+            "fields": {
+              "loser": "player",
+              "reason": "out of lives"
+            },
+            "on": "LivesOut"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "playerId": "p1",
+              "amount": 100,
+              "reason": "run"
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "Died",
+          "LivesOut",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Wave clock: five minutes later the next wave is sent; the wave after the last is not sent again",
+        "sent": [
+          {
+            "link": "wave-clock",
+            "send": "StartWave",
+            "fields": {
+              "wave": 6
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "wave-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "wave",
+              "amount": 1,
+              "key": ""
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "reaper",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "wave-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "wave",
+              "amount": 1,
+              "key": ""
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "reaper",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "wave-clock",
+            "send": "StartWave",
+            "fields": {
+              "wave": 6
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "wave-count",
+            "send": "AddTally",
+            "fields": {
+              "for": "game",
+              "name": "wave",
+              "amount": 1,
+              "key": ""
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "reaper",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          },
+          {
+            "link": "waves.spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "skeleton",
+              "owner": "wave#6"
+            },
+            "on": "WaveStarted"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "WaveStarted",
+          "TallyChanged",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "WaveStarted",
+          "TallyChanged",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "TimerExpired",
+          "WaveStarted",
+          "TallyChanged",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Win: the Reaper's wave is cleared after surviving to thirty minutes, and the run is won",
+        "sent": [
+          {
+            "link": "rule:win-waves",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "player",
+              "reason": "every wave cleared"
+            },
+            "on": "WaveCleared"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "playerId": "p1",
+              "amount": 100,
+              "reason": "run"
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "WaveCleared",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

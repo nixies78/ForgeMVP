@@ -14,6 +14,9 @@
  * Errors break a rule. Warnings are worth a look. Notes are expected gaps or work Forge would have to supply.
  * Pure: no DOM, no network. Used by view.js, tests.js, tools/arch-check.mjs and tests/architecture.test.mjs.
  * v0.7: link expressions are parsed by expr.js, and a game's scenarios are played through its links (dryRun).
+ * v1.2: links and reactions marked "settle" wait until everything else in the frame has run; a game's "settings"
+ * (view, platform, session, save...) are checked against the model's gameSettings and bring their capabilities;
+ * forget can keep saved rows; scenarios may raise their event limit (maxEvents).
  */
 import { parse, refsOf, run, runLets } from './expr.js';
 
@@ -449,7 +452,7 @@ const dataScope = (a) => {
   const dataIds = new Set(a.data.map((d) => d.id));
   return { dataIds, dataFields: (id) => { const d = a.data.find((x) => x.id === id); return d ? fieldsOf(d.fields) : new Set(); } };
 };
-const EFFECT_OPS = ['upsert', 'update', 'insert', 'remove', 'none', 'forget'];
+const EFFECT_OPS = ['upsert', 'update', 'insert', 'remove', 'none', 'forget', 'snapshot', 'restore']; // v1.3: save snapshots
 /** v0.9: a computed set key: "field[expression]" (a key inside a map field) or "[expression]" (the field it names). */
 const DYNAMIC_KEY = /^([A-Za-z_]\w*)?\[(.+)\]$/;
 /** v0.9: the commands one link sends: its "sends" list, or the one "send" with its set, map, expr and copy. */
@@ -477,6 +480,8 @@ export function envFor(a, state) {
   return { state, dataIds: base.dataIds, keys: base.keys, nextId, random: state.$random }; // v1.1: the scenario's random reaches command effects
 }
 
+const rowsOf0 = (state, id) => { const v = state[id]; return Array.isArray(v) ? v : v ? [v] : []; };
+
 /** v0.8: what is wrong with one command's effect and refuse. */
 export function effectProblems(a, c) {
   const out = [];
@@ -492,6 +497,15 @@ export function effectProblems(a, c) {
       if (!a.keys.some((k) => k.id === st.keyedBy)) out.push(`${c.id} forgets data kept per ${st.keyedBy}, which is not a key kind.`);
       if (!st.value) out.push(`${c.id} forgets without a value (whose rows).`);
       else exprProblems(st.value, { ...ds, cmd: cmdFields }, 'its forget value').forEach((t) => out.push(`${c.id} ${t}`));
+      if (st.keepSaved) exprProblems(st.keepSaved, { ...ds, cmd: cmdFields }, 'its keepSaved test').forEach((t) => out.push(`${c.id} ${t}`));
+      return;
+    }
+    // v1.3: snapshot copies the saved data (or everything, what: all) into a slot of st.data; restore puts it back.
+    if (st.op === 'snapshot' || st.op === 'restore') {
+      if (!ds.dataIds.has(st.data)) out.push(`${c.id} keeps its save in data that does not exist: ${st.data}.`);
+      else if (!ds.dataFields(st.data).has('snapshot') || !ds.dataFields(st.data).has('slot')) out.push(`${c.id} keeps its save in ${st.data}, which has no slot and snapshot fields.`);
+      [['slot', st.slot], ['what', st.what]].filter(([, v]) => v != null).forEach(([k, v]) => exprProblems(v, { ...ds, cmd: cmdFields }, `its ${k}`).forEach((t) => out.push(`${c.id} ${t}`)));
+      (st.emits || []).forEach((em) => { const e = a.events.find((x) => x.id === em.event); if (!e) out.push(`${c.id} announces an event that does not exist: ${em.event}.`); });
       return;
     }
     if (st.op !== 'none' && !ds.dataIds.has(st.data)) { out.push(`${c.id} has an effect ${at} on data that does not exist: ${st.data}.`); return; }
@@ -701,12 +715,39 @@ export function applyCommand(a, state, name, fields) {
       // v1.0: remove every row this one holds, from all data kept per st.keyedBy (not content, not saved).
       const who = run(st.value, stepBase);
       if (who == null || who === '') return;
-      a.data.filter((d) => d.keyedBy === st.keyedBy && d.lifetime !== 'content' && d.id in state) /* v1.1: saved data too */.forEach((d) => {
+      const keepSaved = st.keepSaved ? Boolean(run(st.keepSaved, stepBase)) : false; // v1.2: a logout keeps what is saved
+      const isSaved = (d) => d.lifetime === 'saved' || Object.values(d.lifetimeBy || {}).includes('saved');
+      a.data.filter((d) => d.keyedBy === st.keyedBy && d.lifetime !== 'content' && d.id in state && !(keepSaved && isSaved(d))) /* v1.1: saved data too */.forEach((d) => {
         const h = holderOf(d);
         const keep = [].concat(state[d.id] || []).filter((r) => !r || r[h] !== who);
         if (keep.length) state[d.id] = keep; else delete state[d.id];
       });
       prev = { [st.keyedBy]: who };
+      return;
+    }
+    if (st.op === 'snapshot' || st.op === 'restore') {
+      // v1.3: a save holds copies of rows. "saved" takes the data kept between sessions; "all" everything not content.
+      const slot = run(st.slot || "'auto'", stepBase);
+      const rows = [].concat(state[st.data] || []);
+      const isSaved = (d) => d.lifetime === 'saved' || Object.values(d.lifetimeBy || {}).includes('saved');
+      if (st.op === 'snapshot') {
+        const what = st.what ? run(st.what, stepBase) : 'saved';
+        const snap = {};
+        a.data.filter((d) => d.id !== st.data && d.lifetime !== 'content' && (what === 'all' || isSaved(d)) && d.id in state).forEach((d) => { snap[d.id] = JSON.parse(JSON.stringify(state[d.id])); });
+        row = { ...(rows.find((r) => r && r.slot === slot) || {}), slot, what, snapshot: snap, updatedAt: Number((rowsOf0(state, 'ClockState')[0] || {}).now) || 0 };
+        state[st.data] = [...rows.filter((r) => !r || r.slot !== slot), row];
+      } else {
+        const saved = rows.find((r) => r && r.slot === slot);
+        if (!saved) return;
+        const what = saved.what || 'saved';
+        a.data.filter((d) => d.id !== st.data && d.lifetime !== 'content' && (what === 'all' || isSaved(d))).forEach((d) => {
+          if (saved.snapshot && d.id in saved.snapshot) state[d.id] = JSON.parse(JSON.stringify(saved.snapshot[d.id])); else delete state[d.id];
+        });
+        row = saved;
+      }
+      const ctx = ctxOf({ cmd: fields, prev }, { row });
+      (st.emits || []).forEach((em) => { if (!em.if || run(em.if, ctx)) events.push({ id: em.event, payload: evalMap(em.map, ctx), by: name }); });
+      prev = row;
       return;
     }
     const had = st.data in state;
@@ -789,6 +830,13 @@ export function contentTriggersFor(a, inst, state, e) {
       if (t.list) holders = holders.flatMap((r) => [].concat(r[t.list] || []).map((x) => ({ ...x, [t.holder]: r[t.holder] })));
     } else if (t.named && e.payload[t.named] != null) holders = [e.payload];
     holders = holders.filter((hr) => Object.entries(t.scope || {}).every(([ef, hf]) => e.payload[ef] == null || e.payload[ef] === '' || e.payload[ef] === hr[hf]));
+    // v1.2: an event that names a definition no holder has any more (the last item of a stack was just used) still fires
+    // its triggers, for the holder the event names.
+    if (t.orNamed && e.payload[t.orNamed] != null && e.payload[t.orNamed] !== '' && !holders.some((hr) => hr[t.key] === e.payload[t.orNamed])) {
+      const hf = Object.entries(t.scope || {}).find(([, h]) => h === t.holder);
+      const who = hf ? e.payload[hf[0]] : undefined;
+      if (who != null && who !== '') holders.push({ [t.key]: e.payload[t.orNamed], [t.holder]: who, count: 0 });
+    }
     if (t.when) holders = holders.filter((hr) => { try { return run(t.when, { ...env, row: hr, event: e.payload }); } catch (err) { return false; } });
     holders.forEach((hr) => {
       const def = defs.find((d) => d[t.key] === hr[t.key] || (t.named && d[t.key] === e.payload[t.named]));
@@ -853,15 +901,18 @@ export function dryRun(arch, inst, scenario) {
   const problems = [];
   const opaque = new Set();
   const conds = chain ? winConditionsOf(inst) : [];
-  let decided = false;
+  let decided = false; // v1.3: decided for the scope the win rules decide (GameRules.outcomeScope; empty: the match)
+  const rulesScope = () => { const g = rowsOf0(state, 'GameRules')[0] || {}; return g.outcomeScope || ''; };
   const queue = [];
   let steps = 0;
   let looped = false;
+  const maxEvents = Math.min(3000, Math.max(50, Number(scenario.maxEvents) || 300)); // v1.2: a scenario may raise it (a 22-player match)
+  const settling = []; // v1.2: links marked settle run once the frame has nothing else left
   const rowsOf = (id) => { const v = state[id]; return Array.isArray(v) ? v : v ? [v] : []; };
   // v0.9: OutcomeReached goes ahead of any ScopeEnded waiting in the queue, so the outcome is announced first.
   const enqueue = (x) => {
     if (x.id !== 'OutcomeReached') { queue.push(x); return; }
-    decided = true;
+    if ((x.payload.scope || '') === rulesScope()) decided = true; // v1.3: a round's outcome leaves the match undecided
     const at = queue.findIndex((q) => q.id === 'ScopeEnded');
     if (at < 0) queue.push(x); else queue.splice(at, 0, x);
   };
@@ -913,7 +964,12 @@ export function dryRun(arch, inst, scenario) {
   // its own "scope" lives as long as that scope; data with keptBy keeps the rows its definition keeps across scopes.
   const pending = [];
   const clearScope = ({ scope, for: who }) => {
+    if (!who && scope === rulesScope()) decided = false; // v1.3: the next round can be decided again
     const before = rowsOf('EntityRegistry').map((r) => r.entityId);
+    // v1.3: a player's entity that holds saved data (a village, a hero) outlives the scope; so does one spawned with a longer scope.
+    const playerIds = new Set(rowsOf('Players').map((p) => p.playerId).filter(Boolean));
+    const savedData = a.data.filter((d) => d.keyedBy === 'entity' && d.id !== 'EntityRegistry' && (d.lifetime === 'saved' || Object.values(d.lifetimeBy || {}).includes('saved')));
+    const holdsSaved = new Set(savedData.flatMap((d) => { const h = holderOf(d); return rowsOf(d.id).map((r) => r && r[h]); }).filter((x) => x != null && x !== ''));
     const players = new Set(rowsOf('Players').flatMap((p) => [p.playerId, p.entityId]).filter((x) => x != null && x !== ''));
     const teams = new Set(rowsOf('Teams').map((t) => t.teamId).filter(Boolean));
     a.data.forEach((d) => {
@@ -929,6 +985,7 @@ export function dryRun(arch, inst, scenario) {
         const kind = players.has(key) ? 'player' : teams.has(key) ? 'team' : 'default';
         const life = rowScoped && r.scope ? r.scope : holderAware ? (by[kind] || d.lifetime) : d.lifetime;
         if (life !== scope) return true;
+        if (d.id === 'EntityRegistry' && holdsSaved.has(r.entityId) && (playerIds.has(r.owner) || rowsOf('Players').some((p) => p.entityId === r.entityId))) return true; // v1.3
         if (d.keptBy) {
           const def = rowsOf(d.keptBy.data).find((x) => x[d.keptBy.match] === r[d.keptBy.match]);
           const k = def ? def[d.keptBy.field] : null;
@@ -953,31 +1010,35 @@ export function dryRun(arch, inst, scenario) {
     if (!hit) return;
     const lose = hit.result === 'lose';
     // v1.0: a condition that holds sends DeclareOutcome, with its own reason (or "<side> win/lose condition").
-    handle({ link: `rule:${hit.rule}`, send: 'DeclareOutcome', fields: { winner: lose ? '' : hit.side, loser: lose ? hit.side : '', reason: hit.reason || `${hit.side} ${lose ? 'lose' : 'win'} condition` }, on: e.id });
-    decided = true;
+    const item = { link: `rule:${hit.rule}`, send: 'DeclareOutcome', fields: { winner: lose ? '' : hit.side, loser: lose ? hit.side : '', reason: hit.reason || `${hit.side} ${lose ? 'lose' : 'win'} condition` }, on: e.id };
+    handle(item);
+    if (item.refused) decided = true; // v1.3: this scope is already decided; OutcomeReached sets it otherwise
   };
   const toTest = [];
   const runQueue = () => {
     while (queue.length && !looped) {
       steps += 1;
-      if (steps > 300) { problems.push('The chain ran past 300 events, so it is probably a loop.'); looped = true; break; }
+      if (steps > maxEvents) { problems.push(`The chain ran past ${maxEvents} events, so it is probably a loop (a scenario may raise this with maxEvents).`); looped = true; break; }
       // v1.1: the waiting win tests run before a scope ends, so the outcome is still announced first.
       if (queue[0].id === 'ScopeEnded' && toTest.length) { while (toTest.length && !decided) testConditions(toTest.shift()); toTest.length = 0; if (queue[0].id !== 'ScopeEnded') continue; }
       const e = queue.shift();
       if (chain && e.id === 'ScopeStarted') { const i = pending.findIndex((p) => p.scope === e.payload.scope); if (i >= 0) clearScope(pending.splice(i, 1)[0]); }
       events.push({ id: e.id, payload: e.payload });
       const mine = links.map((l, i) => ({ l, i })).filter(({ l }) => l.on === e.id).sort((x, y) => (x.l.order ?? 1e9) - (y.l.order ?? 1e9) || x.i - y.i).map(({ l }) => l);
-      mine.forEach((l) => runLink(l, e));
+      const go = (l, x) => { if (chain && l.settle) settling.push({ l, e, x }); else runLink(l, e, x); };
+      mine.forEach((l) => go(l));
       if (chain) {
-        reactions.filter((l) => l.on === e.id && !l.late).forEach((l) => runLink(l, e));
-        contentTriggersFor(a, inst, state, e).forEach((t) => runLink(t.link, e, t));
-        rules.filter((l) => l.on === e.id).forEach((l) => runLink(l, e));
-        reactions.filter((l) => l.on === e.id && l.late).forEach((l) => runLink(l, e)); // v1.1: late reactions run after the rules
+        reactions.filter((l) => l.on === e.id && !l.late).forEach((l) => go(l));
+        contentTriggersFor(a, inst, state, e).forEach((t) => go(t.link, t));
+        rules.filter((l) => l.on === e.id).forEach((l) => go(l));
+        reactions.filter((l) => l.on === e.id && l.late).forEach((l) => go(l)); // v1.1: late reactions run after the rules
         if (e.id === 'ScopeEnded' && e.payload.scope) pending.push({ scope: e.payload.scope, for: e.payload.for });
       }
       // v1.1: win conditions are tested once the frame's commands have run (so a revive comes first), in event order.
       if (chain && !decided && conds.length) toTest.push(e);
       if (!queue.length) { while (toTest.length && !decided) testConditions(toTest.shift()); toTest.length = 0; }
+      // v1.2: settle links run when nothing else is left (the next turn opens after the last one's settlement), not after an outcome.
+      if (!queue.length && settling.length) { const batch = settling.splice(0); if (!decided) batch.forEach(({ l, e: se, x }) => runLink(l, se, x)); }
     }
     while (pending.length) clearScope(pending.shift());
   };
@@ -990,16 +1051,18 @@ export function dryRun(arch, inst, scenario) {
       const scale = scaleNow();
       const now = Number(clock.now) || 0;
       const real = Number(clock.realNow) || 0;
+      const wall = Number(clock.wallNow) || 0; // v1.3: the real-world clock, when the game has one
       const timers = rowsOf('Timers');
-      const realLeft = (t) => (t.clock === 'real' ? Number(t.endsAt) - real : scale > 0 ? (Number(t.endsAt) - now) / scale : Infinity);
+      const realLeft = (t) => (t.clock === 'real' ? Number(t.endsAt) - real : t.clock === 'wall' ? Number(t.endsAt) - wall : scale > 0 ? (Number(t.endsAt) - now) / scale : Infinity);
       const step = Math.max(0, Math.min(left, ...timers.filter((t) => !t.paused).map(realLeft)));
       const dGame = step * scale;
-      timers.forEach((t) => { if (t.paused) t.endsAt = (Number(t.endsAt) || 0) + (t.clock === 'real' ? step : dGame); });
+      timers.forEach((t) => { if (t.paused) t.endsAt = (Number(t.endsAt) || 0) + (t.clock === 'real' || t.clock === 'wall' ? step : dGame); });
       const nowAfter = now + dGame;
       const realAfter = real + step;
-      state.ClockState = [{ ...clock, now: nowAfter, realNow: realAfter }];
+      const wallAfter = wall + step;
+      state.ClockState = [{ ...clock, now: nowAfter, realNow: realAfter, ...(clock.wallNow != null && clock.wallNow !== '' ? { wallNow: wallAfter } : {}) }];
       left -= step;
-      const ended = timers.filter((t) => !t.paused && Number(t.endsAt) <= (t.clock === 'real' ? realAfter : nowAfter) + 1e-9).sort((x, y) => x.endsAt - y.endsAt);
+      const ended = timers.filter((t) => !t.paused && Number(t.endsAt) <= (t.clock === 'real' ? realAfter : t.clock === 'wall' ? wallAfter : nowAfter) + 1e-9).sort((x, y) => x.endsAt - y.endsAt);
       if (!ended.length && left <= 1e-9) break;
       if (!ended.length && step === 0) break;
       if (timers.length) {
@@ -1010,7 +1073,7 @@ export function dryRun(arch, inst, scenario) {
       }
       ended.forEach((t) => queue.push({ id: 'TimerExpired', payload: { name: t.name, for: t.for ?? '', data: t.data ?? '' }, by: 'clock' }));
       runQueue();
-      if (left <= 1e-9) break;
+      // v1.2: a timer of 0 seconds started as the wait ends still fires in this wait (the loop's top ends it otherwise).
     }
   };
   // v0.8: each given step is its own frame: it and everything it causes are handled before the next one.
@@ -1059,12 +1122,36 @@ export function matchExpected(sent, scenario) {
 /** A fallback is a sentence, or { to, disables: [command or system ids] }. */
 const fallbackText = (fb) => (typeof fb === 'string' ? fb : (fb && fb.to) || '');
 
+/**
+ * v1.2: a game's settings ({ view: 'side', platform: ['pc', 'console'], ... }) against the model's gameSettings. Each
+ * option may need capabilities (VR needs vr-tracking), which go through the engine check; and may usually come with
+ * modules, which are noted when the game leaves them off.
+ */
+export function settingsOf(a, inst) {
+  const out = [];
+  Object.entries(inst.settings || {}).forEach(([id, v]) => {
+    const set = (a.gameSettings || []).find((x) => x.id === id);
+    [].concat(v).forEach((ov) => out.push({ id, value: ov, set, option: set ? (set.options || []).find((o) => o.id === ov) : null }));
+  });
+  return out;
+}
+function settingsProblems(a, inst, r) {
+  const mods = new Set(r.modules);
+  settingsOf(a, inst).forEach(({ id, value, set, option }) => {
+    if (!set) { r.errors.push({ rule: 'settings', text: `The game gives a setting the model does not have: ${id}.`, ids: [] }); return; }
+    if (!option) { if (!set.free) r.errors.push({ rule: 'settings', text: `${set.name} has no option ${value} (options: ${(set.options || []).map((o) => o.id).join(', ')}).`, ids: [] }); return; }
+    (option.modules || []).filter((m) => !mods.has(m)).forEach((m) => r.notes.push({ rule: 'settings', text: `${set.name} "${option.name}" usually comes with the ${m} module, which this game leaves off.`, ids: [m] }));
+  });
+  (a.gameSettings || []).filter((x) => x.core && !(inst.settings || {})[x.id]).forEach((x) => r.notes.push({ rule: 'settings', text: `The game does not say its ${x.name.toLowerCase()} (settings.${x.id}).`, ids: [] }));
+}
+
 /** Check one game: its modules, rules and tailoring, on its target engine. */
 export function checkInstance(arch, inst) {
   const { arch: a, problems, links } = applyInstance(arch, inst);
   const ix = new Map(a.strategies.map((s) => [s.id, s]));
   const ruleNeeds = {};
   (inst.strategies || []).forEach((id) => ((ix.get(id) || {}).needs || []).forEach((c) => { ruleNeeds[c] = `the ${ix.get(id).name} rule`; }));
+  settingsOf(a, inst).forEach(({ set, option }) => ((option && option.needs) || []).forEach((c) => { if (!ruleNeeds[c]) ruleNeeds[c] = `the ${set.name.toLowerCase()} setting (${option.name})`; }));
   const r = check(a, inst.modules || [], { target: inst.engine, needs: inst.needs || [], ruleNeeds, fallbacks: inst.fallbacks || {} });
   r.errors.unshift(...problems);
   const avail = new Set(r.strategies);
@@ -1126,6 +1213,16 @@ export function checkInstance(arch, inst) {
     r.errors.push(...linkProblems(a, l, label));
     if (typeof l.if === 'string' && l.if.trim()) r.notes.push({ rule: 'linked', text: `The link ${label} has a condition in plain words ("${l.if}"), which the checker cannot check. Write it as { "reads": [...], "test": "..." }.`, ids: [] });
   });
+  // v1.3: two links with one id, and a game link that repeats a reaction its systems already run (both run).
+  const idCount = new Map();
+  links.forEach((l) => { if (l.id) idCount.set(l.id, (idCount.get(l.id) || 0) + 1); });
+  idCount.forEach((n, id) => { if (n > 1) r.warnings.push({ rule: 'linked', text: `${n} links have the id ${id}; give each its own id (both run).`, ids: [] }); });
+  const ownReactions = reactionsOf(a, inst);
+  links.forEach((l) => {
+    const sends = linkSends(l).map((x) => x.send);
+    const twin = ownReactions.find((x) => x.on === l.on && linkSends(x).some((y) => sends.includes(y.send)) && x.id !== l.id);
+    if (twin && !l.repeats) r.warnings.push({ rule: 'linked', text: `The link ${l.id || l.on} sends ${sends.join(', ')} on ${l.on}, as the reaction ${twin.id} already does, so it is sent twice. Turn the reaction off (reactionsOff) or mark the link "repeats": true if both are meant.`, ids: [twin.system] });
+  });
   const byEvent = new Map();
   links.forEach((l) => byEvent.set(l.on, [...(byEvent.get(l.on) || []), l]));
   byEvent.forEach((ls, e) => { if (ls.length > 1 && ls.some((l) => l.order == null) && new Set(ls.map((l) => linkSends(l).map((x) => x.send).join('+'))).size > 1) r.notes.push({ rule: 'linked', text: `${ls.length} links wait for ${e} and not all have an order, so they run in file order.`, ids: [e] }); });
@@ -1142,6 +1239,8 @@ export function checkInstance(arch, inst) {
     if (typeof fb === 'string') r.warnings.push({ rule: 'ports', text: `The fallback for ${c} does not say what it turns off. Write it as { "to": ..., "disables": [...] }.`, ids: [c] });
     else ((fb && fb.disables) || []).forEach((id) => (a.commands.some((x) => x.id === id) || a.systems.some((x) => x.id === id)) || r.errors.push({ rule: 'names', text: `The fallback for ${c} turns off something that does not exist: ${id}.`, ids: [] }));
   });
+  /* v1.2: the game's settings (view, platform, session, save...) name settings and options the model has. */
+  settingsProblems(a, inst, r);
   /* v0.8: the picked rules' links, and win conditions written as expressions. */
   const rLinks = ruleLinks(a, inst);
   rLinks.forEach((l) => {
@@ -1171,6 +1270,7 @@ export function checkInstance(arch, inst) {
       if (!a.commands.some((c) => c.id === x.send)) bad(`The trigger ${label} sends a command that does not exist: ${x.send}.`);
       else if (!(sysSends.get(system.id) || new Set()).has(x.send)) bad(`The trigger ${label} sends ${x.send}, which ${system.name} may not send.`);
     });
+    if (table.noteNoMatch && !link.match && [].concat(table.noteNoMatch).includes(link.on)) r.notes.push({ rule: 'triggers', text: `The trigger ${label} waits for ${link.on} with no match, so it fires for everything its holder does. Add "match" if it is for one ability.`, ids: [system.id] });
     const holderData = table.heldIn ? a.data.find((x) => x.id === table.heldIn) : null;
     const row = holderData ? (table.list ? null : fieldsOf(holderData.fields)) : null;
     linkProblems(a, link, label, { vars: ['holder', 'def'], row: row || undefined, hasRow: true }).forEach((p) => bad(p.text));
@@ -1190,6 +1290,9 @@ export function checkInstance(arch, inst) {
     const misses = [...matchExpected(res.sent, sc), ...matchOutcome(res, sc)];
     res.problems.forEach((t) => r.errors.push({ rule: 'dry-run', text: `${name}: ${t}`, ids: [] }));
     misses.forEach((t) => r.errors.push({ rule: 'dry-run', text: `${name}: ${t}.`, ids: [] }));
+    // v1.3: a step the scenario sends that is refused does nothing; say so unless the scenario expects the refusal.
+    const wantRefused = new Set((sc.expect || []).filter((x) => x.refused).map((x) => x.send));
+    res.sent.filter((x) => x.link === 'scenario' && x.refused && !wantRefused.has(x.send)).forEach((x) => r.warnings.push({ rule: 'dry-run', text: `${name}: the step ${x.send} ${JSON.stringify(x.fields)} is refused, so it does nothing. If that is the point, expect it: { "send": "${x.send}", "refused": true }.`, ids: [] }));
     return { name, sent: res.sent, events: res.events.map((x) => x.id), opaque: res.opaque, chain: sc.chain !== false, passed: !res.problems.length && !misses.length };
   });
   r.links = links;

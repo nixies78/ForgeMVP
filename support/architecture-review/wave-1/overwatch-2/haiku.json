@@ -1,0 +1,5403 @@
+{
+  "id": "overwatch-2",
+  "name": "Overwatch 2",
+  "type": "Team shooter: 5v5 hero objective match",
+  "preset": "combat",
+  "engine": "ue",
+  "players": "10 (5v5)",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 1)"
+  },
+  "round": "wave-1",
+  "summary": "Two teams of five play heroes with a main attack, abilities and an ultimate on a map with a control point; a team wins two rounds by holding the point alone for 60 seconds. Each hero is picked from a role-locked roster, dead players respawn after 10 seconds, and falling out of bounds kills.",
+  "settings": {
+    "view": "first-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "match",
+    "save": "scores",
+    "world": "match",
+    "time": "realtime",
+    "players": "online-small"
+  },
+  "modules": [
+    "online",
+    "teams",
+    "spawning",
+    "space",
+    "zones",
+    "hazards",
+    "motion",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "tallies",
+    "win"
+  ],
+  "strategies": [
+    "move-character",
+    "calc-add-multiply",
+    "net-predicted",
+    "teams-balanced",
+    "spawn-fixed",
+    "win-tally-target"
+  ],
+  "ruleSettings": {
+    "net-predicted": {
+      "predicts": [
+        "Motion"
+      ]
+    },
+    "win-tally-target": {
+      "tally": "rounds",
+      "target": "GameRules.tuning.roundsToWin"
+    }
+  },
+  "lifetimes": {},
+  "needs": [],
+  "tags": {},
+  "links": [
+    {
+      "id": "hero.respawn-timer",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "GameRules"
+        ],
+        "test": "default(EntityRegistry[event.entityId].owner, '') != ''"
+      },
+      "sends": [
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "respawn",
+            "clock": "game"
+          },
+          "expr": {
+            "for": "EntityRegistry[event.entityId].owner",
+            "seconds": "GameRules.respawnSeconds"
+          },
+          "copy": false
+        }
+      ],
+      "line": "A player-owned hero that dies starts its owner's respawn timer for GameRules.respawnSeconds. spawning.respawn would respawn at once, so it is left off."
+    },
+    {
+      "id": "hero.respawn",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [
+          "HeroPicks",
+          "Teams",
+          "SpawnPoints"
+        ],
+        "test": "event.name == 'respawn' and exists(HeroPicks[event.for])"
+      },
+      "send": "SpawnEntity",
+      "set": {
+        "controlled": true
+      },
+      "map": {
+        "owner": "event.for"
+      },
+      "copy": false,
+      "expr": {
+        "defId": "HeroPicks[event.for].heroId",
+        "at": "first(where(SpawnPoints, 'team', default(Teams[event.for].teamId, ''))).pointId"
+      },
+      "line": "When the respawn timer ends, the player comes back as the hero they picked, at a spawn point of their team."
+    },
+    {
+      "id": "hero.apply-ability",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "event.target != ''"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "target": "event.target"
+      },
+      "expr": {
+        "effectId": "first(AbilityDefs[event.abilityId].effects)",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "line": "An ability that names a target applies its first effect to it (the weapon hit or heal). This stands in for the combat system's trace step."
+    },
+    {
+      "id": "hero.ult-charge",
+      "on": "AttributeChanged",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.attribute == 'health' and event.to < event.from and default(event.source, '') != ''"
+      },
+      "send": "ChangeAttribute",
+      "set": {
+        "attribute": "ultimate"
+      },
+      "map": {
+        "entityId": "event.source"
+      },
+      "expr": {
+        "by": "(event.from - event.to) * GameRules.tuning.ultPerDamage"
+      },
+      "copy": false,
+      "line": "Health lost to a hit charges the attacker's ultimate by the damage done (GameRules.tuning.ultPerDamage). Heals and assists do not charge it."
+    },
+    {
+      "id": "point.present-enter",
+      "on": "ZoneEntered",
+      "if": {
+        "reads": [
+          "Teams",
+          "EntityRegistry"
+        ],
+        "test": "event.zoneId == 'point-a' and default(Teams[EntityRegistry[event.entityId].owner].teamId, '') != ''"
+      },
+      "send": "AddTally",
+      "set": {
+        "name": "present",
+        "amount": 1
+      },
+      "expr": {
+        "for": "Teams[EntityRegistry[event.entityId].owner].teamId"
+      },
+      "copy": false,
+      "line": "Each team counts how many of its players stand on the point (a tally named present)."
+    },
+    {
+      "id": "point.present-leave",
+      "on": "ZoneLeft",
+      "if": {
+        "reads": [
+          "Teams",
+          "EntityRegistry"
+        ],
+        "test": "event.zoneId == 'point-a' and default(Teams[EntityRegistry[event.entityId].owner].teamId, '') != ''"
+      },
+      "send": "AddTally",
+      "set": {
+        "name": "present",
+        "amount": -1
+      },
+      "expr": {
+        "for": "Teams[EntityRegistry[event.entityId].owner].teamId"
+      },
+      "copy": false,
+      "line": "Leaving the point takes one off the team's present count."
+    },
+    {
+      "id": "point.capture-start",
+      "on": "TallyChanged",
+      "let": {
+        "other": "if(event.for == 'team-a', 'team-b', 'team-a')"
+      },
+      "if": {
+        "reads": [
+          "Tallies",
+          "GameRules"
+        ],
+        "test": "event.name == 'present' and event.value == 1 and default(Tallies[other]['present'].value, 0) == 0"
+      },
+      "send": "StartTimer",
+      "set": {
+        "name": "capture",
+        "clock": "game"
+      },
+      "map": {
+        "for": "event.for"
+      },
+      "expr": {
+        "seconds": "GameRules.tuning.captureSeconds"
+      },
+      "copy": false,
+      "line": "A team alone on the point starts a capture timer for captureSeconds."
+    },
+    {
+      "id": "point.contest",
+      "on": "TallyChanged",
+      "let": {
+        "other": "if(event.for == 'team-a', 'team-b', 'team-a')"
+      },
+      "if": {
+        "reads": [
+          "Tallies"
+        ],
+        "test": "event.name == 'present' and event.value >= 1 and default(Tallies[other]['present'].value, 0) >= 1"
+      },
+      "sends": [
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "capture",
+            "for": "team-a"
+          },
+          "copy": false
+        },
+        {
+          "send": "CancelTimer",
+          "set": {
+            "name": "capture",
+            "for": "team-b"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Two teams on the point at once cancel both capture timers. The progress is lost, not held: CancelTimer has no pause for a capture."
+    },
+    {
+      "id": "point.uncontest",
+      "on": "TallyChanged",
+      "let": {
+        "other": "if(event.for == 'team-a', 'team-b', 'team-a')"
+      },
+      "if": {
+        "reads": [
+          "Tallies",
+          "GameRules"
+        ],
+        "test": "event.name == 'present' and event.value == 0 and default(Tallies[other]['present'].value, 0) >= 1"
+      },
+      "send": "StartTimer",
+      "set": {
+        "name": "capture",
+        "clock": "game"
+      },
+      "map": {},
+      "expr": {
+        "for": "other",
+        "seconds": "GameRules.tuning.captureSeconds"
+      },
+      "copy": false,
+      "line": "When the other team leaves and one team is left on the point, that team starts a fresh capture timer."
+    },
+    {
+      "id": "point.capture-won",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'capture'"
+      },
+      "send": "AddTally",
+      "set": {
+        "name": "rounds",
+        "amount": 1
+      },
+      "map": {
+        "for": "event.for"
+      },
+      "copy": false,
+      "line": "A capture timer that runs out is a round won by its team (the rounds tally that win-tally-target reads)."
+    },
+    "hazards.kill"
+  ],
+  "scenarios": [
+    {
+      "name": "Out of bounds: a hazard kills the tank, and the team respawns him at its spawn after GameRules.respawnSeconds (a timer named respawn), where SpawnEntity uses the picked hero",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 0,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 10,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "roundsToWin": 2,
+            "captureSeconds": 60,
+            "ultPerDamage": 1,
+            "tankCap": 1,
+            "damageCap": 2,
+            "supportCap": 2,
+            "teamSize": 5
+          }
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 600,
+            "default": 200,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shield",
+            "min": 0,
+            "max": 400,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ammo",
+            "min": 0,
+            "max": 60,
+            "default": 30,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ultimate",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "hammer-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "pistol-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 40,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "rifle-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 30,
+            "critChance": 0.1,
+            "critMultiplier": 2,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "barrage-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 60,
+            "absorbedBy": "shield",
+            "radius": 2
+          },
+          {
+            "effectId": "beam-heal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 40
+          },
+          {
+            "effectId": "barrier-up",
+            "duration": "instant",
+            "attribute": "shield",
+            "attributeChange": "add",
+            "amount": 300
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "hammer-swing",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "hammer-hit"
+            ],
+            "targets": "enemy, range 3",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "barrier",
+            "cost": 0,
+            "cooldown": 12,
+            "effects": [
+              "barrier-up"
+            ],
+            "targets": "self"
+          },
+          {
+            "abilityId": "pistol-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.2,
+            "effects": [
+              "pistol-hit"
+            ],
+            "targets": "enemy, range 60",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "rifle-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.15,
+            "effects": [
+              "rifle-hit"
+            ],
+            "targets": "enemy, range 80",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "beam-tick",
+            "cost": 0,
+            "cooldown": 0.1,
+            "effects": [
+              "beam-heal"
+            ],
+            "targets": "ally, range 25"
+          },
+          {
+            "abilityId": "ultimate-barrage",
+            "cost": 100,
+            "costAttribute": "ultimate",
+            "cooldown": 0,
+            "effects": [
+              "barrage-hit"
+            ],
+            "targets": "enemy, area 2",
+            "blockedBy": "Stunned"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "hero-walk",
+            "rule": "move-character",
+            "speed": 5.5,
+            "accel": 30,
+            "jump": 1.1,
+            "dash": 0,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {},
+            "tuning": {}
+          },
+          {
+            "profileId": "blink-move",
+            "rule": "move-character",
+            "speed": 6.5,
+            "accel": 36,
+            "jump": 1.1,
+            "dash": 8,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {
+              "dash": {
+                "resource": "dash",
+                "drainPerSecond": 0
+              }
+            },
+            "tuning": {}
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "reinhardt",
+            "prefab": "hero_reinhardt",
+            "startTags": [
+              "Hero",
+              "Tank"
+            ],
+            "startAttributes": {
+              "health": 400,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "hammer-swing",
+              "barrier"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 400,
+              "shield": 300
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "tracer",
+            "prefab": "hero_tracer",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ammo": 30,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "pistol-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "blink-move",
+            "maxAttributes": {
+              "health": 200,
+              "ammo": 30
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "soldier-76",
+            "prefab": "hero_soldier76",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ammo": 40,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "rifle-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250,
+              "ammo": 40
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "mercy",
+            "prefab": "hero_mercy",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "lucio",
+            "prefab": "hero_lucio",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 200
+            },
+            "tuning": {}
+          }
+        ],
+        "HeroDefs": [
+          {
+            "heroId": "reinhardt",
+            "role": "tank"
+          },
+          {
+            "heroId": "tracer",
+            "role": "damage"
+          },
+          {
+            "heroId": "soldier-76",
+            "role": "damage"
+          },
+          {
+            "heroId": "mercy",
+            "role": "support"
+          },
+          {
+            "heroId": "lucio",
+            "role": "support"
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Timers": [],
+        "EntityRegistry": [
+          {
+            "entityId": "p1-hero",
+            "defId": "reinhardt",
+            "owner": "p1",
+            "location": "spawn-a1"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "p1-hero",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "HeroPicks": [
+          {
+            "playerId": "p1",
+            "heroId": "reinhardt",
+            "role": "tank",
+            "team": "team-a"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p3",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p4",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p5",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "team-b"
+          }
+        ],
+        "SpawnPoints": [
+          {
+            "pointId": "spawn-a1",
+            "team": "team-a",
+            "inUse": false
+          },
+          {
+            "pointId": "spawn-b1",
+            "team": "team-b",
+            "inUse": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "p1-hero",
+            "hazardId": "out-of-bounds",
+            "victim": "p1-hero"
+          }
+        },
+        {
+          "wait": 10
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "hazardId": "out-of-bounds"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "p1-hero"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "respawn",
+            "for": "p1"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "reinhardt",
+            "owner": "p1"
+          }
+        }
+      ],
+      "expectState": [
+        "count(where(EntityRegistry, 'owner', 'p1')) == 2",
+        "count(where(Timers, 'name', 'respawn')) == 0"
+      ]
+    },
+    {
+      "name": "Hero pick: a second tank on team-a is refused (one tank per team), a damage hero is accepted and written to HeroPicks",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 0,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 10,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "roundsToWin": 2,
+            "captureSeconds": 60,
+            "ultPerDamage": 1,
+            "tankCap": 1,
+            "damageCap": 2,
+            "supportCap": 2,
+            "teamSize": 5
+          }
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 600,
+            "default": 200,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shield",
+            "min": 0,
+            "max": 400,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ammo",
+            "min": 0,
+            "max": 60,
+            "default": 30,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ultimate",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "hammer-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "pistol-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 40,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "rifle-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 30,
+            "critChance": 0.1,
+            "critMultiplier": 2,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "barrage-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 60,
+            "absorbedBy": "shield",
+            "radius": 2
+          },
+          {
+            "effectId": "beam-heal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 40
+          },
+          {
+            "effectId": "barrier-up",
+            "duration": "instant",
+            "attribute": "shield",
+            "attributeChange": "add",
+            "amount": 300
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "hammer-swing",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "hammer-hit"
+            ],
+            "targets": "enemy, range 3",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "barrier",
+            "cost": 0,
+            "cooldown": 12,
+            "effects": [
+              "barrier-up"
+            ],
+            "targets": "self"
+          },
+          {
+            "abilityId": "pistol-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.2,
+            "effects": [
+              "pistol-hit"
+            ],
+            "targets": "enemy, range 60",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "rifle-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.15,
+            "effects": [
+              "rifle-hit"
+            ],
+            "targets": "enemy, range 80",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "beam-tick",
+            "cost": 0,
+            "cooldown": 0.1,
+            "effects": [
+              "beam-heal"
+            ],
+            "targets": "ally, range 25"
+          },
+          {
+            "abilityId": "ultimate-barrage",
+            "cost": 100,
+            "costAttribute": "ultimate",
+            "cooldown": 0,
+            "effects": [
+              "barrage-hit"
+            ],
+            "targets": "enemy, area 2",
+            "blockedBy": "Stunned"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "hero-walk",
+            "rule": "move-character",
+            "speed": 5.5,
+            "accel": 30,
+            "jump": 1.1,
+            "dash": 0,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {},
+            "tuning": {}
+          },
+          {
+            "profileId": "blink-move",
+            "rule": "move-character",
+            "speed": 6.5,
+            "accel": 36,
+            "jump": 1.1,
+            "dash": 8,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {
+              "dash": {
+                "resource": "dash",
+                "drainPerSecond": 0
+              }
+            },
+            "tuning": {}
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "reinhardt",
+            "prefab": "hero_reinhardt",
+            "startTags": [
+              "Hero",
+              "Tank"
+            ],
+            "startAttributes": {
+              "health": 400,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "hammer-swing",
+              "barrier"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 400,
+              "shield": 300
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "tracer",
+            "prefab": "hero_tracer",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ammo": 30,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "pistol-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "blink-move",
+            "maxAttributes": {
+              "health": 200,
+              "ammo": 30
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "soldier-76",
+            "prefab": "hero_soldier76",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ammo": 40,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "rifle-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250,
+              "ammo": 40
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "mercy",
+            "prefab": "hero_mercy",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "lucio",
+            "prefab": "hero_lucio",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 200
+            },
+            "tuning": {}
+          }
+        ],
+        "HeroDefs": [
+          {
+            "heroId": "reinhardt",
+            "role": "tank"
+          },
+          {
+            "heroId": "tracer",
+            "role": "damage"
+          },
+          {
+            "heroId": "soldier-76",
+            "role": "damage"
+          },
+          {
+            "heroId": "mercy",
+            "role": "support"
+          },
+          {
+            "heroId": "lucio",
+            "role": "support"
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Timers": [],
+        "HeroPicks": [
+          {
+            "playerId": "p1",
+            "heroId": "reinhardt",
+            "role": "tank",
+            "team": "team-a"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p3",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p4",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p5",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "team-b"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PickHero",
+          "fields": {
+            "playerId": "p4",
+            "heroId": "reinhardt"
+          }
+        },
+        {
+          "send": "PickHero",
+          "fields": {
+            "playerId": "p5",
+            "heroId": "tracer"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "HeroPicked",
+          "payload": {
+            "playerId": "p5",
+            "heroId": "tracer"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PickHero",
+          "fields": {
+            "playerId": "p4"
+          },
+          "refused": true
+        },
+        {
+          "send": "PickHero",
+          "fields": {
+            "playerId": "p5"
+          },
+          "refused": false
+        }
+      ],
+      "expectState": [
+        "count(where(HeroPicks, 'playerId', 'p4')) == 0",
+        "HeroPicks['p5'].role == 'damage'",
+        "count(where(HeroPicks, 'role', 'tank')) == 1"
+      ]
+    },
+    {
+      "name": "Primary fire: the Tracer pistol spends one ammo, its hit is soaked by the tank shield first (25 shield, 40 damage: 15 goes to health), and the attacker charges ultimate by the damage done",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 0,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 10,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "roundsToWin": 2,
+            "captureSeconds": 60,
+            "ultPerDamage": 1,
+            "tankCap": 1,
+            "damageCap": 2,
+            "supportCap": 2,
+            "teamSize": 5
+          }
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 600,
+            "default": 200,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shield",
+            "min": 0,
+            "max": 400,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ammo",
+            "min": 0,
+            "max": 60,
+            "default": 30,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ultimate",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "hammer-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "pistol-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 40,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "rifle-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 30,
+            "critChance": 0.1,
+            "critMultiplier": 2,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "barrage-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 60,
+            "absorbedBy": "shield",
+            "radius": 2
+          },
+          {
+            "effectId": "beam-heal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 40
+          },
+          {
+            "effectId": "barrier-up",
+            "duration": "instant",
+            "attribute": "shield",
+            "attributeChange": "add",
+            "amount": 300
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "hammer-swing",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "hammer-hit"
+            ],
+            "targets": "enemy, range 3",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "barrier",
+            "cost": 0,
+            "cooldown": 12,
+            "effects": [
+              "barrier-up"
+            ],
+            "targets": "self"
+          },
+          {
+            "abilityId": "pistol-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.2,
+            "effects": [
+              "pistol-hit"
+            ],
+            "targets": "enemy, range 60",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "rifle-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.15,
+            "effects": [
+              "rifle-hit"
+            ],
+            "targets": "enemy, range 80",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "beam-tick",
+            "cost": 0,
+            "cooldown": 0.1,
+            "effects": [
+              "beam-heal"
+            ],
+            "targets": "ally, range 25"
+          },
+          {
+            "abilityId": "ultimate-barrage",
+            "cost": 100,
+            "costAttribute": "ultimate",
+            "cooldown": 0,
+            "effects": [
+              "barrage-hit"
+            ],
+            "targets": "enemy, area 2",
+            "blockedBy": "Stunned"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "hero-walk",
+            "rule": "move-character",
+            "speed": 5.5,
+            "accel": 30,
+            "jump": 1.1,
+            "dash": 0,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {},
+            "tuning": {}
+          },
+          {
+            "profileId": "blink-move",
+            "rule": "move-character",
+            "speed": 6.5,
+            "accel": 36,
+            "jump": 1.1,
+            "dash": 8,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {
+              "dash": {
+                "resource": "dash",
+                "drainPerSecond": 0
+              }
+            },
+            "tuning": {}
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "reinhardt",
+            "prefab": "hero_reinhardt",
+            "startTags": [
+              "Hero",
+              "Tank"
+            ],
+            "startAttributes": {
+              "health": 400,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "hammer-swing",
+              "barrier"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 400,
+              "shield": 300
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "tracer",
+            "prefab": "hero_tracer",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ammo": 30,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "pistol-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "blink-move",
+            "maxAttributes": {
+              "health": 200,
+              "ammo": 30
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "soldier-76",
+            "prefab": "hero_soldier76",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ammo": 40,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "rifle-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250,
+              "ammo": 40
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "mercy",
+            "prefab": "hero_mercy",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "lucio",
+            "prefab": "hero_lucio",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 200
+            },
+            "tuning": {}
+          }
+        ],
+        "HeroDefs": [
+          {
+            "heroId": "reinhardt",
+            "role": "tank"
+          },
+          {
+            "heroId": "tracer",
+            "role": "damage"
+          },
+          {
+            "heroId": "soldier-76",
+            "role": "damage"
+          },
+          {
+            "heroId": "mercy",
+            "role": "support"
+          },
+          {
+            "heroId": "lucio",
+            "role": "support"
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Timers": [],
+        "EntityRegistry": [
+          {
+            "entityId": "p1-hero",
+            "defId": "reinhardt",
+            "owner": "p1",
+            "location": "spawn-a1"
+          },
+          {
+            "entityId": "p2-hero",
+            "defId": "tracer",
+            "owner": "p2",
+            "location": "spawn-b1"
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "p2-hero",
+            "abilityId": "pistol-fire",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "p1-hero",
+            "attribute": "health",
+            "base": 400,
+            "current": 400,
+            "max": 400
+          },
+          {
+            "entityId": "p1-hero",
+            "attribute": "shield",
+            "base": 25,
+            "current": 25,
+            "max": 300
+          },
+          {
+            "entityId": "p2-hero",
+            "attribute": "health",
+            "base": 200,
+            "current": 200,
+            "max": 200
+          },
+          {
+            "entityId": "p2-hero",
+            "attribute": "ammo",
+            "base": 30,
+            "current": 30,
+            "max": 30
+          },
+          {
+            "entityId": "p2-hero",
+            "attribute": "ultimate",
+            "base": 0,
+            "current": 0,
+            "max": 100
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p3",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p4",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p5",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "team-b"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "p2-hero",
+            "abilityId": "pistol-fire",
+            "target": "p1-hero"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "p2-hero",
+            "abilityId": "pistol-fire"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "p1-hero",
+            "attribute": "health",
+            "from": 400,
+            "to": 385
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "pistol-hit",
+            "target": "p1-hero"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "p2-hero",
+            "attribute": "ultimate",
+            "to": 15
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['p1-hero']['shield'].current == 0",
+        "AttributeState['p1-hero']['health'].current == 385",
+        "AttributeState['p2-hero']['ammo'].current == 29",
+        "AttributeState['p2-hero']['ultimate'].current == 15"
+      ]
+    },
+    {
+      "name": "Ultimate: a Tracer with 60 charge is refused, and at 100 (after 40 more from a fight) the barrage fires, spends the 100, and its 60 damage charges the ultimate again",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 0,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 10,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "roundsToWin": 2,
+            "captureSeconds": 60,
+            "ultPerDamage": 1,
+            "tankCap": 1,
+            "damageCap": 2,
+            "supportCap": 2,
+            "teamSize": 5
+          }
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 600,
+            "default": 200,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shield",
+            "min": 0,
+            "max": 400,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ammo",
+            "min": 0,
+            "max": 60,
+            "default": 30,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ultimate",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "hammer-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "pistol-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 40,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "rifle-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 30,
+            "critChance": 0.1,
+            "critMultiplier": 2,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "barrage-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 60,
+            "absorbedBy": "shield",
+            "radius": 2
+          },
+          {
+            "effectId": "beam-heal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 40
+          },
+          {
+            "effectId": "barrier-up",
+            "duration": "instant",
+            "attribute": "shield",
+            "attributeChange": "add",
+            "amount": 300
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "hammer-swing",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "hammer-hit"
+            ],
+            "targets": "enemy, range 3",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "barrier",
+            "cost": 0,
+            "cooldown": 12,
+            "effects": [
+              "barrier-up"
+            ],
+            "targets": "self"
+          },
+          {
+            "abilityId": "pistol-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.2,
+            "effects": [
+              "pistol-hit"
+            ],
+            "targets": "enemy, range 60",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "rifle-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.15,
+            "effects": [
+              "rifle-hit"
+            ],
+            "targets": "enemy, range 80",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "beam-tick",
+            "cost": 0,
+            "cooldown": 0.1,
+            "effects": [
+              "beam-heal"
+            ],
+            "targets": "ally, range 25"
+          },
+          {
+            "abilityId": "ultimate-barrage",
+            "cost": 100,
+            "costAttribute": "ultimate",
+            "cooldown": 0,
+            "effects": [
+              "barrage-hit"
+            ],
+            "targets": "enemy, area 2",
+            "blockedBy": "Stunned"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "hero-walk",
+            "rule": "move-character",
+            "speed": 5.5,
+            "accel": 30,
+            "jump": 1.1,
+            "dash": 0,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {},
+            "tuning": {}
+          },
+          {
+            "profileId": "blink-move",
+            "rule": "move-character",
+            "speed": 6.5,
+            "accel": 36,
+            "jump": 1.1,
+            "dash": 8,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {
+              "dash": {
+                "resource": "dash",
+                "drainPerSecond": 0
+              }
+            },
+            "tuning": {}
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "reinhardt",
+            "prefab": "hero_reinhardt",
+            "startTags": [
+              "Hero",
+              "Tank"
+            ],
+            "startAttributes": {
+              "health": 400,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "hammer-swing",
+              "barrier"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 400,
+              "shield": 300
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "tracer",
+            "prefab": "hero_tracer",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ammo": 30,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "pistol-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "blink-move",
+            "maxAttributes": {
+              "health": 200,
+              "ammo": 30
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "soldier-76",
+            "prefab": "hero_soldier76",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ammo": 40,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "rifle-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250,
+              "ammo": 40
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "mercy",
+            "prefab": "hero_mercy",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "lucio",
+            "prefab": "hero_lucio",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 200
+            },
+            "tuning": {}
+          }
+        ],
+        "HeroDefs": [
+          {
+            "heroId": "reinhardt",
+            "role": "tank"
+          },
+          {
+            "heroId": "tracer",
+            "role": "damage"
+          },
+          {
+            "heroId": "soldier-76",
+            "role": "damage"
+          },
+          {
+            "heroId": "mercy",
+            "role": "support"
+          },
+          {
+            "heroId": "lucio",
+            "role": "support"
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Timers": [],
+        "EntityRegistry": [
+          {
+            "entityId": "p1-hero",
+            "defId": "reinhardt",
+            "owner": "p1",
+            "location": "spawn-a1"
+          },
+          {
+            "entityId": "p2-hero",
+            "defId": "tracer",
+            "owner": "p2",
+            "location": "spawn-b1"
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "p2-hero",
+            "abilityId": "ultimate-barrage",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "p1-hero",
+            "attribute": "health",
+            "base": 400,
+            "current": 400,
+            "max": 400
+          },
+          {
+            "entityId": "p1-hero",
+            "attribute": "shield",
+            "base": 0,
+            "current": 0,
+            "max": 300
+          },
+          {
+            "entityId": "p2-hero",
+            "attribute": "health",
+            "base": 200,
+            "current": 200,
+            "max": 200
+          },
+          {
+            "entityId": "p2-hero",
+            "attribute": "ammo",
+            "base": 30,
+            "current": 30,
+            "max": 30
+          },
+          {
+            "entityId": "p2-hero",
+            "attribute": "ultimate",
+            "base": 60,
+            "current": 60,
+            "max": 100
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p3",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p4",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p5",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "team-b"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "p2-hero",
+            "abilityId": "ultimate-barrage",
+            "target": "p1-hero"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "p2-hero",
+            "attribute": "ultimate",
+            "by": 40
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "p2-hero",
+            "abilityId": "ultimate-barrage",
+            "target": "p1-hero"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "abilityId": "ultimate-barrage",
+            "cost": 100
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "p1-hero",
+            "attribute": "health",
+            "from": 400,
+            "to": 340
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "barrage-hit"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "abilityId": "ultimate-barrage"
+          },
+          "refused": true
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "abilityId": "ultimate-barrage"
+          },
+          "refused": false
+        }
+      ],
+      "expectState": [
+        "AttributeState['p2-hero']['ultimate'].current == 60",
+        "AttributeState['p1-hero']['health'].current == 340"
+      ]
+    },
+    {
+      "name": "Healing: Mercy beam ticks 40 health onto a tank at 380 of 400, and the heal is clamped to his own maximum",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 0,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 10,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "roundsToWin": 2,
+            "captureSeconds": 60,
+            "ultPerDamage": 1,
+            "tankCap": 1,
+            "damageCap": 2,
+            "supportCap": 2,
+            "teamSize": 5
+          }
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 600,
+            "default": 200,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shield",
+            "min": 0,
+            "max": 400,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ammo",
+            "min": 0,
+            "max": 60,
+            "default": 30,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ultimate",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "hammer-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "pistol-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 40,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "rifle-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 30,
+            "critChance": 0.1,
+            "critMultiplier": 2,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "barrage-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 60,
+            "absorbedBy": "shield",
+            "radius": 2
+          },
+          {
+            "effectId": "beam-heal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 40
+          },
+          {
+            "effectId": "barrier-up",
+            "duration": "instant",
+            "attribute": "shield",
+            "attributeChange": "add",
+            "amount": 300
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "hammer-swing",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "hammer-hit"
+            ],
+            "targets": "enemy, range 3",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "barrier",
+            "cost": 0,
+            "cooldown": 12,
+            "effects": [
+              "barrier-up"
+            ],
+            "targets": "self"
+          },
+          {
+            "abilityId": "pistol-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.2,
+            "effects": [
+              "pistol-hit"
+            ],
+            "targets": "enemy, range 60",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "rifle-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.15,
+            "effects": [
+              "rifle-hit"
+            ],
+            "targets": "enemy, range 80",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "beam-tick",
+            "cost": 0,
+            "cooldown": 0.1,
+            "effects": [
+              "beam-heal"
+            ],
+            "targets": "ally, range 25"
+          },
+          {
+            "abilityId": "ultimate-barrage",
+            "cost": 100,
+            "costAttribute": "ultimate",
+            "cooldown": 0,
+            "effects": [
+              "barrage-hit"
+            ],
+            "targets": "enemy, area 2",
+            "blockedBy": "Stunned"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "hero-walk",
+            "rule": "move-character",
+            "speed": 5.5,
+            "accel": 30,
+            "jump": 1.1,
+            "dash": 0,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {},
+            "tuning": {}
+          },
+          {
+            "profileId": "blink-move",
+            "rule": "move-character",
+            "speed": 6.5,
+            "accel": 36,
+            "jump": 1.1,
+            "dash": 8,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {
+              "dash": {
+                "resource": "dash",
+                "drainPerSecond": 0
+              }
+            },
+            "tuning": {}
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "reinhardt",
+            "prefab": "hero_reinhardt",
+            "startTags": [
+              "Hero",
+              "Tank"
+            ],
+            "startAttributes": {
+              "health": 400,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "hammer-swing",
+              "barrier"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 400,
+              "shield": 300
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "tracer",
+            "prefab": "hero_tracer",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ammo": 30,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "pistol-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "blink-move",
+            "maxAttributes": {
+              "health": 200,
+              "ammo": 30
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "soldier-76",
+            "prefab": "hero_soldier76",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ammo": 40,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "rifle-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250,
+              "ammo": 40
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "mercy",
+            "prefab": "hero_mercy",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "lucio",
+            "prefab": "hero_lucio",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 200
+            },
+            "tuning": {}
+          }
+        ],
+        "HeroDefs": [
+          {
+            "heroId": "reinhardt",
+            "role": "tank"
+          },
+          {
+            "heroId": "tracer",
+            "role": "damage"
+          },
+          {
+            "heroId": "soldier-76",
+            "role": "damage"
+          },
+          {
+            "heroId": "mercy",
+            "role": "support"
+          },
+          {
+            "heroId": "lucio",
+            "role": "support"
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Timers": [],
+        "EntityRegistry": [
+          {
+            "entityId": "p1-hero",
+            "defId": "reinhardt",
+            "owner": "p1",
+            "location": "spawn-a1"
+          },
+          {
+            "entityId": "p2-hero",
+            "defId": "tracer",
+            "owner": "p2",
+            "location": "spawn-b1"
+          },
+          {
+            "entityId": "p3-hero",
+            "defId": "mercy",
+            "owner": "p3",
+            "location": "spawn-a2"
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "p3-hero",
+            "abilityId": "beam-tick",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "p1-hero",
+            "attribute": "health",
+            "base": 380,
+            "current": 380,
+            "max": 400
+          },
+          {
+            "entityId": "p1-hero",
+            "attribute": "shield",
+            "base": 0,
+            "current": 0,
+            "max": 300
+          },
+          {
+            "entityId": "p3-hero",
+            "attribute": "health",
+            "base": 250,
+            "current": 250,
+            "max": 250
+          },
+          {
+            "entityId": "p3-hero",
+            "attribute": "ultimate",
+            "base": 0,
+            "current": 0,
+            "max": 100
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p3",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p4",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p5",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "team-b"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "p3-hero",
+            "abilityId": "beam-tick",
+            "target": "p1-hero"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "p1-hero",
+            "attribute": "health",
+            "from": 380,
+            "to": 400
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "beam-heal",
+            "target": "p1-hero"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['p1-hero']['health'].current == 400",
+        "AttributeState['p3-hero']['ultimate'].current == 0"
+      ]
+    },
+    {
+      "name": "Blink: a Tracer with no dash charge is refused, is given two charges, and then dashes and has one charge left",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 0,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 10,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "roundsToWin": 2,
+            "captureSeconds": 60,
+            "ultPerDamage": 1,
+            "tankCap": 1,
+            "damageCap": 2,
+            "supportCap": 2,
+            "teamSize": 5
+          }
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 600,
+            "default": 200,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shield",
+            "min": 0,
+            "max": 400,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ammo",
+            "min": 0,
+            "max": 60,
+            "default": 30,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ultimate",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "hammer-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "pistol-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 40,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "rifle-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 30,
+            "critChance": 0.1,
+            "critMultiplier": 2,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "barrage-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 60,
+            "absorbedBy": "shield",
+            "radius": 2
+          },
+          {
+            "effectId": "beam-heal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 40
+          },
+          {
+            "effectId": "barrier-up",
+            "duration": "instant",
+            "attribute": "shield",
+            "attributeChange": "add",
+            "amount": 300
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "hammer-swing",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "hammer-hit"
+            ],
+            "targets": "enemy, range 3",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "barrier",
+            "cost": 0,
+            "cooldown": 12,
+            "effects": [
+              "barrier-up"
+            ],
+            "targets": "self"
+          },
+          {
+            "abilityId": "pistol-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.2,
+            "effects": [
+              "pistol-hit"
+            ],
+            "targets": "enemy, range 60",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "rifle-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.15,
+            "effects": [
+              "rifle-hit"
+            ],
+            "targets": "enemy, range 80",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "beam-tick",
+            "cost": 0,
+            "cooldown": 0.1,
+            "effects": [
+              "beam-heal"
+            ],
+            "targets": "ally, range 25"
+          },
+          {
+            "abilityId": "ultimate-barrage",
+            "cost": 100,
+            "costAttribute": "ultimate",
+            "cooldown": 0,
+            "effects": [
+              "barrage-hit"
+            ],
+            "targets": "enemy, area 2",
+            "blockedBy": "Stunned"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "hero-walk",
+            "rule": "move-character",
+            "speed": 5.5,
+            "accel": 30,
+            "jump": 1.1,
+            "dash": 0,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {},
+            "tuning": {}
+          },
+          {
+            "profileId": "blink-move",
+            "rule": "move-character",
+            "speed": 6.5,
+            "accel": 36,
+            "jump": 1.1,
+            "dash": 8,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {
+              "dash": {
+                "resource": "dash",
+                "drainPerSecond": 0
+              }
+            },
+            "tuning": {}
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "reinhardt",
+            "prefab": "hero_reinhardt",
+            "startTags": [
+              "Hero",
+              "Tank"
+            ],
+            "startAttributes": {
+              "health": 400,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "hammer-swing",
+              "barrier"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 400,
+              "shield": 300
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "tracer",
+            "prefab": "hero_tracer",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ammo": 30,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "pistol-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "blink-move",
+            "maxAttributes": {
+              "health": 200,
+              "ammo": 30
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "soldier-76",
+            "prefab": "hero_soldier76",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ammo": 40,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "rifle-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250,
+              "ammo": 40
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "mercy",
+            "prefab": "hero_mercy",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "lucio",
+            "prefab": "hero_lucio",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 200
+            },
+            "tuning": {}
+          }
+        ],
+        "HeroDefs": [
+          {
+            "heroId": "reinhardt",
+            "role": "tank"
+          },
+          {
+            "heroId": "tracer",
+            "role": "damage"
+          },
+          {
+            "heroId": "soldier-76",
+            "role": "damage"
+          },
+          {
+            "heroId": "mercy",
+            "role": "support"
+          },
+          {
+            "heroId": "lucio",
+            "role": "support"
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Timers": [],
+        "EntityRegistry": [
+          {
+            "entityId": "p2-hero",
+            "defId": "tracer",
+            "owner": "p2",
+            "location": "spawn-b1"
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "p2-hero",
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "velocity": [
+              0,
+              0,
+              0
+            ],
+            "grounded": true,
+            "moveState": "idle",
+            "resources": {
+              "dash": 0
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "p2-hero",
+            "action": "dash",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "SetMoveResource",
+          "fields": {
+            "entityId": "p2-hero",
+            "resource": "dash",
+            "value": 2
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "p2-hero",
+            "action": "dash",
+            "phase": "pressed"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "MoveStateChanged",
+          "payload": {
+            "entityId": "p2-hero",
+            "to": "dash"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "MoveAction",
+          "fields": {
+            "action": "dash"
+          },
+          "refused": true
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "action": "dash"
+          },
+          "refused": false
+        }
+      ],
+      "expectState": [
+        "Motion['p2-hero'].moveState == 'dash'"
+      ]
+    },
+    {
+      "name": "Control point: team-a steps onto the point alone, holds it for captureSeconds (a capture timer), and the capture is its second round, which wins the match (win-tally-target, two rounds)",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 0,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 10,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "roundsToWin": 2,
+            "captureSeconds": 60,
+            "ultPerDamage": 1,
+            "tankCap": 1,
+            "damageCap": 2,
+            "supportCap": 2,
+            "teamSize": 5
+          }
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 600,
+            "default": 200,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shield",
+            "min": 0,
+            "max": 400,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ammo",
+            "min": 0,
+            "max": 60,
+            "default": 30,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ultimate",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "hammer-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "pistol-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 40,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "rifle-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 30,
+            "critChance": 0.1,
+            "critMultiplier": 2,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "barrage-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 60,
+            "absorbedBy": "shield",
+            "radius": 2
+          },
+          {
+            "effectId": "beam-heal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 40
+          },
+          {
+            "effectId": "barrier-up",
+            "duration": "instant",
+            "attribute": "shield",
+            "attributeChange": "add",
+            "amount": 300
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "hammer-swing",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "hammer-hit"
+            ],
+            "targets": "enemy, range 3",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "barrier",
+            "cost": 0,
+            "cooldown": 12,
+            "effects": [
+              "barrier-up"
+            ],
+            "targets": "self"
+          },
+          {
+            "abilityId": "pistol-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.2,
+            "effects": [
+              "pistol-hit"
+            ],
+            "targets": "enemy, range 60",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "rifle-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.15,
+            "effects": [
+              "rifle-hit"
+            ],
+            "targets": "enemy, range 80",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "beam-tick",
+            "cost": 0,
+            "cooldown": 0.1,
+            "effects": [
+              "beam-heal"
+            ],
+            "targets": "ally, range 25"
+          },
+          {
+            "abilityId": "ultimate-barrage",
+            "cost": 100,
+            "costAttribute": "ultimate",
+            "cooldown": 0,
+            "effects": [
+              "barrage-hit"
+            ],
+            "targets": "enemy, area 2",
+            "blockedBy": "Stunned"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "hero-walk",
+            "rule": "move-character",
+            "speed": 5.5,
+            "accel": 30,
+            "jump": 1.1,
+            "dash": 0,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {},
+            "tuning": {}
+          },
+          {
+            "profileId": "blink-move",
+            "rule": "move-character",
+            "speed": 6.5,
+            "accel": 36,
+            "jump": 1.1,
+            "dash": 8,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {
+              "dash": {
+                "resource": "dash",
+                "drainPerSecond": 0
+              }
+            },
+            "tuning": {}
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "reinhardt",
+            "prefab": "hero_reinhardt",
+            "startTags": [
+              "Hero",
+              "Tank"
+            ],
+            "startAttributes": {
+              "health": 400,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "hammer-swing",
+              "barrier"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 400,
+              "shield": 300
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "tracer",
+            "prefab": "hero_tracer",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ammo": 30,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "pistol-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "blink-move",
+            "maxAttributes": {
+              "health": 200,
+              "ammo": 30
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "soldier-76",
+            "prefab": "hero_soldier76",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ammo": 40,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "rifle-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250,
+              "ammo": 40
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "mercy",
+            "prefab": "hero_mercy",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "lucio",
+            "prefab": "hero_lucio",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 200
+            },
+            "tuning": {}
+          }
+        ],
+        "HeroDefs": [
+          {
+            "heroId": "reinhardt",
+            "role": "tank"
+          },
+          {
+            "heroId": "tracer",
+            "role": "damage"
+          },
+          {
+            "heroId": "soldier-76",
+            "role": "damage"
+          },
+          {
+            "heroId": "mercy",
+            "role": "support"
+          },
+          {
+            "heroId": "lucio",
+            "role": "support"
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Timers": [],
+        "EntityRegistry": [
+          {
+            "entityId": "p1-hero",
+            "defId": "reinhardt",
+            "owner": "p1",
+            "location": "spawn-a1"
+          },
+          {
+            "entityId": "p2-hero",
+            "defId": "tracer",
+            "owner": "p2",
+            "location": "spawn-b1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p3",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p4",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p5",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "team-b"
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "team-a",
+            "name": "rounds",
+            "value": 1,
+            "previous": 0
+          },
+          {
+            "for": "team-b",
+            "name": "rounds",
+            "value": 0,
+            "previous": 0
+          },
+          {
+            "for": "team-a",
+            "name": "present",
+            "value": 0,
+            "previous": 0
+          },
+          {
+            "for": "team-b",
+            "name": "present",
+            "value": 0,
+            "previous": 0
+          }
+        ],
+        "Outcome": []
+      },
+      "events": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "point-a",
+            "entityId": "p1-hero"
+          }
+        },
+        {
+          "wait": 60
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "point-a",
+            "entityId": "p1-hero"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "team-a",
+            "name": "present",
+            "value": 1
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "capture",
+            "for": "team-a"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "team-a",
+            "name": "rounds",
+            "value": 2
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "team-a"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.winner == 'team-a'",
+        "Tallies['team-a']['rounds'].value == 2"
+      ]
+    },
+    {
+      "name": "Contest: a team-b player stepping onto a point that team-a holds cancels both capture timers; when they leave, team-a is given the capture again",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 0,
+          "scoreToWin": 0,
+          "lives": 0,
+          "teamCount": 2,
+          "seed": 0,
+          "respawnSeconds": 10,
+          "vote": "none",
+          "defaultRole": "",
+          "cardCost": "",
+          "tuning": {
+            "roundsToWin": 2,
+            "captureSeconds": 60,
+            "ultPerDamage": 1,
+            "tankCap": 1,
+            "damageCap": 2,
+            "supportCap": 2,
+            "teamSize": 5
+          }
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 600,
+            "default": 200,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shield",
+            "min": 0,
+            "max": 400,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ammo",
+            "min": 0,
+            "max": 60,
+            "default": 30,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ultimate",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "hammer-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 90,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "pistol-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 40,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "rifle-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 30,
+            "critChance": 0.1,
+            "critMultiplier": 2,
+            "absorbedBy": "shield"
+          },
+          {
+            "effectId": "barrage-hit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 60,
+            "absorbedBy": "shield",
+            "radius": 2
+          },
+          {
+            "effectId": "beam-heal",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 40
+          },
+          {
+            "effectId": "barrier-up",
+            "duration": "instant",
+            "attribute": "shield",
+            "attributeChange": "add",
+            "amount": 300
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "hammer-swing",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "hammer-hit"
+            ],
+            "targets": "enemy, range 3",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "barrier",
+            "cost": 0,
+            "cooldown": 12,
+            "effects": [
+              "barrier-up"
+            ],
+            "targets": "self"
+          },
+          {
+            "abilityId": "pistol-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.2,
+            "effects": [
+              "pistol-hit"
+            ],
+            "targets": "enemy, range 60",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "rifle-fire",
+            "cost": 1,
+            "costAttribute": "ammo",
+            "cooldown": 0.15,
+            "effects": [
+              "rifle-hit"
+            ],
+            "targets": "enemy, range 80",
+            "blockedBy": "Stunned"
+          },
+          {
+            "abilityId": "beam-tick",
+            "cost": 0,
+            "cooldown": 0.1,
+            "effects": [
+              "beam-heal"
+            ],
+            "targets": "ally, range 25"
+          },
+          {
+            "abilityId": "ultimate-barrage",
+            "cost": 100,
+            "costAttribute": "ultimate",
+            "cooldown": 0,
+            "effects": [
+              "barrage-hit"
+            ],
+            "targets": "enemy, area 2",
+            "blockedBy": "Stunned"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "hero-walk",
+            "rule": "move-character",
+            "speed": 5.5,
+            "accel": 30,
+            "jump": 1.1,
+            "dash": 0,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {},
+            "tuning": {}
+          },
+          {
+            "profileId": "blink-move",
+            "rule": "move-character",
+            "speed": 6.5,
+            "accel": 36,
+            "jump": 1.1,
+            "dash": 8,
+            "coyoteMs": 100,
+            "bufferMs": 100,
+            "actions": {
+              "dash": {
+                "resource": "dash",
+                "drainPerSecond": 0
+              }
+            },
+            "tuning": {}
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "reinhardt",
+            "prefab": "hero_reinhardt",
+            "startTags": [
+              "Hero",
+              "Tank"
+            ],
+            "startAttributes": {
+              "health": 400,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "hammer-swing",
+              "barrier"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 400,
+              "shield": 300
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "tracer",
+            "prefab": "hero_tracer",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ammo": 30,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "pistol-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "blink-move",
+            "maxAttributes": {
+              "health": 200,
+              "ammo": 30
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "soldier-76",
+            "prefab": "hero_soldier76",
+            "startTags": [
+              "Hero",
+              "Damage"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ammo": 40,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "rifle-fire",
+              "ultimate-barrage"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250,
+              "ammo": 40
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "mercy",
+            "prefab": "hero_mercy",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 250,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 250
+            },
+            "tuning": {}
+          },
+          {
+            "defId": "lucio",
+            "prefab": "hero_lucio",
+            "startTags": [
+              "Hero",
+              "Support"
+            ],
+            "startAttributes": {
+              "health": 200,
+              "shield": 0,
+              "ultimate": 0
+            },
+            "startAbilities": [
+              "beam-tick"
+            ],
+            "dataLifetime": "round",
+            "movementProfile": "hero-walk",
+            "maxAttributes": {
+              "health": 200
+            },
+            "tuning": {}
+          }
+        ],
+        "HeroDefs": [
+          {
+            "heroId": "reinhardt",
+            "role": "tank"
+          },
+          {
+            "heroId": "tracer",
+            "role": "damage"
+          },
+          {
+            "heroId": "soldier-76",
+            "role": "damage"
+          },
+          {
+            "heroId": "mercy",
+            "role": "support"
+          },
+          {
+            "heroId": "lucio",
+            "role": "support"
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        },
+        "Timers": [],
+        "EntityRegistry": [
+          {
+            "entityId": "p1-hero",
+            "defId": "reinhardt",
+            "owner": "p1",
+            "location": "spawn-a1"
+          },
+          {
+            "entityId": "p2-hero",
+            "defId": "tracer",
+            "owner": "p2",
+            "location": "spawn-b1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p3",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p4",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p5",
+            "teamId": "team-a"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "team-b"
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "team-a",
+            "name": "rounds",
+            "value": 0,
+            "previous": 0
+          },
+          {
+            "for": "team-b",
+            "name": "rounds",
+            "value": 0,
+            "previous": 0
+          },
+          {
+            "for": "team-a",
+            "name": "present",
+            "value": 0,
+            "previous": 0
+          },
+          {
+            "for": "team-b",
+            "name": "present",
+            "value": 0,
+            "previous": 0
+          }
+        ],
+        "Outcome": []
+      },
+      "events": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "point-a",
+            "entityId": "p1-hero"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "point-a",
+            "entityId": "p2-hero"
+          }
+        },
+        {
+          "id": "ZoneLeft",
+          "payload": {
+            "zoneId": "point-a",
+            "entityId": "p2-hero"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "team-b",
+            "name": "present",
+            "value": 1
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "team-b",
+            "name": "present",
+            "value": 0
+          }
+        }
+      ],
+      "expectState": [
+        "count(where(Timers, 'name', 'capture')) == 1",
+        "count(where(where(Timers, 'name', 'capture'), 'for', 'team-a')) == 1",
+        "not exists(Outcome.winner)"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "One row. respawnSeconds 10 (a dead player waits before coming back). tuning: roundsToWin 2, captureSeconds 60 (a team alone on the point for this long wins the round), ultPerDamage 1, tankCap 1, damageCap 2, supportCap 2 (the role locks), teamSize 5."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "Four attributes: health (killing at zero), shield (the barrier pool), ammo (per hero, spent by fire abilities), ultimate (0-100, spent by the ultimate)."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Six effects: a hit per weapon (hammer, pistol, rifle), the ultimate barrage (with a 2 m radius), the beam heal, and the barrier shield. Hits are absorbed by shield first."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Six abilities: hammer swing, barrier, pistol fire and rifle fire (ammo costs), beam tick (heal), and the ultimate barrage (costs 100 ultimate)."
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "Three weapons, each with its ability and damage effect: hammer, pistol, rifle."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "Two movement profiles: hero-walk (ground movement) and blink-move (Tracer, with two dash charges per use in the scenario)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Five heroes out of the forty-plus roster, one per role slot: Reinhardt (tank), Tracer and Soldier 76 (damage), Mercy and Lucio (support). Each has its health, ammo, abilities and maximums."
+    },
+    {
+      "table": "HeroDefs",
+      "rows": "The same five heroes with their role. Extension data (content lifetime, no owner)."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "One control point (point-a) on its volume."
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "One out-of-bounds hazard that kills on touch."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "The tags the heroes and abilities use: Hero, Tank, Damage, Support, Stunned."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Hero on the field",
+      "to": "EntityRegistry + EntityDefs (defId = hero) + AttributeState (health, shield, ammo, ultimate)",
+      "how": "SpawnEntity puts the picked hero in, with EntityDefs.startAttributes and maxAttributes (a hero that is dead keeps its row until it respawns)."
+    },
+    {
+      "concept": "Hero pick with role caps",
+      "to": "HeroPicks and HeroDefs (extension: hero-select, PickHero)",
+      "how": "PickHero is refused when the team already has the role cap of other players on it."
+    },
+    {
+      "concept": "Primary fire and abilities",
+      "to": "ActivateAbility (abilities) -> AbilityActivated -> hero.apply-ability link -> ApplyEffect (attributes)",
+      "how": "Cooldown from AbilityDefs.cooldown; fire spends ammo through costAttribute; the hit goes to the target and its shield soaks first."
+    },
+    {
+      "concept": "Ultimate",
+      "to": "GrantedAbilities + AttributeState.ultimate; costAttribute = ultimate",
+      "how": "The ultimate is refused below its cost and spends it; damage charges it through hero.ult-charge (ChangeAttribute)."
+    },
+    {
+      "concept": "Healing",
+      "to": "ApplyEffect with attributeChange add (beam-heal)",
+      "how": "Health is clamped to the hero's own maximum (AttributeState.max)."
+    },
+    {
+      "concept": "Death and respawn",
+      "to": "Died -> hero.respawn-timer (StartTimer respawn) -> TimerExpired -> hero.respawn (SpawnEntity)",
+      "how": "The respawn waits GameRules.respawnSeconds, then spawns the owner's picked hero at a spawn point of its team."
+    },
+    {
+      "concept": "Out of bounds",
+      "to": "HazardDefs out-of-bounds -> hazards.kill -> Kill -> Died",
+      "how": "Touching the hazard volume kills, which starts the respawn."
+    },
+    {
+      "concept": "Control point capture",
+      "to": "ZoneEntered/ZoneLeft -> tallies (present per team) -> capture timer -> rounds tally",
+      "how": "A team alone on the point runs a capture timer for captureSeconds; the capture adds a round."
+    },
+    {
+      "concept": "Contested point",
+      "to": "point.contest and point.uncontest links on TallyChanged",
+      "how": "Two teams on the point cancel both timers; when one team is left, it starts a fresh capture."
+    },
+    {
+      "concept": "Match win",
+      "to": "win-tally-target (rounds, GameRules.tuning.roundsToWin) -> DeclareOutcome",
+      "how": "The first team to two round wins wins the match."
+    },
+    {
+      "concept": "Blink dash",
+      "to": "MoveAction with MovementDefs.actions.dash -> Motion.resources.dash, move-character",
+      "how": "A dash with no charge is refused; charges are set by the game (no regeneration in the model)."
+    },
+    {
+      "concept": "Team split",
+      "to": "teams-balanced (Teams.teamId), online with net-predicted on Motion",
+      "how": "Players fill the smaller team; movement is predicted on the client, and hits are decided by the server."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "hero-select",
+      "name": "Hero select",
+      "layer": "systems",
+      "pattern": "Command handler",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "commands",
+      "ticks": false,
+      "owns": [
+        "HeroPicks"
+      ],
+      "reads": [
+        "HeroDefs",
+        "Teams",
+        "GameRules"
+      ],
+      "handles": [
+        "PickHero"
+      ],
+      "listens": [],
+      "sends": [],
+      "emits": [
+        "HeroPicked"
+      ],
+      "uses": [],
+      "implements": [],
+      "purpose": "Keeps each player's picked hero for the match and refuses a pick that would put a second hero of a role past its team cap (one tank, two damage, two support).",
+      "why": "No model system lets a player choose one entity definition from a roster with a cap per team. Loadouts only equip weapons and offers grant rewards. The respawn link reads the pick."
+    },
+    {
+      "kind": "data",
+      "id": "HeroPicks",
+      "lifetime": "match",
+      "authority": "replicated",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "heroId",
+        "role",
+        "team"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ],
+      "why": "One pick per player: the hero it names, its role and team at the time of the pick. Shown on the pick screen and read by the respawn link."
+    },
+    {
+      "kind": "data",
+      "id": "HeroDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "heroId",
+        "role"
+      ],
+      "why": "The roster: which role each hero plays. EntityDefs has no role field, so the role lives here, keyed by the same hero id as the EntityDefs row."
+    },
+    {
+      "kind": "command",
+      "id": "PickHero",
+      "payload": [
+        "playerId",
+        "heroId"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "effect": [
+        {
+          "data": "HeroPicks",
+          "op": "upsert",
+          "match": {
+            "playerId": "cmd.playerId"
+          },
+          "set": {
+            "heroId": "cmd.heroId",
+            "role": "HeroDefs[cmd.heroId].role",
+            "team": "default(Teams[cmd.playerId].teamId, '')"
+          },
+          "emits": [
+            {
+              "event": "HeroPicked",
+              "map": {
+                "playerId": "cmd.playerId",
+                "heroId": "cmd.heroId"
+              }
+            }
+          ]
+        }
+      ],
+      "refuse": "count(where(where(HeroPicks, 'role', HeroDefs[cmd.heroId].role), 'team', default(Teams[cmd.playerId].teamId, ''))) - if(default(HeroPicks[cmd.playerId].role, '') == HeroDefs[cmd.heroId].role, 1, 0) >= if(HeroDefs[cmd.heroId].role == 'tank', GameRules.tuning.tankCap, if(HeroDefs[cmd.heroId].role == 'damage', GameRules.tuning.damageCap, GameRules.tuning.supportCap))",
+      "why": "Sets the player's pick. Refused when the team already has the role's cap of other players on it."
+    },
+    {
+      "kind": "event",
+      "id": "HeroPicked",
+      "payload": [
+        "playerId",
+        "heroId"
+      ],
+      "why": "A pick was accepted; the pick screen shows it."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Match rules, respawn timers and the point links",
+      "home": "AGameModeBase on the server (the rules authority); respawn timers are server timers."
+    },
+    {
+      "thing": "Hero picks (HeroPicks, PickHero)",
+      "home": "Server map keyed by PlayerState; shown on the pick screen through each PlayerState."
+    },
+    {
+      "thing": "Hero entities and their character",
+      "home": "ACharacter per hero, spawned by the GameMode at a team spawn; the owner controls it."
+    },
+    {
+      "thing": "Attributes, abilities and effects",
+      "home": "Ability System Component on the character: attribute sets for health, shield and ultimate; effects as GameplayEffects."
+    },
+    {
+      "thing": "Movement and the dash resource",
+      "home": "CharacterMovementComponent with the dash charges on the character; client prediction for the owner."
+    },
+    {
+      "thing": "Control point and out-of-bounds volume",
+      "home": "Trigger volumes in the level; their overlaps go to the GameMode as ZoneEntered and HazardTriggered."
+    },
+    {
+      "thing": "Tallies (present, rounds) and the capture timers",
+      "home": "AGameStateBase fields, replicated to every client for the HUD."
+    },
+    {
+      "thing": "Hit detection and lag compensation",
+      "home": "Server hitscan with position rewind; not in the model (the gap below)."
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 65,
+    "verdict": "fits with extensions",
+    "extensions": 5,
+    "summary": "The hero kit, the shared health, shield and ultimate, the cost-paid abilities, the respawn and the tally-won control point all run as chains with no stand-ins for the core loop. What does not fit is the match itself: the model has no role-capped hero pick, no respawn delay, no armour before shield, no hit rewind and no objective modes other than a point. A 5v5 match can be written in the file, but it is a point-capture skeleton, not the whole game.",
+    "strengths": [
+      "Abilities pay their own costs: costAttribute spends ammo or the ultimate, and an ability below its cost is refused (the ultimate scenario).",
+      "Shield soaks a hit before health, and the change is clamped to the entity's own maximum (primary fire, healing).",
+      "The out-of-bounds chain runs end to end: hazards.kill, Kill, Died, a respawn timer, then SpawnEntity at the team's spawn with the picked hero.",
+      "Control point and match win: presence per team, a capture timer, a rounds tally, and win-tally-target ending the match at two rounds.",
+      "The settings catalogue describes this game without strain: first-person, online-small, scores saved, realtime, match-long world."
+    ],
+    "scenariosProve": [
+      "Out of bounds: a hazard kills, the death starts the owner's respawn timer, and the timer spawns the picked hero at the team spawn (the respawn chain, with a wait).",
+      "Hero pick: a second tank on a team is refused by the role cap, and a damage hero is accepted into HeroPicks (the extension, a command from the player).",
+      "Primary fire: ammo is spent by costAttribute, the hit goes to shield first with the spill to health, and the attacker's ultimate is charged by the damage.",
+      "Ultimate: refused at 60 of 100, accepted at 100, spends the 100, and its damage charges the ultimate again.",
+      "Healing: a heal is clamped to the healed hero's maximum.",
+      "Blink: a dash with no charge is refused; the charges are then set and the dash spends one.",
+      "Control point: one team alone on the point for 60 seconds wins the round, and the second round wins the match (win-tally-target).",
+      "Contest: a second team on the point cancels both capture timers, and leaving gives the first team a fresh capture."
+    ],
+    "gaps": [
+      "spawning.respawn sends SpawnEntity the moment a player dies; there is no respawn delay in the module, so the out-of-bounds scenario needs its own StartTimer and TimerExpired pair to wait GameRules.respawnSeconds. The model's respawn should take a delay.",
+      "No model system lets a player choose one entity definition from a roster with per-team caps by role (one tank, two damage, two support). The hero-select extension (PickHero, HeroPicks, HeroDefs) is the only way to express it; the hero pick scenario shows the refusal.",
+      "A hit's soak order: absorbedBy names one attribute, so an armour pool that takes damage before shield cannot be placed in front of it. The primary fire scenario shows shield absorbing the hit, and the armour pool is absent from the file.",
+      "Resources do not come back: MovementDefs.actions drains a resource on each use and has no regeneration rate, so Tracer's blink charges (the blink scenario) are set by a command instead of recharging.",
+      "Hit location: critChance rolls a chance per application, and no event carries where the hit landed, so a headshot multiplier that depends on the hit point cannot be expressed.",
+      "Capture progress: a contest cancels the capture, and progress is lost (the contest scenario). PauseTimer can hold a timer, but nothing in the model resumes it with its remaining time.",
+      "Hit detection: hits are applied where the server says, with no rewind of the target to the shooter's view time (lag compensation). The engine mapping for net-predicted on UE is partial (checker warning), and the primary fire scenario does not show rewind.",
+      "Occupancy by team: ZoneOccupancy lists entities but not teams, so the file counts presence per team with tallies and the owner's team. Its own counts are server-only and cannot be read by a presentation rule.",
+      "Objective modes other than point capture (payload escort, push, hybrid) need a moving object whose speed depends on the team members near it; lanes FollowLane moves at a fixed speed. Not tested here, and not expressible in v1.2.",
+      "Ultimate charge comes from damage only: healing and assists do not charge it, and Died carries the killer but not the assisters, so assist credit cannot be given.",
+      "Round reset: a new round does not reset the point, the heroes or the ultimates here. The round scope exists, but this file does not use it, so this is an omission in the file, not a model fault."
+    ],
+    "recommendations": [
+      "spawning: add a respawn delay to spawning.respawn (a seconds field, sending StartTimer then SpawnEntity), so a dead player's respawn is one link, not a timer pair.",
+      "teams (or a new picks module): a roster pick with a cap per team and per role, a command that refuses a pick over the cap, and a data table of picks that spawn links can read. Hero-select would then not be an extension.",
+      "attributes: absorbedBy as an ordered list (armour, then shield, then health), and an optional regeneration rate per attribute (EffectDefs or AttributeDefs), so blink charges and armour can be expressed.",
+      "combat: a hit location (a multiplier per body zone) on the hit event, and a damage amount on Hit, so headshot multipliers and assist credit can be expressed.",
+      "zones: ZoneOccupancy per team (or a zone count by team property), so contested points need no tally workaround.",
+      "vitals or scoring: a pause-and-resume for a capture timer (remaining time kept), so a contested capture can be held rather than lost.",
+      "netmodel: a lag-compensation option (rewind to the shooter's view time) for hitscan, named in ruleSettings beside predicts.",
+      "gameSettings: an objective mode option (point capture, payload escort, hybrid, push, elimination), each with the modules it needs."
+    ],
+    "genrePattern": {
+      "genre": "Team hero shooter (5v5 objective matches)",
+      "signatureMechanics": [
+        "Hero kits: a main attack that costs ammo, cooldown abilities, and one ultimate that charges in the fight.",
+        "Shared pools that soak damage in order: armour and shield before health.",
+        "Role-capped hero picks per team (one tank, two damage, two support).",
+        "Objective capture: a team holds the point alone for a time, and a contest stops it.",
+        "Respawn after a short wait at the team's spawn as the hero picked."
+      ],
+      "modulesThatMatter": [
+        "attributes (health, shield, ammo, ultimate) and abilities (costAttribute, cooldowns): the kit and its cost",
+        "vitals (Kill, Died) with hazards.kill and the respawn timer link: the death loop",
+        "zones and tallies (presence per team, capture timer, rounds): the control point",
+        "win-tally-target (rounds to two): the match",
+        "teams-balanced, spawn-fixed, online with net-predicted on Motion; the extension hero-select (PickHero, HeroPicks, HeroDefs): the team and the picks"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players pick one hero each from a roster, with a limit per team on each role, such as one tank?",
+        "Does each character have a main attack that costs ammo, plus abilities on cooldown and one ultimate that charges in the fight?",
+        "Do two teams fight over a point that fills only while one team holds it alone?",
+        "Does a player who dies come back after a short wait, as the same hero?",
+        "Is it online with 10 players and fast, precise shooting where the server decides hits?",
+        "Do shields or armour take damage before health?"
+      ],
+      "missingSettings": [
+        "Objective mode (point capture, payload escort, hybrid, push, elimination): the catalogue has no option for the match goal.",
+        "Team composition: role locks per team have no place in gameSettings, which describes players, not who may pick what.",
+        "Hit detection (hitscan with lag compensation, or projectiles): the view and input settings do not describe how a shot is decided."
+      ]
+    }
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 0,
+        "teamCount": 2,
+        "seed": 0,
+        "respawnSeconds": 10,
+        "vote": "none",
+        "defaultRole": "",
+        "cardCost": "",
+        "tuning": {
+          "roundsToWin": 2,
+          "captureSeconds": 60,
+          "ultPerDamage": 1,
+          "tankCap": 1,
+          "damageCap": 2,
+          "supportCap": 2,
+          "teamSize": 5
+        }
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 600,
+        "default": 200,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "shield",
+        "min": 0,
+        "max": 400,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "ammo",
+        "min": 0,
+        "max": 60,
+        "default": 30,
+        "atZero": "none"
+      },
+      {
+        "attribute": "ultimate",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "hammer-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 90,
+        "absorbedBy": "shield"
+      },
+      {
+        "effectId": "pistol-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 40,
+        "absorbedBy": "shield"
+      },
+      {
+        "effectId": "rifle-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 25,
+        "amountMax": 30,
+        "critChance": 0.1,
+        "critMultiplier": 2,
+        "absorbedBy": "shield"
+      },
+      {
+        "effectId": "barrage-hit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 60,
+        "absorbedBy": "shield",
+        "radius": 2
+      },
+      {
+        "effectId": "beam-heal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 40
+      },
+      {
+        "effectId": "barrier-up",
+        "duration": "instant",
+        "attribute": "shield",
+        "attributeChange": "add",
+        "amount": 300
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "hammer-swing",
+        "cost": 0,
+        "cooldown": 0.8,
+        "effects": [
+          "hammer-hit"
+        ],
+        "targets": "enemy, range 3",
+        "blockedBy": "Stunned"
+      },
+      {
+        "abilityId": "barrier",
+        "cost": 0,
+        "cooldown": 12,
+        "effects": [
+          "barrier-up"
+        ],
+        "targets": "self"
+      },
+      {
+        "abilityId": "pistol-fire",
+        "cost": 1,
+        "costAttribute": "ammo",
+        "cooldown": 0.2,
+        "effects": [
+          "pistol-hit"
+        ],
+        "targets": "enemy, range 60",
+        "blockedBy": "Stunned"
+      },
+      {
+        "abilityId": "rifle-fire",
+        "cost": 1,
+        "costAttribute": "ammo",
+        "cooldown": 0.15,
+        "effects": [
+          "rifle-hit"
+        ],
+        "targets": "enemy, range 80",
+        "blockedBy": "Stunned"
+      },
+      {
+        "abilityId": "beam-tick",
+        "cost": 0,
+        "cooldown": 0.1,
+        "effects": [
+          "beam-heal"
+        ],
+        "targets": "ally, range 25"
+      },
+      {
+        "abilityId": "ultimate-barrage",
+        "cost": 100,
+        "costAttribute": "ultimate",
+        "cooldown": 0,
+        "effects": [
+          "barrage-hit"
+        ],
+        "targets": "enemy, area 2",
+        "blockedBy": "Stunned"
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "hammer",
+        "ability": "hammer-swing",
+        "damageEffect": "hammer-hit",
+        "range": 3
+      },
+      {
+        "weaponId": "pistol",
+        "ability": "pistol-fire",
+        "damageEffect": "pistol-hit",
+        "range": 60
+      },
+      {
+        "weaponId": "rifle",
+        "ability": "rifle-fire",
+        "damageEffect": "rifle-hit",
+        "range": 80
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "hero-walk",
+        "rule": "move-character",
+        "speed": 5.5,
+        "accel": 30,
+        "jump": 1.1,
+        "dash": 0,
+        "coyoteMs": 100,
+        "bufferMs": 100,
+        "actions": {},
+        "tuning": {}
+      },
+      {
+        "profileId": "blink-move",
+        "rule": "move-character",
+        "speed": 6.5,
+        "accel": 36,
+        "jump": 1.1,
+        "dash": 8,
+        "coyoteMs": 100,
+        "bufferMs": 100,
+        "actions": {
+          "dash": {
+            "resource": "dash",
+            "drainPerSecond": 0
+          }
+        },
+        "tuning": {}
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "reinhardt",
+        "prefab": "hero_reinhardt",
+        "startTags": [
+          "Hero",
+          "Tank"
+        ],
+        "startAttributes": {
+          "health": 400,
+          "shield": 0,
+          "ultimate": 0
+        },
+        "startAbilities": [
+          "hammer-swing",
+          "barrier"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "hero-walk",
+        "maxAttributes": {
+          "health": 400,
+          "shield": 300
+        },
+        "tuning": {}
+      },
+      {
+        "defId": "tracer",
+        "prefab": "hero_tracer",
+        "startTags": [
+          "Hero",
+          "Damage"
+        ],
+        "startAttributes": {
+          "health": 200,
+          "shield": 0,
+          "ammo": 30,
+          "ultimate": 0
+        },
+        "startAbilities": [
+          "pistol-fire",
+          "ultimate-barrage"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "blink-move",
+        "maxAttributes": {
+          "health": 200,
+          "ammo": 30
+        },
+        "tuning": {}
+      },
+      {
+        "defId": "soldier-76",
+        "prefab": "hero_soldier76",
+        "startTags": [
+          "Hero",
+          "Damage"
+        ],
+        "startAttributes": {
+          "health": 250,
+          "shield": 0,
+          "ammo": 40,
+          "ultimate": 0
+        },
+        "startAbilities": [
+          "rifle-fire",
+          "ultimate-barrage"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "hero-walk",
+        "maxAttributes": {
+          "health": 250,
+          "ammo": 40
+        },
+        "tuning": {}
+      },
+      {
+        "defId": "mercy",
+        "prefab": "hero_mercy",
+        "startTags": [
+          "Hero",
+          "Support"
+        ],
+        "startAttributes": {
+          "health": 250,
+          "shield": 0,
+          "ultimate": 0
+        },
+        "startAbilities": [
+          "beam-tick"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "hero-walk",
+        "maxAttributes": {
+          "health": 250
+        },
+        "tuning": {}
+      },
+      {
+        "defId": "lucio",
+        "prefab": "hero_lucio",
+        "startTags": [
+          "Hero",
+          "Support"
+        ],
+        "startAttributes": {
+          "health": 200,
+          "shield": 0,
+          "ultimate": 0
+        },
+        "startAbilities": [
+          "beam-tick"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "hero-walk",
+        "maxAttributes": {
+          "health": 200
+        },
+        "tuning": {}
+      }
+    ],
+    "HeroDefs": [
+      {
+        "heroId": "reinhardt",
+        "role": "tank"
+      },
+      {
+        "heroId": "tracer",
+        "role": "damage"
+      },
+      {
+        "heroId": "soldier-76",
+        "role": "damage"
+      },
+      {
+        "heroId": "mercy",
+        "role": "support"
+      },
+      {
+        "heroId": "lucio",
+        "role": "support"
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "point-a",
+        "volume": "point-a-volume",
+        "properties": "capturable",
+        "enterEffect": "",
+        "leaveEffect": "",
+        "scores": ""
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "out-of-bounds",
+        "effect": "kill",
+        "interval": 0
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "Hero",
+        "parent": "",
+        "blocks": ""
+      },
+      {
+        "tag": "Tank",
+        "parent": "Hero",
+        "blocks": ""
+      },
+      {
+        "tag": "Damage",
+        "parent": "Hero",
+        "blocks": ""
+      },
+      {
+        "tag": "Support",
+        "parent": "Hero",
+        "blocks": ""
+      },
+      {
+        "tag": "Stunned",
+        "parent": "",
+        "blocks": "ability use"
+      }
+    ]
+  },
+  "tuningNote": "Every number here is designed to be plausible for a hero shooter, not the published Overwatch 2 values, and none was checked against the game. Health, ammo and cooldowns are in the tables; GameRules.tuning holds the round length, capture time, ultimate charge rate and role caps. Times are seconds, distances metres and movement speeds metres per second. Ultimate charge is one point per point of health lost. One ultimate row is shared by Tracer and Soldier 76 in this sample.",
+  "tuningGaps": [
+    "Armour, a flat pool that soaks damage before shield and health; an effect takes one absorber (absorbedBy), so armour is not in this file.",
+    "Resources that come back on their own (Tracer's blink charges regenerate over time); MovementDefs.actions drains but does not refill.",
+    "Headshot multiplier that depends on where the hit lands: critChance rolls a chance per application, and the hit location is not in any event.",
+    "Capture progress that pauses when contested and resumes where it left off; PauseTimer exists, but a capture is cancelled here and started again.",
+    "Ultimate charge from healing and from assists (Died carries the killer, not the assisters)."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do client prediction and rollback (needed by the Predict and roll back rule). Check the limits before building.",
+        "ids": [
+          "prediction"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to HeroPicked (from Hero select).",
+        "ids": [
+          "hero-select",
+          "HeroPicked"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for TimerExpired and not all have an order, so they run in file order.",
+        "ids": [
+          "TimerExpired"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "3 links wait for TallyChanged and not all have an order, so they run in file order.",
+        "ids": [
+          "TallyChanged"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "space",
+      "zones",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "tallies",
+      "win"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "space",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "win",
+      "motion",
+      "zones",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "hero-select"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "prediction",
+        "name": "Client prediction and rollback",
+        "by": "the Predict and roll back rule",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 26,
+    "totalSystems": 81,
+    "usedPercent": 32,
+    "usedModules": 13,
+    "totalModules": 68,
+    "extensionCount": 5,
+    "extensionSystems": 1,
+    "scenarios": [
+      {
+        "name": "Out of bounds: a hazard kills the tank, and the team respawns him at its spawn after GameRules.respawnSeconds (a timer named respawn), where SpawnEntity uses the picked hero",
+        "sent": [
+          {
+            "link": "hazards.kill",
+            "send": "Kill",
+            "fields": {
+              "entityId": "p1-hero"
+            },
+            "on": "HazardTriggered",
+            "copied": [
+              "entityId"
+            ]
+          },
+          {
+            "link": "hero.respawn-timer",
+            "send": "StartTimer",
+            "fields": {
+              "name": "respawn",
+              "clock": "game",
+              "for": "p1",
+              "seconds": 10
+            },
+            "on": "Died"
+          },
+          {
+            "link": "hero.respawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "controlled": true,
+              "owner": "p1",
+              "defId": "reinhardt",
+              "at": "spawn-a1"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "HazardTriggered",
+          "Died",
+          "TimerExpired",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Hero pick: a second tank on team-a is refused (one tank per team), a damage hero is accepted and written to HeroPicks",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PickHero",
+            "fields": {
+              "playerId": "p4",
+              "heroId": "reinhardt"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PickHero",
+            "fields": {
+              "playerId": "p5",
+              "heroId": "tracer"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "HeroPicked"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Primary fire: the Tracer pistol spends one ammo, its hit is soaked by the tank shield first (25 shield, 40 damage: 15 goes to health), and the attacker charges ultimate by the damage done",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "p2-hero",
+              "abilityId": "pistol-fire",
+              "target": "p1-hero"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "hero.apply-ability",
+            "send": "ApplyEffect",
+            "fields": {
+              "target": "p1-hero",
+              "effectId": "pistol-hit",
+              "source": "p2-hero"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "p2-hero",
+              "attribute": "ammo",
+              "by": -1,
+              "source": "pistol-fire"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "hero.ult-charge",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "ultimate",
+              "entityId": "p2-hero",
+              "by": 15
+            },
+            "on": "AttributeChanged"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "AttributeChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Ultimate: a Tracer with 60 charge is refused, and at 100 (after 40 more from a fight) the barrage fires, spends the 100, and its 60 damage charges the ultimate again",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "p2-hero",
+              "abilityId": "ultimate-barrage",
+              "target": "p1-hero"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "p2-hero",
+              "attribute": "ultimate",
+              "by": 40
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "p2-hero",
+              "abilityId": "ultimate-barrage",
+              "target": "p1-hero"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "hero.apply-ability",
+            "send": "ApplyEffect",
+            "fields": {
+              "target": "p1-hero",
+              "effectId": "barrage-hit",
+              "source": "p2-hero"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "p2-hero",
+              "attribute": "ultimate",
+              "by": -100,
+              "source": "ultimate-barrage"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "hero.ult-charge",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "ultimate",
+              "entityId": "p2-hero",
+              "by": 60
+            },
+            "on": "AttributeChanged"
+          }
+        ],
+        "events": [
+          "AttributeChanged",
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "AttributeChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Healing: Mercy beam ticks 40 health onto a tank at 380 of 400, and the heal is clamped to his own maximum",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "p3-hero",
+              "abilityId": "beam-tick",
+              "target": "p1-hero"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "hero.apply-ability",
+            "send": "ApplyEffect",
+            "fields": {
+              "target": "p1-hero",
+              "effectId": "beam-heal",
+              "source": "p3-hero"
+            },
+            "on": "AbilityActivated"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Blink: a Tracer with no dash charge is refused, is given two charges, and then dashes and has one charge left",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "MoveAction",
+            "fields": {
+              "entityId": "p2-hero",
+              "action": "dash",
+              "phase": "pressed"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "SetMoveResource",
+            "fields": {
+              "entityId": "p2-hero",
+              "resource": "dash",
+              "value": 2
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveAction",
+            "fields": {
+              "entityId": "p2-hero",
+              "action": "dash",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "MoveStateChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Control point: team-a steps onto the point alone, holds it for captureSeconds (a capture timer), and the capture is its second round, which wins the match (win-tally-target, two rounds)",
+        "sent": [
+          {
+            "link": "point.present-enter",
+            "send": "AddTally",
+            "fields": {
+              "name": "present",
+              "amount": 1,
+              "for": "team-a"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "point.capture-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "capture",
+              "clock": "game",
+              "for": "team-a",
+              "seconds": 60
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "point.capture-won",
+            "send": "AddTally",
+            "fields": {
+              "name": "rounds",
+              "amount": 1,
+              "for": "team-a"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "rule:win-tally-target",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "team-a",
+              "reason": "tally target"
+            },
+            "on": "TallyChanged"
+          }
+        ],
+        "events": [
+          "ZoneEntered",
+          "TallyChanged",
+          "TimerExpired",
+          "TallyChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Contest: a team-b player stepping onto a point that team-a holds cancels both capture timers; when they leave, team-a is given the capture again",
+        "sent": [
+          {
+            "link": "point.present-enter",
+            "send": "AddTally",
+            "fields": {
+              "name": "present",
+              "amount": 1,
+              "for": "team-a"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "point.capture-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "capture",
+              "clock": "game",
+              "for": "team-a",
+              "seconds": 60
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "point.present-enter",
+            "send": "AddTally",
+            "fields": {
+              "name": "present",
+              "amount": 1,
+              "for": "team-b"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "point.contest",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "capture",
+              "for": "team-a"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "point.contest",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "capture",
+              "for": "team-b"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "point.present-leave",
+            "send": "AddTally",
+            "fields": {
+              "name": "present",
+              "amount": -1,
+              "for": "team-b"
+            },
+            "on": "ZoneLeft"
+          },
+          {
+            "link": "point.uncontest",
+            "send": "StartTimer",
+            "fields": {
+              "name": "capture",
+              "clock": "game",
+              "for": "team-a",
+              "seconds": 60
+            },
+            "on": "TallyChanged"
+          }
+        ],
+        "events": [
+          "ZoneEntered",
+          "TallyChanged",
+          "ZoneEntered",
+          "TallyChanged",
+          "ZoneLeft",
+          "TallyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

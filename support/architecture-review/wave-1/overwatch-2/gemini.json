@@ -1,0 +1,5145 @@
+{
+  "id": "overwatch-2",
+  "name": "Overwatch 2",
+  "type": "Team hero shooter: 5v5 first-person objective combat with role-locked heroes",
+  "preset": "combat",
+  "engine": "ue",
+  "players": "10",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "5v5 online team hero shooter in Unreal Engine: two teams of one Tank, two Damage and two Support heroes fight over Escort payloads and Control points using weapon fire, cooldown abilities, status effects and damage-charged Ultimates, with spawn-room hero swapping, respawn timers, role passives, pings and persistent progression.",
+  "settings": {
+    "view": "first-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "match",
+    "save": "server",
+    "world": "match",
+    "time": "realtime",
+    "players": "online-small"
+  },
+  "modules": [
+    "online",
+    "teams",
+    "space",
+    "spawning",
+    "motion",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "triggers",
+    "zones",
+    "lanes",
+    "hazards",
+    "communication",
+    "groups",
+    "tallies",
+    "scoring",
+    "win",
+    "levels",
+    "progression"
+  ],
+  "strategies": [
+    "net-predicted",
+    "teams-balanced",
+    "spawn-fixed",
+    "move-character",
+    "calc-damage-types",
+    "points-direct",
+    "win-any",
+    "win-first-to",
+    "win-timer"
+  ],
+  "ruleSettings": {
+    "net-predicted": {
+      "predicts": "Motion"
+    },
+    "calc-damage-types": {
+      "types": "bullet, beam, explosive, melee, heal (armor mitigates incoming damage; shields and overhealth absorb before health)"
+    },
+    "win-any": {
+      "rules": [
+        "win-first-to",
+        "win-timer"
+      ]
+    },
+    "win-first-to": {
+      "target": "GameRules.scoreToWin"
+    },
+    "win-timer": {
+      "timer": "round",
+      "overtime": "yes",
+      "overtimeSeconds": 0
+    }
+  },
+  "lifetimes": {
+    "EntityRegistry": {
+      "default": "round",
+      "player": "round"
+    },
+    "AttributeState": {
+      "default": "round",
+      "player": "round"
+    },
+    "ActiveEffects": {
+      "default": "round",
+      "player": "round"
+    },
+    "GrantedAbilities": {
+      "default": "round",
+      "player": "round"
+    },
+    "LifeState": {
+      "default": "round",
+      "player": "round"
+    },
+    "Tags": {
+      "default": "round",
+      "player": "round"
+    },
+    "Motion": {
+      "default": "round",
+      "player": "round"
+    },
+    "Timers": "round",
+    "Scores": "match",
+    "Tallies": "match",
+    "Outcome": "match",
+    "Profile": "saved"
+  },
+  "settleOrder": {
+    "round": [
+      "scoring",
+      "tallies"
+    ],
+    "match": [
+      "progression",
+      "tallies"
+    ]
+  },
+  "needs": [
+    "prediction"
+  ],
+  "tags": {
+    "commands": {
+      "SwitchControl": [
+        "choice"
+      ],
+      "SetChannel": [
+        "choice"
+      ]
+    },
+    "events": {
+      "Hit": [
+        "cue"
+      ],
+      "Died": [
+        "cue",
+        "hud"
+      ],
+      "Pinged": [
+        "cue",
+        "hud"
+      ],
+      "ZoneChanged": [
+        "hud"
+      ]
+    },
+    "data": {
+      "AttributeState": [
+        "hud"
+      ],
+      "GrantedAbilities": [
+        "hud"
+      ],
+      "Tallies": [
+        "hud"
+      ],
+      "Scores": [
+        "hud"
+      ],
+      "LaneProgress": [
+        "hud"
+      ],
+      "ZoneState": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "respawn-timer",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "exists(EntityRegistry[event.entityId]) and default(EntityRegistry[event.entityId].owner, '') != ''"
+      },
+      "send": "StartTimer",
+      "set": {
+        "name": "respawn",
+        "clock": "game"
+      },
+      "map": {
+        "for": "EntityRegistry[event.entityId].owner",
+        "data": "EntityRegistry[event.entityId].defId",
+        "seconds": "default(GameRules.respawnSeconds, 10)"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "When a player's hero dies, start their respawn timer using GameRules.respawnSeconds."
+    },
+    {
+      "id": "respawn-spawn",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [
+          "Teams"
+        ],
+        "test": "event.name == 'respawn' and exists(Teams[event.for])"
+      },
+      "send": "SpawnEntity",
+      "set": {
+        "controlled": true
+      },
+      "map": {
+        "defId": "event.data",
+        "owner": "event.for",
+        "at": "default(first(where(SpawnPoints, 'team', Teams[event.for].teamId)).pointId, 'spawn')"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "When the respawn timer expires, spawn the player's hero at their team's spawn point."
+    },
+    {
+      "id": "weapon-damage",
+      "on": "Hit",
+      "if": {
+        "reads": [
+          "WeaponDefs"
+        ],
+        "test": "exists(WeaponDefs[event.weaponId].damageEffect)"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "WeaponDefs[event.weaponId].damageEffect",
+        "target": "event.target",
+        "source": "event.source"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "A weapon hit applies that weapon's damageEffect to the target."
+    },
+    {
+      "id": "ability-apply-effect",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "count(default(AbilityDefs[event.abilityId].effects, [])) > 0 and default(event.target, '') != ''"
+      },
+      "forEach": "default(AbilityDefs[event.abilityId].effects, [])",
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "item",
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Activating an ability with a target applies each of its AbilityDefs.effects."
+    },
+    {
+      "id": "ult-charge",
+      "on": "AttributeChanged",
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "event.attribute == 'health' and default(event.source, '') != '' and event.source != event.entityId and exists(EntityRegistry[event.source])"
+      },
+      "send": "ChangeAttribute",
+      "set": {
+        "attribute": "ultCharge"
+      },
+      "map": {
+        "entityId": "event.source",
+        "source": "event.attribute"
+      },
+      "expr": {
+        "by": "floor(abs(event.to - event.from) * 0.25)"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Dealing damage or healing charges the source hero's ultCharge attribute (clamped at 100)."
+    },
+    {
+      "id": "tally-death",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "exists(EntityRegistry[event.entityId]) and default(EntityRegistry[event.entityId].owner, '') != ''"
+      },
+      "send": "AddTally",
+      "set": {
+        "name": "deaths",
+        "amount": 1,
+        "key": ""
+      },
+      "map": {
+        "for": "EntityRegistry[event.entityId].owner"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Record a death tally for the defeated hero's player."
+    },
+    {
+      "id": "tally-elim",
+      "on": "Died",
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "default(event.by, '') != '' and exists(EntityRegistry[event.by]) and default(EntityRegistry[event.by].owner, '') != ''"
+      },
+      "send": "AddTally",
+      "set": {
+        "name": "eliminations",
+        "amount": 1,
+        "key": ""
+      },
+      "map": {
+        "for": "EntityRegistry[event.by].owner"
+      },
+      "copy": false,
+      "order": 3,
+      "line": "Record an elimination tally for the killer's player."
+    },
+    {
+      "use": "zones.enter-effect",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "default(ZoneDefs[event.zoneId].enterEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "ZoneDefs[event.zoneId].enterEffect",
+        "target": "event.entityId",
+        "source": "event.zoneId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "use": "zones.leave-effect",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "default(ZoneDefs[event.zoneId].leaveEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "ZoneDefs[event.zoneId].leaveEffect",
+        "target": "event.entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "payload-push",
+      "on": "ZoneEntered",
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "Teams",
+          "ZoneOccupancy"
+        ],
+        "test": "event.zoneId == 'payload' and exists(EntityRegistry[event.entityId]) and default(Teams[EntityRegistry[event.entityId].owner].teamId, '') == 'attack' and count(where(whereIn(Teams, 'playerId', whereIn(EntityRegistry, 'entityId', default(ZoneOccupancy['payload'].occupants, [])).owner), 'teamId', 'defense')) == 0"
+      },
+      "send": "FollowLane",
+      "set": {
+        "entityId": "payload",
+        "pathId": "escort-track"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "An attacker entering an uncontested payload zone pushes the payload along escort-track."
+    },
+    {
+      "id": "payload-contest",
+      "on": "ZoneEntered",
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "Teams"
+        ],
+        "test": "event.zoneId == 'payload' and exists(EntityRegistry[event.entityId]) and default(Teams[EntityRegistry[event.entityId].owner].teamId, '') == 'defense'"
+      },
+      "send": "StopLane",
+      "set": {
+        "entityId": "payload",
+        "reason": "blocked"
+      },
+      "map": {
+        "blocker": "event.entityId"
+      },
+      "copy": false,
+      "order": 3,
+      "line": "A defender entering the payload zone contests and stops the payload."
+    },
+    {
+      "id": "payload-resume",
+      "on": "ZoneLeft",
+      "if": {
+        "reads": [
+          "EntityRegistry",
+          "Teams",
+          "ZoneOccupancy"
+        ],
+        "test": "event.zoneId == 'payload' and count(where(whereIn(Teams, 'playerId', whereIn(EntityRegistry, 'entityId', default(ZoneOccupancy['payload'].occupants, [])).owner), 'teamId', 'attack')) > 0 and count(where(whereIn(Teams, 'playerId', whereIn(EntityRegistry, 'entityId', default(ZoneOccupancy['payload'].occupants, [])).owner), 'teamId', 'defense')) == 0"
+      },
+      "send": "FollowLane",
+      "set": {
+        "entityId": "payload",
+        "pathId": "escort-track"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "When defenders leave the payload zone while attackers remain, the payload resumes moving."
+    },
+    {
+      "id": "payload-checkpoint",
+      "on": "LaneEnded",
+      "if": {
+        "reads": [],
+        "test": "event.entityId == 'payload'"
+      },
+      "send": "AwardPoints",
+      "set": {
+        "who": "attack",
+        "points": 1,
+        "reason": "payload delivered"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Delivering the payload to the end of escort-track awards a point to the attacking team."
+    },
+    {
+      "id": "control-round-win",
+      "on": "TallyChanged",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'capture' and event.value >= 100"
+      },
+      "sends": [
+        {
+          "send": "AwardPoints",
+          "map": {
+            "who": "event.for"
+          },
+          "set": {
+            "points": 1,
+            "reason": "point captured"
+          },
+          "copy": false
+        },
+        {
+          "send": "EndScope",
+          "set": {
+            "scope": "round",
+            "reason": "roundWon"
+          },
+          "copy": false
+        }
+      ],
+      "order": 1,
+      "line": "Reaching 100% capture on a Control point awards a round point and ends the round."
+    },
+    {
+      "id": "control-next-round",
+      "on": "ScopeEnded",
+      "if": {
+        "reads": [
+          "Outcome"
+        ],
+        "test": "event.scope == 'round' and count(Outcome) == 0"
+      },
+      "send": "StartScope",
+      "set": {
+        "scope": "round",
+        "id": "next-round"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "When a round ends without a match winner, start the next round."
+    },
+    {
+      "id": "xp-reward",
+      "on": "OutcomeReached",
+      "forEach": "player",
+      "if": {
+        "reads": [
+          "Teams"
+        ],
+        "test": "exists(Teams[row.playerId])"
+      },
+      "send": "GrantXP",
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "expr": {
+        "amount": "if(Teams[row.playerId].teamId == event.winner, 1500, 1000)"
+      },
+      "set": {
+        "reason": "match completed"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Grant match completion XP to every player (1500 for winners, 1000 for losers)."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Combat, armor/shield absorption, Earthshatter stun, and Ultimate charge/cost",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Soldier",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "soldier"
+          },
+          {
+            "playerId": "p2",
+            "name": "Reinhardt",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "reinhardt"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "soldier",
+            "defId": "soldier76",
+            "owner": "p1",
+            "location": "main"
+          },
+          {
+            "entityId": "reinhardt",
+            "defId": "reinhardt",
+            "owner": "p2",
+            "location": "main"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 200,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "armor",
+            "min": 0,
+            "max": 500,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "shield",
+            "min": 0,
+            "max": 500,
+            "default": 0,
+            "atZero": "none"
+          },
+          {
+            "attribute": "ultCharge",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "soldier",
+            "attribute": "health",
+            "base": 200,
+            "current": 200,
+            "max": 200
+          },
+          {
+            "entityId": "soldier",
+            "attribute": "ultCharge",
+            "base": 75,
+            "current": 75,
+            "max": 100
+          },
+          {
+            "entityId": "reinhardt",
+            "attribute": "health",
+            "base": 300,
+            "current": 300,
+            "max": 300
+          },
+          {
+            "entityId": "reinhardt",
+            "attribute": "armor",
+            "base": 50,
+            "current": 50,
+            "max": 50
+          },
+          {
+            "entityId": "reinhardt",
+            "attribute": "shield",
+            "base": 100,
+            "current": 100,
+            "max": 100
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "pulseRifle",
+            "ability": "primaryFire",
+            "damageEffect": "pulseRifleShot",
+            "range": 30
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "earthshatter",
+            "cost": 0,
+            "cooldown": 10,
+            "blockedBy": [
+              "Stunned"
+            ],
+            "effects": [
+              "earthshatterStun"
+            ],
+            "tags": [
+              "ultimate"
+            ]
+          },
+          {
+            "abilityId": "tacticalVisor",
+            "cost": 100,
+            "costAttribute": "ultCharge",
+            "cooldown": 10,
+            "blockedBy": [
+              "Stunned",
+              "Sleeping"
+            ],
+            "effects": [
+              "visorBuff"
+            ],
+            "tags": [
+              "ultimate"
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "reinhardt",
+            "abilityId": "earthshatter",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "soldier",
+            "abilityId": "tacticalVisor",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "pulseRifleShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120,
+            "absorbedBy": "shield",
+            "resistedBy": "armor"
+          },
+          {
+            "effectId": "earthshatterStun",
+            "duration": "seconds",
+            "seconds": 2.5,
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 80,
+            "grantsTags": [
+              "Stunned"
+            ]
+          },
+          {
+            "effectId": "visorBuff",
+            "duration": "seconds",
+            "seconds": 6,
+            "grantsTags": [
+              "VisorActive"
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "soldier",
+            "target": "reinhardt",
+            "weaponId": "pulseRifle",
+            "abilityId": "primaryFire"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "soldier",
+            "target": "reinhardt",
+            "weaponId": "pulseRifle",
+            "abilityId": "primaryFire"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "reinhardt",
+            "abilityId": "earthshatter",
+            "target": "soldier"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "soldier",
+            "abilityId": "tacticalVisor",
+            "target": "reinhardt"
+          }
+        },
+        {
+          "wait": 2.5
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "soldier",
+            "abilityId": "tacticalVisor",
+            "target": "reinhardt"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "soldier",
+            "target": "reinhardt",
+            "weaponId": "pulseRifle",
+            "abilityId": "primaryFire"
+          }
+        },
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "soldier",
+            "target": "reinhardt",
+            "weaponId": "pulseRifle",
+            "abilityId": "primaryFire"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "soldier",
+            "abilityId": "tacticalVisor",
+            "target": "reinhardt"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "pulseRifleShot",
+            "target": "reinhardt",
+            "source": "soldier"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "pulseRifleShot",
+            "target": "reinhardt",
+            "source": "soldier"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "soldier",
+            "attribute": "ultCharge",
+            "by": 5
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "reinhardt",
+            "abilityId": "earthshatter"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "soldier",
+            "tag": "Stunned"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "soldier",
+            "abilityId": "tacticalVisor"
+          },
+          "refused": true
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "earthshatterStun",
+            "target": "soldier"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "soldier",
+            "tag": "Stunned"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "soldier",
+            "abilityId": "tacticalVisor"
+          },
+          "refused": true
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "soldier",
+            "attribute": "ultCharge",
+            "by": 15
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "soldier",
+            "attribute": "ultCharge",
+            "by": 15
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "soldier",
+            "abilityId": "tacticalVisor"
+          },
+          "refused": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "soldier",
+            "attribute": "ultCharge",
+            "by": -100
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "reinhardt",
+            "attribute": "shield",
+            "from": 100,
+            "to": 40
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "reinhardt",
+            "attribute": "health",
+            "from": 300,
+            "to": 280
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "soldier",
+            "attribute": "ultCharge",
+            "from": 75,
+            "to": 80
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "soldier",
+            "tag": "Stunned",
+            "added": true
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "effect:earthshatterStun",
+            "for": "soldier"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "soldier",
+            "tag": "Stunned",
+            "added": false
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "soldier",
+            "attribute": "ultCharge",
+            "from": 95,
+            "to": 100
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "soldier",
+            "abilityId": "tacticalVisor",
+            "cost": 100
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "soldier",
+            "attribute": "ultCharge",
+            "from": 100,
+            "to": 0
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['reinhardt']['shield'].current == 0",
+        "AttributeState['reinhardt']['health'].current == 160",
+        "AttributeState['soldier']['health'].current == 120",
+        "AttributeState['soldier']['ultCharge'].current == 0",
+        "not hasTag('soldier', 'Stunned')",
+        "hasTag('reinhardt', 'VisorActive')",
+        "ClockState.now == 2.5"
+      ]
+    },
+    {
+      "name": "Elimination, death/elim tallies, respawn timer, and controlled team respawn",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Soldier",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "soldier"
+          },
+          {
+            "playerId": "p2",
+            "name": "Tracer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "tracer"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "attack"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "defense"
+          }
+        ],
+        "SpawnPoints": [
+          {
+            "pointId": "def-spawn-1",
+            "team": "defense",
+            "inUse": false
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "soldier",
+            "defId": "soldier76",
+            "owner": "p1",
+            "location": "main"
+          },
+          {
+            "entityId": "tracer",
+            "defId": "tracer",
+            "owner": "p2",
+            "location": "main"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "tracer",
+            "startTags": [
+              "damage"
+            ],
+            "startAttributes": {
+              "health": 175,
+              "ultCharge": 0
+            },
+            "startAbilities": [
+              "blink",
+              "pulseBomb"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "soldier",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "tracer",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 175,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "ultCharge",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "tracer",
+            "attribute": "health",
+            "base": 175,
+            "current": 50,
+            "max": 175
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "pulseRifle",
+            "ability": "primaryFire",
+            "damageEffect": "pulseRifleShot",
+            "range": 30
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "pulseRifleShot",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120
+          }
+        ],
+        "GameRules": {
+          "respawnSeconds": 10
+        },
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "id": "Hit",
+          "payload": {
+            "source": "soldier",
+            "target": "tracer",
+            "weaponId": "pulseRifle",
+            "abilityId": "primaryFire"
+          }
+        },
+        {
+          "wait": 10
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "pulseRifleShot",
+            "target": "tracer",
+            "source": "soldier"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "tracer",
+            "cause": "health",
+            "by": "soldier"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "respawn",
+            "for": "p2",
+            "data": "tracer",
+            "seconds": 10
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p2",
+            "name": "deaths",
+            "amount": 1
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "eliminations",
+            "amount": 1
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "tracer",
+            "owner": "p2",
+            "at": "def-spawn-1",
+            "controlled": true
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "tracer",
+            "attribute": "health",
+            "from": 50,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "tracer",
+            "by": "soldier",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p2",
+            "name": "deaths",
+            "value": 1
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "eliminations",
+            "value": 1
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "respawn",
+            "for": "p2",
+            "data": "tracer"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "tracer",
+            "owner": "p2"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['tracer'].alive == false",
+        "Tallies['p2']['deaths'].value == 1",
+        "Tallies['p1']['eliminations'].value == 1",
+        "Players['p2'].entityId == 'tracer#1'",
+        "AttributeState['tracer#1']['health'].current == 175",
+        "hasTag('tracer#1', 'damage')",
+        "exists(GrantedAbilities['tracer#1']['blink'])",
+        "ClockState.now == 10"
+      ]
+    },
+    {
+      "name": "Escort payload push, defender contest, resume, and checkpoint delivery",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Reinhardt",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "reinhardt"
+          },
+          {
+            "playerId": "p2",
+            "name": "Lucio",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "lucio"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "attack"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "defense"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "reinhardt",
+            "defId": "reinhardt",
+            "owner": "p1",
+            "location": "main"
+          },
+          {
+            "entityId": "lucio",
+            "defId": "lucio",
+            "owner": "p2",
+            "location": "main"
+          },
+          {
+            "entityId": "payload",
+            "defId": "escortPayload",
+            "owner": "",
+            "location": "main"
+          }
+        ],
+        "ZoneOccupancy": [
+          {
+            "zoneId": "payload",
+            "occupants": [
+              "reinhardt"
+            ]
+          }
+        ],
+        "Scores": [
+          {
+            "who": "attack",
+            "points": 0
+          },
+          {
+            "who": "defense",
+            "points": 0
+          }
+        ],
+        "GameRules": {
+          "scoreToWin": 3
+        }
+      },
+      "events": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "payload",
+            "entityId": "reinhardt"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "payload",
+            "entityId": "lucio"
+          }
+        },
+        {
+          "id": "ZoneLeft",
+          "payload": {
+            "zoneId": "payload",
+            "entityId": "lucio"
+          }
+        },
+        {
+          "send": "StopLane",
+          "fields": {
+            "entityId": "payload",
+            "reason": "arrived",
+            "blocker": ""
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "FollowLane",
+          "fields": {
+            "entityId": "payload",
+            "pathId": "escort-track"
+          }
+        },
+        {
+          "send": "StopLane",
+          "fields": {
+            "entityId": "payload",
+            "reason": "blocked",
+            "blocker": "lucio"
+          }
+        },
+        {
+          "send": "FollowLane",
+          "fields": {
+            "entityId": "payload",
+            "pathId": "escort-track"
+          }
+        },
+        {
+          "send": "StopLane",
+          "fields": {
+            "entityId": "payload",
+            "reason": "arrived"
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "attack",
+            "points": 1,
+            "reason": "payload delivered"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "payload",
+            "entityId": "reinhardt"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "payload",
+            "entityId": "lucio"
+          }
+        },
+        {
+          "id": "ZoneLeft",
+          "payload": {
+            "zoneId": "payload",
+            "entityId": "lucio"
+          }
+        },
+        {
+          "id": "LaneEnded",
+          "payload": {
+            "entityId": "payload",
+            "pathId": "escort-track"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "attack",
+            "points": 1,
+            "previous": 0
+          }
+        }
+      ],
+      "expectState": [
+        "LaneProgress['payload'].pathId == 'escort-track'",
+        "LaneProgress['payload'].blockedBy == ''",
+        "Scores['attack'].points == 1",
+        "count(Outcome) == 0"
+      ]
+    },
+    {
+      "name": "Control point capture, round reset, match win, and Profile XP progression",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Attacker",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "hero1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Defender",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "hero2"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "attack"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "defense"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "hero1",
+            "defId": "tracer",
+            "owner": "p1",
+            "location": "main"
+          },
+          {
+            "entityId": "hero2",
+            "defId": "lucio",
+            "owner": "p2",
+            "location": "main"
+          }
+        ],
+        "Scores": [
+          {
+            "who": "attack",
+            "points": 0
+          },
+          {
+            "who": "defense",
+            "points": 1
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 500,
+            "unlocks": [],
+            "stats": {}
+          },
+          {
+            "playerId": "p2",
+            "xp": 200,
+            "unlocks": [],
+            "stats": {}
+          }
+        ],
+        "GameRules": {
+          "scoreToWin": 2
+        }
+      },
+      "events": [
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "attack",
+            "name": "capture",
+            "value": 100,
+            "key": ""
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "attack",
+            "name": "capture",
+            "value": 50,
+            "key": ""
+          }
+        },
+        {
+          "send": "SetTally",
+          "fields": {
+            "for": "attack",
+            "name": "capture",
+            "value": 100,
+            "key": ""
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "attack",
+            "points": 1,
+            "reason": "point captured"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "roundWon"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "next-round"
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "attack",
+            "points": 1,
+            "reason": "point captured"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "roundWon"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "attack",
+            "reason": "first to the score"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 1500,
+            "reason": "match completed"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p2",
+            "amount": 1000,
+            "reason": "match completed"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "attack",
+            "points": 1,
+            "previous": 0
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "roundWon"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "next-round"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "attack",
+            "points": 2,
+            "previous": 1
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "attack",
+            "reason": "first to the score"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "roundWon"
+          }
+        }
+      ],
+      "expectState": [
+        "Scores['attack'].points == 2",
+        "Scores['defense'].points == 1",
+        "Outcome.winner == 'attack'",
+        "Profile['p1'].xp == 2000",
+        "Profile['p2'].xp == 1200",
+        "not exists(EntityRegistry['hero1'])"
+      ]
+    },
+    {
+      "name": "Spawn-room healing zone, hero mobility MoveAction, and Overtime tiebreaker",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Tracer",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "tracer"
+          },
+          {
+            "playerId": "p2",
+            "name": "Lucio",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "lucio"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "attack"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "defense"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "tracer",
+            "defId": "tracer",
+            "owner": "p1",
+            "location": "main"
+          },
+          {
+            "entityId": "lucio",
+            "defId": "lucio",
+            "owner": "p2",
+            "location": "main"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "tracer",
+            "movementProfile": "flanker"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "flanker",
+            "rule": "move-character",
+            "speed": 6,
+            "actions": {
+              "blink": {
+                "resource": "blink"
+              }
+            }
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "tracer",
+            "moveState": "idle",
+            "resources": {
+              "blink": 3
+            }
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 175,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "tracer",
+            "attribute": "health",
+            "base": 175,
+            "current": 100,
+            "max": 175
+          }
+        ],
+        "ZoneDefs": [
+          {
+            "zoneId": "spawn-attack",
+            "enterEffect": "spawnHeal",
+            "leaveEffect": "spawnHeal"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "spawnHeal",
+            "duration": "seconds",
+            "seconds": 10,
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 50,
+            "grantsTags": [
+              "InSpawn"
+            ]
+          }
+        ],
+        "Scores": [
+          {
+            "who": "attack",
+            "points": 1
+          },
+          {
+            "who": "defense",
+            "points": 1
+          }
+        ],
+        "Timers": [
+          {
+            "name": "round",
+            "for": "",
+            "endsAt": 10,
+            "paused": false,
+            "clock": "game",
+            "every": 0,
+            "scope": "match"
+          }
+        ],
+        "GameRules": {
+          "scoreToWin": 3
+        },
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "spawn-attack",
+            "entityId": "tracer"
+          }
+        },
+        {
+          "id": "ZoneLeft",
+          "payload": {
+            "zoneId": "spawn-attack",
+            "entityId": "tracer"
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "tracer",
+            "action": "blink",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 10
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "attack",
+            "points": 1,
+            "reason": "overtime push"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "spawnHeal",
+            "target": "tracer",
+            "source": "spawn-attack"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "tracer",
+            "tag": "InSpawn"
+          }
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "spawnHeal",
+            "target": "tracer"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "tracer",
+            "tag": "InSpawn"
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "tracer",
+            "action": "blink",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "overtime",
+            "scope": "match"
+          }
+        },
+        {
+          "send": "AwardPoints",
+          "fields": {
+            "who": "attack",
+            "points": 1,
+            "reason": "overtime push"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "attack",
+            "reason": "overtime"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "tracer",
+            "attribute": "health",
+            "from": 100,
+            "to": 150
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "tracer",
+            "tag": "InSpawn",
+            "added": true
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "tracer",
+            "tag": "InSpawn",
+            "added": false
+          }
+        },
+        {
+          "id": "MoveStateChanged",
+          "payload": {
+            "entityId": "tracer",
+            "from": "idle",
+            "to": "blink"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "round"
+          }
+        },
+        {
+          "id": "ScoreChanged",
+          "payload": {
+            "who": "attack",
+            "points": 2,
+            "previous": 1
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "attack",
+            "reason": "overtime"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['tracer']['health'].current == 150",
+        "not hasTag('tracer', 'InSpawn')",
+        "Motion['tracer'].resources.blink == 2",
+        "Motion['tracer'].moveState == 'blink'",
+        "Outcome.winner == 'attack'",
+        "Outcome.reason == 'overtime'",
+        "ClockState.now == 10"
+      ]
+    },
+    {
+      "name": "Support passive content trigger, reverting Nano Boost buff, cooldown refusal, and comms",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Mercy",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "mercy"
+          },
+          {
+            "playerId": "p2",
+            "name": "Soldier",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "soldier"
+          },
+          {
+            "playerId": "p3",
+            "name": "Ana",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "ana"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "mercy",
+            "defId": "mercy",
+            "owner": "p1",
+            "location": "main"
+          },
+          {
+            "entityId": "soldier",
+            "defId": "soldier76",
+            "owner": "p2",
+            "location": "main"
+          },
+          {
+            "entityId": "ana",
+            "defId": "ana",
+            "owner": "p3",
+            "location": "main"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 200,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "armor",
+            "min": 0,
+            "max": 500,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "mercy",
+            "attribute": "health",
+            "base": 200,
+            "current": 150,
+            "max": 200
+          },
+          {
+            "entityId": "soldier",
+            "attribute": "armor",
+            "base": 0,
+            "current": 0,
+            "max": 500
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "supportPassive",
+            "cost": 0,
+            "cooldown": 0,
+            "triggers": [
+              {
+                "on": "TimerExpired",
+                "match": "event.name == 'passive-tick'",
+                "send": "ApplyEffect",
+                "set": {
+                  "effectId": "passiveRegen"
+                },
+                "map": {
+                  "target": "holder",
+                  "source": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "abilityId": "nanoBoost",
+            "cost": 0,
+            "cooldown": 12,
+            "effects": [
+              "nanoBoostEffect"
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "mercy",
+            "abilityId": "supportPassive",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "ana",
+            "abilityId": "nanoBoost",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "passiveRegen",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 20
+          },
+          {
+            "effectId": "nanoBoostEffect",
+            "duration": "seconds",
+            "seconds": 4,
+            "attribute": "armor",
+            "attributeChange": "add",
+            "amount": 50,
+            "reverts": true,
+            "grantsTags": [
+              "NanoBoosted"
+            ]
+          }
+        ],
+        "Timers": [
+          {
+            "name": "passive-tick",
+            "for": "",
+            "endsAt": 2,
+            "paused": false,
+            "clock": "game",
+            "every": 0,
+            "scope": "round"
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ana",
+            "abilityId": "nanoBoost",
+            "target": "soldier"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ana",
+            "abilityId": "nanoBoost",
+            "target": "soldier"
+          }
+        },
+        {
+          "send": "SendPing",
+          "fields": {
+            "playerId": "p1",
+            "at": "10,0,5",
+            "kind": "enemy"
+          }
+        },
+        {
+          "send": "SendChat",
+          "fields": {
+            "playerId": "p1",
+            "channel": "team",
+            "text": "Group up!"
+          }
+        },
+        {
+          "wait": 2
+        },
+        {
+          "wait": 2
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ana",
+            "abilityId": "nanoBoost",
+            "target": "soldier"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "soldier",
+            "tag": "NanoBoosted"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "ana",
+            "abilityId": "nanoBoost",
+            "target": "soldier"
+          },
+          "refused": true
+        },
+        {
+          "send": "SendPing",
+          "fields": {
+            "playerId": "p1",
+            "at": "10,0,5",
+            "kind": "enemy"
+          }
+        },
+        {
+          "send": "SendChat",
+          "fields": {
+            "playerId": "p1",
+            "channel": "team",
+            "text": "Group up!"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "passiveRegen",
+            "target": "mercy",
+            "source": "mercy"
+          }
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "nanoBoostEffect",
+            "target": "soldier"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "soldier",
+            "tag": "NanoBoosted"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "ana",
+            "abilityId": "nanoBoost",
+            "target": "soldier"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "soldier",
+            "attribute": "armor",
+            "from": 0,
+            "to": 50
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "soldier",
+            "tag": "NanoBoosted",
+            "added": true
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "passive-tick"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "mercy",
+            "attribute": "health",
+            "from": 150,
+            "to": 170
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "effect:nanoBoostEffect",
+            "for": "soldier"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "soldier",
+            "attribute": "armor",
+            "from": 50,
+            "to": 0
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "soldier",
+            "tag": "NanoBoosted",
+            "added": false
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['mercy']['health'].current == 170",
+        "AttributeState['soldier']['armor'].current == 0",
+        "not hasTag('soldier', 'NanoBoosted')",
+        "ClockState.now == 4"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: rounds; scopes: match, round; phases: lobby, hero-select, setup, playing, overtime, results; roundsToPlay: 3 (best of 3 in Control, or attack/defense rounds in Escort). Round resets clear hero entities, attributes, active effects, cooldowns, tags and timers while keeping Scores, Tallies and Teams."
+    },
+    {
+      "table": "GameRules",
+      "rows": "teamCount: 2, scoreToWin: 2 (Control rounds) or 3 (Escort checkpoints), roundSeconds: 240, respawnSeconds: 10, tuning: role limits (1 tank, 2 damage, 2 support), overtimeFuseSeconds: 3, ultChargePerDamage: 0.25."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Playable heroes across three roles (Reinhardt, Winston, Tracer, Soldier: 76, Genji, Mercy, Ana, Lucio) with startAttributes (health, armor, shield, ultCharge, ammo), maxAttributes, startAbilities, role startTags (tank, damage, support), movementProfile and dataLifetime round; plus the Escort payload entity."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "Hero movement profiles using move-character: standard (5.5 m/s), agile flankers Tracer/Genji (6.0 m/s) with dash/blink resources, Reinhardt (5.5 m/s), Lucio (5.5 m/s with wall-ride tuning)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (0-1000, atZero kill), armor (0-500, atZero none), shield (0-500, atZero none), ultCharge (0-100, default 0), ammo (0-100, default 30)."
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "Primary weapons for each hero (Rocket Hammer, Tesla Cannon, Pulse Pistols, Heavy Pulse Rifle, Shuriken, Caduceus Staff, Biotic Rifle, Sonic Amplifier) mapping to their damage or heal EffectDefs."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Hero active abilities with cooldowns and blockedBy [Stunned, Sleeping], Ultimate abilities with costAttribute ultCharge and cost 100, and role/hero passive abilities with content triggers (e.g. Support passive regeneration, Reaper Life Steal)."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Instant weapon/ability damage effects (bullet, beam, explosive, melee) absorbedBy shield and resistedBy armor, instant and timed healing effects, timed buffs (Nano Boost with reverts, Speed Boost), and crowd control (Earthshatter Stunned, Sleep Dart Sleeping, Biotic Grenade AntiHeal) using grantsTags."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "Role tags (tank, damage, support), crowd-control tags (Stunned, Sleeping, AntiHeal, KnockedBack), buff tags (NanoBoosted, Invulnerable), and zone tags (InSpawn, OnPoint)."
+    },
+    {
+      "table": "CueDefs",
+      "rows": "Audio/visual cues for hitmarkers, critical hits, eliminations, healing beams, stun impacts and Ultimate callouts."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "PvP maps by mode: King's Row (Hybrid), Watchpoint: Gibraltar (Escort), Ilios (Control), Lijiang Tower (Control)."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "Named world volumes: spawn-attack and spawn-defense (enterEffect spawnHeal, grants InSpawn), payload (escort aura), control-point (capture zone), and health-pack-small / health-pack-large."
+    },
+    {
+      "table": "PathDefs",
+      "rows": "escort-track: fixed payload spline with checkpoint branches for Escort and Hybrid maps."
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "Environmental kill pits (Ilios well / cliff edges) and deployable traps (Steel Trap, Venom Mine)."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "Hero unlocks, progression titles and cosmetic skins granted by Profile XP milestones."
+    },
+    {
+      "table": "PhaseDefs",
+      "rows": "Match flow phases: lobby -> hero-select (35s) -> setup (45s) -> playing (roundSeconds) -> overtime -> results."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "5v5 teams and role-locked heroes",
+      "to": "teams (teams-balanced) + groups + EntityDefs (startTags tank/damage/support, startAttributes, startAbilities)",
+      "how": "Players queue in groups of up to 5 and are assigned to attack/defense or teamA/teamB via ChooseTeam; SpawnEntity (controlled: true) creates their chosen hero with role tags, health/armor/shield and abilities."
+    },
+    {
+      "concept": "First-person movement and hero mobility",
+      "to": "motion (move-character, net-predicted) + MovementDefs + MoveAction",
+      "how": "Walk, jump and hero mobility actions (Tracer Blink, Soldier Sprint) use MoveAction with Motion.resources and are predicted/reconciled via net-predicted."
+    },
+    {
+      "concept": "Weapons, abilities, cooldowns and Ultimates",
+      "to": "combat (WeaponDefs, Hit) + abilities (AbilityDefs, GrantedAbilities, ActivateAbility) + attributes (AttributeState, ultCharge)",
+      "how": "Weapon hits emit Hit -> weapon-damage applies EffectDefs; abilities check cooldowns and blockedBy tags [Stunned, Sleeping]; damage/healing builds ultCharge (0-100) via AttributeChanged, and Ultimates spend costAttribute ultCharge (100)."
+    },
+    {
+      "concept": "Armor, shields, healing and status effects",
+      "to": "attributes (EffectDefs with absorbedBy, resistedBy, grantsTags, reverts) + tags + triggers",
+      "how": "ApplyEffect subtracts from shield (absorbedBy) and reduces by armor (resistedBy) before health; timed buffs/CC add and remove tags via tags.effect-tags and revert stat boosts on expiry."
+    },
+    {
+      "concept": "Death, eliminations and respawn timers",
+      "to": "vitals (Kill, Died, LifeState) + tallies + clock timers (respawn-timer, respawn-spawn)",
+      "how": "Health reaching 0 triggers attributes.zero-health -> Kill -> Died; tally-death and tally-elim update match tallies, while respawn-timer starts a 10s timer that respawns the hero at their team's SpawnPoints."
+    },
+    {
+      "concept": "Escort payload and Control point capture",
+      "to": "zones (ZoneDefs, ZoneOccupancy, ZoneEntered/ZoneLeft) + lanes (PathDefs, FollowLane, StopLane) + tallies",
+      "how": "Attackers in an uncontested payload zone start FollowLane on escort-track; defenders entering stop it via StopLane. Control points track capture percentage in Tallies, awarding a round point and ending the round at 100."
+    },
+    {
+      "concept": "Overtime and match win conditions",
+      "to": "win-any (win-first-to, win-timer with overtime: yes) + scoring (AwardPoints)",
+      "how": "First team to GameRules.scoreToWin wins via win-first-to; if the round timer expires while tied, win-timer opens an overtime timer (match scope) where the next ScoreChanged wins."
+    },
+    {
+      "concept": "Pings, voice/text chat and progression",
+      "to": "communication (SendPing, SendChat, SetChannel) + progression (GrantXP, Profile)",
+      "how": "Players ping targets/locations and chat on team or match channels; OutcomeReached grants match XP via xp-reward into saved Profile."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Match flow, teams, spawning, win rules and links (AGameModeBase / AGameStateBase)",
+      "home": "AGameModeBase on the server owns match rules, round scopes, SpawnPoints and win evaluation; AGameStateBase replicates MatchState, Scores, LaneProgress (payload distance) and ZoneState (capture %) to all clients."
+    },
+    {
+      "thing": "Per-player state, tallies and hero Ult charge carryover",
+      "home": "APlayerState replicates playerId, Teams, Tallies (elims, deaths, damage, healing) and persistent hero swap state (like retained ultCharge fraction, which in UE lives on PlayerState rather than the Pawn so it survives hero swaps)."
+    },
+    {
+      "thing": "Heroes, abilities, attributes and status tags",
+      "home": "ACharacter per hero with UAbilitySystemComponent (GAS): UAttributeSet for health, armor, shield, ultCharge, ammo; UGameplayAbility for weapons/abilities/ultimates; UGameplayEffect for damage, heals and timed CC; FGameplayTagContainer for Stunned/Sleeping/role tags."
+    },
+    {
+      "thing": "Predicted movement and hero mobility",
+      "home": "UCharacterMovementComponent with custom saved-move prediction for Blink, Dash, Wall-Ride and Flight, reconciled by the server under net-predicted."
+    },
+    {
+      "thing": "Zones, payload spline and hazards",
+      "home": "AVolume / UBoxComponent overlap triggers for spawn rooms and capture points; a USplineComponent actor for the Escort payload moving along PathDefs; kill-Z and trap overlap volumes for HazardDefs."
+    },
+    {
+      "thing": "Controls, first-person camera, HUD and cues",
+      "home": "APlayerController with Enhanced Input (Input Actions); first-person UCameraComponent on the hero pawn; CommonUI / UMG HUD reading health, armor, cooldowns, ultCharge, payload/point progress and killfeed; GameplayCue notifies driving MetaSounds and Niagara VFX."
+    },
+    {
+      "thing": "Content tables and persistent backend",
+      "home": "UPrimaryDataAsset per hero, ability and map; UDataTable for WeaponDefs, EffectDefs and LevelDefs; online backend service (EOS / Battle.net) for Profile XP, unlocks and match history rather than local USaveGame."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 75,
+    "verdict": "fits with extensions",
+    "summary": "Overwatch 2's core 5v5 hero-shooter loop—predicted first-person movement, weapon hits, cooldown abilities, Ultimate charging/spending, layered shield/armor/health damage, respawn timers, Escort payloads, Control rounds and match XP—maps cleanly onto v1.2 with zero extensions. However, several signature Overwatch mechanics (role-locked team limits, spawn-room hero swapping with ult-charge retention, contested Overtime fuses, multi-charge abilities and weapon ammo/reload/falloff) cannot be expressed directly by the model's current data tables and win rules.",
+    "strengths": [
+      "EffectDefs natively models Overwatch's layered health math via absorbedBy ('shield'), resistedBy ('armor'), grantsTags ('Stunned', 'Sleeping', 'NanoBoosted') and reverts (Nano Boost armor expiring cleanly).",
+      "AbilityDefs.costAttribute ('ultCharge') and AttributeChanged links cleanly express building Ultimate charge from damage/healing (0-100) and spending it on Ultimate activation.",
+      "AbilityDefs.triggers ('triggers' module) handles hero and role passives (such as Support passive regeneration on TimerExpired) in content without per-hero game links.",
+      "zones (ZoneDefs, ZoneOccupancy) combined with lanes (FollowLane, StopLane) and tallies cleanly drives Escort payload pushing/contesting and Control point round resets.",
+      "vitals.zero-health, Kill -> Died, StartTimer and SpawnEntity (controlled: true) handle eliminations, death/elim tallies and team-based respawning end-to-end."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves weapon Hit -> ApplyEffect subtracts shields before health, Earthshatter applies Stunned to block Tactical Visor until its 2.5s timer expires, and damage charges ultCharge to 100 to pay Tactical Visor's costAttribute.",
+      "Scenario 2 proves lethal Hit triggers attributes.zero-health -> Kill -> Died, increments deaths/eliminations Tallies, and respawns Tracer at a defense SpawnPoint after the 10s respawn timer with startAttributes, startTags and startAbilities.",
+      "Scenario 3 proves Escort payload logic: an attacker entering the payload zone starts FollowLane, a defender entering stops it via StopLane (reason: blocked), leaving resumes it, and LaneEnded awards a checkpoint point.",
+      "Scenario 4 proves Control round flow: reaching 100 capture tally awards a round point and resets round-scoped entities via EndScope/StartScope, while the second point triggers win-first-to (DeclareOutcome) and grants Profile XP.",
+      "Scenario 5 proves ZoneEntered/ZoneLeft spawn healing, MoveAction spending Tracer's Blink resource in Motion.resources, and win-timer opening a match-scoped overtime timer when the round clock expires tied.",
+      "Scenario 6 proves Support passive content triggers on TimerExpired, Nano Boost armor/tag application and automatic revert after 4s, cooldown refusal on repeat activation, and SendPing/SendChat comms."
+    ],
+    "gaps": [
+      "No role-lock or hero-swap support (teams / spawning): Teams and GameRules lack per-role slot limits (1 Tank, 2 Damage, 2 Support) and there is no SwapHero command to change EntityDefs in spawn while carrying over a fraction of round-scoped ultCharge.",
+      "Overtime fuse cannot be contested/paused (win-timer, Scenario 5): win-timer's overtime mode resolves immediately on the next ScoreChanged rather than running a decaying fuse timer that pauses while attackers contest ZoneOccupancy.",
+      "Multi-charge abilities and weapon stats (AbilityDefs, WeaponDefs, Scenario 5): AbilityDefs has only a single cooldown and no maxCharges/chargeCooldown (forcing Tracer Blink charges into Motion.resources), while WeaponDefs lacks magazine size, fire rate, reload time and distance falloff curves.",
+      "Payload speed scaling and rollback (lanes / PathDefs, Scenario 3): FollowLane moves at a single fixed speedScale with no built-in support for 1-to-3 pusher speed scaling or automatic backward rollback when uncontested by attackers.",
+      "Opaque comms commands (communication, Scenario 6): SendPing and SendChat have no model effect, so scenarios cannot verify ChatLog updates or world ping state.",
+      "UE engine-mapping limits (ue): the checker warns that Unreal Engine only partly supports prediction (full rollback/reconciliation for fast ability/projectile combat beyond CharacterMovementComponent), voice-chat (EOS voice/proximity integration) and cloud-saves (online backend like Battle.net/EOS rather than local USaveGame). Additionally, putting entity-keyed AttributeState on the Character ASC (homes) loses retained ultCharge when a player swaps heroes unless mirrored on APlayerState."
+    ],
+    "recommendations": [
+      "Add optional roleSlots (e.g. { tank: 1, damage: 2, support: 2 }) to Teams/GameRules and a SwapEntity/SwapHero command to spawning that preserves specified player-owned attributes (such as partial ultCharge).",
+      "Extend win-timer overtime with an optional fuseSeconds and contestZone/contestCondition expression so objective shooters can pause and decay Overtime while a zone is contested.",
+      "Add maxCharges and chargeCooldown fields to AbilityDefs, and magazineSize, fireRate, reloadSeconds and falloff to WeaponDefs.",
+      "Add an effect to SendPing (updating a Pings state or emitting spatial ping data) and SendChat (appending to ChatLog) so communication chains can be tested in scenarios.",
+      "Allow PathDefs/FollowLane to read a speedExpr or multiplier so payload speed can scale with ZoneOccupancy count and support reverse/rollback movement."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "5v5 team hero shooter",
+      "signatureMechanics": [
+        "Role-locked 5v5 teams with hero selection and spawn-room hero swapping",
+        "First-person predicted movement and hero-specific mobility actions",
+        "Cooldown abilities, status-effect crowd control and damage-charged Ultimates",
+        "Layered health pools (shields, armor, health) with elimination tallies and respawn timers",
+        "Zone-contested Escort payloads and multi-round Control point capture with Overtime"
+      ],
+      "modulesThatMatter": [
+        "online (net-predicted)",
+        "teams (teams-balanced)",
+        "spawning (spawn-fixed)",
+        "motion (move-character)",
+        "attributes (calc-damage-types)",
+        "abilities",
+        "vitals",
+        "combat",
+        "triggers",
+        "zones",
+        "lanes",
+        "communication",
+        "tallies",
+        "scoring (points-direct)",
+        "win (win-any, win-first-to, win-timer)",
+        "progression"
+      ],
+      "questionsThatWouldPickThis": [
+        "Is the game played from a first-person perspective with mouse-and-keyboard or controller input?",
+        "Do two equal teams of players compete online in 10-to-20 minute matches?",
+        "Do players pick distinct heroes with unique weapons, cooldown abilities and a damage-charged Ultimate?",
+        "Can players be eliminated and respawn at their team's base after a short timer?",
+        "Do teams win by capturing control zones or pushing a payload along a track before time runs out?",
+        "Do players earn match XP and persistent unlocks saved on a server between matches?"
+      ],
+      "missingSettings": [
+        "Team size and role-composition lock (e.g. 5v5 role-locked vs open queue)",
+        "Objective mode selection (Escort, Control, Hybrid) and round structure",
+        "Competitive/ranked vs casual ruleset (e.g. side-swapping attack/defense rounds)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "rounds",
+        "scopes": [
+          "match",
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "scoring",
+            "tallies"
+          ],
+          "match": [
+            "progression",
+            "tallies"
+          ]
+        },
+        "phases": [
+          "lobby",
+          "hero-select",
+          "setup",
+          "playing",
+          "overtime",
+          "results"
+        ],
+        "roundsToPlay": 3,
+        "eventOrder": {
+          "Died": [
+            "vitals",
+            "tallies",
+            "links"
+          ],
+          "OutcomeReached": [
+            "win",
+            "progression",
+            "links"
+          ]
+        }
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 240,
+        "scoreToWin": 2,
+        "lives": 0,
+        "teamCount": 2,
+        "respawnSeconds": 10,
+        "tuning": {
+          "tankLimit": 1,
+          "damageLimit": 2,
+          "supportLimit": 2,
+          "overtimeFuseSeconds": 3,
+          "ultChargePerDamage": 0.25
+        }
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "reinhardt",
+        "prefab": "Hero_Reinhardt",
+        "startTags": [
+          "tank"
+        ],
+        "startAttributes": {
+          "health": 300,
+          "armor": 200,
+          "shield": 100,
+          "ultCharge": 0
+        },
+        "maxAttributes": {
+          "health": 300,
+          "armor": 200,
+          "shield": 100,
+          "ultCharge": 100
+        },
+        "startAbilities": [
+          "rocketHammer",
+          "barrierField",
+          "charge",
+          "fireStrike",
+          "earthshatter"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "tankStandard"
+      },
+      {
+        "defId": "winston",
+        "prefab": "Hero_Winston",
+        "startTags": [
+          "tank"
+        ],
+        "startAttributes": {
+          "health": 350,
+          "armor": 200,
+          "ultCharge": 0,
+          "ammo": 100
+        },
+        "maxAttributes": {
+          "health": 350,
+          "armor": 200,
+          "ultCharge": 100,
+          "ammo": 100
+        },
+        "startAbilities": [
+          "teslaCannon",
+          "jumpPack",
+          "barrierProjector",
+          "primalRage"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "tankAgile"
+      },
+      {
+        "defId": "tracer",
+        "prefab": "Hero_Tracer",
+        "startTags": [
+          "damage"
+        ],
+        "startAttributes": {
+          "health": 175,
+          "ultCharge": 0,
+          "ammo": 40
+        },
+        "maxAttributes": {
+          "health": 175,
+          "ultCharge": 100,
+          "ammo": 40
+        },
+        "startAbilities": [
+          "pulsePistols",
+          "blink",
+          "recall",
+          "pulseBomb"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "flanker"
+      },
+      {
+        "defId": "soldier76",
+        "prefab": "Hero_Soldier76",
+        "startTags": [
+          "damage"
+        ],
+        "startAttributes": {
+          "health": 200,
+          "ultCharge": 0,
+          "ammo": 30
+        },
+        "maxAttributes": {
+          "health": 200,
+          "ultCharge": 100,
+          "ammo": 30
+        },
+        "startAbilities": [
+          "heavyPulseRifle",
+          "helixRockets",
+          "sprint",
+          "bioticField",
+          "tacticalVisor"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "standard"
+      },
+      {
+        "defId": "genji",
+        "prefab": "Hero_Genji",
+        "startTags": [
+          "damage"
+        ],
+        "startAttributes": {
+          "health": 200,
+          "ultCharge": 0,
+          "ammo": 30
+        },
+        "maxAttributes": {
+          "health": 200,
+          "ultCharge": 100,
+          "ammo": 30
+        },
+        "startAbilities": [
+          "shuriken",
+          "swiftStrike",
+          "deflect",
+          "dragonblade"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "flanker"
+      },
+      {
+        "defId": "mercy",
+        "prefab": "Hero_Mercy",
+        "startTags": [
+          "support"
+        ],
+        "startAttributes": {
+          "health": 200,
+          "ultCharge": 0,
+          "ammo": 20
+        },
+        "maxAttributes": {
+          "health": 200,
+          "ultCharge": 100,
+          "ammo": 20
+        },
+        "startAbilities": [
+          "caduceusStaff",
+          "guardianAngel",
+          "resurrect",
+          "valkyrie",
+          "supportPassive"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "supportFlyer"
+      },
+      {
+        "defId": "ana",
+        "prefab": "Hero_Ana",
+        "startTags": [
+          "support"
+        ],
+        "startAttributes": {
+          "health": 200,
+          "ultCharge": 0,
+          "ammo": 15
+        },
+        "maxAttributes": {
+          "health": 200,
+          "ultCharge": 100,
+          "ammo": 15
+        },
+        "startAbilities": [
+          "bioticRifle",
+          "sleepDart",
+          "bioticGrenade",
+          "nanoBoost",
+          "supportPassive"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "standard"
+      },
+      {
+        "defId": "lucio",
+        "prefab": "Hero_Lucio",
+        "startTags": [
+          "support"
+        ],
+        "startAttributes": {
+          "health": 200,
+          "ultCharge": 0,
+          "ammo": 20
+        },
+        "maxAttributes": {
+          "health": 200,
+          "ultCharge": 100,
+          "ammo": 20
+        },
+        "startAbilities": [
+          "sonicAmplifier",
+          "crossfade",
+          "ampItUp",
+          "soundBarrier",
+          "supportPassive"
+        ],
+        "dataLifetime": "round",
+        "movementProfile": "wallRider"
+      },
+      {
+        "defId": "escortPayload",
+        "prefab": "Prop_EscortPayload",
+        "startTags": [
+          "Invulnerable"
+        ],
+        "startAttributes": {
+          "health": 1000
+        },
+        "maxAttributes": {
+          "health": 1000
+        },
+        "startAbilities": [],
+        "dataLifetime": "round",
+        "movementProfile": "payloadTrack"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "standard",
+        "rule": "move-character",
+        "speed": 5.5,
+        "accel": 40,
+        "jump": 5,
+        "actions": {
+          "sprint": {
+            "resource": "sprint",
+            "drainPerSecond": 0
+          }
+        },
+        "tuning": {
+          "airControl": 0.35
+        }
+      },
+      {
+        "profileId": "flanker",
+        "rule": "move-character",
+        "speed": 6,
+        "accel": 45,
+        "jump": 5,
+        "dash": 15,
+        "actions": {
+          "blink": {
+            "resource": "blink"
+          },
+          "swiftStrike": {
+            "resource": "swiftStrike"
+          }
+        },
+        "tuning": {
+          "doubleJump": true,
+          "wallClimb": true
+        }
+      },
+      {
+        "profileId": "tankStandard",
+        "rule": "move-character",
+        "speed": 5.5,
+        "accel": 38,
+        "jump": 4.8,
+        "actions": {
+          "charge": {
+            "resource": "charge"
+          }
+        },
+        "tuning": {
+          "knockbackResist": 0.5
+        }
+      },
+      {
+        "profileId": "tankAgile",
+        "rule": "move-character",
+        "speed": 5.5,
+        "accel": 40,
+        "jump": 5,
+        "actions": {
+          "jumpPack": {
+            "resource": "jumpPack"
+          }
+        },
+        "tuning": {
+          "knockbackResist": 0.5
+        }
+      },
+      {
+        "profileId": "supportFlyer",
+        "rule": "move-character",
+        "speed": 5.5,
+        "accel": 40,
+        "jump": 5,
+        "actions": {
+          "guardianAngel": {
+            "resource": "guardianAngel"
+          }
+        },
+        "tuning": {
+          "angelicDescentGravity": 0.25
+        }
+      },
+      {
+        "profileId": "wallRider",
+        "rule": "move-character",
+        "speed": 5.5,
+        "accel": 42,
+        "jump": 5.2,
+        "actions": {
+          "wallRide": {
+            "resource": "wallRide"
+          }
+        },
+        "tuning": {
+          "wallRideSpeedBonus": 1.3
+        }
+      },
+      {
+        "profileId": "payloadTrack",
+        "rule": "move-steps",
+        "speed": 1.8,
+        "tuning": {
+          "maxPushers": 3,
+          "rollbackSpeed": 0.5
+        }
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 1000,
+        "default": 200,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "armor",
+        "min": 0,
+        "max": 500,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "shield",
+        "min": 0,
+        "max": 500,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "ultCharge",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "ammo",
+        "min": 0,
+        "max": 100,
+        "default": 30,
+        "atZero": "none"
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "rocketHammer",
+        "ability": "rocketHammer",
+        "damageEffect": "hammerSwing",
+        "range": 5
+      },
+      {
+        "weaponId": "teslaCannon",
+        "ability": "teslaCannon",
+        "damageEffect": "teslaZap",
+        "range": 8
+      },
+      {
+        "weaponId": "pulsePistols",
+        "ability": "pulsePistols",
+        "damageEffect": "pulseShot",
+        "range": 15
+      },
+      {
+        "weaponId": "heavyPulseRifle",
+        "ability": "heavyPulseRifle",
+        "damageEffect": "pulseRifleShot",
+        "range": 30
+      },
+      {
+        "weaponId": "shuriken",
+        "ability": "shuriken",
+        "damageEffect": "shurikenHit",
+        "range": 25
+      },
+      {
+        "weaponId": "caduceusStaff",
+        "ability": "caduceusStaff",
+        "damageEffect": "caduceusHeal",
+        "range": 15
+      },
+      {
+        "weaponId": "bioticRifle",
+        "ability": "bioticRifle",
+        "damageEffect": "bioticDart",
+        "range": 40
+      },
+      {
+        "weaponId": "sonicAmplifier",
+        "ability": "sonicAmplifier",
+        "damageEffect": "sonicWave",
+        "range": 25
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "rocketHammer",
+        "cost": 0,
+        "cooldown": 0.96,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "hammerSwing"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "barrierField",
+        "cost": 0,
+        "cooldown": 0,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "barrierShield"
+        ],
+        "tags": [
+          "defense"
+        ]
+      },
+      {
+        "abilityId": "charge",
+        "cost": 0,
+        "cooldown": 7,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "hammerSwing"
+        ],
+        "tags": [
+          "mobility"
+        ]
+      },
+      {
+        "abilityId": "fireStrike",
+        "cost": 0,
+        "cooldown": 6,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "helixDamage"
+        ],
+        "tags": [
+          "projectile"
+        ]
+      },
+      {
+        "abilityId": "earthshatter",
+        "cost": 100,
+        "costAttribute": "ultCharge",
+        "cooldown": 10,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "earthshatterStun"
+        ],
+        "tags": [
+          "ultimate"
+        ]
+      },
+      {
+        "abilityId": "teslaCannon",
+        "cost": 0,
+        "cooldown": 0.1,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "teslaZap"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "jumpPack",
+        "cost": 0,
+        "cooldown": 5,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "helixDamage"
+        ],
+        "tags": [
+          "mobility"
+        ]
+      },
+      {
+        "abilityId": "barrierProjector",
+        "cost": 0,
+        "cooldown": 12,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "barrierShield"
+        ],
+        "tags": [
+          "defense"
+        ]
+      },
+      {
+        "abilityId": "primalRage",
+        "cost": 100,
+        "costAttribute": "ultCharge",
+        "cooldown": 10,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "primalRageBuff"
+        ],
+        "tags": [
+          "ultimate"
+        ]
+      },
+      {
+        "abilityId": "pulsePistols",
+        "cost": 0,
+        "cooldown": 0.05,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "pulseShot"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "blink",
+        "cost": 0,
+        "cooldown": 3,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [],
+        "tags": [
+          "mobility"
+        ]
+      },
+      {
+        "abilityId": "recall",
+        "cost": 0,
+        "cooldown": 12,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "passiveRegen"
+        ],
+        "tags": [
+          "survival"
+        ]
+      },
+      {
+        "abilityId": "pulseBomb",
+        "cost": 100,
+        "costAttribute": "ultCharge",
+        "cooldown": 10,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "pulseBombBlast"
+        ],
+        "tags": [
+          "ultimate"
+        ]
+      },
+      {
+        "abilityId": "heavyPulseRifle",
+        "cost": 0,
+        "cooldown": 0.11,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "pulseRifleShot"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "helixRockets",
+        "cost": 0,
+        "cooldown": 6,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "helixDamage"
+        ],
+        "tags": [
+          "projectile"
+        ]
+      },
+      {
+        "abilityId": "sprint",
+        "cost": 0,
+        "cooldown": 0,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [],
+        "tags": [
+          "mobility"
+        ]
+      },
+      {
+        "abilityId": "bioticField",
+        "cost": 0,
+        "cooldown": 15,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "bioticFieldHeal"
+        ],
+        "tags": [
+          "healing"
+        ]
+      },
+      {
+        "abilityId": "tacticalVisor",
+        "cost": 100,
+        "costAttribute": "ultCharge",
+        "cooldown": 10,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "visorBuff"
+        ],
+        "tags": [
+          "ultimate"
+        ]
+      },
+      {
+        "abilityId": "shuriken",
+        "cost": 0,
+        "cooldown": 0.68,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "shurikenHit"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "swiftStrike",
+        "cost": 0,
+        "cooldown": 8,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "helixDamage"
+        ],
+        "tags": [
+          "mobility"
+        ]
+      },
+      {
+        "abilityId": "deflect",
+        "cost": 0,
+        "cooldown": 8,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "barrierShield"
+        ],
+        "tags": [
+          "defense"
+        ]
+      },
+      {
+        "abilityId": "dragonblade",
+        "cost": 100,
+        "costAttribute": "ultCharge",
+        "cooldown": 10,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "dragonbladeSlash"
+        ],
+        "tags": [
+          "ultimate"
+        ]
+      },
+      {
+        "abilityId": "caduceusStaff",
+        "cost": 0,
+        "cooldown": 0.1,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "caduceusHeal"
+        ],
+        "tags": [
+          "weapon",
+          "healing"
+        ]
+      },
+      {
+        "abilityId": "guardianAngel",
+        "cost": 0,
+        "cooldown": 1.5,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [],
+        "tags": [
+          "mobility"
+        ]
+      },
+      {
+        "abilityId": "resurrect",
+        "cost": 0,
+        "cooldown": 30,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "caduceusHeal"
+        ],
+        "tags": [
+          "support"
+        ]
+      },
+      {
+        "abilityId": "valkyrie",
+        "cost": 100,
+        "costAttribute": "ultCharge",
+        "cooldown": 10,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "valkyrieBuff"
+        ],
+        "tags": [
+          "ultimate"
+        ]
+      },
+      {
+        "abilityId": "bioticRifle",
+        "cost": 0,
+        "cooldown": 0.8,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "bioticDart"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "sleepDart",
+        "cost": 0,
+        "cooldown": 14,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "sleepStun"
+        ],
+        "tags": [
+          "cc"
+        ]
+      },
+      {
+        "abilityId": "bioticGrenade",
+        "cost": 0,
+        "cooldown": 12,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "antiHealDebuff"
+        ],
+        "tags": [
+          "utility"
+        ]
+      },
+      {
+        "abilityId": "nanoBoost",
+        "cost": 100,
+        "costAttribute": "ultCharge",
+        "cooldown": 12,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "nanoBoostEffect"
+        ],
+        "tags": [
+          "ultimate"
+        ]
+      },
+      {
+        "abilityId": "sonicAmplifier",
+        "cost": 0,
+        "cooldown": 0.9,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "sonicWave"
+        ],
+        "tags": [
+          "weapon"
+        ]
+      },
+      {
+        "abilityId": "crossfade",
+        "cost": 0,
+        "cooldown": 0,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "passiveRegen"
+        ],
+        "tags": [
+          "aura"
+        ]
+      },
+      {
+        "abilityId": "ampItUp",
+        "cost": 0,
+        "cooldown": 12,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "ampHeal"
+        ],
+        "tags": [
+          "aura"
+        ]
+      },
+      {
+        "abilityId": "soundBarrier",
+        "cost": 100,
+        "costAttribute": "ultCharge",
+        "cooldown": 10,
+        "blockedBy": [
+          "Stunned",
+          "Sleeping"
+        ],
+        "effects": [
+          "soundBarrierShield"
+        ],
+        "tags": [
+          "ultimate"
+        ]
+      },
+      {
+        "abilityId": "supportPassive",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "passiveRegen"
+        ],
+        "tags": [
+          "passive"
+        ],
+        "triggers": [
+          {
+            "on": "TimerExpired",
+            "match": "event.name == 'passive-tick'",
+            "send": "ApplyEffect",
+            "set": {
+              "effectId": "passiveRegen"
+            },
+            "map": {
+              "target": "holder",
+              "source": "holder"
+            }
+          }
+        ]
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "hammerSwing",
+        "duration": "instant",
+        "damageType": "melee",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 85,
+        "resistedBy": "armor",
+        "cue": "hitmarker"
+      },
+      {
+        "effectId": "teslaZap",
+        "duration": "instant",
+        "damageType": "beam",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 60,
+        "resistedBy": "armor",
+        "cue": "hitmarker"
+      },
+      {
+        "effectId": "pulseShot",
+        "duration": "instant",
+        "damageType": "bullet",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 12,
+        "critChance": 0.1,
+        "critMultiplier": 2,
+        "absorbedBy": "shield",
+        "resistedBy": "armor",
+        "cue": "hitmarker"
+      },
+      {
+        "effectId": "pulseRifleShot",
+        "duration": "instant",
+        "damageType": "bullet",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 19,
+        "critChance": 0.1,
+        "critMultiplier": 2,
+        "absorbedBy": "shield",
+        "resistedBy": "armor",
+        "cue": "hitmarker"
+      },
+      {
+        "effectId": "shurikenHit",
+        "duration": "instant",
+        "damageType": "bullet",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 27,
+        "critChance": 0.1,
+        "critMultiplier": 2,
+        "absorbedBy": "shield",
+        "resistedBy": "armor",
+        "cue": "hitmarker"
+      },
+      {
+        "effectId": "caduceusHeal",
+        "duration": "instant",
+        "damageType": "heal",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 55,
+        "cue": "healingBeam"
+      },
+      {
+        "effectId": "bioticDart",
+        "duration": "instant",
+        "damageType": "bullet",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 70,
+        "absorbedBy": "shield",
+        "resistedBy": "armor",
+        "cue": "hitmarker"
+      },
+      {
+        "effectId": "sonicWave",
+        "duration": "instant",
+        "damageType": "explosive",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 20,
+        "critChance": 0.1,
+        "critMultiplier": 2,
+        "absorbedBy": "shield",
+        "resistedBy": "armor",
+        "cue": "hitmarker"
+      },
+      {
+        "effectId": "earthshatterStun",
+        "duration": "seconds",
+        "seconds": 2.5,
+        "damageType": "melee",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 80,
+        "grantsTags": [
+          "Stunned"
+        ],
+        "cue": "stunImpact"
+      },
+      {
+        "effectId": "visorBuff",
+        "duration": "seconds",
+        "seconds": 6,
+        "grantsTags": [
+          "VisorActive"
+        ],
+        "cue": "ultCallout"
+      },
+      {
+        "effectId": "nanoBoostEffect",
+        "duration": "seconds",
+        "seconds": 4,
+        "attribute": "armor",
+        "attributeChange": "add",
+        "amount": 50,
+        "reverts": true,
+        "grantsTags": [
+          "NanoBoosted"
+        ],
+        "cue": "ultCallout"
+      },
+      {
+        "effectId": "passiveRegen",
+        "duration": "instant",
+        "damageType": "heal",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 20
+      },
+      {
+        "effectId": "spawnHeal",
+        "duration": "seconds",
+        "seconds": 10,
+        "damageType": "heal",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 50,
+        "grantsTags": [
+          "InSpawn"
+        ],
+        "cue": "healingBeam"
+      },
+      {
+        "effectId": "helixDamage",
+        "duration": "instant",
+        "damageType": "explosive",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 120,
+        "absorbedBy": "shield",
+        "resistedBy": "armor",
+        "radius": 3,
+        "cue": "hitmarker"
+      },
+      {
+        "effectId": "bioticFieldHeal",
+        "duration": "seconds",
+        "seconds": 5,
+        "damageType": "heal",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 40,
+        "radius": 4.5,
+        "cue": "healingBeam"
+      },
+      {
+        "effectId": "pulseBombBlast",
+        "duration": "instant",
+        "damageType": "explosive",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 350,
+        "absorbedBy": "shield",
+        "resistedBy": "armor",
+        "radius": 5,
+        "cue": "elimination"
+      },
+      {
+        "effectId": "sleepStun",
+        "duration": "seconds",
+        "seconds": 5,
+        "damageType": "bullet",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 5,
+        "grantsTags": [
+          "Sleeping"
+        ],
+        "cue": "stunImpact"
+      },
+      {
+        "effectId": "antiHealDebuff",
+        "duration": "seconds",
+        "seconds": 3.5,
+        "damageType": "explosive",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 60,
+        "grantsTags": [
+          "AntiHeal"
+        ],
+        "radius": 4
+      },
+      {
+        "effectId": "barrierShield",
+        "duration": "seconds",
+        "seconds": 5,
+        "attribute": "shield",
+        "attributeChange": "add",
+        "amount": 150,
+        "reverts": true
+      },
+      {
+        "effectId": "soundBarrierShield",
+        "duration": "seconds",
+        "seconds": 6,
+        "attribute": "shield",
+        "attributeChange": "add",
+        "amount": 500,
+        "reverts": true,
+        "radius": 30,
+        "cue": "ultCallout"
+      },
+      {
+        "effectId": "valkyrieBuff",
+        "duration": "seconds",
+        "seconds": 15,
+        "grantsTags": [
+          "Invulnerable"
+        ],
+        "cue": "ultCallout"
+      },
+      {
+        "effectId": "dragonbladeSlash",
+        "duration": "instant",
+        "damageType": "melee",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 110,
+        "resistedBy": "armor",
+        "cue": "hitmarker"
+      },
+      {
+        "effectId": "primalRageBuff",
+        "duration": "seconds",
+        "seconds": 10,
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 500,
+        "reverts": true,
+        "cue": "ultCallout"
+      },
+      {
+        "effectId": "ampHeal",
+        "duration": "seconds",
+        "seconds": 3,
+        "damageType": "heal",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 50,
+        "radius": 12,
+        "cue": "healingBeam"
+      },
+      {
+        "effectId": "pitKill",
+        "duration": "instant",
+        "damageType": "true",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1000
+      },
+      {
+        "effectId": "steelTrapEffect",
+        "duration": "seconds",
+        "seconds": 2.5,
+        "damageType": "physical",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 100,
+        "grantsTags": [
+          "Stunned"
+        ]
+      },
+      {
+        "effectId": "venomMineEffect",
+        "duration": "seconds",
+        "seconds": 5,
+        "damageType": "physical",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 15
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "tank",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "damage",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "support",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Stunned",
+        "parent": "",
+        "blocks": [
+          "movement",
+          "abilities",
+          "weapons"
+        ]
+      },
+      {
+        "tag": "Sleeping",
+        "parent": "",
+        "blocks": [
+          "movement",
+          "abilities",
+          "weapons"
+        ]
+      },
+      {
+        "tag": "AntiHeal",
+        "parent": "",
+        "blocks": [
+          "healing"
+        ]
+      },
+      {
+        "tag": "KnockedBack",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "NanoBoosted",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Invulnerable",
+        "parent": "",
+        "blocks": [
+          "damage"
+        ]
+      },
+      {
+        "tag": "InSpawn",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "OnPoint",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "VisorActive",
+        "parent": "",
+        "blocks": []
+      }
+    ],
+    "CueDefs": [
+      {
+        "cue": "hitmarker",
+        "sound": "SFX_Hitmarker",
+        "visual": "HUD_CrosshairHit"
+      },
+      {
+        "cue": "critHit",
+        "sound": "SFX_CritDing",
+        "visual": "HUD_CrosshairCrit"
+      },
+      {
+        "cue": "elimination",
+        "sound": "SFX_ElimChime",
+        "visual": "HUD_KillfeedSkull"
+      },
+      {
+        "cue": "healingBeam",
+        "sound": "SFX_HealHum",
+        "visual": "VFX_HealStream"
+      },
+      {
+        "cue": "stunImpact",
+        "sound": "SFX_StunCrunch",
+        "visual": "VFX_StunStars"
+      },
+      {
+        "cue": "ultCallout",
+        "sound": "VO_UltCallout",
+        "visual": "VFX_UltAura"
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "kings-row",
+        "map": "King's Row",
+        "tags": [
+          "hybrid"
+        ]
+      },
+      {
+        "levelId": "watchpoint-gibraltar",
+        "map": "Watchpoint: Gibraltar",
+        "tags": [
+          "escort"
+        ]
+      },
+      {
+        "levelId": "ilios",
+        "map": "Ilios",
+        "tags": [
+          "control"
+        ]
+      },
+      {
+        "levelId": "lijiang-tower",
+        "map": "Lijiang Tower",
+        "tags": [
+          "control"
+        ]
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "spawn-attack",
+        "volume": "box:20x15x6",
+        "properties": [
+          {
+            "property": "safe",
+            "value": true
+          }
+        ],
+        "enterEffect": "spawnHeal",
+        "leaveEffect": "spawnHeal"
+      },
+      {
+        "zoneId": "spawn-defense",
+        "volume": "box:20x15x6",
+        "properties": [
+          {
+            "property": "safe",
+            "value": true
+          }
+        ],
+        "enterEffect": "spawnHeal",
+        "leaveEffect": "spawnHeal"
+      },
+      {
+        "zoneId": "payload",
+        "volume": "sphere:5m",
+        "properties": [
+          {
+            "property": "contested",
+            "value": false
+          }
+        ]
+      },
+      {
+        "zoneId": "control-point",
+        "volume": "box:12x12x4",
+        "properties": [
+          {
+            "property": "owner",
+            "value": "none"
+          }
+        ]
+      },
+      {
+        "zoneId": "health-pack-small",
+        "volume": "sphere:1.5m",
+        "properties": [],
+        "enterEffect": "passiveRegen"
+      },
+      {
+        "zoneId": "health-pack-large",
+        "volume": "sphere:2m",
+        "properties": [],
+        "enterEffect": "bioticFieldHeal"
+      }
+    ],
+    "PathDefs": [
+      {
+        "pathId": "escort-track",
+        "points": [
+          "0,0,0",
+          "45,0,10",
+          "95,2,18",
+          "140,0,5"
+        ],
+        "speedScale": 1,
+        "levelId": "watchpoint-gibraltar"
+      },
+      {
+        "pathId": "kings-row-track",
+        "points": [
+          "0,0,0",
+          "35,0,12",
+          "80,0,30",
+          "125,-2,45"
+        ],
+        "speedScale": 1,
+        "levelId": "kings-row"
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "ilios-well",
+        "effect": "pitKill",
+        "interval": 0
+      },
+      {
+        "hazardId": "steel-trap",
+        "effect": "steelTrapEffect",
+        "interval": 0
+      },
+      {
+        "hazardId": "venom-mine",
+        "effect": "venomMineEffect",
+        "interval": 1
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "hero-kiriko",
+        "requires": [
+          "level-5"
+        ],
+        "grants": [
+          "kiriko"
+        ]
+      },
+      {
+        "unlockId": "title-veteran",
+        "requires": [
+          "level-25"
+        ],
+        "grants": [
+          "title:veteran"
+        ]
+      },
+      {
+        "unlockId": "skin-cyber",
+        "requires": [
+          "level-50"
+        ],
+        "grants": [
+          "skin:cyber"
+        ]
+      }
+    ],
+    "PhaseDefs": [
+      {
+        "phase": "lobby",
+        "next": "hero-select",
+        "seconds": 15
+      },
+      {
+        "phase": "hero-select",
+        "next": "setup",
+        "seconds": 35
+      },
+      {
+        "phase": "setup",
+        "next": "playing",
+        "seconds": 45
+      },
+      {
+        "phase": "playing",
+        "next": "overtime",
+        "seconds": 240
+      },
+      {
+        "phase": "overtime",
+        "next": "results"
+      },
+      {
+        "phase": "results",
+        "next": "lobby",
+        "seconds": 15
+      }
+    ]
+  },
+  "tuningNote": "Health, armor, shield, speed, cooldown and match timer numbers are designed to fit Overwatch 2's 5v5 hero shooter values where known, with representative estimates for per-hero weapon damage and secondary stats. Units are hitpoints, metres per second, seconds, and 0-100 percentage for ultCharge.",
+  "tuningGaps": [
+    "WeaponDefs has no fields for ammo magazine size, fire rate, reload duration, or distance-based damage falloff curves.",
+    "AbilityDefs has a single cooldown field and no maxCharges or chargeCooldown for multi-charge abilities like Tracer Blink.",
+    "EffectDefs has a flat critChance and critMultiplier rather than location-based headshot/critical hitboxes per entity.",
+    "PathDefs has a single speedScale and no curve for payload speed scaling by the number of nearby attackers (1 to 3 pushers)."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do voice and proximity chat you control (needed by Chat and pings). Check the limits before building.",
+        "ids": [
+          "voice-chat"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do client prediction and rollback (needed by this game). Check the limits before building.",
+        "ids": [
+          "prediction"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do saves kept online across devices (needed by the saving setting (On the server, all the time)). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to GroupChanged (from Groups).",
+        "ids": [
+          "groups",
+          "GroupChanged"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "communication",
+      "space",
+      "zones",
+      "levels",
+      "lanes",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "triggers",
+      "tallies",
+      "scoring",
+      "win",
+      "progression",
+      "groups"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "communication",
+      "space",
+      "levels",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "hazards",
+      "scoring",
+      "win",
+      "progression",
+      "motion",
+      "lanes",
+      "zones",
+      "triggers",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "groups"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "voice-chat",
+        "name": "Voice and proximity chat you control",
+        "by": "Chat and pings",
+        "support": "partial"
+      },
+      {
+        "id": "text-input",
+        "name": "Typing free text",
+        "by": "Chat and pings",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "prediction",
+        "name": "Client prediction and rollback",
+        "by": "this game",
+        "support": "partial"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "the saving setting (On the server, all the time)",
+        "support": "partial"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "ChatLog (seen by a group only)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 33,
+    "totalSystems": 81,
+    "usedPercent": 41,
+    "usedModules": 20,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Combat, armor/shield absorption, Earthshatter stun, and Ultimate charge/cost",
+        "sent": [
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "pulseRifleShot",
+              "target": "reinhardt",
+              "source": "soldier"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "pulseRifleShot",
+              "target": "reinhardt",
+              "source": "soldier"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "ult-charge",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "ultCharge",
+              "entityId": "soldier",
+              "source": "health",
+              "by": 5
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "reinhardt",
+              "abilityId": "earthshatter",
+              "target": "soldier"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-apply-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "earthshatterStun",
+              "target": "soldier",
+              "source": "reinhardt"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "ult-charge",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "ultCharge",
+              "entityId": "reinhardt",
+              "source": "health",
+              "by": 20
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "soldier",
+              "tag": "Stunned"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "soldier",
+              "abilityId": "tacticalVisor",
+              "target": "reinhardt"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "attributes.effect-ends",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "earthshatterStun",
+              "target": "soldier"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "soldier",
+              "tag": "Stunned"
+            },
+            "on": "EffectRemoved"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "soldier",
+              "abilityId": "tacticalVisor",
+              "target": "reinhardt"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "pulseRifleShot",
+              "target": "reinhardt",
+              "source": "soldier"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "ult-charge",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "ultCharge",
+              "entityId": "soldier",
+              "source": "health",
+              "by": 15
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "pulseRifleShot",
+              "target": "reinhardt",
+              "source": "soldier"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "ult-charge",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "ultCharge",
+              "entityId": "soldier",
+              "source": "health",
+              "by": 15
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "soldier",
+              "abilityId": "tacticalVisor",
+              "target": "reinhardt"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-apply-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "visorBuff",
+              "target": "reinhardt",
+              "source": "soldier"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "soldier",
+              "attribute": "ultCharge",
+              "by": -100,
+              "source": "tacticalVisor"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "reinhardt",
+              "tag": "VisorActive"
+            },
+            "on": "EffectApplied"
+          }
+        ],
+        "events": [
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "Hit",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "TagChanged",
+          "TimerExpired",
+          "EffectRemoved",
+          "TagChanged",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "AbilityActivated",
+          "EffectApplied",
+          "AttributeChanged",
+          "TagChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Elimination, death/elim tallies, respawn timer, and controlled team respawn",
+        "sent": [
+          {
+            "link": "weapon-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "pulseRifleShot",
+              "target": "tracer",
+              "source": "soldier"
+            },
+            "on": "Hit"
+          },
+          {
+            "link": "ult-charge",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "ultCharge",
+              "entityId": "soldier",
+              "source": "health",
+              "by": 12
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "tracer",
+              "cause": "health",
+              "by": "soldier"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "respawn-timer",
+            "send": "StartTimer",
+            "fields": {
+              "name": "respawn",
+              "clock": "game",
+              "for": "p2",
+              "data": "tracer",
+              "seconds": 10
+            },
+            "on": "Died"
+          },
+          {
+            "link": "tally-death",
+            "send": "AddTally",
+            "fields": {
+              "name": "deaths",
+              "amount": 1,
+              "key": "",
+              "for": "p2"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "tally-elim",
+            "send": "AddTally",
+            "fields": {
+              "name": "eliminations",
+              "amount": 1,
+              "key": "",
+              "for": "p1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "respawn-spawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "controlled": true,
+              "defId": "tracer",
+              "owner": "p2",
+              "at": "def-spawn-1"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "Hit",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "Died",
+          "TallyChanged",
+          "TallyChanged",
+          "TimerExpired",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Escort payload push, defender contest, resume, and checkpoint delivery",
+        "sent": [
+          {
+            "link": "payload-push",
+            "send": "FollowLane",
+            "fields": {
+              "entityId": "payload",
+              "pathId": "escort-track"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "payload-contest",
+            "send": "StopLane",
+            "fields": {
+              "entityId": "payload",
+              "reason": "blocked",
+              "blocker": "lucio"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "payload-resume",
+            "send": "FollowLane",
+            "fields": {
+              "entityId": "payload",
+              "pathId": "escort-track"
+            },
+            "on": "ZoneLeft"
+          },
+          {
+            "link": "scenario",
+            "send": "StopLane",
+            "fields": {
+              "entityId": "payload",
+              "reason": "arrived",
+              "blocker": ""
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "payload-checkpoint",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "attack",
+              "points": 1,
+              "reason": "payload delivered"
+            },
+            "on": "LaneEnded"
+          }
+        ],
+        "events": [
+          "ZoneEntered",
+          "ZoneEntered",
+          "ZoneLeft",
+          "LaneEnded",
+          "ScoreChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Control point capture, round reset, match win, and Profile XP progression",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SetTally",
+            "fields": {
+              "for": "attack",
+              "name": "capture",
+              "value": 100,
+              "key": ""
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "control-round-win",
+            "send": "AwardPoints",
+            "fields": {
+              "points": 1,
+              "reason": "point captured",
+              "who": "attack"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "control-round-win",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "roundWon"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "control-next-round",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "next-round"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "scenario",
+            "send": "SetTally",
+            "fields": {
+              "for": "attack",
+              "name": "capture",
+              "value": 50,
+              "key": ""
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SetTally",
+            "fields": {
+              "for": "attack",
+              "name": "capture",
+              "value": 100,
+              "key": ""
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "control-round-win",
+            "send": "AwardPoints",
+            "fields": {
+              "points": 1,
+              "reason": "point captured",
+              "who": "attack"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "control-round-win",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "roundWon"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "rule:win-first-to",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "first to the score",
+              "winner": "attack"
+            },
+            "on": "ScoreChanged"
+          },
+          {
+            "link": "xp-reward",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "match completed",
+              "playerId": "p1",
+              "amount": 1500
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "xp-reward",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "match completed",
+              "playerId": "p2",
+              "amount": 1000
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "TallyChanged",
+          "ScoreChanged",
+          "ScopeEnded",
+          "ScopeStarted",
+          "TallyChanged",
+          "TallyChanged",
+          "ScoreChanged",
+          "OutcomeReached",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Spawn-room healing zone, hero mobility MoveAction, and Overtime tiebreaker",
+        "sent": [
+          {
+            "link": "zones.enter-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "spawnHeal",
+              "target": "tracer",
+              "source": "spawn-attack"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "tracer",
+              "tag": "InSpawn"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "zones.leave-effect",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "spawnHeal",
+              "target": "tracer"
+            },
+            "on": "ZoneLeft"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "tracer",
+              "tag": "InSpawn"
+            },
+            "on": "EffectRemoved"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveAction",
+            "fields": {
+              "entityId": "tracer",
+              "action": "blink",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "rule:win-timer#3",
+            "send": "StartTimer",
+            "fields": {
+              "name": "overtime",
+              "scope": "match",
+              "seconds": 1000000
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "attributes.effect-ends",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "spawnHeal",
+              "target": "tracer"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "AwardPoints",
+            "fields": {
+              "who": "attack",
+              "points": 1,
+              "reason": "overtime push"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "rule:win-timer#4",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "overtime",
+              "winner": "attack"
+            },
+            "on": "ScoreChanged"
+          },
+          {
+            "link": "xp-reward",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "match completed",
+              "playerId": "p1",
+              "amount": 1500
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "xp-reward",
+            "send": "GrantXP",
+            "fields": {
+              "reason": "match completed",
+              "playerId": "p2",
+              "amount": 1000
+            },
+            "on": "OutcomeReached"
+          }
+        ],
+        "events": [
+          "ZoneEntered",
+          "AttributeChanged",
+          "EffectApplied",
+          "TagChanged",
+          "ZoneLeft",
+          "EffectRemoved",
+          "TagChanged",
+          "MoveStateChanged",
+          "TimerExpired",
+          "TimerExpired",
+          "ScoreChanged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Support passive content trigger, reverting Nano Boost buff, cooldown refusal, and comms",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "ana",
+              "abilityId": "nanoBoost",
+              "target": "soldier"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "ability-apply-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "nanoBoostEffect",
+              "target": "soldier",
+              "source": "ana"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "soldier",
+              "tag": "NanoBoosted"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "ana",
+              "abilityId": "nanoBoost",
+              "target": "soldier"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "SendPing",
+            "fields": {
+              "playerId": "p1",
+              "at": "10,0,5",
+              "kind": "enemy"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SendChat",
+            "fields": {
+              "playerId": "p1",
+              "channel": "team",
+              "text": "Group up!"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:AbilityDefs.supportPassive",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "passiveRegen",
+              "target": "mercy",
+              "source": "mercy"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "attributes.effect-ends",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "nanoBoostEffect",
+              "target": "soldier"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "soldier",
+              "tag": "NanoBoosted"
+            },
+            "on": "EffectRemoved"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "TagChanged",
+          "TimerExpired",
+          "AttributeChanged",
+          "EffectApplied",
+          "TimerExpired",
+          "AttributeChanged",
+          "EffectRemoved",
+          "TagChanged"
+        ],
+        "opaque": [
+          "SendPing",
+          "SendChat"
+        ],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

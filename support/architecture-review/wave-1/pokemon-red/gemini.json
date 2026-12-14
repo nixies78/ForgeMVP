@@ -1,0 +1,4470 @@
+{
+  "id": "pokemon-red",
+  "name": "Pokemon Red and Blue",
+  "type": "Creature-collecting turn-based RPG",
+  "preset": "adventure_rpg",
+  "engine": "godot",
+  "players": "1-2",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Top-down creature-collecting RPG across Kanto where a trainer explores tile-based routes and towns, catches and trains a party of up to six Pokemon in simultaneous turn-based battles, earns eight Gym Badges to challenge the Elite Four, and connects with a second player for link battles and trades.",
+  "settings": {
+    "view": "top-down",
+    "camera": "follow",
+    "platform": "console",
+    "input": "gamepad",
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": "turns",
+    "players": [
+      "solo",
+      "online-small"
+    ]
+  },
+  "modules": [
+    "space",
+    "motion",
+    "tilemap",
+    "levels",
+    "zones",
+    "interaction",
+    "dialogue",
+    "turns",
+    "teams",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "ai",
+    "encounters",
+    "triggers",
+    "inventory",
+    "economy",
+    "shop",
+    "progression",
+    "objectives",
+    "tallies",
+    "win",
+    "online"
+  ],
+  "strategies": [
+    "move-steps",
+    "calc-damage-types",
+    "turns-simultaneous",
+    "teams-solo",
+    "net-authoritative",
+    "win-any",
+    "win-objectives",
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "calc-damage-types": {
+      "types": "15 Gen-1 types (normal, fire, water, grass, electric, ice, fighting, poison, ground, flying, psychic, bug, rock, ghost, dragon) with physical/special split by type and STAB"
+    },
+    "win-any": {
+      "rules": [
+        "win-objectives",
+        "win-conditions"
+      ]
+    },
+    "win-objectives": {
+      "side": "player"
+    },
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "player",
+          "result": "lose",
+          "reads": [
+            "Party",
+            "LifeState"
+          ],
+          "when": "exists(Party['p1']) and count(Party['p1'].slots) > 0 and count(where(whereIn(LifeState, 'entityId', Party['p1'].slots), 'alive', true)) == 0",
+          "reason": "all party pokemon fainted"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "EntityRegistry": "saved",
+    "AttributeState": "saved",
+    "GrantedAbilities": "saved",
+    "LifeState": "saved",
+    "Tags": "saved",
+    "ActiveEffects": "saved",
+    "Inventories": "saved",
+    "Wallets": "saved",
+    "ObjectiveState": "saved",
+    "Tallies": "saved",
+    "LevelState": "saved",
+    "EncounterState": "encounter",
+    "TurnState": "encounter",
+    "Outcome": "encounter"
+  },
+  "needs": [
+    "two-d",
+    "saved-per-player"
+  ],
+  "tags": {
+    "commands": {
+      "SetItemState": [
+        "choice"
+      ],
+      "SelectSlot": [
+        "choice"
+      ],
+      "SwitchCreature": [
+        "choice"
+      ],
+      "TradeCreatures": [
+        "choice"
+      ]
+    },
+    "events": {
+      "CreatureCaught": [
+        "progress",
+        "hud"
+      ],
+      "CreatureEvolved": [
+        "progress",
+        "cue"
+      ]
+    },
+    "data": {
+      "Party": [
+        "hud",
+        "menu"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "use": "levels.close-scope",
+      "set": {
+        "scope": "round",
+        "reason": "completed"
+      },
+      "order": 1
+    },
+    {
+      "id": "grass-encounter",
+      "on": "ZoneEntered",
+      "send": "StartEncounter",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "default(ZoneDefs[event.zoneId].properties.encounterPool, '') != ''"
+      },
+      "map": {
+        "poolId": "ZoneDefs[event.zoneId].properties.encounterPool"
+      },
+      "set": {
+        "depth": 1
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "encounter-open-scope",
+      "on": "EncounterStarted",
+      "send": "StartScope",
+      "set": {
+        "scope": "encounter"
+      },
+      "map": {
+        "id": "event.encounterId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "encounter-start-turns",
+      "on": "EncounterStarted",
+      "send": "StartTurns",
+      "set": {
+        "mode": "simultaneous"
+      },
+      "expr": {
+        "participants": "['p1', event.encounterId]"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "encounter-close-scope",
+      "on": "EncounterCleared",
+      "send": "EndScope",
+      "set": {
+        "scope": "encounter",
+        "reason": "cleared"
+      },
+      "copy": false,
+      "order": 3
+    },
+    {
+      "id": "trainer-bounty",
+      "on": "EncounterCleared",
+      "send": "GrantCurrency",
+      "if": {
+        "reads": [
+          "EncounterDefs"
+        ],
+        "test": "default(EncounterDefs[event.encounterId].kind, '') == 'boss'"
+      },
+      "set": {
+        "playerId": "p1",
+        "currency": "pokedollars",
+        "amount": 1400
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "gym-badge",
+      "on": "EncounterCleared",
+      "send": "GrantUnlock",
+      "if": {
+        "reads": [],
+        "test": "event.encounterId == 'pewter-gym-brock'"
+      },
+      "set": {
+        "playerId": "p1",
+        "unlockId": "boulder-badge"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "talk",
+      "on": "InteractionCompleted",
+      "send": "StartDialogue",
+      "if": {
+        "reads": [
+          "Tags",
+          "EntityRegistry"
+        ],
+        "test": "hasTag(event.entityId, 'npc')"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "nodeId": "EntityRegistry[event.entityId].defId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "heal-center",
+      "on": "InteractionCompleted",
+      "send": "Revive",
+      "if": {
+        "reads": [
+          "Tags",
+          "Party"
+        ],
+        "test": "hasTag(event.entityId, 'healMachine') and count(default(Party[event.playerId].slots, [])) > 0"
+      },
+      "forEach": "default(Party[event.playerId].slots, [])",
+      "map": {
+        "entityId": "item"
+      },
+      "set": {
+        "health": "max"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "move-hit-damage",
+      "on": "AbilityActivated",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "count(default(AbilityDefs[event.abilityId].effects, [])) > 0 and default(event.target, '') != ''"
+      },
+      "map": {
+        "effectId": "first(AbilityDefs[event.abilityId].effects)",
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "catch-ends-encounter",
+      "on": "CreatureCaught",
+      "send": "MarkDefeated",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "catch-pokedex",
+      "on": "CreatureCaught",
+      "send": "AddTally",
+      "set": {
+        "name": "pokedexCaught",
+        "amount": 1
+      },
+      "map": {
+        "for": "event.playerId",
+        "key": "event.defId"
+      },
+      "copy": false,
+      "order": 2
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Starter choice in Oak's Lab: Interact with Prof. Oak starts dialogue; an invalid choice is refused; ChooseLine picks Bulbasaur, sets WorldFlags.gotStarter, advances narrative time by 5 minutes, and oak-confirm dialogue.sends grants the Pokedex",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "oaks-lab",
+            "entityId": "red"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "red",
+            "defId": "red",
+            "owner": "p1"
+          },
+          {
+            "entityId": "prof-oak",
+            "defId": "prof-oak",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "prof-oak",
+            "tags": [
+              "npc"
+            ]
+          }
+        ],
+        "Calendar": {
+          "day": 1,
+          "season": "spring",
+          "timeOfDay": 10
+        },
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": []
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "prof-oak",
+            "speaker": "prof-oak",
+            "line": "Choose your first Pokemon!",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "pick-bulbasaur",
+                "next": "oak-confirm",
+                "setsFlag": "gotStarter",
+                "value": "bulbasaur",
+                "minutes": 5
+              }
+            ]
+          },
+          {
+            "nodeId": "oak-confirm",
+            "speaker": "prof-oak",
+            "line": "You chose Bulbasaur! Take this Pokedex too.",
+            "priority": 1,
+            "sends": [
+              {
+                "send": "AddItem",
+                "set": {
+                  "containerId": "p1",
+                  "itemId": "pokedex",
+                  "count": 1
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "prof-oak",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "bad-choice"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "pick-bulbasaur"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "prof-oak",
+            "phase": "pressed"
+          },
+          "refused": false
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "prof-oak"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "bad-choice"
+          },
+          "refused": true
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "pick-bulbasaur"
+          },
+          "refused": false
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "gotStarter",
+            "value": "bulbasaur"
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 5,
+            "reason": "dialogue"
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "pokedex",
+            "count": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "prof-oak"
+          }
+        },
+        {
+          "id": "LineChosen",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "prof-oak",
+            "choice": "pick-bulbasaur"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "oak-confirm"
+          }
+        },
+        {
+          "id": "WorldFlagChanged",
+          "payload": {
+            "flag": "gotStarter",
+            "value": "bulbasaur"
+          }
+        },
+        {
+          "id": "TimeAdvanced",
+          "payload": {
+            "minutes": 5
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "pokedex",
+            "count": 1
+          }
+        }
+      ],
+      "expectState": [
+        "WorldFlags['gotStarter'].value == 'bulbasaur'",
+        "Conversations['p1'].nodeId == 'oak-confirm'",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'pokedex').count) == 1",
+        "Calendar.timeOfDay > 10"
+      ]
+    },
+    {
+      "name": "Wild encounter and Pokeball capture: stepping into Route 1 tall grass starts an encounter, spawns Pidgey, and opens simultaneous turns; using a Poke Ball and CatchCreature adds Pidgey to Party, clears the encounter, closes the encounter scope, and increments the Pokedex tally",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "route-1",
+            "entityId": "red"
+          }
+        ],
+        "ZoneDefs": [
+          {
+            "zoneId": "route-1-grass",
+            "volume": "tallGrass",
+            "properties": {
+              "encounterPool": "route-1-wild"
+            }
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "route-1-wild",
+            "groups": [
+              [
+                "pidgey"
+              ]
+            ],
+            "kind": "normal",
+            "tags": [
+              "route-1"
+            ]
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pidgey",
+            "startTags": [
+              "wild"
+            ],
+            "startAttributes": {
+              "health": 18
+            }
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 10
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "bulbasaur#1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "pokeBall",
+                "count": 5
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "pokeBall",
+            "stack": 99,
+            "consumedOnUse": true
+          }
+        ],
+        "Party": [
+          {
+            "playerId": "p1",
+            "slots": [
+              "bulbasaur#1"
+            ],
+            "activeEntityId": "bulbasaur#1",
+            "box": []
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "route-1-grass",
+            "entityId": "red"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "pokeBall",
+            "target": "pidgey#1"
+          }
+        },
+        {
+          "send": "CatchCreature",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "pidgey#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartEncounter",
+          "fields": {
+            "poolId": "route-1-wild",
+            "depth": 1
+          }
+        },
+        {
+          "send": "StartTurns",
+          "fields": {
+            "mode": "simultaneous"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "pidgey",
+            "owner": "route-1-wild"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "pokeBall",
+            "target": "pidgey#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "CatchCreature",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "pidgey#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "MarkDefeated",
+          "fields": {
+            "entityId": "pidgey#1"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "pokedexCaught",
+            "key": "pidgey",
+            "amount": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "EncounterStarted",
+          "payload": {
+            "encounterId": "route-1-wild"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "pidgey#1",
+            "defId": "pidgey"
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "pokeBall",
+            "consumed": true
+          }
+        },
+        {
+          "id": "CreatureCaught",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "pidgey#1",
+            "defId": "pidgey",
+            "toBox": false
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "route-1-wild"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "pokedexCaught",
+            "key": "pidgey",
+            "value": 1
+          }
+        }
+      ],
+      "expectState": [
+        "sum(where(Inventories['p1'].slots, 'itemId', 'pokeBall').count) == 4",
+        "count(Party['p1'].slots) == 2",
+        "has(Party['p1'].slots, 'pidgey#1')",
+        "Tallies['p1']['pokedexCaught']['pidgey'].value == 1",
+        "not exists(EncounterState['route-1-wild'])",
+        "not exists(TurnState)",
+        "not exists(Outcome)"
+      ]
+    },
+    {
+      "name": "Gym battle with simultaneous turns, status block, and badge reward: Charmander activates Ember (spends PP) to damage Geodude; sleepPowder adds asleep tag which blocks Geodude's Rock Throw; both sides EndTurn to advance to turn 2; Charmander's second Ember faints Geodude, paying 1400 Pokedollars and granting the Boulder Badge",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "pewter-gym",
+            "entityId": "red"
+          }
+        ],
+        "Party": [
+          {
+            "playerId": "p1",
+            "slots": [
+              "charmander#1"
+            ],
+            "activeEntityId": "charmander#1",
+            "box": []
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "charmander#1",
+            "defId": "charmander",
+            "owner": "p1"
+          },
+          {
+            "entityId": "geodude#1",
+            "defId": "geodude",
+            "owner": "pewter-gym-brock"
+          }
+        ],
+        "EncounterDefs": [
+          {
+            "encounterId": "pewter-gym-brock",
+            "groups": [
+              [
+                "geodude"
+              ]
+            ],
+            "kind": "boss",
+            "tags": [
+              "gym"
+            ]
+          }
+        ],
+        "EncounterState": [
+          {
+            "encounterId": "pewter-gym-brock",
+            "alive": [
+              "geodude#1"
+            ],
+            "cleared": false,
+            "group": 1,
+            "instanceId": ""
+          }
+        ],
+        "TurnState": [
+          {
+            "participants": [
+              "p1",
+              "pewter-gym-brock"
+            ],
+            "order": [
+              "p1",
+              "pewter-gym-brock"
+            ],
+            "current": "",
+            "turnNumber": 1,
+            "mode": "simultaneous",
+            "ended": []
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "charmander#1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "geodude#1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 10
+          },
+          {
+            "attribute": "pp",
+            "min": 0,
+            "max": 40,
+            "default": 10
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "charmander#1",
+            "attribute": "health",
+            "base": 39,
+            "current": 39,
+            "max": 39
+          },
+          {
+            "entityId": "charmander#1",
+            "attribute": "pp",
+            "base": 25,
+            "current": 25,
+            "max": 25
+          },
+          {
+            "entityId": "geodude#1",
+            "attribute": "health",
+            "base": 20,
+            "current": 20,
+            "max": 20
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "charmander#1",
+            "abilityId": "ember",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "geodude#1",
+            "abilityId": "rockThrow",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "ember",
+            "cost": 1,
+            "costAttribute": "pp",
+            "cooldown": 0,
+            "blockedBy": [
+              "asleep",
+              "frozen"
+            ],
+            "effects": [
+              "emberHit"
+            ]
+          },
+          {
+            "abilityId": "rockThrow",
+            "cost": 0,
+            "cooldown": 0,
+            "blockedBy": [
+              "asleep",
+              "frozen"
+            ],
+            "effects": [
+              "rockThrowHit"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "emberHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 12,
+            "damageType": "fire"
+          },
+          {
+            "effectId": "sleepPowder",
+            "duration": "turns",
+            "grantsTags": [
+              "asleep"
+            ]
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "pokedollars",
+            "amount": 3000
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 0,
+            "unlocks": [],
+            "stats": {}
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "charmander#1",
+            "abilityId": "ember",
+            "target": "geodude#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "sleepPowder",
+            "target": "geodude#1",
+            "source": "charmander#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "geodude#1",
+            "abilityId": "rockThrow",
+            "target": "charmander#1"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "pewter-gym-brock"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "charmander#1",
+            "abilityId": "ember",
+            "target": "geodude#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "charmander#1",
+            "abilityId": "ember",
+            "target": "geodude#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "emberHit",
+            "target": "geodude#1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "geodude#1",
+            "abilityId": "rockThrow"
+          },
+          "refused": true
+        },
+        {
+          "send": "StartNextRound",
+          "fields": {}
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "geodude#1",
+            "cause": "health"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "pokedollars",
+            "amount": 1400
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "boulder-badge"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "geodude#1",
+            "attribute": "health",
+            "from": 20,
+            "to": 8
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "geodude#1",
+            "tag": "asleep",
+            "added": true
+          }
+        },
+        {
+          "id": "RoundSettling",
+          "payload": {
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "turnNumber": 2
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "geodude#1"
+          }
+        },
+        {
+          "id": "EncounterCleared",
+          "payload": {
+            "encounterId": "pewter-gym-brock"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "pokedollars",
+            "amount": 4400
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "boulder-badge"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['charmander#1']['pp'].current == 23",
+        "has(Tags['geodude#1'].tags, 'asleep')",
+        "Wallets['p1']['pokedollars'].amount == 4400",
+        "has(Profile['p1'].unlocks, 'boulder-badge')",
+        "not exists(EncounterState['pewter-gym-brock'])"
+      ]
+    },
+    {
+      "name": "Party switch, blackout loss, and Pokemon Center healing: switching to a fainted Pokemon is refused while switching to Pikachu succeeds; Pikachu fainting leaves 0 alive party Pokemon so win-conditions declares a loss; interacting with the healMachine revives both party Pokemon to max HP",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "viridian-city",
+            "entityId": "red"
+          }
+        ],
+        "Party": [
+          {
+            "playerId": "p1",
+            "slots": [
+              "bulbasaur#1",
+              "pikachu#1"
+            ],
+            "activeEntityId": "bulbasaur#1",
+            "box": []
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "bulbasaur#1",
+            "defId": "bulbasaur",
+            "owner": "p1"
+          },
+          {
+            "entityId": "pikachu#1",
+            "defId": "pikachu",
+            "owner": "p1"
+          },
+          {
+            "entityId": "healMachine#1",
+            "defId": "healMachine",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "healMachine#1",
+            "tags": [
+              "healMachine"
+            ]
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "bulbasaur#1",
+            "alive": false,
+            "downed": false
+          },
+          {
+            "entityId": "pikachu#1",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 999,
+            "default": 10
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "bulbasaur#1",
+            "attribute": "health",
+            "base": 45,
+            "current": 0,
+            "max": 45
+          },
+          {
+            "entityId": "pikachu#1",
+            "attribute": "health",
+            "base": 35,
+            "current": 10,
+            "max": 35
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "hyperFang",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 20,
+            "damageType": "normal"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SwitchCreature",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "bulbasaur#1"
+          }
+        },
+        {
+          "send": "SwitchCreature",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "pikachu#1"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "hyperFang",
+            "target": "pikachu#1",
+            "source": "rattata#1"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "healMachine#1",
+            "phase": "pressed"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SwitchCreature",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "bulbasaur#1"
+          },
+          "refused": true
+        },
+        {
+          "send": "SwitchCreature",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "pikachu#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "player",
+            "reason": "all party pokemon fainted"
+          }
+        },
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "bulbasaur#1",
+            "health": "max"
+          }
+        },
+        {
+          "send": "Revive",
+          "fields": {
+            "entityId": "pikachu#1",
+            "health": "max"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CreatureSwitched",
+          "payload": {
+            "playerId": "p1",
+            "from": "bulbasaur#1",
+            "to": "pikachu#1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "pikachu#1"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "loser": "player",
+            "reason": "all party pokemon fainted"
+          }
+        },
+        {
+          "id": "Revived",
+          "payload": {
+            "entityId": "bulbasaur#1",
+            "health": "max"
+          }
+        },
+        {
+          "id": "Revived",
+          "payload": {
+            "entityId": "pikachu#1",
+            "health": "max"
+          }
+        }
+      ],
+      "expectState": [
+        "Party['p1'].activeEntityId == 'pikachu#1'",
+        "Outcome.loser == 'player'",
+        "Outcome.reason == 'all party pokemon fainted'",
+        "LifeState['bulbasaur#1'].alive == true",
+        "LifeState['pikachu#1'].alive == true",
+        "AttributeState['bulbasaur#1']['health'].current == 45",
+        "AttributeState['pikachu#1']['health'].current == 35"
+      ]
+    },
+    {
+      "name": "Poke Mart shopping and insufficient funds refusal: purchasing a Potion (300 Pokedollars) spends currency and adds the item to inventory; purchasing a Poke Ball (200 Pokedollars) with 100 remaining is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "viridian-mart",
+            "entityId": "red"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "pokedollars",
+            "amount": 400
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": []
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "mart-potion",
+            "sells": "potion",
+            "price": 300,
+            "currency": "pokedollars",
+            "kind": "item",
+            "stock": 99,
+            "restocks": "never"
+          },
+          {
+            "offerId": "mart-pokeball",
+            "sells": "pokeBall",
+            "price": 200,
+            "currency": "pokedollars",
+            "kind": "item",
+            "stock": 99,
+            "restocks": "never"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "mart-potion"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "mart-pokeball"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "mart-potion"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "potion",
+            "count": 1
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "mart-pokeball"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "pokedollars",
+            "amount": 100,
+            "previous": 400
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "mart-potion"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "potion",
+            "count": 1
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['pokedollars'].amount == 100",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'potion').count) == 1",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'pokeBall').count) == 0"
+      ]
+    },
+    {
+      "name": "Link Cable trading and evolution: trading an unowned Pokemon is refused; TradeCreatures swaps Kadabra and Graveler between Player 1 and Player 2; EvolveCreature transforms Kadabra into Alakazam",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Red",
+            "ready": true,
+            "connected": true,
+            "location": "cable-club",
+            "entityId": "red"
+          },
+          {
+            "playerId": "p2",
+            "name": "Blue",
+            "ready": true,
+            "connected": true,
+            "location": "cable-club",
+            "entityId": "blue"
+          }
+        ],
+        "Party": [
+          {
+            "playerId": "p1",
+            "slots": [
+              "kadabra#1"
+            ],
+            "activeEntityId": "kadabra#1",
+            "box": []
+          },
+          {
+            "playerId": "p2",
+            "slots": [
+              "graveler#1"
+            ],
+            "activeEntityId": "graveler#1",
+            "box": []
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "kadabra#1",
+            "defId": "kadabra",
+            "owner": "p1"
+          },
+          {
+            "entityId": "graveler#1",
+            "defId": "graveler",
+            "owner": "p2"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "kadabra"
+          },
+          {
+            "defId": "alakazam"
+          },
+          {
+            "defId": "graveler"
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "TradeCreatures",
+          "fields": {
+            "playerA": "p1",
+            "entityA": "mewtwo#99",
+            "playerB": "p2",
+            "entityB": "graveler#1"
+          }
+        },
+        {
+          "send": "TradeCreatures",
+          "fields": {
+            "playerA": "p1",
+            "entityA": "kadabra#1",
+            "playerB": "p2",
+            "entityB": "graveler#1"
+          }
+        },
+        {
+          "send": "EvolveCreature",
+          "fields": {
+            "entityId": "kadabra#1",
+            "toDefId": "alakazam"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "TradeCreatures",
+          "fields": {
+            "playerA": "p1",
+            "entityA": "mewtwo#99",
+            "playerB": "p2",
+            "entityB": "graveler#1"
+          },
+          "refused": true
+        },
+        {
+          "send": "TradeCreatures",
+          "fields": {
+            "playerA": "p1",
+            "entityA": "kadabra#1",
+            "playerB": "p2",
+            "entityB": "graveler#1"
+          },
+          "refused": false
+        },
+        {
+          "send": "EvolveCreature",
+          "fields": {
+            "entityId": "kadabra#1",
+            "toDefId": "alakazam"
+          },
+          "refused": false
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CreaturesTraded",
+          "payload": {
+            "playerA": "p1",
+            "entityA": "kadabra#1",
+            "playerB": "p2",
+            "entityB": "graveler#1"
+          }
+        },
+        {
+          "id": "CreatureEvolved",
+          "payload": {
+            "entityId": "kadabra#1",
+            "fromDefId": "kadabra",
+            "toDefId": "alakazam"
+          }
+        }
+      ],
+      "expectState": [
+        "has(Party['p1'].slots, 'graveler#1')",
+        "not has(Party['p1'].slots, 'kadabra#1')",
+        "has(Party['p2'].slots, 'kadabra#1')",
+        "not has(Party['p2'].slots, 'graveler#1')"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: turns; scopes: round (current map/route), encounter (single wild or trainer battle). Phases: title, overworld, battle, menu, results."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "pokedollars (keptAcross: saved, start: 3000, max: 999999)"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Player trainer (red), starter and wild/trainer Pokemon species (bulbasaur, ivysaur, charmander, charmeleon, squirtle, wartortle, pikachu, pidgey, rattata, geodude, onix, abra, kadabra, alakazam, mewtwo) with base stats, startAbilities, and movementProfile."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "trainer-walk (move-steps, 1 tile per step on Kanto grid) and trainer-bike (faster tile step)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (HP, atZero: kill/faint), attack, defense, speed, special, accuracy, evasion, level, xp."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Pallet Town, Oak's Lab, Route 1, Viridian City, Viridian Forest, Pewter City, Pewter Gym, Cerulean City, Indigo Plateau."
+    },
+    {
+      "table": "TileDefs",
+      "rows": "path, tallGrass, water, ledgeDown, cutTree, healTile, warpDoor."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "route-1-grass (properties.encounterPool: route-1-wild), viridian-forest-grass, rock-tunnel-dark."
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "Wild encounters (route-1-pidgey, route-1-rattata) and Trainer/Gym battles (pewter-gym-brock with Geodude and Onix, kind: boss)."
+    },
+    {
+      "table": "EncounterPools",
+      "rows": "route-1-wild (Pidgey and Rattata by weight), viridian-forest-wild (Caterpie, Weedle, Pikachu)."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "wild-random (picks a known move at random) and trainer-smart (favors super-effective moves and heals)."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "Pokemon moves up to 4 per creature (tackle, growl, vineWhip, ember, waterGun, thunderShock, rockThrow, quickAttack, recover, hyperBeam) with PP cost/effects."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Move damage effects with damageType (normal, fire, water, grass, electric, rock), status effects (poisoned, burned, paralyzed, asleep, frozen) with TurnEnded triggers, and Potion/Antidote healing effects."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "npc, healMachine, paralyzed, poisoned, burned, asleep, frozen, confused, trapped."
+    },
+    {
+      "table": "CueDefs",
+      "rows": "hitEffective, hitWeak, ballShake, ballClick, levelUpChime, healJingle."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "pokeBall, greatBall, ultraBall, potion, superPotion, antidote, paralyzeHeal, thunderStone, tm24Thunderbolt, oaksParcel."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Viridian/Pewter Poke Mart offers: pokeBall (200), potion (300), antidote (100), paralyzeHeal (200)."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "boulder-badge (enables Flash), cascade-badge (enables Cut), rainbow-badge, earth-badge, champion-hall."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "become-champion (defeat Indigo League Champion, required: 1), complete-pokedex (150 species)."
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "prof-oak-starter (choice of Bulbasaur, Charmander, or Squirtle, setsFlag gotStarter), nurse-joy-heal, brock-intro."
+    },
+    {
+      "table": "GameRules",
+      "rows": "seed, partyLimit 6, badgeCount 8, and tuning numbers (catchBaseRate, critNumerator, stabMultiplier 1.5, burnHalvesAttack 0.5)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Overworld tile movement & warps",
+      "to": "motion (move-steps) + tilemap + levels + space",
+      "how": "Controls sends MoveEntity on the tile grid; ZoneEntered on warp/grass zones triggers LoadLevel or StartEncounter."
+    },
+    {
+      "concept": "Tall grass wild encounters",
+      "to": "zones (ZoneEntered) -> link grass-encounter -> encounters (StartEncounter)",
+      "how": "Stepping into a tall grass zone with properties.encounterPool starts a wild encounter and opens the encounter scope."
+    },
+    {
+      "concept": "Turn-based Pokemon battles",
+      "to": "turns (turns-simultaneous) + ai + combat + abilities",
+      "how": "EncounterStarted opens simultaneous turns; both player and AI commit their move/switch/item via EndTurn, emitting RoundSettling."
+    },
+    {
+      "concept": "Moves, PP & type effectiveness",
+      "to": "abilities + attributes (calc-damage-types) + link move-hit-damage",
+      "how": "ActivateAbility checks blockedBy tags (asleep/frozen) and spends PP; move-hit-damage applies the move's EffectDefs row with damageType."
+    },
+    {
+      "concept": "Status conditions (Poison, Burn, Paralysis)",
+      "to": "EffectDefs.grantsTags + triggers (TurnEnded) + AbilityDefs.blockedBy",
+      "how": "Status effects add tags to Tags and run TurnEnded damage triggers; asleep/frozen block ActivateAbility."
+    },
+    {
+      "concept": "Party of 6 & PC Storage Box",
+      "to": "Party (data extension) + party (system extension) + SwitchCreature",
+      "how": "Tracks up to 6 active party entityIds, the active battle Pokemon, and overflow box storage; SwitchCreature swaps the active battler."
+    },
+    {
+      "concept": "Catching wild Pokemon",
+      "to": "UseItem (pokeBall) + CatchCreature (extension) + catch-ends-encounter + catch-pokedex",
+      "how": "CatchCreature adds the wild Pokemon to Party (or PC Box if 6/6), marks it defeated to end the encounter, and increments the Pokedex tally."
+    },
+    {
+      "concept": "Pokemon Center healing",
+      "to": "interaction + link heal-center -> Revive (health: max)",
+      "how": "Interacting with Nurse Joy / healMachine revives every Pokemon in Party.slots to max HP."
+    },
+    {
+      "concept": "Poke Marts & Pokedollars",
+      "to": "shop (Purchase/Sell) + economy (Wallets: pokedollars)",
+      "how": "Trainers pay Pokedollars on EncounterCleared; Poke Marts sell Pokeballs and Potions via Purchase."
+    },
+    {
+      "concept": "Starter choice & NPC dialogue",
+      "to": "dialogue (StartDialogue, ChooseLine, WorldFlags)",
+      "how": "Professor Oak's lab dialogue offers Bulbasaur, Charmander, or Squirtle and records gotStarter in WorldFlags."
+    },
+    {
+      "concept": "Gym Badges & Evolution",
+      "to": "progression (GrantUnlock, GrantXP) + objectives + EvolveCreature (extension)",
+      "how": "Beating Gym Leaders grants badge unlocks; leveling or trading/stones triggers EvolveCreature."
+    },
+    {
+      "concept": "Link Cable battles & trading",
+      "to": "online (MultiplayerAPI) + turns-simultaneous + TradeCreatures (extension)",
+      "how": "Two players connect via online; link battles reuse simultaneous turns, while TradeCreatures swaps party Pokemon."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "data",
+      "id": "Party",
+      "lifetime": "saved",
+      "authority": "owner",
+      "keyedBy": "player",
+      "fields": [
+        "playerId",
+        "slots",
+        "activeEntityId",
+        "box"
+      ],
+      "tags": [
+        "hud",
+        "menu"
+      ],
+      "why": "The model has Inventories for items and Squads for auto-respawning AI units, but no 6-slot creature roster with an active battler and PC storage box."
+    },
+    {
+      "kind": "system",
+      "id": "party",
+      "name": "Party and PC Box",
+      "layer": "systems",
+      "pattern": "Roster + storage",
+      "instance": "game",
+      "role": "player",
+      "phase": "commands",
+      "owns": [
+        "Party"
+      ],
+      "reads": [
+        "EntityRegistry",
+        "EntityDefs",
+        "LifeState",
+        "AttributeState"
+      ],
+      "handles": [
+        "CatchCreature",
+        "SwitchCreature",
+        "TradeCreatures",
+        "EvolveCreature"
+      ],
+      "emits": [
+        "CreatureCaught",
+        "CreatureSwitched",
+        "CreaturesTraded",
+        "CreatureEvolved"
+      ],
+      "sends": [
+        {
+          "id": "ChangeAttribute",
+          "optional": true
+        },
+        {
+          "id": "Revive",
+          "optional": true
+        },
+        {
+          "id": "AddTally",
+          "optional": true
+        }
+      ],
+      "implements": [
+        "resettable",
+        "serializable"
+      ],
+      "purpose": "Manages each trainer's 6-slot Pokemon party, active battle creature, PC Box overflow, catching, link trading, and evolution.",
+      "why": "No model system owns a creature-collector party, active battle slot, or species transformation."
+    },
+    {
+      "kind": "command",
+      "id": "CatchCreature",
+      "payload": [
+        "playerId",
+        "entityId"
+      ],
+      "effect": [
+        {
+          "data": "Party",
+          "op": "upsert",
+          "match": {
+            "playerId": "cmd.playerId"
+          },
+          "let": {
+            "full": "count(default(old.slots, [])) >= 6"
+          },
+          "set": {
+            "slots": "if(full, default(old.slots, []), append(default(old.slots, []), cmd.entityId))",
+            "box": "if(full, append(default(old.box, []), cmd.entityId), default(old.box, []))"
+          },
+          "emits": [
+            {
+              "event": "CreatureCaught",
+              "map": {
+                "playerId": "cmd.playerId",
+                "entityId": "cmd.entityId",
+                "defId": "EntityRegistry[cmd.entityId].defId",
+                "toBox": "full"
+              }
+            }
+          ]
+        }
+      ],
+      "refuse": "not exists(EntityRegistry[cmd.entityId]) or count(where(default(Party[cmd.playerId].slots, []), 'entityId', cmd.entityId)) > 0",
+      "why": "Transfers a wild entity into the player's 6-slot party or PC Box."
+    },
+    {
+      "kind": "command",
+      "id": "SwitchCreature",
+      "payload": [
+        "playerId",
+        "entityId"
+      ],
+      "effect": [
+        {
+          "data": "Party",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId"
+          },
+          "set": {
+            "activeEntityId": "cmd.entityId"
+          },
+          "emits": [
+            {
+              "event": "CreatureSwitched",
+              "map": {
+                "playerId": "cmd.playerId",
+                "from": "default(old.activeEntityId, '')",
+                "to": "cmd.entityId"
+              }
+            }
+          ]
+        }
+      ],
+      "refuse": "not has(default(Party[cmd.playerId].slots, []), cmd.entityId) or (exists(LifeState[cmd.entityId]) and not LifeState[cmd.entityId].alive)",
+      "why": "Switches the player's active Pokemon in battle to another healthy party member."
+    },
+    {
+      "kind": "command",
+      "id": "TradeCreatures",
+      "payload": [
+        "playerA",
+        "entityA",
+        "playerB",
+        "entityB"
+      ],
+      "effect": [
+        {
+          "data": "Party",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerA"
+          },
+          "set": {
+            "slots": "append(removeOne(old.slots, cmd.entityA), cmd.entityB)"
+          }
+        },
+        {
+          "data": "Party",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerB"
+          },
+          "set": {
+            "slots": "append(removeOne(old.slots, cmd.entityB), cmd.entityA)"
+          },
+          "emits": [
+            {
+              "event": "CreaturesTraded",
+              "map": {
+                "playerA": "cmd.playerA",
+                "entityA": "cmd.entityA",
+                "playerB": "cmd.playerB",
+                "entityB": "cmd.entityB"
+              }
+            }
+          ]
+        }
+      ],
+      "refuse": "not has(default(Party[cmd.playerA].slots, []), cmd.entityA) or not has(default(Party[cmd.playerB].slots, []), cmd.entityB)",
+      "why": "Swaps two Pokemon between two players over a Link Cable connection."
+    },
+    {
+      "kind": "command",
+      "id": "EvolveCreature",
+      "payload": [
+        "entityId",
+        "toDefId"
+      ],
+      "effect": [
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "CreatureEvolved",
+              "map": {
+                "entityId": "cmd.entityId",
+                "fromDefId": "EntityRegistry[cmd.entityId].defId",
+                "toDefId": "cmd.toDefId"
+              }
+            }
+          ]
+        }
+      ],
+      "refuse": "not exists(EntityRegistry[cmd.entityId]) or not exists(EntityDefs[cmd.toDefId])",
+      "why": "Transforms a Pokemon into its evolved species definition."
+    },
+    {
+      "kind": "event",
+      "id": "CreatureCaught",
+      "payload": [
+        "playerId",
+        "entityId",
+        "defId",
+        "toBox"
+      ],
+      "why": "Announces a successful Pokeball capture so encounters can close and the Pokedex can update."
+    },
+    {
+      "kind": "event",
+      "id": "CreatureSwitched",
+      "payload": [
+        "playerId",
+        "from",
+        "to"
+      ],
+      "why": "Announces that a trainer switched their active Pokemon in battle."
+    },
+    {
+      "kind": "event",
+      "id": "CreaturesTraded",
+      "payload": [
+        "playerA",
+        "entityA",
+        "playerB",
+        "entityB"
+      ],
+      "why": "Announces a completed Link Cable trade so trade evolutions can trigger."
+    },
+    {
+      "kind": "event",
+      "id": "CreatureEvolved",
+      "payload": [
+        "entityId",
+        "fromDefId",
+        "toDefId"
+      ],
+      "why": "Announces a species evolution for Pokedex updates and UI cues."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Tilemap, Kanto maps & LevelState",
+      "home": "TileMapLayer nodes inside per-location PackedScenes loaded by a MapManager node; LevelDefs saved as .tres Resources."
+    },
+    {
+      "thing": "Player trainer, NPCs & Triggers",
+      "home": "CharacterBody2D with Camera2D and grid-step script; InputMap D-pad actions in _unhandled_input; Area2D for tall grass, warps, and trainer sight."
+    },
+    {
+      "thing": "Party, PC Box & Creature stats",
+      "home": "Party autoload holding the 6-slot roster and PC Box; EntityRegistry, AttributeState, and GrantedAbilities serialized in user://save.dat via FileAccess."
+    },
+    {
+      "thing": "Turn-based Battle & Message Bus",
+      "home": "EventBus autoload with FIFO event queue drained per frame; BattleManager autoload running TurnState (simultaneous), EncounterState, and AiState."
+    },
+    {
+      "thing": "Pokemon species, Moves, Types & Items",
+      "home": "Custom Resource (.tres) tables for EntityDefs, AbilityDefs, EffectDefs, ItemDefs, and DialogueDefs."
+    },
+    {
+      "thing": "Battle UI, Bag, Pokedex & Dialogue",
+      "home": "Control scenes on a CanvasLayer (BattleHUD, PartyMenu, ShopMenu, DialogueBox) listening to EventBus signals and sending commands."
+    },
+    {
+      "thing": "Link Cable Battles & Trading",
+      "home": "MultiplayerAPI with ENetMultiplayerPeer / WebRTCMultiplayerPeer and MultiplayerSynchronizer for 2-player simultaneous turns and TradeCreatures."
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 60,
+    "verdict": "fits with extensions",
+    "summary": "Forge v1.2 carries Pokemon Red and Blue's overworld exploration, NPC dialogue with persistent WorldFlags, Poke Mart economy, badge unlocks, and simultaneous turn-based battle structure cleanly through 24 modules and 37 model systems. However, v1.2 has no native concept of a creature-collector party, active battler slot, PC storage box, capture/trading/evolution commands, or per-creature XP leveling, requiring 10 extensions and leaving type-effectiveness matrices and speed-ordered turn resolution unmodeled.",
+    "strengths": [
+      "v1.2's simultaneous turn mode (StartTurns with mode 'simultaneous', EndTurn emitting RoundSettling, and the turns.next-round settle reaction) models both trainer and wild/opponent action commits before advancing the turn counter.",
+      "DialogueDefs choices with setsFlag, minutes, and node sends integrate cleanly with SetWorldFlag, AdvanceTime, and AddItem for Oak's Lab starter selection and Pokedex delivery.",
+      "AbilityDefs.costAttribute ('pp') and blockedBy tags paired with EffectDefs.grantsTags ('asleep', 'frozen') enforce move PP spending and status-condition move blocking in ActivateAbility.",
+      "ZoneEntered -> StartEncounter -> StartScope('encounter') -> EndScope('encounter') cleanly isolates per-battle TurnState and EncounterState while keeping Party, Wallets, Inventories, and Profile saved across sessions.",
+      "Godot 4's TileMapLayer, CharacterBody2D, Area2D, Control scenes, Resource (.tres) tables, and MultiplayerAPI map naturally to the model's tilemap, motion, space, ui, content, and online ports."
+    ],
+    "scenariosProve": [
+      "Starter choice in Oak's Lab: proves Interact -> StartDialogue -> ChooseLine (including invalid choice refusal), WorldFlags persistence, narrative AdvanceTime, and oak-confirm dialogue.sends granting the Pokedex.",
+      "Wild encounter and Pokeball capture: proves ZoneEntered grass-encounter triggers StartEncounter, spawns Pidgey, opens simultaneous turns, consumes a Poke Ball via UseItem, and chains CatchCreature -> MarkDefeated -> EncounterCleared -> AddTally('pokedexCaught').",
+      "Gym battle with simultaneous turns, status block, and badge reward: proves ActivateAbility spends PP, EffectDefs.grantsTags ('asleep') blocks Rock Throw with refused: true, dual EndTurn fires RoundSettling -> StartNextRound, and boss EncounterCleared grants Pokedollars and the Boulder Badge unlock.",
+      "Party switch, blackout loss, and Pokemon Center healing: proves SwitchCreature refuses fainted Pokemon, win-conditions declares a blackout loss when 0 party Pokemon remain alive, and interacting with healMachine revives the entire party to max HP.",
+      "Poke Mart shopping and insufficient funds refusal: proves Purchase deducts Pokedollars and delivers Potion via shop.deliver-item, and cleanly refuses a Poke Ball purchase when funds are insufficient.",
+      "Link Cable trading and evolution: proves TradeCreatures refuses unowned Pokemon, swaps Kadabra and Graveler between two players' saved Party rosters, and EvolveCreature emits CreatureEvolved for Kadabra -> Alakazam."
+    ],
+    "gaps": [
+      "No creature-collector roster or active battler slot (Party switch, Wild encounter, and Link Cable trading scenarios): Squads is built for AI units that auto-respawn and Inventories only holds stackable ItemDefs without per-instance stats or moves, forcing 10 extensions (Party data, party system, CatchCreature, SwitchCreature, TradeCreatures, EvolveCreature, and 4 events).",
+      "No queued intent resolution by speed or priority (Gym battle scenario): turns-simultaneous advances the round on RoundSettling, but ActivateAbility and UseItem execute immediately when sent instead of queueing player and AI intents and resolving them in Speed / move-priority order.",
+      "No type-effectiveness matrix or dual-type multipliers (Moves, PP & type effectiveness): calc-damage-types only supports a single damageType on EffectDefs and a single resistedBy percentage attribute on the target, with no 15x15 attacker-vs-defender type chart (2x, 0.5x, 0x) or 1.5x STAB.",
+      "No per-creature XP, level-up stat growth, or species mutation (Evolution and Progression): progression (GrantXP) writes to Profile per playerId rather than per-entity AttributeState, and no model command can mutate EntityRegistry.defId for evolution.",
+      "No HP/status-weighted capture formula (Wild encounter and Pokeball capture): UseItem cannot compute catch probability from target current/max HP, catchBaseRate, ball multiplier, and status tags before transferring ownership.",
+      "Godot engine-mapping: core.json marks ability-system as 'build' for Godot (requiring a custom Forge adapter for AttributeState, EffectDefs, and GrantedAbilities), and homes maps 'location' to 'One SubViewport or scene per location', whereas a top-down 2D RPG swaps PackedScene maps under a MapManager rather than running simultaneous SubViewports.",
+      "Godot / handheld platform mismatch: gameSettings.platform has 'console' and 'mobile' but no 'handheld' option, and online link-cable trading/battles require a custom 2-player peer handshake on Godot's MultiplayerAPI."
+    ],
+    "recommendations": [
+      "Add a 'roster' or 'companions' module (owning a Roster/Party table with activeSlot, partyLimit, and storage box, plus SwitchEntity, TransferEntity, and TransformEntity commands) so creature collectors do not need 10 extensions.",
+      "Support deferred turn-intent resolution in the turns module (e.g., QueueTurnAction / ResolveTurnQueue sorted by an attribute such as speed or priority) for simultaneous turn-based RPGs.",
+      "Extend calc-damage-types and EffectDefs/EntityDefs with a TypeChart content table (attacker type x defender types -> multiplier) and STAB support.",
+      "Allow progression (GrantXP) to target an entityId in addition to playerId, with an optional LevelUpCurve table for stat growth and ability learnsets.",
+      "Update Godot's 'homes' mapping for 'location' to recommend PackedScene room/level swapping via a MapManager node instead of multiple SubViewports for single-camera 2D/3D RPGs."
+    ],
+    "extensions": 10,
+    "genrePattern": {
+      "genre": "Creature-collecting turn-based RPG",
+      "signatureMechanics": [
+        "Tile-based overworld exploration with tall-grass random encounter zones and indoor/route warps",
+        "Simultaneous turn-based battles with 4-move PP abilities, type effectiveness, and status conditions",
+        "Wild creature capture into a 6-slot active party with PC storage box overflow and in-battle switching",
+        "Per-creature XP leveling, item/trade/level evolution, and Pokedex completion tracking",
+        "Two-player link-cable battles and creature trading"
+      ],
+      "modulesThatMatter": [
+        "turns (turns-simultaneous)",
+        "encounters",
+        "abilities",
+        "attributes (calc-damage-types)",
+        "vitals",
+        "ai",
+        "zones",
+        "tilemap",
+        "levels",
+        "dialogue",
+        "inventory",
+        "economy",
+        "shop",
+        "progression",
+        "objectives",
+        "tallies",
+        "online"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players catch, train, and swap between a roster of creatures or party members?",
+        "Do battles run in turn-based rounds where both sides choose a move, item, or switch before resolving?",
+        "Do moves have limited uses (PP), elemental type matchups, and status effects like sleep or paralysis?",
+        "Does the player explore a connected tile-based world of towns, routes, and tall grass with NPCs and shops?",
+        "Can two players connect to trade creatures or battle their parties against each other?"
+      ],
+      "missingSettings": [
+        "platform: handheld / portable console",
+        "rosterSize / partyLimit (active party cap vs storage box)",
+        "turnResolution: immediate vs speed-ordered intent queue",
+        "encounterTrigger: random-step-in-zone vs visible-overworld-spawns"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "turns",
+        "scopes": [
+          "round",
+          "encounter"
+        ],
+        "settleOrder": {
+          "encounter": [
+            "encounters",
+            "turns",
+            "economy",
+            "progression"
+          ]
+        },
+        "phases": [
+          "title",
+          "overworld",
+          "battle",
+          "menu",
+          "results"
+        ],
+        "roundsToPlay": 1,
+        "eventOrder": {
+          "EncounterStarted": [
+            "turns",
+            "encounters"
+          ]
+        }
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "pokedollars",
+        "start": 3000,
+        "max": 999999,
+        "keptAcross": "saved"
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "red",
+        "startTags": [],
+        "startAttributes": {},
+        "startAbilities": [],
+        "dataLifetime": "saved",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "prof-oak",
+        "startTags": [
+          "npc"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "dataLifetime": "round",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "healMachine",
+        "startTags": [
+          "healMachine"
+        ],
+        "startAttributes": {},
+        "startAbilities": [],
+        "dataLifetime": "round",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "bulbasaur",
+        "startTags": [],
+        "startAttributes": {
+          "health": 45,
+          "attack": 49,
+          "defense": 49,
+          "speed": 45,
+          "special": 65,
+          "level": 5,
+          "xp": 0
+        },
+        "maxAttributes": {
+          "health": 45
+        },
+        "startAbilities": [
+          "tackle",
+          "growl",
+          "vineWhip"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "ivysaur",
+        "startTags": [],
+        "startAttributes": {
+          "health": 60,
+          "attack": 62,
+          "defense": 63,
+          "speed": 60,
+          "special": 80,
+          "level": 16,
+          "xp": 4096
+        },
+        "maxAttributes": {
+          "health": 60
+        },
+        "startAbilities": [
+          "tackle",
+          "growl",
+          "vineWhip"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "charmander",
+        "startTags": [],
+        "startAttributes": {
+          "health": 39,
+          "attack": 52,
+          "defense": 43,
+          "speed": 65,
+          "special": 50,
+          "level": 5,
+          "xp": 0
+        },
+        "maxAttributes": {
+          "health": 39
+        },
+        "startAbilities": [
+          "tackle",
+          "growl",
+          "ember"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "charmeleon",
+        "startTags": [],
+        "startAttributes": {
+          "health": 58,
+          "attack": 64,
+          "defense": 58,
+          "speed": 80,
+          "special": 65,
+          "level": 16,
+          "xp": 4096
+        },
+        "maxAttributes": {
+          "health": 58
+        },
+        "startAbilities": [
+          "tackle",
+          "growl",
+          "ember"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "squirtle",
+        "startTags": [],
+        "startAttributes": {
+          "health": 44,
+          "attack": 48,
+          "defense": 65,
+          "speed": 43,
+          "special": 50,
+          "level": 5,
+          "xp": 0
+        },
+        "maxAttributes": {
+          "health": 44
+        },
+        "startAbilities": [
+          "tackle",
+          "growl",
+          "waterGun"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "wartortle",
+        "startTags": [],
+        "startAttributes": {
+          "health": 59,
+          "attack": 63,
+          "defense": 80,
+          "speed": 58,
+          "special": 65,
+          "level": 16,
+          "xp": 4096
+        },
+        "maxAttributes": {
+          "health": 59
+        },
+        "startAbilities": [
+          "tackle",
+          "growl",
+          "waterGun"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "pikachu",
+        "startTags": [],
+        "startAttributes": {
+          "health": 35,
+          "attack": 55,
+          "defense": 30,
+          "speed": 90,
+          "special": 50,
+          "level": 5,
+          "xp": 0
+        },
+        "maxAttributes": {
+          "health": 35
+        },
+        "startAbilities": [
+          "thunderShock",
+          "growl",
+          "quickAttack"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "pidgey",
+        "startTags": [
+          "wild"
+        ],
+        "startAttributes": {
+          "health": 18,
+          "attack": 45,
+          "defense": 40,
+          "speed": 56,
+          "special": 35,
+          "level": 3,
+          "xp": 0
+        },
+        "maxAttributes": {
+          "health": 40
+        },
+        "startAbilities": [
+          "tackle",
+          "quickAttack"
+        ],
+        "dataLifetime": "encounter",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "rattata",
+        "startTags": [
+          "wild"
+        ],
+        "startAttributes": {
+          "health": 16,
+          "attack": 56,
+          "defense": 35,
+          "speed": 72,
+          "special": 25,
+          "level": 3,
+          "xp": 0
+        },
+        "maxAttributes": {
+          "health": 30
+        },
+        "startAbilities": [
+          "tackle",
+          "quickAttack"
+        ],
+        "dataLifetime": "encounter",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "geodude",
+        "startTags": [],
+        "startAttributes": {
+          "health": 20,
+          "attack": 80,
+          "defense": 100,
+          "speed": 20,
+          "special": 30,
+          "level": 12,
+          "xp": 0
+        },
+        "maxAttributes": {
+          "health": 40
+        },
+        "startAbilities": [
+          "tackle",
+          "rockThrow"
+        ],
+        "dataLifetime": "encounter",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "onix",
+        "startTags": [],
+        "startAttributes": {
+          "health": 35,
+          "attack": 45,
+          "defense": 160,
+          "speed": 70,
+          "special": 30,
+          "level": 14,
+          "xp": 0
+        },
+        "maxAttributes": {
+          "health": 35
+        },
+        "startAbilities": [
+          "tackle",
+          "rockThrow"
+        ],
+        "dataLifetime": "encounter",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "abra",
+        "startTags": [],
+        "startAttributes": {
+          "health": 25,
+          "attack": 20,
+          "defense": 15,
+          "speed": 90,
+          "special": 105,
+          "level": 10,
+          "xp": 0
+        },
+        "maxAttributes": {
+          "health": 25
+        },
+        "startAbilities": [
+          "tackle"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "kadabra",
+        "startTags": [],
+        "startAttributes": {
+          "health": 40,
+          "attack": 35,
+          "defense": 30,
+          "speed": 105,
+          "special": 120,
+          "level": 16,
+          "xp": 0
+        },
+        "maxAttributes": {
+          "health": 40
+        },
+        "startAbilities": [
+          "tackle",
+          "recover"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "alakazam",
+        "startTags": [],
+        "startAttributes": {
+          "health": 55,
+          "attack": 50,
+          "defense": 45,
+          "speed": 120,
+          "special": 135,
+          "level": 36,
+          "xp": 0
+        },
+        "maxAttributes": {
+          "health": 55
+        },
+        "startAbilities": [
+          "recover",
+          "hyperBeam"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "trainer-walk"
+      },
+      {
+        "defId": "mewtwo",
+        "startTags": [],
+        "startAttributes": {
+          "health": 106,
+          "attack": 110,
+          "defense": 90,
+          "speed": 130,
+          "special": 154,
+          "level": 70,
+          "xp": 0
+        },
+        "maxAttributes": {
+          "health": 106
+        },
+        "startAbilities": [
+          "recover",
+          "hyperBeam"
+        ],
+        "dataLifetime": "saved",
+        "movementProfile": "trainer-walk"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "trainer-walk",
+        "rule": "move-steps",
+        "speed": 4
+      },
+      {
+        "profileId": "trainer-bike",
+        "rule": "move-steps",
+        "speed": 8
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 999,
+        "default": 10,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "pp",
+        "min": 0,
+        "max": 40,
+        "default": 10,
+        "atZero": "none"
+      },
+      {
+        "attribute": "attack",
+        "min": 1,
+        "max": 999,
+        "default": 50,
+        "atZero": "none"
+      },
+      {
+        "attribute": "defense",
+        "min": 1,
+        "max": 999,
+        "default": 50,
+        "atZero": "none"
+      },
+      {
+        "attribute": "speed",
+        "min": 1,
+        "max": 999,
+        "default": 50,
+        "atZero": "none"
+      },
+      {
+        "attribute": "special",
+        "min": 1,
+        "max": 999,
+        "default": 50,
+        "atZero": "none"
+      },
+      {
+        "attribute": "accuracy",
+        "min": 0,
+        "max": 200,
+        "default": 100,
+        "atZero": "none"
+      },
+      {
+        "attribute": "evasion",
+        "min": 0,
+        "max": 200,
+        "default": 100,
+        "atZero": "none"
+      },
+      {
+        "attribute": "level",
+        "min": 1,
+        "max": 100,
+        "default": 5,
+        "atZero": "none"
+      },
+      {
+        "attribute": "xp",
+        "min": 0,
+        "max": 1250000,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "pallet-town",
+        "map": "pallet_town",
+        "next": [
+          "oaks-lab",
+          "route-1"
+        ],
+        "tags": [
+          "town"
+        ]
+      },
+      {
+        "levelId": "oaks-lab",
+        "map": "oaks_lab",
+        "next": [
+          "pallet-town"
+        ],
+        "tags": [
+          "indoor"
+        ]
+      },
+      {
+        "levelId": "route-1",
+        "map": "route_1",
+        "next": [
+          "pallet-town",
+          "viridian-city"
+        ],
+        "tags": [
+          "route"
+        ]
+      },
+      {
+        "levelId": "viridian-city",
+        "map": "viridian_city",
+        "next": [
+          "route-1",
+          "viridian-forest"
+        ],
+        "tags": [
+          "city"
+        ]
+      },
+      {
+        "levelId": "viridian-forest",
+        "map": "viridian_forest",
+        "next": [
+          "viridian-city",
+          "pewter-city"
+        ],
+        "tags": [
+          "forest"
+        ]
+      },
+      {
+        "levelId": "pewter-city",
+        "map": "pewter_city",
+        "next": [
+          "viridian-forest",
+          "pewter-gym",
+          "cerulean-city"
+        ],
+        "tags": [
+          "city"
+        ]
+      },
+      {
+        "levelId": "pewter-gym",
+        "map": "pewter_gym",
+        "next": [
+          "pewter-city"
+        ],
+        "encounter": "pewter-gym-brock",
+        "tags": [
+          "gym"
+        ]
+      },
+      {
+        "levelId": "cerulean-city",
+        "map": "cerulean_city",
+        "next": [
+          "pewter-city",
+          "indigo-plateau"
+        ],
+        "tags": [
+          "city"
+        ]
+      },
+      {
+        "levelId": "indigo-plateau",
+        "map": "indigo_plateau",
+        "next": [],
+        "tags": [
+          "league"
+        ]
+      }
+    ],
+    "TileDefs": [
+      {
+        "tileId": "path",
+        "layer": "ground",
+        "walkable": true,
+        "states": [
+          "default"
+        ]
+      },
+      {
+        "tileId": "tallGrass",
+        "layer": "ground",
+        "walkable": true,
+        "states": [
+          "default"
+        ]
+      },
+      {
+        "tileId": "water",
+        "layer": "ground",
+        "walkable": false,
+        "states": [
+          "default",
+          "surfable"
+        ]
+      },
+      {
+        "tileId": "ledgeDown",
+        "layer": "ground",
+        "walkable": true,
+        "states": [
+          "oneWaySouth"
+        ]
+      },
+      {
+        "tileId": "cutTree",
+        "layer": "ground",
+        "walkable": false,
+        "states": [
+          "standing",
+          "cut"
+        ]
+      },
+      {
+        "tileId": "healTile",
+        "layer": "ground",
+        "walkable": true,
+        "states": [
+          "ready"
+        ]
+      },
+      {
+        "tileId": "warpDoor",
+        "layer": "ground",
+        "walkable": true,
+        "states": [
+          "open"
+        ]
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "route-1-grass",
+        "volume": "tallGrass",
+        "properties": {
+          "encounterPool": "route-1-wild"
+        }
+      },
+      {
+        "zoneId": "viridian-forest-grass",
+        "volume": "tallGrass",
+        "properties": {
+          "encounterPool": "viridian-forest-wild"
+        }
+      },
+      {
+        "zoneId": "rock-tunnel-dark",
+        "volume": "darkCave",
+        "properties": {
+          "dark": true
+        }
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "route-1-wild",
+        "groups": [
+          [
+            "pidgey"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "route-1"
+        ]
+      },
+      {
+        "encounterId": "route-1-pidgey",
+        "groups": [
+          [
+            "pidgey"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "route-1"
+        ]
+      },
+      {
+        "encounterId": "route-1-rattata",
+        "groups": [
+          [
+            "rattata"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "route-1"
+        ]
+      },
+      {
+        "encounterId": "pewter-gym-brock",
+        "groups": [
+          [
+            "geodude"
+          ],
+          [
+            "onix"
+          ]
+        ],
+        "kind": "boss",
+        "tags": [
+          "gym"
+        ]
+      }
+    ],
+    "EncounterPools": [
+      {
+        "poolId": "route-1-wild",
+        "entries": [
+          {
+            "encounterId": "route-1-pidgey",
+            "weight": 55,
+            "minDepth": 1,
+            "maxDepth": 1,
+            "tags": [
+              "route-1"
+            ]
+          },
+          {
+            "encounterId": "route-1-rattata",
+            "weight": 45,
+            "minDepth": 1,
+            "maxDepth": 1,
+            "tags": [
+              "route-1"
+            ]
+          }
+        ],
+        "noRepeat": false
+      },
+      {
+        "poolId": "viridian-forest-wild",
+        "entries": [
+          {
+            "encounterId": "route-1-pidgey",
+            "weight": 95,
+            "minDepth": 1,
+            "maxDepth": 1,
+            "tags": [
+              "forest"
+            ]
+          },
+          {
+            "encounterId": "route-1-rattata",
+            "weight": 5,
+            "minDepth": 1,
+            "maxDepth": 1,
+            "tags": [
+              "forest"
+            ]
+          }
+        ],
+        "noRepeat": false
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "wild-random",
+        "behaviour": "random-ability",
+        "senses": [],
+        "abilities": [
+          "tackle",
+          "quickAttack"
+        ]
+      },
+      {
+        "aiId": "trainer-smart",
+        "behaviour": "type-matchup-utility",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "rockThrow",
+          "tackle"
+        ]
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "tackle",
+        "cost": 1,
+        "costAttribute": "pp",
+        "cooldown": 0,
+        "blockedBy": [
+          "asleep",
+          "frozen"
+        ],
+        "effects": [
+          "tackleHit"
+        ]
+      },
+      {
+        "abilityId": "growl",
+        "cost": 1,
+        "costAttribute": "pp",
+        "cooldown": 0,
+        "blockedBy": [
+          "asleep",
+          "frozen"
+        ],
+        "effects": [
+          "growlDebuff"
+        ]
+      },
+      {
+        "abilityId": "vineWhip",
+        "cost": 1,
+        "costAttribute": "pp",
+        "cooldown": 0,
+        "blockedBy": [
+          "asleep",
+          "frozen"
+        ],
+        "effects": [
+          "vineWhipHit"
+        ]
+      },
+      {
+        "abilityId": "ember",
+        "cost": 1,
+        "costAttribute": "pp",
+        "cooldown": 0,
+        "blockedBy": [
+          "asleep",
+          "frozen"
+        ],
+        "effects": [
+          "emberHit"
+        ]
+      },
+      {
+        "abilityId": "waterGun",
+        "cost": 1,
+        "costAttribute": "pp",
+        "cooldown": 0,
+        "blockedBy": [
+          "asleep",
+          "frozen"
+        ],
+        "effects": [
+          "waterGunHit"
+        ]
+      },
+      {
+        "abilityId": "thunderShock",
+        "cost": 1,
+        "costAttribute": "pp",
+        "cooldown": 0,
+        "blockedBy": [
+          "asleep",
+          "frozen"
+        ],
+        "effects": [
+          "thunderShockHit"
+        ]
+      },
+      {
+        "abilityId": "rockThrow",
+        "cost": 0,
+        "costAttribute": "pp",
+        "cooldown": 0,
+        "blockedBy": [
+          "asleep",
+          "frozen"
+        ],
+        "effects": [
+          "rockThrowHit"
+        ]
+      },
+      {
+        "abilityId": "quickAttack",
+        "cost": 1,
+        "costAttribute": "pp",
+        "cooldown": 0,
+        "blockedBy": [
+          "asleep",
+          "frozen"
+        ],
+        "effects": [
+          "quickAttackHit"
+        ]
+      },
+      {
+        "abilityId": "recover",
+        "cost": 1,
+        "costAttribute": "pp",
+        "cooldown": 0,
+        "blockedBy": [
+          "asleep",
+          "frozen"
+        ],
+        "effects": [
+          "recoverHeal"
+        ]
+      },
+      {
+        "abilityId": "hyperBeam",
+        "cost": 1,
+        "costAttribute": "pp",
+        "cooldown": 0,
+        "blockedBy": [
+          "asleep",
+          "frozen"
+        ],
+        "effects": [
+          "hyperBeamHit"
+        ]
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "tackleHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 8,
+        "damageType": "normal",
+        "critChance": 0.0625,
+        "critMultiplier": 2,
+        "chance": 0.95
+      },
+      {
+        "effectId": "growlDebuff",
+        "duration": "turns",
+        "attribute": "attack",
+        "attributeChange": "subtract",
+        "amount": 5,
+        "reverts": true
+      },
+      {
+        "effectId": "vineWhipHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10,
+        "damageType": "grass",
+        "critChance": 0.0625,
+        "critMultiplier": 2
+      },
+      {
+        "effectId": "emberHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 12,
+        "damageType": "fire",
+        "critChance": 0.0625,
+        "critMultiplier": 2
+      },
+      {
+        "effectId": "waterGunHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 12,
+        "damageType": "water",
+        "critChance": 0.0625,
+        "critMultiplier": 2
+      },
+      {
+        "effectId": "thunderShockHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 12,
+        "damageType": "electric",
+        "critChance": 0.0625,
+        "critMultiplier": 2
+      },
+      {
+        "effectId": "rockThrowHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 14,
+        "damageType": "rock",
+        "chance": 0.65
+      },
+      {
+        "effectId": "quickAttackHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 10,
+        "damageType": "normal"
+      },
+      {
+        "effectId": "recoverHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 25
+      },
+      {
+        "effectId": "hyperBeamHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 40,
+        "damageType": "normal",
+        "chance": 0.9
+      },
+      {
+        "effectId": "poisoned",
+        "duration": "turns",
+        "grantsTags": [
+          "poisoned"
+        ]
+      },
+      {
+        "effectId": "burned",
+        "duration": "turns",
+        "grantsTags": [
+          "burned"
+        ]
+      },
+      {
+        "effectId": "paralyzed",
+        "duration": "turns",
+        "grantsTags": [
+          "paralyzed"
+        ]
+      },
+      {
+        "effectId": "sleepPowder",
+        "duration": "turns",
+        "grantsTags": [
+          "asleep"
+        ]
+      },
+      {
+        "effectId": "frozen",
+        "duration": "turns",
+        "grantsTags": [
+          "frozen"
+        ]
+      },
+      {
+        "effectId": "potionHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 20
+      },
+      {
+        "effectId": "superPotionHeal",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 50
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "npc",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "healMachine",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "paralyzed",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "poisoned",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "burned",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "asleep",
+        "parent": "",
+        "blocks": [
+          "abilities"
+        ]
+      },
+      {
+        "tag": "frozen",
+        "parent": "",
+        "blocks": [
+          "abilities"
+        ]
+      },
+      {
+        "tag": "confused",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "trapped",
+        "parent": "",
+        "blocks": [
+          "switch"
+        ]
+      },
+      {
+        "tag": "wild",
+        "parent": "",
+        "blocks": []
+      }
+    ],
+    "CueDefs": [
+      {
+        "cue": "hitEffective",
+        "sound": "sfx_hit_super",
+        "visual": "flash_hit"
+      },
+      {
+        "cue": "hitWeak",
+        "sound": "sfx_hit_weak",
+        "visual": "blink_hit"
+      },
+      {
+        "cue": "ballShake",
+        "sound": "sfx_ball_wobble",
+        "visual": "ball_tilt"
+      },
+      {
+        "cue": "ballClick",
+        "sound": "sfx_catch_fanfare",
+        "visual": "ball_stars"
+      },
+      {
+        "cue": "levelUpChime",
+        "sound": "sfx_level_up",
+        "visual": "stat_popup"
+      },
+      {
+        "cue": "healJingle",
+        "sound": "sfx_pokemon_center",
+        "visual": "heal_flash"
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "pokeBall",
+        "stack": 99,
+        "price": 200,
+        "sellPrice": 100,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "greatBall",
+        "stack": 99,
+        "price": 600,
+        "sellPrice": 300,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "ultraBall",
+        "stack": 99,
+        "price": 1200,
+        "sellPrice": 600,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "potion",
+        "stack": 99,
+        "useEffect": "potionHeal",
+        "price": 300,
+        "sellPrice": 150,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "superPotion",
+        "stack": 99,
+        "useEffect": "superPotionHeal",
+        "price": 700,
+        "sellPrice": 350,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "antidote",
+        "stack": 99,
+        "price": 100,
+        "sellPrice": 50,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "paralyzeHeal",
+        "stack": 99,
+        "price": 200,
+        "sellPrice": 100,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "thunderStone",
+        "stack": 99,
+        "price": 2100,
+        "sellPrice": 1050,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "tm24Thunderbolt",
+        "stack": 1,
+        "price": 3000,
+        "sellPrice": 1500,
+        "consumedOnUse": true
+      },
+      {
+        "itemId": "oaksParcel",
+        "stack": 1,
+        "price": 0,
+        "sellPrice": 0,
+        "consumedOnUse": false
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "mart-potion",
+        "sells": "potion",
+        "price": 300,
+        "currency": "pokedollars",
+        "kind": "item",
+        "stock": 99,
+        "restocks": "never"
+      },
+      {
+        "offerId": "mart-pokeball",
+        "sells": "pokeBall",
+        "price": 200,
+        "currency": "pokedollars",
+        "kind": "item",
+        "stock": 99,
+        "restocks": "never"
+      },
+      {
+        "offerId": "mart-antidote",
+        "sells": "antidote",
+        "price": 100,
+        "currency": "pokedollars",
+        "kind": "item",
+        "stock": 99,
+        "restocks": "never"
+      },
+      {
+        "offerId": "mart-paralyze-heal",
+        "sells": "paralyzeHeal",
+        "price": 200,
+        "currency": "pokedollars",
+        "kind": "item",
+        "stock": 99,
+        "restocks": "never"
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "boulder-badge",
+        "requires": [],
+        "grants": [
+          "hm-flash"
+        ]
+      },
+      {
+        "unlockId": "cascade-badge",
+        "requires": [
+          "boulder-badge"
+        ],
+        "grants": [
+          "hm-cut"
+        ]
+      },
+      {
+        "unlockId": "rainbow-badge",
+        "requires": [
+          "cascade-badge"
+        ],
+        "grants": [
+          "hm-strength"
+        ]
+      },
+      {
+        "unlockId": "earth-badge",
+        "requires": [
+          "rainbow-badge"
+        ],
+        "grants": [
+          "indigo-entry"
+        ]
+      },
+      {
+        "unlockId": "champion-hall",
+        "requires": [
+          "earth-badge"
+        ],
+        "grants": [
+          "cerulean-cave"
+        ]
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "become-champion",
+        "counts": {
+          "event": "EncounterCleared",
+          "target": "indigo-champion"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "reward": "champion-hall",
+        "total": false
+      },
+      {
+        "objectiveId": "complete-pokedex",
+        "counts": {
+          "event": "CreatureCaught",
+          "target": "any"
+        },
+        "required": 150,
+        "perPlayer": true,
+        "reward": "diploma",
+        "total": false
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "prof-oak",
+        "speaker": "prof-oak",
+        "line": "Choose your first Pokemon!",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "pick-bulbasaur",
+            "next": "oak-confirm",
+            "setsFlag": "gotStarter",
+            "value": "bulbasaur",
+            "minutes": 5
+          },
+          {
+            "choiceId": "pick-charmander",
+            "next": "oak-confirm",
+            "setsFlag": "gotStarter",
+            "value": "charmander",
+            "minutes": 5
+          },
+          {
+            "choiceId": "pick-squirtle",
+            "next": "oak-confirm",
+            "setsFlag": "gotStarter",
+            "value": "squirtle",
+            "minutes": 5
+          }
+        ]
+      },
+      {
+        "nodeId": "oak-confirm",
+        "speaker": "prof-oak",
+        "line": "You chose your partner! Take this Pokedex too.",
+        "priority": 1,
+        "sends": [
+          {
+            "send": "AddItem",
+            "set": {
+              "containerId": "p1",
+              "itemId": "pokedex",
+              "count": 1
+            }
+          }
+        ]
+      },
+      {
+        "nodeId": "nurse-joy-heal",
+        "speaker": "nurse-joy",
+        "line": "Welcome to our Pokemon Center! We'll restore your tired Pokemon to full health.",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "yes-heal",
+            "next": "",
+            "minutes": 1
+          }
+        ]
+      },
+      {
+        "nodeId": "brock-intro",
+        "speaker": "brock",
+        "line": "I'm Brock! I'm Pewter's Gym Leader! My rock-hard willpower is evident even in my Pokemon!",
+        "priority": 1,
+        "sends": [
+          {
+            "send": "StartEncounter",
+            "set": {
+              "encounterId": "pewter-gym-brock"
+            }
+          }
+        ]
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "seed": 1996,
+        "teamCount": 2,
+        "tuning": {
+          "partyLimit": 6,
+          "badgeCount": 8,
+          "catchBaseRate": 255,
+          "critNumerator": 1,
+          "stabMultiplier": 1.5,
+          "burnHalvesAttack": 0.5
+        }
+      }
+    ]
+  },
+  "tuningNote": "Base stats (HP, Attack, Defense, Speed, Special), Poke Mart item prices (in Pokedollars), and Brock's 1400 Pokedollar bounty use Generation I Pokemon Red/Blue values; ability damage amounts and PP costs are scaled for single-turn dry-run scenarios, and movement speed is in tiles per second.",
+  "tuningGaps": [
+    "No type-effectiveness matrix or dual-type field on EntityDefs (15x15 attacker-type vs defender-type multipliers of 2x, 0.5x, and 0x).",
+    "No level-up XP curve, stat growth per level, or species learnset-by-level table on EntityDefs.",
+    "No per-ball capture rate multiplier on ItemDefs (Poke Ball 1x, Great Ball 1.5x, Ultra Ball 2x) or status-condition catch bonus.",
+    "No move priority bracket or explicit accuracy field distinct from EffectDefs.chance on AbilityDefs."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldFlagChanged (from Dialogue).",
+        "ids": [
+          "dialogue",
+          "WorldFlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CreatureSwitched (from Party and PC Box).",
+        "ids": [
+          "party",
+          "CreatureSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CreaturesTraded (from Party and PC Box).",
+        "ids": [
+          "party",
+          "CreaturesTraded"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "dialogue",
+      "space",
+      "interaction",
+      "zones",
+      "tilemap",
+      "levels",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "inventory",
+      "economy",
+      "shop",
+      "triggers",
+      "objectives",
+      "tallies",
+      "win",
+      "encounters",
+      "turns",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "dialogue",
+      "space",
+      "interaction",
+      "levels",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "inventory",
+      "economy",
+      "shop",
+      "objectives",
+      "win",
+      "turns",
+      "progression",
+      "motion",
+      "zones",
+      "tilemap",
+      "triggers",
+      "tallies",
+      "encounters",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "party"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 37,
+    "totalSystems": 81,
+    "usedPercent": 46,
+    "usedModules": 24,
+    "totalModules": 68,
+    "extensionCount": 10,
+    "extensionSystems": 1,
+    "scenarios": [
+      {
+        "name": "Starter choice in Oak's Lab: Interact with Prof. Oak starts dialogue; an invalid choice is refused; ChooseLine picks Bulbasaur, sets WorldFlags.gotStarter, advances narrative time by 5 minutes, and oak-confirm dialogue.sends grants the Pokedex",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "prof-oak",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "talk",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "prof-oak"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "bad-choice"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "pick-bulbasaur"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dialogue.set-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "gotStarter",
+              "value": "bulbasaur"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 5,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "trigger:DialogueDefs.oak-confirm",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "pokedex",
+              "count": 1
+            },
+            "on": "DialogueLine"
+          }
+        ],
+        "events": [
+          "Interacted",
+          "InteractionCompleted",
+          "DialogueLine",
+          "LineChosen",
+          "DialogueLine",
+          "WorldFlagChanged",
+          "TimeAdvanced",
+          "ItemAdded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Wild encounter and Pokeball capture: stepping into Route 1 tall grass starts an encounter, spawns Pidgey, and opens simultaneous turns; using a Poke Ball and CatchCreature adds Pidgey to Party, clears the encounter, closes the encounter scope, and increments the Pokedex tally",
+        "sent": [
+          {
+            "link": "grass-encounter",
+            "send": "StartEncounter",
+            "fields": {
+              "depth": 1,
+              "poolId": "route-1-wild"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "encounter-open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "encounter",
+              "id": "route-1-wild"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounter-start-turns",
+            "send": "StartTurns",
+            "fields": {
+              "mode": "simultaneous",
+              "participants": [
+                "p1",
+                "route-1-wild"
+              ]
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.spawn-group",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "pidgey",
+              "owner": "route-1-wild"
+            },
+            "on": "EncounterStarted"
+          },
+          {
+            "link": "encounters.join",
+            "send": "JoinEncounter",
+            "fields": {
+              "encounterId": "route-1-wild",
+              "entityId": "pidgey#1"
+            },
+            "on": "EntitySpawned"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "pokeBall",
+              "target": "pidgey#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "CatchCreature",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "pidgey#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "catch-ends-encounter",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "pidgey#1"
+            },
+            "on": "CreatureCaught"
+          },
+          {
+            "link": "catch-pokedex",
+            "send": "AddTally",
+            "fields": {
+              "name": "pokedexCaught",
+              "amount": 1,
+              "for": "p1",
+              "key": "pidgey"
+            },
+            "on": "CreatureCaught"
+          },
+          {
+            "link": "encounter-close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "reason": "cleared"
+            },
+            "on": "EncounterCleared"
+          }
+        ],
+        "events": [
+          "ZoneEntered",
+          "EncounterStarted",
+          "ScopeStarted",
+          "TurnStarted",
+          "EntitySpawned",
+          "ItemUsed",
+          "CreatureCaught",
+          "EncounterCleared",
+          "TallyChanged",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Gym battle with simultaneous turns, status block, and badge reward: Charmander activates Ember (spends PP) to damage Geodude; sleepPowder adds asleep tag which blocks Geodude's Rock Throw; both sides EndTurn to advance to turn 2; Charmander's second Ember faints Geodude, paying 1400 Pokedollars and granting the Boulder Badge",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "charmander#1",
+              "abilityId": "ember",
+              "target": "geodude#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "move-hit-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "emberHit",
+              "target": "geodude#1",
+              "source": "charmander#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "charmander#1",
+              "attribute": "pp",
+              "by": -1,
+              "source": "ember"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "sleepPowder",
+              "target": "geodude#1",
+              "source": "charmander#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "geodude#1",
+              "tag": "asleep"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "geodude#1",
+              "abilityId": "rockThrow",
+              "target": "charmander#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "pewter-gym-brock"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "turns.next-round",
+            "send": "StartNextRound",
+            "fields": {},
+            "on": "RoundSettling"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "charmander#1",
+              "abilityId": "ember",
+              "target": "geodude#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "move-hit-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "emberHit",
+              "target": "geodude#1",
+              "source": "charmander#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "charmander#1",
+              "attribute": "pp",
+              "by": -1,
+              "source": "ember"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "geodude#1",
+              "cause": "health",
+              "by": "charmander#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "encounters.defeated",
+            "send": "MarkDefeated",
+            "fields": {
+              "entityId": "geodude#1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "trainer-bounty",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "pokedollars",
+              "amount": 1400
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "gym-badge",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "boulder-badge"
+            },
+            "on": "EncounterCleared"
+          },
+          {
+            "link": "encounter-close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "reason": "cleared"
+            },
+            "on": "EncounterCleared"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "TagChanged",
+          "TurnEnded",
+          "TurnEnded",
+          "RoundSettling",
+          "TurnStarted",
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "Died",
+          "EncounterCleared",
+          "CurrencyChanged",
+          "Unlocked",
+          "ScopeEnded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Party switch, blackout loss, and Pokemon Center healing: switching to a fainted Pokemon is refused while switching to Pikachu succeeds; Pikachu fainting leaves 0 alive party Pokemon so win-conditions declares a loss; interacting with the healMachine revives both party Pokemon to max HP",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SwitchCreature",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "bulbasaur#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "SwitchCreature",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "pikachu#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "hyperFang",
+              "target": "pikachu#1",
+              "source": "rattata#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "pikachu#1",
+              "cause": "health",
+              "by": "rattata#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "player",
+              "reason": "all party pokemon fainted"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "healMachine#1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "heal-center",
+            "send": "Revive",
+            "fields": {
+              "health": "max",
+              "entityId": "bulbasaur#1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "heal-center",
+            "send": "Revive",
+            "fields": {
+              "health": "max",
+              "entityId": "pikachu#1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "attributes.revive-health",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "bulbasaur#1",
+              "attribute": "health",
+              "to": 45,
+              "source": "revive"
+            },
+            "on": "Revived"
+          },
+          {
+            "link": "attributes.revive-health",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "pikachu#1",
+              "attribute": "health",
+              "to": 35,
+              "source": "revive"
+            },
+            "on": "Revived"
+          }
+        ],
+        "events": [
+          "CreatureSwitched",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "OutcomeReached",
+          "Interacted",
+          "InteractionCompleted",
+          "Revived",
+          "Revived",
+          "AttributeChanged",
+          "AttributeChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Poke Mart shopping and insufficient funds refusal: purchasing a Potion (300 Pokedollars) spends currency and adds the item to inventory; purchasing a Poke Ball (200 Pokedollars) with 100 remaining is refused",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "mart-potion"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "potion",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "mart-pokeball"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Link Cable trading and evolution: trading an unowned Pokemon is refused; TradeCreatures swaps Kadabra and Graveler between Player 1 and Player 2; EvolveCreature transforms Kadabra into Alakazam",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "TradeCreatures",
+            "fields": {
+              "playerA": "p1",
+              "entityA": "mewtwo#99",
+              "playerB": "p2",
+              "entityB": "graveler#1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "TradeCreatures",
+            "fields": {
+              "playerA": "p1",
+              "entityA": "kadabra#1",
+              "playerB": "p2",
+              "entityB": "graveler#1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "player",
+              "reason": "all party pokemon fainted"
+            },
+            "on": "CreaturesTraded"
+          },
+          {
+            "link": "scenario",
+            "send": "EvolveCreature",
+            "fields": {
+              "entityId": "kadabra#1",
+              "toDefId": "alakazam"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "CreaturesTraded",
+          "OutcomeReached",
+          "CreatureEvolved"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

@@ -102,7 +102,7 @@ test('with no AI answer there are no guesses and nothing breaks', () => {
 test('the tidy call: no AI keeps the words as typed (no error); a mocked DeepSeek reply tidies them', async () => {
   const words = 'a pizza shop game wher you run it with freinds and the oven breaks';
   const none = await createDescribeTidy({ env: {} })({ text: words });
-  assert.deepEqual(none, { ok: true, text: words, tidied: false });
+  assert.deepEqual(none, { ok: true, text: words, tidied: false, reason: 'off' });
   assert.deepEqual(await createDescribeTidy({ env: {} })({ text: '   ' }), { ok: false, error: 'Write a few words first.' });
 
   let sent = null;
@@ -123,7 +123,7 @@ test('an AI error, an empty reply or a reply that has grown a lot all fall back 
   const words = 'a farming game with cows';
   const env = { FORGE_AI_PROVIDER: 'openrouter-deepseek', OPENROUTER_API_KEY: 'test-key-not-real' };
   const boom = async () => { throw new Error('network down'); };
-  assert.deepEqual(await createDescribeTidy({ env, fetchImpl: boom })({ text: words }), { ok: true, text: words, tidied: false });
+  assert.deepEqual(await createDescribeTidy({ env, fetchImpl: boom })({ text: words }), { ok: true, text: words, tidied: false, reason: 'failed' });
   const empty = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: '' } }] }) });
   assert.equal((await createDescribeTidy({ env, fetchImpl: empty })({ text: words })).tidied, false);
   const long = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: 'x'.repeat(2000) } }] }) });

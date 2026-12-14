@@ -5,6 +5,10 @@
   "preset": "social_roleplay",
   "engine": "uefn",
   "players": "4-15",
+  "laidOutBy": {
+    "model": "Claude",
+    "via": "Claude Code subagent (v1.2 re-run)"
+  },
   "summary": "Crewmates walk a top-down ship doing tasks while 1-3 hidden impostors kill, vent and sabotage; any body report or the emergency button calls a meeting with chat and a timed vote that ejects one player, and the crew wins on tasks or by ejecting every impostor while the impostors win on living numbers or an unfixed critical sabotage.",
   "modules": [
     "online",
@@ -82,6 +86,25 @@
     "custom-ui",
     "runtime-spawn"
   ],
+  "settings": {
+    "view": "top-down",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console",
+      "mobile"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "session": "match",
+    "save": "none",
+    "world": "match",
+    "time": "realtime",
+    "players": "online-small"
+  },
   "links": [
     {
       "id": "impostor-abilities",
@@ -1373,7 +1396,7 @@
       ]
     },
     {
-      "name": "Vents and kills to an impostor win, from the ActivateAbility command: blue enters a vent (a second vent press is refused by blockedBy in-vent), moves only along a link, and the kill pressed inside the vent is refused by blockedBy, so it spends no cooldown; blue climbs out and kills red at once (a body), then a kill on orange is refused while the 25 s cooldown runs; red cannot be killed twice, a fellow impostor cannot be killed, and killing green wins on living numbers. Every vent and kill effect is an AbilityDefs trigger narrowed by match (event.abilityId == def.abilityId): purple holds the same triggers and none of them fires, and the kill trigger does not fire on blue's vent presses",
+      "name": "Vents and kills (v1.2: Kill on an empty entity and on 'reactor', which the registry does not have, is refused before anything else happens, so no Died and no corpse) to an impostor win, from the ActivateAbility command: blue enters a vent (a second vent press is refused by blockedBy in-vent), moves only along a link, and the kill pressed inside the vent is refused by blockedBy, so it spends no cooldown; blue climbs out and kills red at once (a body), then a kill on orange is refused while the 25 s cooldown runs; red cannot be killed twice, a fellow impostor cannot be killed, and killing green wins on living numbers. Every vent and kill effect is an AbilityDefs trigger narrowed by match (event.abilityId == def.abilityId): purple holds the same triggers and none of them fires, and the kill trigger does not fire on blue's vent presses",
       "state": {
         "MatchState": {
           "phase": "playing",
@@ -1859,6 +1882,22 @@
       },
       "events": [
         {
+          "send": "Kill",
+          "fields": {
+            "entityId": "",
+            "by": "blue",
+            "cause": "kill"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "reactor",
+            "by": "blue",
+            "cause": "kill"
+          }
+        },
+        {
           "send": "ActivateAbility",
           "fields": {
             "entityId": "blue",
@@ -2076,6 +2115,24 @@
         "Outcome.winner == 'impostor'"
       ],
       "expect": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "",
+            "by": "blue",
+            "cause": "kill"
+          },
+          "refused": true
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "reactor",
+            "by": "blue",
+            "cause": "kill"
+          },
+          "refused": true
+        },
         {
           "send": "ActivateAbility",
           "fields": {
@@ -4143,7 +4200,7 @@
   },
   "fallbacks": {
     "per-player-vision": {
-      "to": "Everyone sees the whole lit ship: no crew or impostor sight radius, and the lights sabotage dims the ship for all players with one global post-process device. A venting impostor is hidden with Hide(), which is global anyway. Kills out of sight and the lights sabotage's main effect are lost.",
+      "to": "Everyone sees the whole lit ship: no crew or impostor sight radius. The lights sabotage dims the ship for all players by switching the light_component on the ship's light entities off from Verse (a per-player darkening would need a post-process device per player, which Scene Graph has no component for). A venting impostor's character is hidden for everyone, which is all UEFN offers anyway. Kills out of sight and the lights sabotage's per-player effect are lost.",
       "disables": [
         "vision",
         "SetSightRadius"
@@ -4280,94 +4337,147 @@
   "engineLayout": [
     {
       "thing": "Rules systems (roles, reveals, objectives, interaction, voting, communication, tallies, zones, win, flow, blackboard) and the links table",
-      "home": "One game_manager creative_device in Verse rather than one device per system: separate devices would need editable references to each other to share the bus. The 34 links are a table of event subscriptions on the device with their parsed if, let, set, map, expr and sends; forEach player is a loop over GetPlayspace().GetPlayers(). The voting reactions and the win-rule links are the same kind of subscription, built in."
+      "home": "One game_manager entity under the simulation entity with a Verse game_manager_component (a Scene Graph component, not a creative_device): the bus, the 34 links as a table of event subscriptions with their parsed if, let, set, map, expr and sends, and the win rules. forEach player is a loop over GetPlayspace().GetPlayers(). Sibling components on the same entity (vote_component, objectives_component) share the bus through GetComponent[] instead of @editable device references."
     },
     {
-      "thing": "Group and per-player data (Roles, Reveals, ObjectiveState, Tallies, ChatLog per channel, GrantedAbilities)",
-      "home": "weak_map(player, t) on the game device. 'group' and 'owner' are enforced only by which player_ui the device writes to. Votes stay a server map until VoteResolved. The vent:<character> flags are a server map too."
+      "thing": "Group and per-player data (Roles, Reveals, ObjectiveState, Tallies, ChatLog per channel, GrantedAbilities, vent:<entity> flags)",
+      "home": "weak_map(player, t) fields on game_manager_component, server-only. 'group' and 'owner' visibility is enforced only by which player_ui the component writes to (hidden-info: partial). Votes stay a server map until VoteResolved."
     },
     {
       "thing": "Crewmate bodies (entities, Motion, LifeState, Tags)",
-      "home": "fort_character, not a Scene Graph entity: Players.entityId maps the player to their fort_character. Teleport is TeleportTo, the frozen tag a stasis effect. Kill is the device setting its own LifeState, not a Fortnite elimination, which would send the player to spectate or respawn. Vents: TeleportTo TeleportLinks[node].at, Hide()/Show() while inside."
-    },
-    {
-      "thing": "Line of sight (vision, Visibility)",
-      "home": "Fallback, not a home: UEFN has no per-player fog or lighting. vision and SetSightRadius are off; lights becomes a global post-process device."
+      "home": "fort_character per player: player characters are not Scene Graph entities yet, so Players.entityId maps to the fort_character and a companion crew entity (crew_state_component holding LifeState and Tags) is kept per player. Teleport is TeleportTo, the frozen tag a stasis call. Kill sets LifeState in Verse, not a Fortnite elimination, which would send the player to spectate or respawn; ghosts walking through walls has no Verse or Scene Graph hook today (a gap)."
     },
     {
       "thing": "Corpses (spawned by kill-leaves-body, EntityRegistry)",
-      "home": "creative_prop spawned with SpawnProp at the victim's transform; disposed on ScopeStarted. Counts against the prop budget (runtime-spawn: partial), and a spawned prop cannot carry a new button_device, so the report is a proximity check in Verse."
+      "home": "A corpse prefab (entity with mesh_component and an interactable_component for the report) spawned under the ship entity at the victim's transform and removed with RemoveFromParent on ScopeStarted. Counts against the memory budget (runtime-spawn: partial); unlike a spawned creative_prop it can carry its own report interaction."
     },
     {
-      "thing": "Task consoles, emergency button, fix panels (interaction, InteractionDefs, Fixtures)",
-      "home": "button_device per console with its Interact Time as InteractionDefs.holdSeconds (the device's own hold and cancel match Interact's v1.1 timer). The reactor's two-at-once fix (InteractionDefs reactor, players 2) needs two buttons and a Verse check that both are held; Fixtures live on the game device."
+      "thing": "Task consoles, emergency button, fix panels, admin table (interaction, InteractionDefs, Fixtures)",
+      "home": "Entities with mesh_component and interactable_component; a Verse console_component reads InteractionDefs.holdSeconds and runs the hold itself (Interact pressed starts the 'interact' timer, release cancels), so the model's Interact timer is the home, not a device's Interact Time. The reactor's two-hands rule (InteractionDefs players 2) is a Verse check that two players hold the two panel entities at once: the model does not read players. Fixtures live on game_manager_component."
     },
     {
       "thing": "Task minigames, task list and bar, vent arrows, voting screen, quick chat (hud, menus)",
-      "home": "Verse UI canvases per player_ui, reading hud/menu-tagged data. Minigames are cosmetic: the server completes the task on the hold time. No text box exists, so chat is the quick-chat fallback plus Fortnite voice. The vent arrows send vent-move with the linked node as target."
+      "home": "Verse UI canvases per player_ui, reading hud/menu-tagged data. Minigames are cosmetic: the server completes the task on the hold time. UEFN has no text box, so chat is the quick-chat fallback plus Fortnite voice; per-channel muting of the dead in voice is not reachable from Verse."
     },
     {
-      "thing": "Content tables (ObjectiveDefs, InteractionDefs, TeleportLinks, ZoneDefs, RoleDefs, AbilityDefs)",
-      "home": "Verse constants and editable arrays on the game device; consoles, panels and vents as @editable device references so positions come from the placed devices. GameRules.tuning becomes editable floats on the device (the host settings). AbilityDefs triggers become a per-ability handler table keyed by abilityId, so an AbilityActivated runs only its own ability's handler: the same thing match event.abilityId == def.abilityId says in the plan."
+      "thing": "Content tables (ObjectiveDefs, InteractionDefs, TeleportLinks, ZoneDefs, RoleDefs, AbilityDefs, GameRules.tuning)",
+      "home": "Verse constants and @editable arrays on game_manager_component; consoles, panels, vents and rooms are child entities found by name or tag under the ship entity, so positions come from the placed entities. GameRules.tuning becomes @editable floats (the host settings). AbilityDefs triggers become a per-ability handler table keyed by abilityId, so an AbilityActivated runs only its own ability's handler: the same thing match event.abilityId == def.abilityId says in the plan."
     },
     {
-      "thing": "Timers, scopes and cooldowns (discussion, ejection, button-cooldown, critical, doors-<room>, kill cooldown)",
-      "home": "End times on the device (now + seconds) plus spawn{} tasks using Sleep(); the timer's for is a field on the task, and the held-interaction 'interact' timer is the button_device's own. The kill cooldown is GrantedAbilities.cooldownEndsAt; ResetCooldown on ScopeEnded sets it to now + AbilityDefs.kill.cooldown."
+      "thing": "Timers, scopes and cooldowns (discussion, vote, ejection, button-cooldown, critical, doors-<room>, interact, kill cooldown)",
+      "home": "End times on game_manager_component (now + seconds) plus spawn{} tasks using Sleep(); the timer's for is a field on the task. The kill cooldown is GrantedAbilities.cooldownEndsAt; ResetCooldown on ScopeEnded sets it to now + AbilityDefs.kill.cooldown."
     },
     {
-      "thing": "Rooms (zones, ZoneState, ZoneOccupancy, Reveals)",
-      "home": "mutator_zone_device or volume per room raising enter/exit events to the game device; ZoneOccupancy as a server-only map. Door sabotage toggles barrier devices per room."
+      "thing": "Rooms and doors (zones, ZoneState, ZoneOccupancy, Reveals)",
+      "home": "One room entity per ZoneDefs row with a Verse room_component testing character positions against its bounds each tick (Scene Graph has no overlap volume component yet, so entry and exit are polled; a mutator_zone_device would raise them but is a device). Door sabotage toggles the collision and mesh_component visibility of door entities under the room."
     }
   ],
   "review": {
     "score": 9,
-    "fitPercent": 95,
+    "fitPercent": 96,
     "verdict": "fits",
-    "summary": "v1.1 closes four of the v1.0 faults this game hit: ActivateAbility refuses blockedBy, Interact has an effect (holds, releases, completion), triggers may send AddTag, RemoveTag, Teleport, SetFixture, SetZoneProperty and StartTimer, and the scenario's random reaches AssignRoles. The five ability-* links went back into AbilityDefs triggers (34 links now), every task, report, button, fix panel and admin use starts from Interact, and the host settings live in GameRules.tuning. All five scenarios pass; four start from a command and the fifth (the vote) opens with PlayerLeft, a platform event no command stands for, before its CastVotes. It is still a 9: holder-only trigger scope made the v1.0 kill trigger fire on every vent and sabotage press (killing fixtures) with no error, AssignRoles still does not pad with defaultRole, ActivateAbility ignores targets, Interact ignores players and range, and chat is still not modelled.",
+    "extensions": 0,
+    "summary": "v1.2 fixes one of the v1.1 faults this game hit and softens another: Kill now refuses an empty entity and one the registry does not have (scenario 2 proves it), and a trigger on AbilityActivated without match now draws a checker note instead of silently firing for every ability its holder uses. The game settings catalogue places Among Us cleanly (top-down, follow camera, PC, console and phone, match sessions, no save, realtime, small online lobbies). The layout is unchanged otherwise: 34 links, 3 win rules, 0 extensions, five passing scenarios. It stays a 9 because the other v1.1 faults are untouched: AssignRoles does not pad with defaultRole, ActivateAbility ignores AbilityDefs.targets, Interact ignores players and range, SendChat and SetChannel still have no effect, and the new SwitchControl cannot model ghosts without breaking the win rules.",
     "fixed": [
-      "ActivateAbility refuses AbilityDefs.blockedBy: scenario 2's kill inside a vent and second vent press are refused (expect refused true) and spend no cooldown, so blue's next kill lands at once (cooldownEndsAt 100 after 75 s, not 125). The triggers dropped their own in-vent and frozen tests.",
-      "Triggers may send AddTag, RemoveTag, Teleport, SetFixture, SetZoneProperty and StartTimer: the vent, vent-move, vent-exit, sabotage and sabotage-doors effects are AbilityDefs triggers again and the five ability-* links that re-tested event.abilityId are gone (scenarios 2 and 5 run them; purple's identical triggers never fire).",
-      "Interact has an effect: scenario 1 plays every console from Interact with InteractionDefs.holdSeconds (2 s card, 4 s per wiring panel), an 'interact' timer, interaction.held-done and a release that cancels green's swipe; scenario 3 presses the button and reports bodies with Interact; scenario 5 holds the lights panel 3 s and uses the admin table (Interacted, RevealTo). No scenario hands in InteractionCompleted any more.",
-      "The scenario's random reaches command effects: AssignRoles with random 0.5 deals the impostor to p2 in scenario 1 (v1.0 always dealt p1), once RoleDefs has a crewmate count.",
-      "Win tests run after the frame's commands: scenario 2's last corpse is spawned before OutcomeReached.",
-      "GameRules.tuning holds the host settings and the links read them (discussion, voting, ejection, button cooldown, meetings per player, crisis and door seconds, vision radii); kill-cooldown-resets reads AbilityDefs.kill.cooldown. Per-fixture InteractionDefs rows (lights, comms, reactor players 2, o2 3 s) replace the shared fix-panel row. Five of the ten tuning gaps are answered."
+      "Kill refuses an empty entityId and an entity not in EntityRegistry: scenario 2 now opens with Kill { entityId: '' } and Kill { entityId: 'reactor' } (a fixture, not a registered entity), both refused, with no Died and no corpse (exactly two deaths and two corpses at the end). In v1.1 both announced Died and kill-leaves-body spawned a corpse.",
+      "Trigger scope is no longer silent: the triggers system notes an AbilityDefs trigger waiting for AbilityActivated with no match ('fires for everything its holder does'). This game's six triggers all carry match, so the check is clean; the v1.0 file that killed the reactor on every sabotage would now be flagged.",
+      "Game settings give the game's shape a home: view top-down, camera follow, platform pc/console/mobile, input mouse-keyboard/gamepad/touch (touch-input is yes on UEFN), session match, save none, world match, time realtime, players online-small. The genre pattern's 'platform targets, input methods and top-down camera' missing setting is answered.",
+      "UEFN homes are now Verse and Scene Graph: the engine layout moved from one creative_device, button_devices, barrier devices and SpawnProp corpses to a game_manager_component on an entity, interactable_component consoles and corpse prefabs that carry their own report interaction."
     ],
     "strengths": [
-      "Every player input in the five scenarios is a command (AssignRoles, Interact, ActivateAbility, CastVote; only the leaver's PlayerLeft is an event) and eight sent commands are refused between them: blockedBy (a vent press and a kill inside the vent), cooldowns (a kill, two sabotages), a dead target (Kill), and ineligible ballots (a ghost, a leaver); the button's guards (reactor broken, meeting running, cooldown) are played as well.",
-      "Every ability effect now lives in content: six AbilityDefs rows with triggers, no game link testing an ability id. The game is 34 links, 3 win rules, 0 extensions.",
-      "Held interactions are real: the task bar fills in game time (the crew wins at 21 s), and the lights come back 3 s after the panel is pressed, which moves the scenario's whole timeline correctly.",
-      "Asserted state covers Roles, GrantedAbilities, Tags, ObjectiveState (fake rows), LifeState, EntityRegistry, Motion, Flags, Fixtures, ZoneState, Visibility, Reveals, Timers, Votes, Tallies, MatchState.phase, ClockState.now and Outcome."
+      "Every player input in the five scenarios is a command (AssignRoles, Interact, ActivateAbility, CastVote, plus two direct Kill sends; only the leaver's PlayerLeft is an event) and ten sent commands are refused between them: two Kills on non-entities, blockedBy (a vent press and a kill inside the vent), cooldowns (a kill, two sabotages), a dead target, and ineligible ballots (a ghost, a leaver).",
+      "Every ability effect lives in content: six AbilityDefs rows with triggers narrowed by match, no game link testing an ability id. 34 links, 3 win rules, 0 extensions.",
+      "Held interactions are real: the task bar fills in game time (the crew wins at 21 s) and the lights come back 3 s after the panel is pressed.",
+      "The settings catalogue needs no change for this genre's basics, and every option's needs is met on UEFN."
     ],
     "scenariosProve": [
       "1 Dealing and tasks (from AssignRoles and Interact): a random deal to p2, impostor abilities and tag, fake objectives, held consoles, a cancelled hold, the impostor's ignored console, the crew win at 21 s.",
-      "2 Vents and kills (from ActivateAbility): blockedBy refuses a kill and a vent press inside the vent without spending the cooldown, vent travel only along links, a cooldown refusal, a dead target refused by Kill, an impostor target skipped, purple's triggers never firing, the impostor win on numbers.",
+      "2 Vents and kills (from Kill and ActivateAbility): v1.2's Kill refusals for '' and 'reactor', blockedBy refusing a kill and a vent press inside the vent without spending the cooldown, vent travel only along links, a cooldown refusal, a dead target refused by Kill, an impostor target skipped, purple's triggers never firing, the impostor win on numbers.",
       "3 The meeting (from ActivateAbility, Interact and CastVote): sabotage blocks the button, a ghost cannot report, a live report runs the whole meeting in game time from GameRules.tuning, a ghost's ballot is refused, a timed skip, the ejection screen, the cooldown and the next meeting.",
       "4 The vote (from CastVote): a leaver dies and cannot vote, the last ballot resolves the vote, the ejected impostor's role is revealed, the crew wins.",
       "5 Sabotage (from ActivateAbility and Interact): admin counts, lights out and a 3 s held repair, two cooldown refusals, the reactor countdown, a door lock and unlock, the impostor win on the critical timer, and no fixture is killed."
     ],
     "gaps": [
-      "Fault in v1.1: ability triggers are scoped by holder only, so an active ability's effect fires on every action its holder takes unless it repeats match event.abilityId == def.abilityId. The v1.0 file still passed scenarios 3 and 5 after the change while blue's kill trigger killed the reactor, the lights and the Electrical zone on each sabotage (Died reactor, a corpse at the reactor) and killed entity '' on vent-exit. Nothing warns. Scenario 5 now asserts no fixture has a LifeState row; scenario 2 asserts exactly two deaths.",
-      "Fault in v1.1: Kill accepts an entity that does not exist or is empty: Kill { entityId: '' } and Kill { entityId: 'reactor' } both announce Died and kill-leaves-body spawns a corpse for them. Shown by the v1.0 trigger in scenarios 2 and 5 before match was added; Kill's refuse tests only a LifeState row that is already dead.",
-      "Fault in v1.1 (kept from v1.0): AssignRoles shuffles only repeatEach(RoleDefs) and gives defaultRole to whoever is past its end, so RoleDefs [impostor 1] with defaultRole crewmate deals p1 for every random. Scenario 1 needs crewmate count 2 (players minus impostors) to get a random deal; a real lobby's size varies.",
-      "ActivateAbility does not check AbilityDefs.targets: in scenario 2 blue's kill on purple (an impostor, notTag impostor) is accepted and spends the 25 s cooldown; only the trigger's if stops the Kill. targets.range (kill distance) is not read either.",
-      "Interact reads holdSeconds but not InteractionDefs players (the reactor's two hands at once) or range, and a hold is cancelled only by a release, not by walking away. Scenario 5's lights hold shows the timer; no scenario can show the reactor rule.",
-      "A misspelled GameRules.tuning key is not caught by the checker: StartTimer is sent with no seconds and only a scenario's later expectation fails (scenario 3 depends on discussionSeconds this way).",
-      "Still not modelled: SendChat and SetChannel (meeting and dead chat), a per-list deal count for AssignObjectives, a movement profile switch for ghosts, and roles granting RoleDefs.abilities (one forEach link does it)."
+      "Fault in v1.2 (kept from v1.0): AssignRoles shuffles only repeatEach(RoleDefs) and gives defaultRole to whoever is past its end, so RoleDefs [impostor 1] with defaultRole crewmate deals p1 for every random. Scenario 1 needs a crewmate count of 2 (players minus impostors) to get a random deal; a real lobby's size varies.",
+      "Fault in v1.2: ActivateAbility still does not check AbilityDefs.targets. In scenario 2 blue's kill on purple (an impostor, notTag impostor) is accepted and spends the 25 s cooldown; only the trigger's if stops the Kill. targets.range (kill distance) is not read either.",
+      "Fault in v1.2: Interact reads holdSeconds but not InteractionDefs players (the reactor's two hands at once) or range, and a hold is cancelled only by a release, not by walking away. Scenario 5's lights hold shows the timer; no scenario can show the reactor rule.",
+      "Kill's refuse accepts any entity while EntityRegistry is empty (count(EntityRegistry) > 0 guards the registry test), and the upgrade wrote its two new clauses twice into the refuse expression. Harmless here (scenario 2 has a registry), but a game that never spawns through the registry gets no protection.",
+      "SwitchControl (new) does not fit ghosts: moving a dead player to a ghost body changes Players.entityId, so win-roles conditions, which find living players through Players.entityId and LifeState, would count the ghost as alive. Ghosts walking through walls still has no movement-profile switch (MovementDefs per tag or a SetMovementProfile command), so no scenario shows a ghost.",
+      "SendChat and SetChannel still have no effect: meeting, living and dead channels and who may read them are not modelled, so the communication module is only names. On UEFN chat is the quick-chat fallback anyway.",
+      "A misspelled GameRules.tuning key is still not caught: StartTimer is sent with no seconds and only a later expectation fails (scenario 3 depends on discussionSeconds this way).",
+      "UEFN: player characters are not Scene Graph entities, there is no overlap volume component (rooms poll positions) and no per-player lighting or post-process, so the lights sabotage and room entry still lean on devices or polling; vision stays off by fallback."
     ],
     "recommendations": [
-      "abilities: scope AbilityActivated triggers to their own ability by default and mark passives with passive: true (or warn when a trigger on AbilityActivated has no match), so the v1.0 meaning of a kill trigger is not silently widened.",
-      "vitals: refuse Kill when the entity is empty or not in EntityRegistry (or has no LifeState row and no defId).",
       "roles: pad AssignRoles' pool with GameRules.defaultRole up to count(Players) before shuffling, and cap counts at the number of players.",
-      "abilities: refuse ActivateAbility when target fails AbilityDefs.targets (alive, tag, notTag, range) so a press on a fellow impostor neither fires nor spends the cooldown.",
-      "interaction: read InteractionDefs players (complete only when that many players hold the same entity) and range, and cancel a hold on EntityMoved.",
+      "abilities: refuse ActivateAbility when target fails AbilityDefs.targets (alive, tag, notTag, range), so a press on a fellow impostor neither fires nor spends the cooldown.",
+      "interaction: read InteractionDefs players (complete only when that many players hold the same entity or group) and range, and cancel a hold on EntityMoved out of range.",
+      "vitals: drop the count(EntityRegistry) > 0 guard (or check LifeState instead when there is no registry) and de-duplicate Kill's refuse.",
+      "players or vitals: a ghost state (tag Ghost on Died with MovementDefs chosen by tag, or a Player.bodyId kept separate from the controlled entityId) so SwitchControl and win rules agree on who is alive.",
+      "communication: give SendChat and SetChannel effects (ChatLog per channel with a readers expression per phase: meeting, alive, dead).",
       "check: flag reads of GameRules.tuning, EntityDefs.tuning and MovementDefs.tuning keys that no tuning row defines.",
-      "objectives: AssignObjectives with a count (pick n of a list), reading GameRules.tuning; communication: give SendChat and SetChannel effects."
-    ]
+      "objectives: AssignObjectives with a count (pick n of a list, common tasks shared), reading GameRules.tuning."
+    ],
+    "genrePattern": {
+      "genre": "Hidden-role social deduction",
+      "signatureMechanics": [
+        "Secret impostors pretend to help the crew.",
+        "Shared tasks give innocent players work to do while suspects move around.",
+        "Limited sight makes witnesses and alibis important.",
+        "Kills and sabotage create danger and interrupt cooperation.",
+        "Reports and emergency meetings pause movement for discussion and ejection votes.",
+        "Each side has several ways to win."
+      ],
+      "modulesThatMatter": [
+        "online",
+        "net-authoritative",
+        "roles",
+        "reveals",
+        "voting",
+        "communication",
+        "space",
+        "zones",
+        "motion",
+        "move-character",
+        "vision",
+        "spawning",
+        "spawn-fixed",
+        "interaction",
+        "abilities",
+        "triggers",
+        "vitals",
+        "calc-add-multiply",
+        "objectives",
+        "tallies",
+        "win",
+        "win-any",
+        "win-objectives",
+        "win-timer",
+        "win-roles"
+      ],
+      "questionsThatWouldPickThis": [
+        "Will some players secretly work against everyone else?",
+        "What useful work should players do between discussions?",
+        "How much of the nearby area can each player see?",
+        "What can the hidden attackers do?",
+        "What should bring everyone together to discuss suspects?",
+        "How should a vote remove a suspected player?",
+        "What different events let each side win?"
+      ],
+      "missingSettings": [
+        "Chat channels: meeting, living and dead chat, and who can read and send in each phase (the catalogue has no communication setting and SendChat has no effect).",
+        "Hidden roles: how many secret players, and whether they know each other (players says lobby size only; RoleDefs counts do not follow lobby size).",
+        "Task assignment counts for common, long and short lists, including shared common tasks.",
+        "What the dead do: spectate, leave, or keep playing as ghosts that pass through walls and still do tasks.",
+        "Ability target rules and kill distance, interaction distance, and two-player interactions (reactor).",
+        "A separate impostor vision radius and a per-player sight setting (vision is a module, not a setting, and is off on UEFN).",
+        "Meeting rules as one host-settings group (discussion and voting seconds, emergency meetings per player, confirm ejects, anonymous votes) rather than loose GameRules.tuning keys."
+      ]
+    }
   },
   "previous": {
-    "modelVersion": "1.0.0-draft",
+    "modelVersion": "1.1.0-draft",
     "score": 9,
-    "fitPercent": 93,
+    "fitPercent": 95,
     "verdict": "fits",
     "extensions": 0
   },
@@ -4427,10 +4537,17 @@
       "fitPercent": 91,
       "verdict": "fits",
       "extensions": 0
+    },
+    {
+      "modelVersion": "1.0.0-draft",
+      "score": 9,
+      "fitPercent": 93,
+      "verdict": "fits",
+      "extensions": 0
     }
   ],
   "checker": {
-    "modelVersion": "1.1.0-draft",
+    "modelVersion": "1.2.0-draft",
     "errors": [],
     "warnings": [
       {
@@ -4456,7 +4573,7 @@
       },
       {
         "rule": "ports",
-        "text": "UEFN cannot do different view of the world per player (fog of war) (needed by Line of sight); this game falls back: Everyone sees the whole lit ship: no crew or impostor sight radius, and the lights sabotage dims the ship for all players with one global post-process device. A venting impostor is hidden with Hide(), which is global anyway. Kills out of sight and the lights sabotage's main effect are lost.",
+        "text": "UEFN cannot do different view of the world per player (fog of war) (needed by Line of sight); this game falls back: Everyone sees the whole lit ship: no crew or impostor sight radius. The lights sabotage dims the ship for all players by switching the light_component on the ship's light entities off from Verse (a per-player darkening would need a post-process device per player, which Scene Graph has no component for). A venting impostor's character is hidden for everyone, which is all UEFN offers anyway. Kills out of sight and the lights sabotage's per-player effect are lost.",
         "ids": [
           "per-player-vision"
         ]
@@ -4502,6 +4619,14 @@
       },
       {
         "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
         "text": "In this game nothing reacts to EntityDespawned (from Entities).",
         "ids": [
           "entities",
@@ -4530,14 +4655,6 @@
         "ids": [
           "save",
           "WorldLoaded"
-        ]
-      },
-      {
-        "rule": "messages",
-        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
-        "ids": [
-          "attributes",
-          "EffectRemoved"
         ]
       },
       {
@@ -4578,6 +4695,14 @@
         "ids": [
           "motion",
           "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CellsRevealed (from Line of sight).",
+        "ids": [
+          "vision",
+          "CellsRevealed"
         ]
       },
       {
@@ -4711,13 +4836,19 @@
         "name": "Spawning things while playing",
         "by": "this game",
         "support": "partial"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
       }
     ],
     "usedSystems": 31,
-    "totalSystems": 69,
-    "usedPercent": 45,
+    "totalSystems": 81,
+    "usedPercent": 38,
     "usedModules": 18,
-    "totalModules": 56,
+    "totalModules": 68,
     "extensionCount": 0,
     "extensionSystems": 0,
     "scenarios": [
@@ -5192,8 +5323,30 @@
         "passed": true
       },
       {
-        "name": "Vents and kills to an impostor win, from the ActivateAbility command: blue enters a vent (a second vent press is refused by blockedBy in-vent), moves only along a link, and the kill pressed inside the vent is refused by blockedBy, so it spends no cooldown; blue climbs out and kills red at once (a body), then a kill on orange is refused while the 25 s cooldown runs; red cannot be killed twice, a fellow impostor cannot be killed, and killing green wins on living numbers. Every vent and kill effect is an AbilityDefs trigger narrowed by match (event.abilityId == def.abilityId): purple holds the same triggers and none of them fires, and the kill trigger does not fire on blue's vent presses",
+        "name": "Vents and kills (v1.2: Kill on an empty entity and on 'reactor', which the registry does not have, is refused before anything else happens, so no Died and no corpse) to an impostor win, from the ActivateAbility command: blue enters a vent (a second vent press is refused by blockedBy in-vent), moves only along a link, and the kill pressed inside the vent is refused by blockedBy, so it spends no cooldown; blue climbs out and kills red at once (a body), then a kill on orange is refused while the 25 s cooldown runs; red cannot be killed twice, a fellow impostor cannot be killed, and killing green wins on living numbers. Every vent and kill effect is an AbilityDefs trigger narrowed by match (event.abilityId == def.abilityId): purple holds the same triggers and none of them fires, and the kill trigger does not fire on blue's vent presses",
         "sent": [
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "",
+              "by": "blue",
+              "cause": "kill"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "reactor",
+              "by": "blue",
+              "cause": "kill"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
           {
             "link": "scenario",
             "send": "ActivateAbility",

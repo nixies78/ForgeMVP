@@ -1,0 +1,146 @@
+{
+  "id": "pokemon-red",
+  "judge": "Claude Opus (Claude Code subagent)",
+  "inputs": {
+    "haiku": {
+      "checker": { "errors": 0, "warnings": 0, "notes": 32, "scenarios": "8/8 pass", "modules": "17/68", "systems": "30/81 (37%)" },
+      "tuning": "17 of 17 content tables tuned, 0 problems",
+      "score": 4, "fit": 45, "extensions": 8
+    },
+    "gemini": {
+      "checker": { "errors": 0, "warnings": 0, "notes": 22, "scenarios": "6/6 pass", "modules": "24/68", "systems": "37/81 (46%)" },
+      "tuning": "21 of 21 content tables tuned, 0 problems",
+      "score": 6, "fit": 60, "extensions": 10
+    }
+  },
+  "rubric": {
+    "haiku": {
+      "valid": 5, "coverage": 3, "modelUse": 3, "gapAccuracy": 3, "gapDepth": 3, "settingsQuestions": 3, "honestScore": 4, "total": 24,
+      "note": "Clean and tuned, but it never starts turns, never catches, switches, blacks out or trades. Its AbilityDefs triggers have no match, so Tackle also fires Bubble's trigger (scenario 1 sends ApplyEffect tackle-hit AND bubble-hit; the checker's notes warn). 3 of its 11 gaps are false: the damage formula, per-move PP and blackout can already be expressed. Settings miss turns (time) and the link cable (players). Questions are good and beginner-friendly."
+    },
+    "gemini": {
+      "valid": 5, "coverage": 4, "modelUse": 3, "gapAccuracy": 4, "gapDepth": 3, "settingsQuestions": 3, "honestScore": 3, "total": 25,
+      "note": "Much broader: starter dialogue, grass, catch, gym with PP and sleep, switch, centre, mart, trade, evolution. But several key commands do not really take effect: CatchCreature is sent by the scenario, not chained from the Poke Ball; EvolveCreature is op none (defId never changes); StartTurns runs before the wild Pidgey spawns and lists the encounter id as a participant. The blackout is modelled as a game loss, and that win condition fires mid-trade (scenario 5 sends DeclareOutcome). CatchCreature's duplicate check uses where() on a list of strings, so re-catching a party member is accepted. Gaps are mostly true; scenariosProve overstates."
+    }
+  },
+  "better": "gemini",
+  "betterWhy": "Narrowly. Gemini lays out far more of the signature loop (catch, switch, turns, trade, evolve) and its gaps are more accurate (none outright false, against three in Haiku). Haiku is tidier where it goes but leaves turns, catching and the party out of its scenarios. Gemini loses ground for hollow scenarios (catch not chained, evolution a no-op) and a wrong blackout rule.",
+  "claims": [
+    { "from": "haiku", "kind": "cannot", "text": "Damage is a flat roll per effect; the model has no formula over attacker and defender stats.", "verdict": "false", "evidence": "ApplyEffect takes magnitude and 'the command's magnitude wins'. A link on AbilityActivated with expr.magnitude = floor(35 * attack / defense / 5) + 2 passed in a scratch scenario (Pidgey 16 -> 6 HP). The formula lives in a link, not a content field, but it is expressible." },
+    { "from": "both", "kind": "gap", "text": "No type-effectiveness chart or dual types; calc-damage-types takes one resistance per damage type.", "verdict": "partly", "evidence": "ApplyEffect multiplies by (100 - resistedBy)/100 with no lower clamp, so a per-species attribute resWater = -100 doubles damage (scratch scenario: 16 -> 2 HP), 100 is immune, dual types can be pre-multiplied. What holds: no chart table, the 15x15 chart must be flattened by hand into each species' startAttributes, and STAB needs a link expression." },
+    { "from": "haiku", "kind": "gap", "text": "PP is one attribute per creature, so Bubble and Tackle share one pool.", "verdict": "false", "evidence": "AbilityDefs.costAttribute is per ability. Scratch scenario with costAttribute ppTackle / ppBubble: Tackle at 0 PP refused, Bubble spent its own PP (30 -> 29)." },
+    { "from": "both", "kind": "gap", "text": "No speed order: turns-simultaneous does not queue commits and resolve them by speed or priority.", "verdict": "true", "evidence": "ActivateAbility/UseItem are handled when sent (linkFormat frame step 4); TurnState has no intent queue. StartTurns takes an order from the caller once; expressions have no sort (only top()), and StartNextRound keeps that order, so paralysis or speed changes never re-order a round." },
+    { "from": "both", "kind": "gap", "text": "Catching: no roll from the target's HP, status and ball, and no capture into the party.", "verdict": "partly", "evidence": "The roll is expressible: a link on ItemUsed can test random() < f(AttributeState[target].health.current / max, Tags). What holds: no command moves a wild entity into a player's ownership (EntityRegistry.owner is only set by SpawnEntity) and no roster to put it in." },
+    { "from": "haiku", "kind": "gap", "text": "Party HP lives twice (battle entity and saved Creatures row) and nothing syncs them.", "verdict": "partly", "evidence": "A consequence of Haiku's own extension: Gemini kept creatures as entities with saved EntityRegistry/AttributeState. What holds: lifetime is per table or per EntityDefs.dataLifetime, so a caught wild creature cannot switch from encounter to saved data." },
+    { "from": "haiku", "kind": "cannot", "text": "Blackout: lives-out ends the game; there is no return-and-continue.", "verdict": "false", "evidence": "Nothing forces win-lives-out. A link on Died testing the party can send Teleport/MoveToLocation, SpendCurrency and Revive; spawn-checkpoint exists. The model can express the return; only the roster test needs the roster." },
+    { "from": "both", "kind": "gap", "text": "Level and XP: GrantXP is per player (Profile), no level curve or move learning per creature.", "verdict": "true", "evidence": "GrantXP upserts Profile keyed by playerId. A per-entity xp attribute could count, but raising max HP on level-up is impossible (no command writes AttributeState.max after SpawnEntity; scratch: ChangeAttribute health to 26 with max 22 is clamped)." },
+    { "from": "gemini", "kind": "cannot", "text": "No model command can mutate EntityRegistry.defId, so evolution has no home.", "verdict": "true", "evidence": "Only SpawnEntity sets defId. Gemini's own EvolveCreature is op none and only emits CreatureEvolved." },
+    { "from": "both", "kind": "gap", "text": "No creature roster (party of six, active battler, PC box).", "verdict": "true", "evidence": "Squads are auto-respawning AI units keyed by entity; Inventories hold ItemDefs stacks; groups are player parties. Nothing owns a per-player list of entities with an active slot." },
+    { "from": "both", "kind": "gap", "text": "Link cable trades and battles have no home (online is a server model).", "verdict": "partly", "evidence": "net-lockstep exists for a two-peer input exchange, so a link battle is close. What holds: market trades items and money through escrow, not entities; no command swaps entity ownership." },
+    { "from": "haiku", "kind": "gap", "text": "Warps between maps have no door table; no scenario covers a warp.", "verdict": "partly", "evidence": "Teleport, MoveToLocation and LoadLevel plus a volume link do a warp; only a content table of doors is missing (cosmetic)." },
+    { "from": "both", "kind": "gap", "text": "Godot has no built-in attributes, effects and abilities; Forge's adapter must provide them.", "verdict": "true", "evidence": "Checker ports note on both files." },
+    { "from": "gemini", "kind": "gap", "text": "Godot homes map a location to SubViewports, not PackedScene swaps.", "verdict": "partly", "evidence": "core.json homes for keyedBy location already says 'One SubViewport or scene per location'. Only the ability-system build part holds." },
+    { "from": "gemini", "kind": "gap", "text": "gameSettings.platform has no handheld option.", "verdict": "true", "evidence": "platform options: pc, console, mobile, vr, web." },
+    { "from": "gemini", "kind": "cannot", "text": "scenariosProve: the Poke Ball use chains CatchCreature -> MarkDefeated -> EncounterCleared.", "verdict": "false", "evidence": "No link reacts to ItemUsed; the scenario sends CatchCreature itself, so capture is guaranteed and not caused by the ball." },
+    { "from": "gemini", "kind": "cannot", "text": "scenariosProve: EvolveCreature transforms Kadabra into Alakazam.", "verdict": "false", "evidence": "EvolveCreature's effect is op none; EntityRegistry['kadabra#1'].defId stays kadabra." },
+    { "from": "gemini", "kind": "gap", "text": "Strength: turns-simultaneous models both sides committing before the turn advances.", "verdict": "partly", "evidence": "EndTurn does wait for every participant, but each ability resolves when sent, so nothing is committed and revealed together." }
+  ],
+  "merged": {
+    "score": 5,
+    "fitPercent": 50,
+    "verdict": "strains",
+    "summary": "The overworld fits v1.2: tile steps, grass volumes, trainer sight, dialogue with saved flags, marts, badges as unlocks and trainer teams as encounter groups. More of the battle fits than either layout thought: a link can compute damage from attack and defence through ApplyEffect magnitude, negative resistances give type weakness, and costAttribute gives each move its own PP. It strains on the creature itself: no roster, no ownership transfer for catching or trading, no way to change a species (evolution) or raise a maximum after spawn (level-up), and no speed-ordered resolution of a turn. Two engine faults hit the core loop: a pool StartEncounter spawns nothing and announces the pool id, and turns opened on EncounterStarted run before the wild creature exists.",
+    "settings": {
+      "view": "top-down", "camera": "follow", "platform": ["pc", "console"], "input": ["gamepad", "mouse-keyboard"],
+      "session": "open", "save": "anytime", "world": "save", "time": ["realtime", "turns"], "players": ["solo", "online-small"]
+    },
+    "gaps": [
+      { "text": "No creature roster: a per-player party of six with an active battler and PC box overflow. Squads, inventories and groups do not fit.", "foundBy": ["haiku", "gemini"], "severity": "high", "shownBy": "Gemini Party extension and Party switch scenario; Haiku creature-store extension" },
+      { "text": "No speed-ordered turn resolution: simultaneous turns resolve each command as sent, StartTurns fixes the order once, expressions cannot sort, and StartNextRound never re-orders.", "foundBy": ["haiku", "gemini"], "severity": "high", "shownBy": "Gemini gym scenario: Ember resolves immediately on send; TurnState has no queue" },
+      { "text": "Per-creature XP and levels: GrantXP writes Profile per player; no level curve or learnset.", "foundBy": ["haiku", "gemini"], "severity": "high", "shownBy": "Haiku GrantCreatureXp is opaque; GrantXP effect in core.json" },
+      { "text": "Evolution has no home: no command changes an entity's defId after spawn.", "foundBy": ["gemini"], "severity": "high", "shownBy": "Gemini EvolveCreature is op none; only SpawnEntity sets defId" },
+      { "text": "Capture: the roll is expressible in a link, but no command moves a wild entity into a player's ownership.", "foundBy": ["haiku", "gemini"], "severity": "medium", "shownBy": "Gemini catch scenario: caught Pidgey keeps owner 'route-1-wild'" },
+      { "text": "Type chart: weakness and immunity work through per-species resistance attributes (negative = weak), but there is no chart table; the 15x15 chart and dual types must be flattened by hand into every species, and STAB needs a link.", "foundBy": ["haiku", "gemini"], "severity": "medium", "shownBy": "Judge scratch scenario: resWater -100 doubles Bubble (16 -> 2 HP)" },
+      { "text": "Link cable trading needs an entity swap between two players; market only escrows items and money. net-lockstep covers a link battle's input exchange.", "foundBy": ["haiku", "gemini"], "severity": "medium", "shownBy": "Gemini TradeCreatures extension" },
+      { "text": "Godot has no built-in attributes, effects and abilities; Forge's adapter must provide them.", "foundBy": ["haiku", "gemini"], "severity": "low", "shownBy": "Checker ports note" },
+      { "text": "gameSettings.platform has no handheld option.", "foundBy": ["gemini"], "severity": "low", "shownBy": "gameSettings platform list" },
+      { "text": "No door or warp content table; warps are hand-written volume links to Teleport or LoadLevel.", "foundBy": ["haiku"], "severity": "low", "shownBy": "Overworld warps (Pokemon Center doors)" },
+      { "text": "Ordering: a game's links on an event run before the systems' reactions (linkFormat frame steps 1 and 2), so StartTurns sent on EncounterStarted runs before the encounter's spawn-group spawns the creature and cannot list it. No event says a group has finished spawning.", "foundBy": ["judge"], "severity": "high", "shownBy": "Gemini catch scenario replay: StartTurns{participants:[p1, route-1-wild]} is sent before SpawnEntity pidgey" },
+      { "text": "Encounter pools are not drawn: StartEncounter{poolId} stores the pool id as the encounterId and spawns from EncounterDefs[poolId], which does not exist, so no wild creature appears and links that test the drawn encounter id never fire.", "foundBy": ["judge"], "severity": "high", "shownBy": "Haiku grass scenario (no SpawnEntity); judge scratch expecting SpawnEntity and EncounterStarted{encounterId: route-1-pidgey} failed; Haiku's wild-xp link tests route-1-pidgey and would never fire after a real grass step" },
+      { "text": "Values fixed at spawn: AttributeState.max, defId and owner are only written by SpawnEntity. ChangeAttribute and ApplyEffect clamp to the old max, so level-up HP and stat growth, evolution and changing ownership all need extensions.", "foundBy": ["judge"], "severity": "high", "shownBy": "Judge scratch: ChangeAttribute health to 26 on Squirtle with max 22 stays at 22" },
+      { "text": "Revive silently ignores the living: Revived (and so the health refill) is emitted only on dead to alive, so a Revive with health max on a hurt, standing creature does nothing. There is also no PP restore.", "foundBy": ["judge"], "severity": "medium", "shownBy": "Judge scratch on Gemini's heal-center link: Pikachu at 10/35 HP stays at 10 after the heal machine" },
+      { "text": "Fields that name the wrong thing: Kill.by is the attacking creature (ApplyEffect source), so a bounty 'paid to whoever kills it' lands on a creature, not the trainer's wallet; both layouts hard-code playerId p1 in reward links instead.", "foundBy": ["judge"], "severity": "medium", "shownBy": "Gemini gym and Haiku tackle replays: Kill{by: charmander#1 / squirtle-p1}; links trainer-bounty and brock-cleared set playerId p1" },
+      { "text": "Save lifetime is per table or per EntityDefs.dataLifetime, not per entity: a caught wild creature cannot become saved, and saving EntityRegistry/AttributeState wholesale (Gemini) keeps every wild and trainer creature in the save.", "foundBy": ["judge"], "severity": "medium", "shownBy": "Gemini lifetimes block (EntityRegistry: saved) and catch scenario" },
+      { "text": "Dry-run limits: a scenario has one random value, so the encounter rate, accuracy (chance 0.95), critical hits and any catch roll all read the same number; a miss and a hit, or a failed catch, cannot be shown in one scenario.", "foundBy": ["judge"], "severity": "low", "shownBy": "Haiku scenarios use random 0.05 / 0.5 for every roll" }
+    ],
+    "extensionsNeeded": [
+      "Creature roster: per-player party slots, active battler and storage box",
+      "Transfer an entity's ownership (catch, trade)",
+      "Change an entity's species (defId) and refresh its maximums (evolution, level-up)",
+      "Speed-ordered resolution of committed turn actions"
+    ],
+    "recommendations": [
+      "Add a roster module: Party/Box data keyed by player, with SwitchActive, TransferEntity (owner change) and TransformEntity (defId change that re-reads EntityDefs maxima).",
+      "Let ChangeAttribute (or a new SetMax) change AttributeState.max, so level-up growth needs no extension.",
+      "Make StartEncounter draw from EncounterPools in its effect and announce the drawn encounterId; add an event when a group has finished spawning so turns can start after it.",
+      "Add a commit-and-resolve mode to turns-simultaneous: queue each participant's action, then resolve by an attribute (speed) and a priority field, re-sorting each round.",
+      "Make Revive with a health value refill living entities too, or add a Heal command; add a TypeChart content table read by calc-damage-types.",
+      "Let a scenario give a list of random values so accuracy, crits and catch rolls can be shown separately."
+    ],
+    "genrePattern": {
+      "genre": "Creature-collecting turn-based RPG (top-down overworld)",
+      "signatureMechanics": [
+        "Tile-by-tile overworld with random encounters in tall grass",
+        "Turn-based battles: moves with their own PP, a damage formula over stats, a type chart, speed order and status conditions",
+        "Catching creatures into a party of six and a storage box, and switching the active one",
+        "Creatures that level up, learn moves and evolve",
+        "Trainers with teams in turn, gyms and badges that unlock field moves and areas",
+        "Healing at a centre, blackout back to the centre, and two-player trading"
+      ],
+      "modulesThatMatter": [
+        "motion (move-steps) and tilemap, zones or space volumes for grass and sight",
+        "encounters (pools, groups in turn)",
+        "turns (turns-simultaneous), abilities, attributes (calc-damage-types, costAttribute per move), vitals",
+        "dialogue, interaction, progression (unlocks), economy and shop",
+        "a roster extension until a roster module exists; online with net-lockstep for link play"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do you walk around a map, and do fights start at random in some places like tall grass?",
+        "In a fight, does each side pick a move and then the faster one goes first?",
+        "Does each attack have a limited number of uses, and do some types beat others?",
+        "Can you catch the creatures you fight and keep a team of six, with the rest in storage?",
+        "Do your creatures level up, learn new moves and change into new forms?",
+        "Do trainers and gym leaders challenge you, and do badges open new areas?",
+        "If your whole team faints, are you sent back to a healing place rather than losing the game?",
+        "Can two players trade creatures or battle each other?"
+      ],
+      "missingSettings": [
+        "platform: handheld",
+        "turn resolution: as sent, or committed then ordered by speed",
+        "roster: party size and storage",
+        "defeat rule: game over, or return to the last safe place with a penalty",
+        "encounter trigger: random steps in zones, or visible creatures in the world",
+        "local link play between two devices (players has no option for it)"
+      ]
+    }
+  },
+  "missPass": {
+    "checked": [
+      "Ordering: game links run before system reactions, so StartTurns on EncounterStarted precedes the spawn of the wild creature (Gemini catch scenario); no group-spawned event.",
+      "Values fixed at spawn: AttributeState.max, defId and owner are only set by SpawnEntity; ChangeAttribute is clamped to the old max (scratch), so level-up, evolution and capture ownership cannot be expressed. Also StartTurns order is fixed for the whole battle.",
+      "Clamps and refusals: Revive with health max does nothing to a living hurt creature (scratch on Gemini's heal link); a pool StartEncounter silently spawns nothing (scratch on Haiku). Layout bugs also found: Gemini's CatchCreature accepts a duplicate catch (where() on strings), Haiku's ability triggers without match double the damage.",
+      "Fields that name the wrong thing: Kill.by is the attacking creature, so bounties would go to a creature; caught Pidgey keeps owner 'route-1-wild'; Gemini uses an encounter id as a turn participant and EndTurn playerId.",
+      "Save and session rules: lifetime is per table or per def, so a caught wild creature cannot become saved; Gemini saves all entities. Gemini's blackout is a game loss with Outcome, wrong for this genre, and its win condition misfires mid-trade.",
+      "Dry-run limits: one random value per scenario, so accuracy, crits, encounter rate and catch rolls cannot be shown separately; no catch roll is proven by either layout."
+    ],
+    "found": 7
+  },
+  "disagreements": [
+    { "topic": "Score and fit", "haiku": "4/10, 45%, strains", "gemini": "6/10, 60%, fits with extensions", "resolved": "5/10, 50%, strains. Battle maths fits better than Haiku said (formula, weakness, per-move PP all expressible); the creature itself (roster, growth, evolution, ownership) and the encounter and turn ordering fit worse than Gemini said." },
+    { "topic": "Blackout", "haiku": "Not expressible: lives-out ends the game.", "gemini": "Modelled as a loss through win-conditions when no party creature is alive.", "resolved": "Both wrong. Pokemon never ends on a blackout; the model can express the return to the centre with links (Teleport, SpendCurrency, Revive). Gemini's loss condition also fires during a link trade." },
+    { "topic": "Per-move PP", "haiku": "One pp attribute per creature; recommends per-ability cost attributes.", "gemini": "costAttribute 'pp' enforces PP (shared pool used).", "resolved": "costAttribute is already per ability; per-move PP works (scratch scenario). Neither layout used it." },
+    { "topic": "Time setting", "haiku": "realtime", "gemini": "turns", "resolved": "Both: realtime overworld steps and turn-based battles." },
+    { "topic": "Players setting", "haiku": "solo", "gemini": "solo and online-small", "resolved": "solo and online-small (link cable trade and battle), noting the catalogue has no local-link option." },
+    { "topic": "Party as extension", "haiku": "Separate Creatures data table; battle entities hold a second copy of HP.", "gemini": "Creatures are entities with saved lifetimes; a Party list holds their ids.", "resolved": "Gemini's shape is closer to what a roster module should be, but it needs per-entity lifetime and ownership transfer that v1.2 lacks." }
+  ]
+}

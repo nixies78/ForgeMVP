@@ -1,0 +1,5179 @@
+{
+  "id": "genshin-impact",
+  "name": "Genshin Impact",
+  "type": "Open-world action RPG: elemental party combat, gacha characters",
+  "preset": "adventure_rpg",
+  "engine": "unity",
+  "players": "1-4 (solo, or co-op with up to four players)",
+  "round": "wave-2",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 2)"
+  },
+  "summary": "An open world of authored regions streamed in chunks; one player switches among a party of three characters whose skills and bursts apply elemental auras that react (vaporize, electro-charged); burst costs energy that normal hits build; a wish banner with pity sends one pull to a pool; resin regenerates in real time and is spent on domains that lock out per week; quests pay primogems.",
+  "settings": {
+    "view": "third-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console",
+      "mobile"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "session": "open",
+    "save": "server",
+    "world": "save",
+    "time": [
+      "realtime",
+      "real-world"
+    ],
+    "players": [
+      "solo",
+      "online-small"
+    ]
+  },
+  "modules": [
+    "motion",
+    "combat",
+    "ai",
+    "pathfinding",
+    "spawning",
+    "offers",
+    "shop",
+    "economy",
+    "levels",
+    "instances",
+    "resets",
+    "tallies",
+    "progression",
+    "objectives",
+    "procgen",
+    "online"
+  ],
+  "strategies": [
+    "move-character",
+    "calc-damage-types",
+    "spawn-checkpoint",
+    "net-authoritative"
+  ],
+  "ruleSettings": {
+    "calc-damage-types": {
+      "types": "pyro, hydro, electro and physical; each element is resisted by its own resistance attribute (resPyro, resHydro, resElectro)"
+    }
+  },
+  "lifetimes": {
+    "Tallies": "saved"
+  },
+  "needs": [],
+  "tags": {},
+  "links": [
+    {
+      "id": "hit-damage",
+      "on": "AbilityActivated",
+      "forEach": "default(AbilityDefs[event.abilityId].effects, [])",
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "item",
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "line": "Each effect the ability names is applied to its target when the ability is activated (skills and bursts emit no Hit of their own)."
+    },
+    {
+      "id": "energy-on-hit",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "Tags",
+          "AbilityDefs",
+          "GameRules"
+        ],
+        "test": "hasTag(event.entityId, 'character') and (has(AbilityDefs[event.abilityId].tags, 'attack') or has(AbilityDefs[event.abilityId].tags, 'skill'))"
+      },
+      "send": "ChangeAttribute",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "set": {
+        "attribute": "energy",
+        "source": "hit"
+      },
+      "expr": {
+        "by": "GameRules.tuning.energyPerHit"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "A character's normal attack or skill builds energy for its burst (ChangeAttribute clamps it at the maximum)."
+    },
+    {
+      "id": "aura-pyro",
+      "on": "AbilityActivated",
+      "let": {
+        "el": "default(EffectDefs[first(default(AbilityDefs[event.abilityId].effects, []))].damageType, 'physical')"
+      },
+      "if": {
+        "reads": [
+          "EffectDefs",
+          "AbilityDefs",
+          "ActiveEffects"
+        ],
+        "test": "el == 'pyro' and not exists(ActiveEffects['auraHydro'][event.target])"
+      },
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "auraPyro"
+      },
+      "map": {
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "order": 3,
+      "line": "A pyro hit leaves a pyro aura unless a hydro aura is there to react with (it is then consumed by the reaction link)."
+    },
+    {
+      "id": "aura-hydro",
+      "on": "AbilityActivated",
+      "let": {
+        "el": "default(EffectDefs[first(default(AbilityDefs[event.abilityId].effects, []))].damageType, 'physical')"
+      },
+      "if": {
+        "reads": [
+          "EffectDefs",
+          "AbilityDefs",
+          "ActiveEffects"
+        ],
+        "test": "el == 'hydro' and not exists(ActiveEffects['auraPyro'][event.target]) and not exists(ActiveEffects['auraElectro'][event.target])"
+      },
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "auraHydro"
+      },
+      "map": {
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "order": 3,
+      "line": "A hydro hit leaves a hydro aura unless pyro or electro is there to react with."
+    },
+    {
+      "id": "aura-electro",
+      "on": "AbilityActivated",
+      "let": {
+        "el": "default(EffectDefs[first(default(AbilityDefs[event.abilityId].effects, []))].damageType, 'physical')"
+      },
+      "if": {
+        "reads": [
+          "EffectDefs",
+          "AbilityDefs",
+          "ActiveEffects"
+        ],
+        "test": "el == 'electro' and not exists(ActiveEffects['auraHydro'][event.target])"
+      },
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "auraElectro"
+      },
+      "map": {
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "order": 3,
+      "line": "An electro hit leaves an electro aura unless a hydro aura is there to react with."
+    },
+    {
+      "id": "vaporize-from-pyro",
+      "on": "AbilityActivated",
+      "let": {
+        "el": "default(EffectDefs[first(default(AbilityDefs[event.abilityId].effects, []))].damageType, 'physical')"
+      },
+      "if": {
+        "reads": [
+          "EffectDefs",
+          "AbilityDefs",
+          "ActiveEffects"
+        ],
+        "test": "el == 'pyro' and exists(ActiveEffects['auraHydro'][event.target])"
+      },
+      "sends": [
+        {
+          "send": "RemoveEffect",
+          "set": {
+            "effectId": "auraHydro"
+          },
+          "map": {
+            "target": "event.target"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "vaporize"
+          },
+          "map": {
+            "target": "event.target",
+            "source": "event.entityId"
+          }
+        }
+      ],
+      "copy": false,
+      "order": 4,
+      "line": "Pyro on hydro: both auras are consumed and the vaporize bonus is applied."
+    },
+    {
+      "id": "vaporize-from-hydro",
+      "on": "AbilityActivated",
+      "let": {
+        "el": "default(EffectDefs[first(default(AbilityDefs[event.abilityId].effects, []))].damageType, 'physical')"
+      },
+      "if": {
+        "reads": [
+          "EffectDefs",
+          "AbilityDefs",
+          "ActiveEffects"
+        ],
+        "test": "el == 'hydro' and exists(ActiveEffects['auraPyro'][event.target])"
+      },
+      "sends": [
+        {
+          "send": "RemoveEffect",
+          "set": {
+            "effectId": "auraPyro"
+          },
+          "map": {
+            "target": "event.target"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "vaporize"
+          },
+          "map": {
+            "target": "event.target",
+            "source": "event.entityId"
+          }
+        }
+      ],
+      "copy": false,
+      "order": 4,
+      "line": "Hydro on pyro: the same vaporize reaction, the other way round."
+    },
+    {
+      "id": "electro-charged-from-electro",
+      "on": "AbilityActivated",
+      "let": {
+        "el": "default(EffectDefs[first(default(AbilityDefs[event.abilityId].effects, []))].damageType, 'physical')"
+      },
+      "if": {
+        "reads": [
+          "EffectDefs",
+          "AbilityDefs",
+          "ActiveEffects"
+        ],
+        "test": "el == 'electro' and exists(ActiveEffects['auraHydro'][event.target])"
+      },
+      "sends": [
+        {
+          "send": "RemoveEffect",
+          "set": {
+            "effectId": "auraHydro"
+          },
+          "map": {
+            "target": "event.target"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "electroCharged"
+          },
+          "map": {
+            "target": "event.target",
+            "source": "event.entityId"
+          }
+        }
+      ],
+      "copy": false,
+      "order": 4,
+      "line": "Electro on hydro: electro-charged, which spreads to everything within the effect's radius."
+    },
+    {
+      "id": "electro-charged-from-hydro",
+      "on": "AbilityActivated",
+      "let": {
+        "el": "default(EffectDefs[first(default(AbilityDefs[event.abilityId].effects, []))].damageType, 'physical')"
+      },
+      "if": {
+        "reads": [
+          "EffectDefs",
+          "AbilityDefs",
+          "ActiveEffects"
+        ],
+        "test": "el == 'hydro' and exists(ActiveEffects['auraElectro'][event.target])"
+      },
+      "sends": [
+        {
+          "send": "RemoveEffect",
+          "set": {
+            "effectId": "auraElectro"
+          },
+          "map": {
+            "target": "event.target"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "electroCharged"
+          },
+          "map": {
+            "target": "event.target",
+            "source": "event.entityId"
+          }
+        }
+      ],
+      "copy": false,
+      "order": 4,
+      "line": "Hydro on electro: electro-charged, the other way round."
+    },
+    {
+      "id": "pity-tally",
+      "on": "Purchased",
+      "if": {
+        "reads": [],
+        "test": "event.offerId == 'wish-single'"
+      },
+      "send": "AddTally",
+      "set": {
+        "name": "pity",
+        "amount": 1
+      },
+      "map": {
+        "for": "event.playerId"
+      },
+      "copy": false,
+      "order": 2,
+      "line": "Each single wish counts toward the pity counter for the player."
+    },
+    {
+      "id": "wish-pool",
+      "on": "Purchased",
+      "if": {
+        "reads": [
+          "Tallies",
+          "GameRules"
+        ],
+        "test": "event.offerId == 'wish-single'"
+      },
+      "send": "MakeOffer",
+      "set": {
+        "count": 1
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "expr": {
+        "poolId": "if(default(Tallies[event.playerId]['pity'].value, 0) >= GameRules.tuning.pityAt, 'wish-guaranteed', 'wish-standard')"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "A wish draws from the guaranteed pool on the pull that reaches pity, otherwise from the standard pool."
+    },
+    {
+      "id": "pity-reset",
+      "on": "OfferPicked",
+      "if": {
+        "reads": [],
+        "test": "event.kind == 'unlock' and event.reward in ['char-hydro', 'char-electro']"
+      },
+      "send": "SetTally",
+      "set": {
+        "name": "pity"
+      },
+      "map": {
+        "for": "event.playerId"
+      },
+      "expr": {
+        "value": "0"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Taking a five-star character resets pity."
+    },
+    {
+      "id": "resin-start",
+      "on": "RoundStarted",
+      "forEach": "player",
+      "send": "StartTimer",
+      "set": {
+        "name": "resin",
+        "clock": "real"
+      },
+      "map": {
+        "for": "row.playerId"
+      },
+      "expr": {
+        "seconds": "GameRules.tuning.resinSeconds",
+        "every": "GameRules.tuning.resinSeconds"
+      },
+      "copy": false,
+      "order": 1,
+      "line": "Each player's resin timer runs on real time and starts again every regeneration period."
+    },
+    {
+      "id": "resin-regen",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [
+          "Wallets",
+          "CurrencyDefs"
+        ],
+        "test": "event.name == 'resin' and default(Wallets[event.for]['resin'].amount, 0) < CurrencyDefs['resin'].max"
+      },
+      "send": "GrantCurrency",
+      "set": {
+        "currency": "resin",
+        "amount": 1
+      },
+      "map": {
+        "playerId": "event.for"
+      },
+      "copy": false,
+      "line": "Each regeneration period adds one resin, up to the resin cap."
+    },
+    {
+      "id": "resets-start",
+      "on": "RoundStarted",
+      "send": "StartResets",
+      "copy": false,
+      "order": 2,
+      "line": "Daily and weekly resets start on the real-world clock."
+    },
+    {
+      "id": "switch-weapon",
+      "on": "ControlSwitched",
+      "send": "EquipWeapon",
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "expr": {
+        "weaponId": "EntityDefs[EntityRegistry[event.to].defId].startLoadout.weapon"
+      },
+      "if": {
+        "reads": [
+          "EntityDefs",
+          "EntityRegistry"
+        ],
+        "test": "true"
+      },
+      "copy": false,
+      "line": "Switching to a character brings out that character's weapon."
+    },
+    {
+      "id": "quest-reward",
+      "on": "ObjectiveCompleted",
+      "send": "GrantCurrency",
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "expr": {
+        "currency": "ObjectiveDefs[event.objectiveId].reward.currency",
+        "amount": "ObjectiveDefs[event.objectiveId].reward.amount"
+      },
+      "copy": false,
+      "line": "A finished quest pays its reward."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Vaporize: the pyro character's skill lands on a hilichurl carrying a hydro aura. The hit applies its pyro damage (resisted by the 10% pyro resistance), the reaction consumes the hydro aura and applies the vaporize bonus, and no pyro aura is left behind.",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Traveler",
+            "ready": true,
+            "connected": true,
+            "location": "mondstadt",
+            "entityId": "char-pyro"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "char-pyro",
+            "tags": [
+              "player",
+              "character"
+            ]
+          },
+          {
+            "entityId": "hil-1",
+            "tags": [
+              "enemy"
+            ]
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "char-pyro",
+            "defId": "char-pyro",
+            "owner": "p1"
+          },
+          {
+            "entityId": "hil-1",
+            "defId": "hilichurl",
+            "owner": ""
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "char-pyro",
+            "abilityId": "skill-pyro",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "hil-1",
+            "attribute": "health",
+            "base": 4000,
+            "current": 4000,
+            "max": 4000
+          },
+          {
+            "entityId": "hil-1",
+            "attribute": "resPyro",
+            "base": 10,
+            "current": 10,
+            "max": 90
+          }
+        ],
+        "ActiveEffects": [
+          {
+            "effectId": "auraHydro",
+            "target": "hil-1",
+            "source": "char-hydro",
+            "endsAt": 10,
+            "stacks": 1,
+            "magnitude": 0,
+            "applied": 0
+          }
+        ],
+        "Loadouts": [
+          {
+            "playerId": "p1",
+            "slots": [],
+            "equipped": "pyro-sword"
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0
+        },
+        "AbilityDefs": [
+          {
+            "abilityId": "attack",
+            "cost": 0,
+            "cooldown": 0,
+            "effects": [
+              "normalHit"
+            ],
+            "tags": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "skill-pyro",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "pyroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "skill-hydro",
+            "cost": 0,
+            "cooldown": 5,
+            "effects": [
+              "hydroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "skill-electro",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "electroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "burst-pyro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "pyroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          },
+          {
+            "abilityId": "burst-hydro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "hydroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          },
+          {
+            "abilityId": "burst-electro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "electroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "normalHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 200,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "pyroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 500,
+            "damageType": "pyro",
+            "resistedBy": "resPyro"
+          },
+          {
+            "effectId": "hydroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 450,
+            "damageType": "hydro",
+            "resistedBy": "resHydro"
+          },
+          {
+            "effectId": "electroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 480,
+            "damageType": "electro",
+            "resistedBy": "resElectro"
+          },
+          {
+            "effectId": "pyroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 900,
+            "damageType": "pyro",
+            "resistedBy": "resPyro"
+          },
+          {
+            "effectId": "hydroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 820,
+            "damageType": "hydro",
+            "resistedBy": "resHydro"
+          },
+          {
+            "effectId": "electroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 850,
+            "damageType": "electro",
+            "resistedBy": "resElectro"
+          },
+          {
+            "effectId": "auraPyro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "pyro"
+          },
+          {
+            "effectId": "auraHydro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "hydro"
+          },
+          {
+            "effectId": "auraElectro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "electro"
+          },
+          {
+            "effectId": "vaporize",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 250,
+            "damageType": "pyro"
+          },
+          {
+            "effectId": "electroCharged",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 300,
+            "damageType": "electro",
+            "radius": 3
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "char-pyro",
+            "prefab": "char_pyro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 12000,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-pyro",
+              "burst-pyro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "pyro-sword"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "char-hydro",
+            "prefab": "char_hydro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 11000,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-hydro",
+              "burst-hydro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "hydro-catalyst"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "char-electro",
+            "prefab": "char_electro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 10500,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-electro",
+              "burst-electro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "electro-bow"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "hilichurl",
+            "prefab": "hilichurl",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 4000,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [],
+            "movementProfile": "hilichurl"
+          },
+          {
+            "defId": "hydro-slime",
+            "prefab": "hydro_slime",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 2500,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [],
+            "movementProfile": "slime"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "pyro-sword",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "melee"
+          },
+          {
+            "weaponId": "hydro-catalyst",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "electro-bow",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "ranged"
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "lives": 1,
+            "respawnSeconds": 0,
+            "teamCount": 1,
+            "seed": 0,
+            "defaultRole": "",
+            "tuning": {
+              "pityAt": 89,
+              "energyPerHit": 2,
+              "resinSeconds": 480
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "primogems",
+            "start": 1600,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "resin",
+            "start": 160,
+            "max": 200,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "mora",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "wish-single",
+            "sells": "wish-ticket",
+            "price": {
+              "amount": 160,
+              "currency": "primogems"
+            },
+            "stock": 999,
+            "restocks": "never",
+            "currency": "primogems",
+            "kind": "item"
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "wish-standard",
+            "entries": [
+              {
+                "reward": "char-hydro",
+                "kind": "unlock",
+                "weight": 6,
+                "rarity": "5",
+                "slot": ""
+              },
+              {
+                "reward": "char-electro",
+                "kind": "unlock",
+                "weight": 6,
+                "rarity": "5",
+                "slot": ""
+              },
+              {
+                "reward": "char-4star",
+                "kind": "unlock",
+                "weight": 51,
+                "rarity": "4",
+                "slot": ""
+              },
+              {
+                "reward": "mora",
+                "kind": "currency",
+                "weight": 937,
+                "amount": 500,
+                "rarity": "3",
+                "slot": ""
+              }
+            ]
+          },
+          {
+            "poolId": "wish-guaranteed",
+            "entries": [
+              {
+                "reward": "char-hydro",
+                "kind": "unlock",
+                "weight": 1,
+                "rarity": "5",
+                "slot": ""
+              }
+            ]
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "first-steps",
+            "counts": {
+              "event": "AbilityActivated",
+              "target": "the first attack on an enemy"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "reward": {
+              "currency": "primogems",
+              "amount": 160
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "char-pyro",
+            "abilityId": "skill-pyro",
+            "target": "hil-1",
+            "frame": 0
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "char-pyro",
+            "abilityId": "skill-pyro"
+          }
+        },
+        {
+          "id": "EffectRemoved",
+          "payload": {
+            "effectId": "auraHydro",
+            "target": "hil-1"
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "vaporize",
+            "target": "hil-1"
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "pyroSkill",
+            "target": "hil-1"
+          }
+        }
+      ],
+      "expectState": [
+        "not exists(ActiveEffects['auraHydro']['hil-1'])",
+        "not exists(ActiveEffects['auraPyro']['hil-1'])",
+        "AttributeState['hil-1']['health'].current < 4000"
+      ]
+    },
+    {
+      "name": "Party switch and burst energy: the pyro character's burst is refused with 30 energy (it needs 40). The player switches to the electro character, whose weapon comes out, and its normal attack builds its own energy by 2 while the pyro character's energy stays at 30.",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Traveler",
+            "ready": true,
+            "connected": true,
+            "location": "mondstadt",
+            "entityId": "char-pyro"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "char-pyro",
+            "tags": [
+              "player",
+              "character"
+            ]
+          },
+          {
+            "entityId": "char-electro",
+            "tags": [
+              "character"
+            ]
+          },
+          {
+            "entityId": "hil-1",
+            "tags": [
+              "enemy"
+            ]
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "char-pyro",
+            "defId": "char-pyro",
+            "owner": "p1"
+          },
+          {
+            "entityId": "char-electro",
+            "defId": "char-electro",
+            "owner": "p1"
+          },
+          {
+            "entityId": "hil-1",
+            "defId": "hilichurl",
+            "owner": ""
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "char-pyro",
+            "abilityId": "attack",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "char-pyro",
+            "abilityId": "burst-pyro",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "char-electro",
+            "abilityId": "attack",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "char-pyro",
+            "attribute": "energy",
+            "base": 30,
+            "current": 30,
+            "max": 100
+          },
+          {
+            "entityId": "char-electro",
+            "attribute": "energy",
+            "base": 0,
+            "current": 0,
+            "max": 100
+          },
+          {
+            "entityId": "hil-1",
+            "attribute": "health",
+            "base": 4000,
+            "current": 4000,
+            "max": 4000
+          }
+        ],
+        "Loadouts": [
+          {
+            "playerId": "p1",
+            "slots": [],
+            "equipped": "pyro-sword"
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0
+        },
+        "AbilityDefs": [
+          {
+            "abilityId": "attack",
+            "cost": 0,
+            "cooldown": 0,
+            "effects": [
+              "normalHit"
+            ],
+            "tags": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "skill-pyro",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "pyroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "skill-hydro",
+            "cost": 0,
+            "cooldown": 5,
+            "effects": [
+              "hydroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "skill-electro",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "electroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "burst-pyro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "pyroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          },
+          {
+            "abilityId": "burst-hydro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "hydroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          },
+          {
+            "abilityId": "burst-electro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "electroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "normalHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 200,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "pyroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 500,
+            "damageType": "pyro",
+            "resistedBy": "resPyro"
+          },
+          {
+            "effectId": "hydroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 450,
+            "damageType": "hydro",
+            "resistedBy": "resHydro"
+          },
+          {
+            "effectId": "electroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 480,
+            "damageType": "electro",
+            "resistedBy": "resElectro"
+          },
+          {
+            "effectId": "pyroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 900,
+            "damageType": "pyro",
+            "resistedBy": "resPyro"
+          },
+          {
+            "effectId": "hydroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 820,
+            "damageType": "hydro",
+            "resistedBy": "resHydro"
+          },
+          {
+            "effectId": "electroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 850,
+            "damageType": "electro",
+            "resistedBy": "resElectro"
+          },
+          {
+            "effectId": "auraPyro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "pyro"
+          },
+          {
+            "effectId": "auraHydro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "hydro"
+          },
+          {
+            "effectId": "auraElectro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "electro"
+          },
+          {
+            "effectId": "vaporize",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 250,
+            "damageType": "pyro"
+          },
+          {
+            "effectId": "electroCharged",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 300,
+            "damageType": "electro",
+            "radius": 3
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "char-pyro",
+            "prefab": "char_pyro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 12000,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-pyro",
+              "burst-pyro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "pyro-sword"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "char-hydro",
+            "prefab": "char_hydro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 11000,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-hydro",
+              "burst-hydro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "hydro-catalyst"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "char-electro",
+            "prefab": "char_electro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 10500,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-electro",
+              "burst-electro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "electro-bow"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "hilichurl",
+            "prefab": "hilichurl",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 4000,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [],
+            "movementProfile": "hilichurl"
+          },
+          {
+            "defId": "hydro-slime",
+            "prefab": "hydro_slime",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 2500,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [],
+            "movementProfile": "slime"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "pyro-sword",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "melee"
+          },
+          {
+            "weaponId": "hydro-catalyst",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "electro-bow",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "ranged"
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "lives": 1,
+            "respawnSeconds": 0,
+            "teamCount": 1,
+            "seed": 0,
+            "defaultRole": "",
+            "tuning": {
+              "pityAt": 89,
+              "energyPerHit": 2,
+              "resinSeconds": 480
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "primogems",
+            "start": 1600,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "resin",
+            "start": 160,
+            "max": 200,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "mora",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "wish-single",
+            "sells": "wish-ticket",
+            "price": {
+              "amount": 160,
+              "currency": "primogems"
+            },
+            "stock": 999,
+            "restocks": "never",
+            "currency": "primogems",
+            "kind": "item"
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "wish-standard",
+            "entries": [
+              {
+                "reward": "char-hydro",
+                "kind": "unlock",
+                "weight": 6,
+                "rarity": "5",
+                "slot": ""
+              },
+              {
+                "reward": "char-electro",
+                "kind": "unlock",
+                "weight": 6,
+                "rarity": "5",
+                "slot": ""
+              },
+              {
+                "reward": "char-4star",
+                "kind": "unlock",
+                "weight": 51,
+                "rarity": "4",
+                "slot": ""
+              },
+              {
+                "reward": "mora",
+                "kind": "currency",
+                "weight": 937,
+                "amount": 500,
+                "rarity": "3",
+                "slot": ""
+              }
+            ]
+          },
+          {
+            "poolId": "wish-guaranteed",
+            "entries": [
+              {
+                "reward": "char-hydro",
+                "kind": "unlock",
+                "weight": 1,
+                "rarity": "5",
+                "slot": ""
+              }
+            ]
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "first-steps",
+            "counts": {
+              "event": "AbilityActivated",
+              "target": "the first attack on an enemy"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "reward": {
+              "currency": "primogems",
+              "amount": 160
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "char-pyro",
+            "abilityId": "burst-pyro",
+            "target": "hil-1",
+            "frame": 0
+          }
+        },
+        {
+          "send": "SwitchControl",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "char-electro",
+            "frame": 1
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "char-electro",
+            "abilityId": "attack",
+            "target": "hil-1",
+            "frame": 2
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "char-pyro",
+            "abilityId": "burst-pyro"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ControlSwitched",
+          "payload": {
+            "playerId": "p1",
+            "to": "char-electro"
+          }
+        },
+        {
+          "id": "WeaponEquipped",
+          "payload": {
+            "playerId": "p1",
+            "weaponId": "electro-bow"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "hil-1",
+            "attribute": "health"
+          }
+        }
+      ],
+      "expectState": [
+        "Players['p1'].entityId == 'char-electro'",
+        "Loadouts['p1'].equipped == 'electro-bow'",
+        "AttributeState['char-electro']['energy'].current == 2",
+        "AttributeState['char-pyro']['energy'].current == 30"
+      ]
+    },
+    {
+      "name": "Wish pity: a player at 89 pulls the single wish. The pull reaches pity, so it draws from the guaranteed pool (one featured five-star), the player takes the offer, and pity resets to 0; 160 primogems are spent.",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Traveler",
+            "ready": true,
+            "connected": true,
+            "location": "mondstadt",
+            "entityId": ""
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "primogems",
+            "amount": 1600
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "pity",
+            "value": 89,
+            "previous": 88,
+            "timerStartedAt": 0
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0
+        },
+        "AbilityDefs": [
+          {
+            "abilityId": "attack",
+            "cost": 0,
+            "cooldown": 0,
+            "effects": [
+              "normalHit"
+            ],
+            "tags": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "skill-pyro",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "pyroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "skill-hydro",
+            "cost": 0,
+            "cooldown": 5,
+            "effects": [
+              "hydroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "skill-electro",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "electroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "burst-pyro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "pyroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          },
+          {
+            "abilityId": "burst-hydro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "hydroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          },
+          {
+            "abilityId": "burst-electro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "electroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "normalHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 200,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "pyroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 500,
+            "damageType": "pyro",
+            "resistedBy": "resPyro"
+          },
+          {
+            "effectId": "hydroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 450,
+            "damageType": "hydro",
+            "resistedBy": "resHydro"
+          },
+          {
+            "effectId": "electroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 480,
+            "damageType": "electro",
+            "resistedBy": "resElectro"
+          },
+          {
+            "effectId": "pyroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 900,
+            "damageType": "pyro",
+            "resistedBy": "resPyro"
+          },
+          {
+            "effectId": "hydroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 820,
+            "damageType": "hydro",
+            "resistedBy": "resHydro"
+          },
+          {
+            "effectId": "electroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 850,
+            "damageType": "electro",
+            "resistedBy": "resElectro"
+          },
+          {
+            "effectId": "auraPyro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "pyro"
+          },
+          {
+            "effectId": "auraHydro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "hydro"
+          },
+          {
+            "effectId": "auraElectro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "electro"
+          },
+          {
+            "effectId": "vaporize",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 250,
+            "damageType": "pyro"
+          },
+          {
+            "effectId": "electroCharged",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 300,
+            "damageType": "electro",
+            "radius": 3
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "char-pyro",
+            "prefab": "char_pyro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 12000,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-pyro",
+              "burst-pyro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "pyro-sword"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "char-hydro",
+            "prefab": "char_hydro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 11000,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-hydro",
+              "burst-hydro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "hydro-catalyst"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "char-electro",
+            "prefab": "char_electro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 10500,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-electro",
+              "burst-electro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "electro-bow"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "hilichurl",
+            "prefab": "hilichurl",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 4000,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [],
+            "movementProfile": "hilichurl"
+          },
+          {
+            "defId": "hydro-slime",
+            "prefab": "hydro_slime",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 2500,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [],
+            "movementProfile": "slime"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "pyro-sword",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "melee"
+          },
+          {
+            "weaponId": "hydro-catalyst",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "electro-bow",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "ranged"
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "lives": 1,
+            "respawnSeconds": 0,
+            "teamCount": 1,
+            "seed": 0,
+            "defaultRole": "",
+            "tuning": {
+              "pityAt": 89,
+              "energyPerHit": 2,
+              "resinSeconds": 480
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "primogems",
+            "start": 1600,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "resin",
+            "start": 160,
+            "max": 200,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "mora",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "wish-single",
+            "sells": "wish-ticket",
+            "price": {
+              "amount": 160,
+              "currency": "primogems"
+            },
+            "stock": 999,
+            "restocks": "never",
+            "currency": "primogems",
+            "kind": "item"
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "wish-standard",
+            "entries": [
+              {
+                "reward": "char-hydro",
+                "kind": "unlock",
+                "weight": 6,
+                "rarity": "5",
+                "slot": ""
+              },
+              {
+                "reward": "char-electro",
+                "kind": "unlock",
+                "weight": 6,
+                "rarity": "5",
+                "slot": ""
+              },
+              {
+                "reward": "char-4star",
+                "kind": "unlock",
+                "weight": 51,
+                "rarity": "4",
+                "slot": ""
+              },
+              {
+                "reward": "mora",
+                "kind": "currency",
+                "weight": 937,
+                "amount": 500,
+                "rarity": "3",
+                "slot": ""
+              }
+            ]
+          },
+          {
+            "poolId": "wish-guaranteed",
+            "entries": [
+              {
+                "reward": "char-hydro",
+                "kind": "unlock",
+                "weight": 1,
+                "rarity": "5",
+                "slot": ""
+              }
+            ]
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "first-steps",
+            "counts": {
+              "event": "AbilityActivated",
+              "target": "the first attack on an enemy"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "reward": {
+              "currency": "primogems",
+              "amount": 160
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "wish-single"
+          }
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "wish-guaranteed#1",
+            "choice": "char-hydro"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "wish-single"
+          }
+        },
+        {
+          "id": "OfferMade",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "OfferPicked",
+          "payload": {
+            "playerId": "p1",
+            "reward": "char-hydro",
+            "kind": "unlock"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['primogems'].amount == 1440",
+        "Tallies['p1']['pity'].value == 0"
+      ]
+    },
+    {
+      "name": "Resin: a player starts the round with 160 resin; the real-time regeneration timer adds one resin every 480 real seconds, so after 960 seconds the player has 162. Spending 40 for a domain run works, and a 200-resin spend is refused.",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Traveler",
+            "ready": true,
+            "connected": true,
+            "location": "mondstadt",
+            "entityId": ""
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "resin",
+            "amount": 160
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0
+        },
+        "AbilityDefs": [
+          {
+            "abilityId": "attack",
+            "cost": 0,
+            "cooldown": 0,
+            "effects": [
+              "normalHit"
+            ],
+            "tags": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "skill-pyro",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "pyroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "skill-hydro",
+            "cost": 0,
+            "cooldown": 5,
+            "effects": [
+              "hydroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "skill-electro",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "electroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "burst-pyro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "pyroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          },
+          {
+            "abilityId": "burst-hydro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "hydroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          },
+          {
+            "abilityId": "burst-electro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "electroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "normalHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 200,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "pyroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 500,
+            "damageType": "pyro",
+            "resistedBy": "resPyro"
+          },
+          {
+            "effectId": "hydroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 450,
+            "damageType": "hydro",
+            "resistedBy": "resHydro"
+          },
+          {
+            "effectId": "electroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 480,
+            "damageType": "electro",
+            "resistedBy": "resElectro"
+          },
+          {
+            "effectId": "pyroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 900,
+            "damageType": "pyro",
+            "resistedBy": "resPyro"
+          },
+          {
+            "effectId": "hydroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 820,
+            "damageType": "hydro",
+            "resistedBy": "resHydro"
+          },
+          {
+            "effectId": "electroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 850,
+            "damageType": "electro",
+            "resistedBy": "resElectro"
+          },
+          {
+            "effectId": "auraPyro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "pyro"
+          },
+          {
+            "effectId": "auraHydro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "hydro"
+          },
+          {
+            "effectId": "auraElectro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "electro"
+          },
+          {
+            "effectId": "vaporize",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 250,
+            "damageType": "pyro"
+          },
+          {
+            "effectId": "electroCharged",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 300,
+            "damageType": "electro",
+            "radius": 3
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "char-pyro",
+            "prefab": "char_pyro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 12000,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-pyro",
+              "burst-pyro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "pyro-sword"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "char-hydro",
+            "prefab": "char_hydro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 11000,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-hydro",
+              "burst-hydro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "hydro-catalyst"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "char-electro",
+            "prefab": "char_electro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 10500,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-electro",
+              "burst-electro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "electro-bow"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "hilichurl",
+            "prefab": "hilichurl",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 4000,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [],
+            "movementProfile": "hilichurl"
+          },
+          {
+            "defId": "hydro-slime",
+            "prefab": "hydro_slime",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 2500,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [],
+            "movementProfile": "slime"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "pyro-sword",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "melee"
+          },
+          {
+            "weaponId": "hydro-catalyst",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "electro-bow",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "ranged"
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "lives": 1,
+            "respawnSeconds": 0,
+            "teamCount": 1,
+            "seed": 0,
+            "defaultRole": "",
+            "tuning": {
+              "pityAt": 89,
+              "energyPerHit": 2,
+              "resinSeconds": 480
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "primogems",
+            "start": 1600,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "resin",
+            "start": 160,
+            "max": 200,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "mora",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "wish-single",
+            "sells": "wish-ticket",
+            "price": {
+              "amount": 160,
+              "currency": "primogems"
+            },
+            "stock": 999,
+            "restocks": "never",
+            "currency": "primogems",
+            "kind": "item"
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "wish-standard",
+            "entries": [
+              {
+                "reward": "char-hydro",
+                "kind": "unlock",
+                "weight": 6,
+                "rarity": "5",
+                "slot": ""
+              },
+              {
+                "reward": "char-electro",
+                "kind": "unlock",
+                "weight": 6,
+                "rarity": "5",
+                "slot": ""
+              },
+              {
+                "reward": "char-4star",
+                "kind": "unlock",
+                "weight": 51,
+                "rarity": "4",
+                "slot": ""
+              },
+              {
+                "reward": "mora",
+                "kind": "currency",
+                "weight": 937,
+                "amount": 500,
+                "rarity": "3",
+                "slot": ""
+              }
+            ]
+          },
+          {
+            "poolId": "wish-guaranteed",
+            "entries": [
+              {
+                "reward": "char-hydro",
+                "kind": "unlock",
+                "weight": 1,
+                "rarity": "5",
+                "slot": ""
+              }
+            ]
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "first-steps",
+            "counts": {
+              "event": "AbilityActivated",
+              "target": "the first attack on an enemy"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "reward": {
+              "currency": "primogems",
+              "amount": 160
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "wait": 960
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "resin",
+            "amount": 40
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "resin",
+            "amount": 200
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "resin",
+            "amount": 200
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "resin",
+            "for": "p1"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "resin",
+            "amount": 122
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['resin'].amount == 122"
+      ]
+    },
+    {
+      "name": "Weekly domain lockout: a player who has cleared the hilichurl domain this week is refused entry to its instance; no player is added to the instance.",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Traveler",
+            "ready": true,
+            "connected": true,
+            "location": "mondstadt",
+            "entityId": ""
+          }
+        ],
+        "Instances": [
+          {
+            "instanceId": "inst-1",
+            "levelId": "domain-hilichurl",
+            "group": "",
+            "difficulty": "normal",
+            "players": [],
+            "createdAt": 0
+          }
+        ],
+        "Lockouts": [
+          {
+            "playerId": "p1",
+            "levelId": "domain-hilichurl",
+            "difficulty": "normal",
+            "cleared": true
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0
+        },
+        "AbilityDefs": [
+          {
+            "abilityId": "attack",
+            "cost": 0,
+            "cooldown": 0,
+            "effects": [
+              "normalHit"
+            ],
+            "tags": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "skill-pyro",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "pyroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "skill-hydro",
+            "cost": 0,
+            "cooldown": 5,
+            "effects": [
+              "hydroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "skill-electro",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "electroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "burst-pyro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "pyroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          },
+          {
+            "abilityId": "burst-hydro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "hydroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          },
+          {
+            "abilityId": "burst-electro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "electroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "normalHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 200,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "pyroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 500,
+            "damageType": "pyro",
+            "resistedBy": "resPyro"
+          },
+          {
+            "effectId": "hydroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 450,
+            "damageType": "hydro",
+            "resistedBy": "resHydro"
+          },
+          {
+            "effectId": "electroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 480,
+            "damageType": "electro",
+            "resistedBy": "resElectro"
+          },
+          {
+            "effectId": "pyroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 900,
+            "damageType": "pyro",
+            "resistedBy": "resPyro"
+          },
+          {
+            "effectId": "hydroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 820,
+            "damageType": "hydro",
+            "resistedBy": "resHydro"
+          },
+          {
+            "effectId": "electroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 850,
+            "damageType": "electro",
+            "resistedBy": "resElectro"
+          },
+          {
+            "effectId": "auraPyro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "pyro"
+          },
+          {
+            "effectId": "auraHydro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "hydro"
+          },
+          {
+            "effectId": "auraElectro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "electro"
+          },
+          {
+            "effectId": "vaporize",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 250,
+            "damageType": "pyro"
+          },
+          {
+            "effectId": "electroCharged",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 300,
+            "damageType": "electro",
+            "radius": 3
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "char-pyro",
+            "prefab": "char_pyro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 12000,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-pyro",
+              "burst-pyro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "pyro-sword"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "char-hydro",
+            "prefab": "char_hydro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 11000,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-hydro",
+              "burst-hydro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "hydro-catalyst"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "char-electro",
+            "prefab": "char_electro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 10500,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-electro",
+              "burst-electro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "electro-bow"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "hilichurl",
+            "prefab": "hilichurl",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 4000,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [],
+            "movementProfile": "hilichurl"
+          },
+          {
+            "defId": "hydro-slime",
+            "prefab": "hydro_slime",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 2500,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [],
+            "movementProfile": "slime"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "pyro-sword",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "melee"
+          },
+          {
+            "weaponId": "hydro-catalyst",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "electro-bow",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "ranged"
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "lives": 1,
+            "respawnSeconds": 0,
+            "teamCount": 1,
+            "seed": 0,
+            "defaultRole": "",
+            "tuning": {
+              "pityAt": 89,
+              "energyPerHit": 2,
+              "resinSeconds": 480
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "primogems",
+            "start": 1600,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "resin",
+            "start": 160,
+            "max": 200,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "mora",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "wish-single",
+            "sells": "wish-ticket",
+            "price": {
+              "amount": 160,
+              "currency": "primogems"
+            },
+            "stock": 999,
+            "restocks": "never",
+            "currency": "primogems",
+            "kind": "item"
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "wish-standard",
+            "entries": [
+              {
+                "reward": "char-hydro",
+                "kind": "unlock",
+                "weight": 6,
+                "rarity": "5",
+                "slot": ""
+              },
+              {
+                "reward": "char-electro",
+                "kind": "unlock",
+                "weight": 6,
+                "rarity": "5",
+                "slot": ""
+              },
+              {
+                "reward": "char-4star",
+                "kind": "unlock",
+                "weight": 51,
+                "rarity": "4",
+                "slot": ""
+              },
+              {
+                "reward": "mora",
+                "kind": "currency",
+                "weight": 937,
+                "amount": 500,
+                "rarity": "3",
+                "slot": ""
+              }
+            ]
+          },
+          {
+            "poolId": "wish-guaranteed",
+            "entries": [
+              {
+                "reward": "char-hydro",
+                "kind": "unlock",
+                "weight": 1,
+                "rarity": "5",
+                "slot": ""
+              }
+            ]
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "first-steps",
+            "counts": {
+              "event": "AbilityActivated",
+              "target": "the first attack on an enemy"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "reward": {
+              "currency": "primogems",
+              "amount": 160
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "EnterInstance",
+          "fields": {
+            "playerId": "p1",
+            "instanceId": "inst-1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "EnterInstance",
+          "fields": {
+            "playerId": "p1",
+            "instanceId": "inst-1"
+          },
+          "refused": true
+        }
+      ],
+      "expectState": [
+        "count(Instances['inst-1'].players) == 0"
+      ]
+    },
+    {
+      "name": "Quest reward: completing the first-steps quest (the first hit on an enemy) grants its 160 primogems to the player, whose wallet goes from 1600 to 1760.",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Traveler",
+            "ready": true,
+            "connected": true,
+            "location": "mondstadt",
+            "entityId": ""
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "primogems",
+            "amount": 1600
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0
+        },
+        "AbilityDefs": [
+          {
+            "abilityId": "attack",
+            "cost": 0,
+            "cooldown": 0,
+            "effects": [
+              "normalHit"
+            ],
+            "tags": [
+              "attack"
+            ]
+          },
+          {
+            "abilityId": "skill-pyro",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "pyroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "skill-hydro",
+            "cost": 0,
+            "cooldown": 5,
+            "effects": [
+              "hydroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "skill-electro",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "electroSkill"
+            ],
+            "tags": [
+              "skill"
+            ]
+          },
+          {
+            "abilityId": "burst-pyro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "pyroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          },
+          {
+            "abilityId": "burst-hydro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "hydroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          },
+          {
+            "abilityId": "burst-electro",
+            "cost": 40,
+            "costAttribute": "energy",
+            "cooldown": 0,
+            "effects": [
+              "electroBurst"
+            ],
+            "tags": [
+              "burst"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "normalHit",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 200,
+            "damageType": "physical"
+          },
+          {
+            "effectId": "pyroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 500,
+            "damageType": "pyro",
+            "resistedBy": "resPyro"
+          },
+          {
+            "effectId": "hydroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 450,
+            "damageType": "hydro",
+            "resistedBy": "resHydro"
+          },
+          {
+            "effectId": "electroSkill",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 480,
+            "damageType": "electro",
+            "resistedBy": "resElectro"
+          },
+          {
+            "effectId": "pyroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 900,
+            "damageType": "pyro",
+            "resistedBy": "resPyro"
+          },
+          {
+            "effectId": "hydroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 820,
+            "damageType": "hydro",
+            "resistedBy": "resHydro"
+          },
+          {
+            "effectId": "electroBurst",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 850,
+            "damageType": "electro",
+            "resistedBy": "resElectro"
+          },
+          {
+            "effectId": "auraPyro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "pyro"
+          },
+          {
+            "effectId": "auraHydro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "hydro"
+          },
+          {
+            "effectId": "auraElectro",
+            "duration": "seconds",
+            "seconds": 10,
+            "damageType": "electro"
+          },
+          {
+            "effectId": "vaporize",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 250,
+            "damageType": "pyro"
+          },
+          {
+            "effectId": "electroCharged",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 300,
+            "damageType": "electro",
+            "radius": 3
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "char-pyro",
+            "prefab": "char_pyro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 12000,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-pyro",
+              "burst-pyro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "pyro-sword"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "char-hydro",
+            "prefab": "char_hydro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 11000,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-hydro",
+              "burst-hydro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "hydro-catalyst"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "char-electro",
+            "prefab": "char_electro",
+            "startTags": [
+              "character"
+            ],
+            "startAttributes": {
+              "health": 10500,
+              "energy": 0,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [
+              "attack",
+              "skill-electro",
+              "burst-electro"
+            ],
+            "movementProfile": "traveler",
+            "startLoadout": {
+              "weapon": "electro-bow"
+            },
+            "maxAttributes": {
+              "energy": 100
+            }
+          },
+          {
+            "defId": "hilichurl",
+            "prefab": "hilichurl",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 4000,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [],
+            "movementProfile": "hilichurl"
+          },
+          {
+            "defId": "hydro-slime",
+            "prefab": "hydro_slime",
+            "startTags": [
+              "enemy"
+            ],
+            "startAttributes": {
+              "health": 2500,
+              "resPyro": 10,
+              "resHydro": 10,
+              "resElectro": 10
+            },
+            "startAbilities": [],
+            "movementProfile": "slime"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "pyro-sword",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "melee"
+          },
+          {
+            "weaponId": "hydro-catalyst",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "ranged"
+          },
+          {
+            "weaponId": "electro-bow",
+            "ability": "attack",
+            "damageEffect": "normalHit",
+            "range": "ranged"
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "lives": 1,
+            "respawnSeconds": 0,
+            "teamCount": 1,
+            "seed": 0,
+            "defaultRole": "",
+            "tuning": {
+              "pityAt": 89,
+              "energyPerHit": 2,
+              "resinSeconds": 480
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "primogems",
+            "start": 1600,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "resin",
+            "start": 160,
+            "max": 200,
+            "keptAcross": "saved"
+          },
+          {
+            "currency": "mora",
+            "start": 0,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "wish-single",
+            "sells": "wish-ticket",
+            "price": {
+              "amount": 160,
+              "currency": "primogems"
+            },
+            "stock": 999,
+            "restocks": "never",
+            "currency": "primogems",
+            "kind": "item"
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "wish-standard",
+            "entries": [
+              {
+                "reward": "char-hydro",
+                "kind": "unlock",
+                "weight": 6,
+                "rarity": "5",
+                "slot": ""
+              },
+              {
+                "reward": "char-electro",
+                "kind": "unlock",
+                "weight": 6,
+                "rarity": "5",
+                "slot": ""
+              },
+              {
+                "reward": "char-4star",
+                "kind": "unlock",
+                "weight": 51,
+                "rarity": "4",
+                "slot": ""
+              },
+              {
+                "reward": "mora",
+                "kind": "currency",
+                "weight": 937,
+                "amount": 500,
+                "rarity": "3",
+                "slot": ""
+              }
+            ]
+          },
+          {
+            "poolId": "wish-guaranteed",
+            "entries": [
+              {
+                "reward": "char-hydro",
+                "kind": "unlock",
+                "weight": 1,
+                "rarity": "5",
+                "slot": ""
+              }
+            ]
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "first-steps",
+            "counts": {
+              "event": "AbilityActivated",
+              "target": "the first attack on an enemy"
+            },
+            "required": 1,
+            "perPlayer": true,
+            "reward": {
+              "currency": "primogems",
+              "amount": 160
+            }
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "objectiveId": "first-steps",
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "first-steps",
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "primogems",
+            "amount": 1760
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['primogems'].amount == 1760"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "One row: a continuous round, with the round scope."
+    },
+    {
+      "table": "GameRules",
+      "rows": "One row: no round timer, one life pool, and the named numbers the links read (pity at 89, energy per hit 2, resin regeneration every 480 s)."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "player, character and enemy."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Three party characters (pyro, hydro, electro), each with a weapon, attack, skill and burst; a hilichurl and a hydro slime."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health, energy (0-100), and the three element resistances (resPyro, resHydro, resElectro)."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "The shared normal attack; a skill and a burst for each element (burst costs 40 energy)."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "The normal hit, one skill and burst damage effect per element, three 10-second auras, and the vaporize and electro-charged reaction effects."
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "Three party weapons: pyro sword, hydro catalyst, electro bow."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "The traveler (walk, jump, stamina for sprint, climb and glide), a hilichurl and a slime."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "One chaser: walks in to melee range when it sees a character."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "Primogems (paid in and granted by quests), resin (cap 200), mora."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "The single wish, priced in primogems, delivering one wish ticket."
+    },
+    {
+      "table": "RewardPools",
+      "rows": "The standard wish pool (five-star, four-star and mora rolls by weight) and the guaranteed pool (one featured five-star)."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "One domain (hilichurl), with its encounter."
+    },
+    {
+      "table": "EncounterDefs",
+      "rows": "The domain encounter: two hilichurls, then a hydro slime."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "The first-steps quest, rewarding 160 primogems."
+    },
+    {
+      "table": "ResetDefs",
+      "rows": "Daily commission reset and weekly domain reset on the real-world clock."
+    },
+    {
+      "table": "GenDefs",
+      "rows": "One row for the authored open world: chunks are loaded, not generated."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Party of characters under one player",
+      "to": "Players.entityId (player controls one character), EntityRegistry (each character), Loadouts (equipped weapon per player)",
+      "how": "SwitchControl moves the player to another character; ControlSwitched brings out that character's weapon through switch-weapon."
+    },
+    {
+      "concept": "Normal attacks and skills and bursts",
+      "to": "AbilityDefs (attack, skill-*, burst-*), GrantedAbilities, abilities and effects",
+      "how": "ActivateAbility checks cooldown and energy; AbilityActivated applies each effect the ability names (hit-damage). Skills and bursts emit no Hit: only a weapon's own ability does."
+    },
+    {
+      "concept": "Burst energy",
+      "to": "AttributeState energy, AbilityDefs.costAttribute 'energy' with cost 40",
+      "how": "ActivateAbility refuses without 40 energy and spends it; energy-on-hit adds energy for each character hit (ChangeAttribute)."
+    },
+    {
+      "concept": "Elemental auras",
+      "to": "ActiveEffects (auraPyro, auraHydro, auraElectro, 10 s each)",
+      "how": "aura-pyro, aura-hydro and aura-electro apply the aura unless the opposing aura would react with it."
+    },
+    {
+      "concept": "Elemental reactions (vaporize, electro-charged)",
+      "to": "vaporize-from-pyro, vaporize-from-hydro, electro-charged-from-electro, electro-charged-from-hydro; EffectDefs vaporize and electroCharged",
+      "how": "RemoveEffect consumes both auras; ApplyEffect applies the bonus. Electro-charged uses EffectDefs.radius to hit everything nearby. Melt, frozen, swirl, superconduct and crystallize are not written."
+    },
+    {
+      "concept": "Element resistance",
+      "to": "calc-damage-types strategy; EffectDefs.resistedBy (resPyro, resHydro, resElectro)",
+      "how": "Each damage effect is cut by the target's resistance to its element."
+    },
+    {
+      "concept": "Stamina for sprint, climb and glide",
+      "to": "MovementDefs.stamina and actions, Motion.resources, move-character",
+      "how": "Held actions drain the stamina resource at a set rate (MoveAction, held with seconds)."
+    },
+    {
+      "concept": "Gacha wish with pity",
+      "to": "Shop ShopDefs (wish-single), Purchase, Tallies (pity), MakeOffer, RewardPools, PickOffer",
+      "how": "wish-pool picks the guaranteed pool at pity 89, otherwise the standard pool; pity-tally counts each wish; pity-reset zeroes it on a five-star."
+    },
+    {
+      "concept": "Resin with real-time regeneration",
+      "to": "CurrencyDefs.resin (max 200), Timers with clock real and every, GrantCurrency, SpendCurrency",
+      "how": "resin-start starts a repeating real-time timer per player; resin-regen adds one resin each period up to the cap; SpendCurrency is refused when short."
+    },
+    {
+      "concept": "Weekly domain lockouts",
+      "to": "LevelDefs, Instances (CreateInstance, EnterInstance), Lockouts (weekly)",
+      "how": "EnterInstance is refused for a player who has cleared the level this week."
+    },
+    {
+      "concept": "Daily and weekly resets",
+      "to": "ResetDefs, StartResets, resets module",
+      "how": "resets-start starts the real-time reset timers at the start of play."
+    },
+    {
+      "concept": "Quests and their rewards",
+      "to": "ObjectiveDefs, CompleteObjective, ObjectiveCompleted, quest-reward",
+      "how": "A completed objective grants its reward currency and amount."
+    },
+    {
+      "concept": "Open world in chunks",
+      "to": "Chunks (procgen), LoadChunk and UnloadChunk, GenDefs",
+      "how": "The authored map is loaded chunk by chunk around players; nothing is generated."
+    },
+    {
+      "concept": "Co-op with up to four players",
+      "to": "Players, online module, net-authoritative",
+      "how": "The server runs the world; each player controls one character of their own party."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Party switching and the character rig",
+      "home": "A Character prefab per party member (Unity GameObject with a CharacterController); Players.entityId held by the player's controller on the server"
+    },
+    {
+      "thing": "Abilities and effects (EffectDefs, AbilityDefs, cooldowns)",
+      "home": "ScriptableObject tables; the ability system is a custom build on Unity (capability ability-system is build)"
+    },
+    {
+      "thing": "Elemental auras (ActiveEffects)",
+      "home": "Per-entity dictionary of aura timers on the server, replicated to clients with a visual cue"
+    },
+    {
+      "thing": "Gacha, pity and resin counters (Wallets, Tallies, Timers)",
+      "home": "Server-side service with a save record in the account database, not in the client"
+    },
+    {
+      "thing": "Saves and account progress",
+      "home": "Server save (save: server); Cloud Save only as a cache"
+    },
+    {
+      "thing": "Open-world chunks",
+      "home": "Addressables scene chunks loaded by a chunk streamer around each player"
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 55,
+    "verdict": "strains",
+    "summary": "The model holds the party, the energy and burst loop, the auras and the gacha, resin, lockout and quest economy, as links, effects and existing commands, with no extension. It strains where the genre's maths and state are richer than the model: a Genshin hit multiplies base, crit, defence, resistance and reaction factors, but the effectcalc contract takes one rule (calc-damage-types resists per element; calc-add-multiply chains multipliers); reactions are a set of pairwise links rather than a table; pity is a pool switch with fixed weights; and skills and bursts emit no Hit, so their damage is written on AbilityActivated instead.",
+    "strengths": [
+      "Party switching is SwitchControl, and the weapon follows through one link (switch-weapon). SwitchControl also refuses another player's character, a model rule that no scenario exercises.",
+      "Burst energy is AbilityDefs.costAttribute: ActivateAbility refuses below 40 and spends it, so the refuse is proved.",
+      "Auras are ActiveEffects with a duration, and the reactions consume them with RemoveEffect, so no state is left behind.",
+      "Resin is a real-time repeating timer with a cap, and the refusal of a short spend is proved after a wait.",
+      "Weekly domain lockouts are EnterInstance's own refusal, not a link."
+    ],
+    "scenariosProve": [
+      "Vaporize: a pyro skill on a hydro-aura enemy consumes the aura and applies the bonus, leaving no pyro aura (scenario 1).",
+      "Party switch and burst: the 40-energy burst is refused at 30, the switch brings out the electro weapon, and the electro hit builds its own energy (scenario 2).",
+      "Pity: a pull at 89 takes the guaranteed pool and resets pity on the five-star (scenario 3).",
+      "Resin: the real-time timer adds two resin over 960 seconds, and the 200-resin spend is refused (scenario 4).",
+      "Domain lockout and quest reward: a cleared domain refuses entry, and the quest pays 160 primogems (scenarios 5 and 6)."
+    ],
+    "gaps": [
+      "effectcalc allows one rule. calc-damage-types resists each element (the right shape for Genshin RES) but has no multiplier chain; calc-add-multiply chains multipliers but has no per-element resistance. A Genshin hit needs both (base, crit, defence, RES, reaction), so the vaporize bonus is a fixed 250 rather than 1.5x the hit (scenario 1).",
+      "Elemental reactions are pairwise links: only vaporize and electro-charged are written; melt, frozen, swirl, superconduct, crystallize and overloaded are missing. Each pair is another pair of links, so the model has no reaction table. Electro-charged declares EffectDefs.radius 3, but no scenario checks the spread to nearby enemies (scenario 1).",
+      "Gacha pity is a pool switch at a fixed count: the model has no rising rate between pulls 74 and 89 and no way to change a pool weight from a counter (RewardPools.weight is fixed) (scenario 3). The guaranteed pool here is one featured character; the 50/50 is not written.",
+      "Weapons are one per player (Loadouts.equipped): a Genshin party has one weapon per character, so switching sets the weapon but the model has no per-character loadout (scenario 2).",
+      "Artifacts roll random substats on a main stat: no table or command rolls a set of stats with weights (LootTables have one weight per entry, not per stat line).",
+      "GrantCurrency does not apply CurrencyDefs.max; the resin cap is a link condition (scenario 4).",
+      "Co-op guests use the host's world and progress: the world lifetime has save or shared, not 'the host's save'. The resets module needs persistent-backend, which the unity capability marks as build (review of the reset timers).",
+      "Environment elements (burning grass, frozen water, a waypoint that teleports) are tiles and zones; the model has TileDefs states but no burn or freeze spread between neighbours except voxel block updates (not written here).",
+      "Chunk streaming: procgen loads and unloads chunks, but the map is authored, so GenDefs holds one row that generates nothing.",
+      "Skills and bursts emit no Hit. The weapon system (combat, Weapons and attacks) turns only its weapon's own ability into Hit events, so a Genshin skill or burst has no hit event, trace or multi-hit. The damage here is written as hit-damage on AbilityActivated, which bypasses the hit pipeline (scenario 1 and 2)."
+    ],
+    "recommendations": [
+      "Add a reaction table to the effectcalc or to the effects module: a list of (incoming element, aura on target, consumed auras, bonus effect), so pairs are data rather than links.",
+      "Let effectcalc chain named multipliers (base, crit, defence, resistance, reaction) instead of one rule per contract.",
+      "Let RewardPools weights be an expression over a counter (pity), so a pool can rise between pulls.",
+      "Make Loadouts per character (or per entity) so one player's party holds a weapon for each member.",
+      "Apply CurrencyDefs.max in GrantCurrency.",
+      "Add a host-world lifetime (the owner's save) to the world setting, separate from shared."
+    ],
+    "genrePattern": {
+      "genre": "Open-world action RPG with elemental party combat and gacha characters",
+      "signatureMechanics": [
+        "A party of characters the player switches among, each with its own normal attack, skill and burst",
+        "Elemental auras that react when different elements meet (vaporize, electro-charged)",
+        "Burst energy built by hits and spent on the burst",
+        "A gacha wish with pity, drawn from pools",
+        "Stamina for sprinting, climbing and gliding in a large authored world",
+        "Real-time currencies (resin) and daily or weekly resets that pace play"
+      ],
+      "modulesThatMatter": [
+        "combat and abilities (AbilityDefs, EffectDefs, costAttribute energy)",
+        "attributes effects via ActiveEffects (auras, reactions)",
+        "motion (MovementDefs stamina and actions)",
+        "offers, shop and economy (wish, pity, primogems)",
+        "tallies and timers (pity, resin on real time)",
+        "instances (domains, weekly lockouts), resets, objectives (quests), online (co-op)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Does the player control one character at a time from a team of several?",
+        "Do attacks of different elements combine and cancel each other on the target?",
+        "Does a special attack need a meter that builds up from hitting enemies?",
+        "Is there a gacha banner where a random pull can give a rare character, with a guarantee after many pulls?",
+        "Does a currency refill by itself over real time and cap out?",
+        "Can you play with friends in the same open world?",
+        "Does the day or week reset what you can do?"
+      ],
+      "missingSettings": [
+        "A world-lifetime option for a host's world that guests join (the world setting has save, shared and run only)",
+        "A money and gacha monetisation setting (paid currency, banners) that changes the economy's shape",
+        "A combat rule setting for element and damage type (a rule that combines elements, not only one per attack)"
+      ]
+    },
+    "extensions": 0
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "continuous",
+        "scopes": [
+          "round"
+        ]
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "lives": 1,
+        "respawnSeconds": 0,
+        "teamCount": 1,
+        "seed": 0,
+        "defaultRole": "",
+        "tuning": {
+          "pityAt": 89,
+          "energyPerHit": 2,
+          "resinSeconds": 480
+        }
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "player"
+      },
+      {
+        "tag": "character"
+      },
+      {
+        "tag": "enemy"
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "char-pyro",
+        "prefab": "char_pyro",
+        "startTags": [
+          "character"
+        ],
+        "startAttributes": {
+          "health": 12000,
+          "energy": 0,
+          "resPyro": 10,
+          "resHydro": 10,
+          "resElectro": 10
+        },
+        "startAbilities": [
+          "attack",
+          "skill-pyro",
+          "burst-pyro"
+        ],
+        "movementProfile": "traveler",
+        "startLoadout": {
+          "weapon": "pyro-sword"
+        },
+        "maxAttributes": {
+          "energy": 100
+        }
+      },
+      {
+        "defId": "char-hydro",
+        "prefab": "char_hydro",
+        "startTags": [
+          "character"
+        ],
+        "startAttributes": {
+          "health": 11000,
+          "energy": 0,
+          "resPyro": 10,
+          "resHydro": 10,
+          "resElectro": 10
+        },
+        "startAbilities": [
+          "attack",
+          "skill-hydro",
+          "burst-hydro"
+        ],
+        "movementProfile": "traveler",
+        "startLoadout": {
+          "weapon": "hydro-catalyst"
+        },
+        "maxAttributes": {
+          "energy": 100
+        }
+      },
+      {
+        "defId": "char-electro",
+        "prefab": "char_electro",
+        "startTags": [
+          "character"
+        ],
+        "startAttributes": {
+          "health": 10500,
+          "energy": 0,
+          "resPyro": 10,
+          "resHydro": 10,
+          "resElectro": 10
+        },
+        "startAbilities": [
+          "attack",
+          "skill-electro",
+          "burst-electro"
+        ],
+        "movementProfile": "traveler",
+        "startLoadout": {
+          "weapon": "electro-bow"
+        },
+        "maxAttributes": {
+          "energy": 100
+        }
+      },
+      {
+        "defId": "hilichurl",
+        "prefab": "hilichurl",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 4000,
+          "resPyro": 10,
+          "resHydro": 10,
+          "resElectro": 10
+        },
+        "startAbilities": [],
+        "movementProfile": "hilichurl"
+      },
+      {
+        "defId": "hydro-slime",
+        "prefab": "hydro_slime",
+        "startTags": [
+          "enemy"
+        ],
+        "startAttributes": {
+          "health": 2500,
+          "resPyro": 10,
+          "resHydro": 10,
+          "resElectro": 10
+        },
+        "startAbilities": [],
+        "movementProfile": "slime"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 100000,
+        "default": 0,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "energy",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "resPyro",
+        "min": 0,
+        "max": 90,
+        "default": 10,
+        "atZero": "none"
+      },
+      {
+        "attribute": "resHydro",
+        "min": 0,
+        "max": 90,
+        "default": 10,
+        "atZero": "none"
+      },
+      {
+        "attribute": "resElectro",
+        "min": 0,
+        "max": 90,
+        "default": 10,
+        "atZero": "none"
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "attack",
+        "cost": 0,
+        "cooldown": 0,
+        "effects": [
+          "normalHit"
+        ],
+        "tags": [
+          "attack"
+        ]
+      },
+      {
+        "abilityId": "skill-pyro",
+        "cost": 0,
+        "cooldown": 6,
+        "effects": [
+          "pyroSkill"
+        ],
+        "tags": [
+          "skill"
+        ]
+      },
+      {
+        "abilityId": "skill-hydro",
+        "cost": 0,
+        "cooldown": 5,
+        "effects": [
+          "hydroSkill"
+        ],
+        "tags": [
+          "skill"
+        ]
+      },
+      {
+        "abilityId": "skill-electro",
+        "cost": 0,
+        "cooldown": 6,
+        "effects": [
+          "electroSkill"
+        ],
+        "tags": [
+          "skill"
+        ]
+      },
+      {
+        "abilityId": "burst-pyro",
+        "cost": 40,
+        "costAttribute": "energy",
+        "cooldown": 0,
+        "effects": [
+          "pyroBurst"
+        ],
+        "tags": [
+          "burst"
+        ]
+      },
+      {
+        "abilityId": "burst-hydro",
+        "cost": 40,
+        "costAttribute": "energy",
+        "cooldown": 0,
+        "effects": [
+          "hydroBurst"
+        ],
+        "tags": [
+          "burst"
+        ]
+      },
+      {
+        "abilityId": "burst-electro",
+        "cost": 40,
+        "costAttribute": "energy",
+        "cooldown": 0,
+        "effects": [
+          "electroBurst"
+        ],
+        "tags": [
+          "burst"
+        ]
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "normalHit",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 200,
+        "damageType": "physical"
+      },
+      {
+        "effectId": "pyroSkill",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 500,
+        "damageType": "pyro",
+        "resistedBy": "resPyro"
+      },
+      {
+        "effectId": "hydroSkill",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 450,
+        "damageType": "hydro",
+        "resistedBy": "resHydro"
+      },
+      {
+        "effectId": "electroSkill",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 480,
+        "damageType": "electro",
+        "resistedBy": "resElectro"
+      },
+      {
+        "effectId": "pyroBurst",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 900,
+        "damageType": "pyro",
+        "resistedBy": "resPyro"
+      },
+      {
+        "effectId": "hydroBurst",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 820,
+        "damageType": "hydro",
+        "resistedBy": "resHydro"
+      },
+      {
+        "effectId": "electroBurst",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 850,
+        "damageType": "electro",
+        "resistedBy": "resElectro"
+      },
+      {
+        "effectId": "auraPyro",
+        "duration": "seconds",
+        "seconds": 10,
+        "damageType": "pyro"
+      },
+      {
+        "effectId": "auraHydro",
+        "duration": "seconds",
+        "seconds": 10,
+        "damageType": "hydro"
+      },
+      {
+        "effectId": "auraElectro",
+        "duration": "seconds",
+        "seconds": 10,
+        "damageType": "electro"
+      },
+      {
+        "effectId": "vaporize",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 250,
+        "damageType": "pyro"
+      },
+      {
+        "effectId": "electroCharged",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 300,
+        "damageType": "electro",
+        "radius": 3
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "pyro-sword",
+        "ability": "attack",
+        "damageEffect": "normalHit",
+        "range": "melee"
+      },
+      {
+        "weaponId": "hydro-catalyst",
+        "ability": "attack",
+        "damageEffect": "normalHit",
+        "range": "ranged"
+      },
+      {
+        "weaponId": "electro-bow",
+        "ability": "attack",
+        "damageEffect": "normalHit",
+        "range": "ranged"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "traveler",
+        "rule": "move-character",
+        "speed": 6,
+        "accel": 30,
+        "jump": 8,
+        "stamina": 240,
+        "actions": {
+          "sprint": {
+            "resource": "stamina",
+            "drainPerSecond": 20
+          },
+          "climb": {
+            "resource": "stamina",
+            "drainPerSecond": 12
+          },
+          "glide": {
+            "resource": "stamina",
+            "drainPerSecond": 6
+          }
+        }
+      },
+      {
+        "profileId": "hilichurl",
+        "rule": "move-character",
+        "speed": 3,
+        "accel": 20,
+        "jump": 0
+      },
+      {
+        "profileId": "slime",
+        "rule": "move-character",
+        "speed": 2,
+        "accel": 10,
+        "jump": 0
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "chaser",
+        "behaviour": "Walk toward the nearest character within sight; strike at melee range.",
+        "senses": {
+          "sight": 15
+        },
+        "abilities": []
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "primogems",
+        "start": 1600,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "resin",
+        "start": 160,
+        "max": 200,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "mora",
+        "start": 0,
+        "keptAcross": "saved"
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "wish-single",
+        "sells": "wish-ticket",
+        "price": {
+          "amount": 160,
+          "currency": "primogems"
+        },
+        "stock": 999,
+        "restocks": "never",
+        "currency": "primogems",
+        "kind": "item"
+      }
+    ],
+    "RewardPools": [
+      {
+        "poolId": "wish-standard",
+        "entries": [
+          {
+            "reward": "char-hydro",
+            "kind": "unlock",
+            "weight": 6,
+            "rarity": "5",
+            "slot": ""
+          },
+          {
+            "reward": "char-electro",
+            "kind": "unlock",
+            "weight": 6,
+            "rarity": "5",
+            "slot": ""
+          },
+          {
+            "reward": "char-4star",
+            "kind": "unlock",
+            "weight": 51,
+            "rarity": "4",
+            "slot": ""
+          },
+          {
+            "reward": "mora",
+            "kind": "currency",
+            "weight": 937,
+            "amount": 500,
+            "rarity": "3",
+            "slot": ""
+          }
+        ]
+      },
+      {
+        "poolId": "wish-guaranteed",
+        "entries": [
+          {
+            "reward": "char-hydro",
+            "kind": "unlock",
+            "weight": 1,
+            "rarity": "5",
+            "slot": ""
+          }
+        ]
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "domain-hilichurl",
+        "map": "domain_hilichurl",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": null,
+        "encounter": "domain-hilichurl-encounter",
+        "tags": [
+          "domain"
+        ]
+      }
+    ],
+    "EncounterDefs": [
+      {
+        "encounterId": "domain-hilichurl-encounter",
+        "groups": [
+          [
+            "hilichurl",
+            "hilichurl"
+          ],
+          [
+            "hydro-slime"
+          ]
+        ],
+        "kind": "normal",
+        "tags": [
+          "domain"
+        ]
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "first-steps",
+        "counts": {
+          "event": "AbilityActivated",
+          "target": "the first attack on an enemy"
+        },
+        "required": 1,
+        "perPlayer": true,
+        "reward": {
+          "currency": "primogems",
+          "amount": 160
+        }
+      }
+    ],
+    "ResetDefs": [
+      {
+        "resetId": "daily-commissions",
+        "scope": "daily",
+        "everySeconds": 86400
+      },
+      {
+        "resetId": "weekly-domain",
+        "scope": "weekly",
+        "everySeconds": 604800
+      }
+    ],
+    "GenDefs": [
+      {
+        "pieces": [],
+        "rules": "authored: the map is hand-made, chunks are loaded not generated",
+        "size": "authored world",
+        "chunkSize": 64,
+        "generateAhead": 1,
+        "resources": {}
+      }
+    ]
+  },
+  "tuningNote": "Designed to fit the scale of a Genshin-style game, not copied from the real game: party health 10,000 to 12,000 and enemy health 2,500 to 4,000 are test-scale numbers; a skill is about 450-500 and a burst 820-900; a normal hit 200; the vaporize bonus 250 and electro-charged 300 (radius 3 m). Energy is 0-100 with a 40-energy burst and 2 energy per hit. Resin is 160 at the start with a cap of 200 and one regenerates every 480 real seconds (the real game's pace, from memory). Primogem wish costs 160 and the pity count is 89 (from memory of the public rate, approximate). Times are seconds, distances metres, resistances percent.",
+  "tuningGaps": [
+    "A damage multiplier chain (crit, defence, resistance, reaction multipliers) that multiplies the hit; the model's effectcalc takes one rule.",
+    "Per-character weapons and loadouts: Loadouts holds one equipped weapon per player.",
+    "Random stat rolls on artifacts (a main stat and weighted substats): no field holds a stat line.",
+    "Pool weights that rise with a counter (the soft pity between 74 and 89)."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do saves kept online across devices (needed by the saving setting (On the server, all the time)). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Movement needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Abilities is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "abilities"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Stats and effects is switched on because Abilities needs it.",
+        "ids": [
+          "attributes"
+        ]
+      },
+      {
+        "rule": "modules",
+        "text": "Health and death is switched on because Weapons and attacks needs it.",
+        "ids": [
+          "vitals"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerLeft (from Players).",
+        "ids": [
+          "players",
+          "PlayerLeft"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkGenerated (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkGenerated"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkLoaded (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkUnloaded (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkUnloaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LivesOut (from Health and death).",
+        "ids": [
+          "vitals",
+          "LivesOut"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceCreated (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceCreated"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceEntered (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceEntered"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceClosed (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceClosed"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to OfflineTimePassed (from Resets).",
+        "ids": [
+          "resets",
+          "OfflineTimePassed"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in persistent server world and database; Forge's adapter has to provide it (needed by Real-world resets).",
+        "ids": [
+          "persistent-backend"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "9 links wait for AbilityActivated and not all have an order, so they run in file order.",
+        "ids": [
+          "AbilityActivated"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "spawning",
+      "space",
+      "levels",
+      "procgen",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "pathfinding",
+      "economy",
+      "shop",
+      "offers",
+      "objectives",
+      "tallies",
+      "progression",
+      "instances",
+      "resets"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "spawning",
+      "space",
+      "levels",
+      "procgen",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "economy",
+      "shop",
+      "objectives",
+      "progression",
+      "motion",
+      "offers",
+      "pathfinding",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "instances",
+      "resets"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "persistent-backend",
+        "name": "Persistent server world and database",
+        "by": "Real-world resets",
+        "support": "build"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "the saving setting (On the server, all the time)",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 33,
+    "totalSystems": 81,
+    "usedPercent": 41,
+    "usedModules": 20,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Vaporize: the pyro character's skill lands on a hilichurl carrying a hydro aura. The hit applies its pyro damage (resisted by the 10% pyro resistance), the reaction consumes the hydro aura and applies the vaporize bonus, and no pyro aura is left behind.",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "char-pyro",
+              "abilityId": "skill-pyro",
+              "target": "hil-1",
+              "frame": 0
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "energy-on-hit",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "energy",
+              "source": "hit",
+              "entityId": "char-pyro",
+              "by": 2
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "vaporize-from-pyro",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "auraHydro",
+              "target": "hil-1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "vaporize-from-pyro",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "vaporize",
+              "target": "hil-1",
+              "source": "char-pyro"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "hit-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "pyroSkill",
+              "target": "hil-1",
+              "source": "char-pyro"
+            },
+            "on": "AbilityActivated"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectRemoved",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Party switch and burst energy: the pyro character's burst is refused with 30 energy (it needs 40). The player switches to the electro character, whose weapon comes out, and its normal attack builds its own energy by 2 while the pyro character's energy stays at 30.",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "char-pyro",
+              "abilityId": "burst-pyro",
+              "target": "hil-1",
+              "frame": 0
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "SwitchControl",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "char-electro",
+              "frame": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "switch-weapon",
+            "send": "EquipWeapon",
+            "fields": {
+              "playerId": "p1",
+              "weaponId": "electro-bow"
+            },
+            "on": "ControlSwitched"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "char-electro",
+              "abilityId": "attack",
+              "target": "hil-1",
+              "frame": 2
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "energy-on-hit",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "energy",
+              "source": "hit",
+              "entityId": "char-electro",
+              "by": 2
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "hit-damage",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "normalHit",
+              "target": "hil-1",
+              "source": "char-electro"
+            },
+            "on": "AbilityActivated"
+          }
+        ],
+        "events": [
+          "ControlSwitched",
+          "WeaponEquipped",
+          "AbilityActivated",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Wish pity: a player at 89 pulls the single wish. The pull reaches pity, so it draws from the guaranteed pool (one featured five-star), the player takes the offer, and pity resets to 0; 160 primogems are spent.",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "wish-single"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "wish-pool",
+            "send": "MakeOffer",
+            "fields": {
+              "count": 1,
+              "playerId": "p1",
+              "poolId": "wish-guaranteed"
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "pity-tally",
+            "send": "AddTally",
+            "fields": {
+              "name": "pity",
+              "amount": 1,
+              "for": "p1"
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "wish-ticket",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "PickOffer",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "wish-guaranteed#1",
+              "choice": "char-hydro"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "pity-reset",
+            "send": "SetTally",
+            "fields": {
+              "name": "pity",
+              "for": "p1",
+              "value": 0
+            },
+            "on": "OfferPicked"
+          },
+          {
+            "link": "offers.grant-unlock",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "char-hydro"
+            },
+            "on": "OfferPicked"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "OfferMade",
+          "TallyChanged",
+          "ItemAdded",
+          "OfferPicked",
+          "TallyChanged",
+          "Unlocked"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Resin: a player starts the round with 160 resin; the real-time regeneration timer adds one resin every 480 real seconds, so after 960 seconds the player has 162. Spending 40 for a domain run works, and a 200-resin spend is refused.",
+        "sent": [
+          {
+            "link": "resin-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "resin",
+              "clock": "real",
+              "for": "p1",
+              "seconds": 480,
+              "every": 480
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "resets-start",
+            "send": "StartResets",
+            "fields": {},
+            "on": "RoundStarted"
+          },
+          {
+            "link": "resin-regen",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "resin",
+              "amount": 1,
+              "playerId": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "resin-regen",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "resin",
+              "amount": 1,
+              "playerId": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "resin",
+              "amount": 40
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "resin",
+              "amount": 200
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TimerExpired",
+          "CurrencyChanged",
+          "TimerExpired",
+          "CurrencyChanged",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Weekly domain lockout: a player who has cleared the hilichurl domain this week is refused entry to its instance; no player is added to the instance.",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "EnterInstance",
+            "fields": {
+              "playerId": "p1",
+              "instanceId": "inst-1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Quest reward: completing the first-steps quest (the first hit on an enemy) grants its 160 primogems to the player, whose wallet goes from 1600 to 1760.",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "first-steps",
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "quest-reward",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "primogems",
+              "amount": 160
+            },
+            "on": "ObjectiveCompleted"
+          }
+        ],
+        "events": [
+          "ObjectiveCompleted",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

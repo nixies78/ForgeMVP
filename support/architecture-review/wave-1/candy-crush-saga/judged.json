@@ -1,0 +1,153 @@
+{
+  "id": "candy-crush-saga",
+  "judge": "Claude Opus (Claude Code subagent)",
+  "inputs": {
+    "haiku": {
+      "checker": { "errors": 0, "warnings": 0, "notes": 11, "scenarios": "6 of 6 pass", "modules": "9/68", "systems": "22/81 (27%)" },
+      "tuning": "7 of 7 content tables tuned, 0 problems",
+      "score": 6, "fit": 55, "verdict": "strains", "extensions": 5
+    },
+    "gemini": {
+      "checker": { "errors": 0, "warnings": 1, "notes": 12, "scenarios": "5 of 5 pass", "modules": "13/68", "systems": "26/81 (32%)", "warning": "Unity can only partly do saves kept online across devices (save: server)" },
+      "tuning": "10 of 10 content tables tuned, 0 problems",
+      "score": 7, "fit": 65, "verdict": "fits with extensions", "extensions": 6
+    }
+  },
+  "rubric": {
+    "haiku": {
+      "valid": 5, "coverage": 2, "modelUse": 4, "gapAccuracy": 3, "gapDepth": 4, "settingsQuestions": 3, "honestScore": 4, "total": 25,
+      "note": "Clean and tidy, but every scenario starts from a seeded state: none sends LoadLevel, and the seeded ObjectiveState rows (playerId '') hide that the real flow never wins (judge scenario H1: start-level's AssignObjectives makes rows for p1, objective-progress advances a separate '' row, win-objectives never holds). Scenario 4 is named 'a swap with no moves left is refused' but no refusal is tested. No hearts, no regen, no unlocks driven; time setting lacks real-world. Good use of tilemap Tiles for the board and a Lives pool for moves; found the win-lives-out pool fault. Three of its claims are false (colour objectives, per-level moves, board read for the swap)."
+    },
+    "gemini": {
+      "valid": 5, "coverage": 4, "modelUse": 3, "gapAccuracy": 4, "gapDepth": 3, "settingsQuestions": 4, "honestScore": 3, "total": 26,
+      "note": "Drives the whole outer loop from LoadLevel: per-level moves from LevelDefs.rulesOverride, colour objectives, win/lose, unlock, best score, stars, 5 lives with a real-clock regen timer and offline catch-up, boosters, Gold Bar shop. Settings right (real-world time, server save). But the layout has real bugs its scenarios do not catch: SwapCandies changes nothing on the board (op none), the cascade multiplier tally is never raised (cascade 3 still scores x1), and CellsCleared.by carries the colour so the jelly objectives can never advance. It switched on the grid module and grid-groups, which bring only Tetris links (SpawnPiece on every clear), and made a BoardCells extension where tilemap Tiles would do. Its claims that a final-move cascade wins and that scoring is cascade-multiplied are false."
+    }
+  },
+  "better": "gemini",
+  "betterWhy": "Narrowly. Gemini drives far more of the game from a real LoadLevel (moves per level, objectives, unlocks, lives regen online and offline, shop) and its stated gaps are mostly true; Haiku's real level flow is broken and its scenarios hide it. Gemini loses ground on model use (needless grid module and BoardCells extension) and on two false claims in its own summary and mapping.",
+  "claims": [
+    { "from": "both", "kind": "cannot", "text": "The model cannot find runs of three or more, so a swap that makes no match cannot be refused (match finder is engine code).", "verdict": "partly", "evidence": "True for a full board scan, cascades and specials: expr.js has fullLines/clearLines for rows only and grid-groups (core.json strategies) has no link. But a bounded local test is writable: judge scenario H4 added a refuse to Haiku's SwapCandies built from shift() and where(Tiles,...) over the six line pairs around each swapped cell; a no-match swap is refused, horizontal and vertical matches are accepted, all pass." },
+    { "from": "both", "kind": "gap", "text": "grid-groups is declared but has no link or effect; grid models only falling pieces (no swap, no gravity refill, no cascade).", "verdict": "true", "evidence": "core.json strategies grid-groups has only a line; grid system handles PlaceOnGrid, MoveOnGrid, ClearCells (full lines only), SpawnPiece, LockPiece." },
+    { "from": "gemini", "kind": "gap", "text": "grid.next-after-clear fires SpawnPiece on every CellsCleared, coupling Tetris spawning into match-3 clears.", "verdict": "true", "evidence": "core.json grid system link next-after-clear (on CellsCleared, late, no condition). Judge scenario G2: after ResolveMatch, SpawnPiece {} runs and GridState is created." },
+    { "from": "haiku", "kind": "gap", "text": "win-lives-out fires on any pool, so a hearts pool beside the moves pool would end a level.", "verdict": "true", "evidence": "win-lives-out link is on LivesOut with no pool filter. Judge scenario H5: LoseLife on pool 'hearts' declares the level lost." },
+    { "from": "haiku", "kind": "cannot", "text": "Objectives cannot filter by colour: ObjectiveDefs.counts is written but no system reads it, so each objective counts every candy.", "verdict": "false", "evidence": "ObjectiveDefs.counts is (event, target) and a game link can test it: Gemini's advance-color-objective compares counts.target to the event and passes (scenario 1). Haiku's own objective-progress link already reads counts." },
+    { "from": "haiku", "kind": "cannot", "text": "LevelDefs.rulesOverride is unread, so moves and star thresholds are the same on every level.", "verdict": "false", "evidence": "No core system applies rulesOverride by itself, but a link reads it: Gemini's level-setup sets movesLeft from LevelDefs[event.id].rulesOverride.moves and payout-table reads rulesOverride.star1-3; its scenario 1 passes with 10 moves and star1 500." },
+    { "from": "haiku", "kind": "gap", "text": "Special candies (striped, wrapped, colour bomb) are not modelled: Tiles.state could hold the kind but nothing reads it.", "verdict": "partly", "evidence": "Tiles.state can hold the kind and a link can read it (SetTileState, TileChanged); area clears could be built with shift()/cellsWithin(). Creation rules (4/5/T/L shapes) and combo rules need the missing pattern finder." },
+    { "from": "haiku", "kind": "gap", "text": "Obstacles (jelly, ice) cannot be modelled: no rule steps a layer's state on a clear.", "verdict": "partly", "evidence": "SetTileState and a second Tiles layer hold blocker state; a link on the clear event can step it (Gemini did blocker HP inside its own command). What is missing is content to place blockers per level and a field for hits left (TileDefs has no hp)." },
+    { "from": "haiku", "kind": "cannot", "text": "Lives regeneration (one heart per 30 minutes, also while closed) is not possible: resets needs persistent-backend and only does daily and weekly resets.", "verdict": "partly", "evidence": "StartTimer with clock 'real' and every 1800, plus PlayerSeen -> OfflineTimePassed, do it (Gemini scenarios 2 and 3 pass). True part: the resets module needs persistent-backend even for a single-player local save." },
+    { "from": "haiku", "kind": "gap", "text": "Real-money purchases, rewarded ads and gifting lives to friends are not in the model.", "verdict": "partly", "evidence": "No real-money or ad port, and SendMail carries items and currency, not Lives. Gold Bars as a currency and a shop work." },
+    { "from": "haiku", "kind": "cannot", "text": "The model has no way to read the board for the swap itself, so a stale client view is only caught by the refuse test.", "verdict": "false", "evidence": "Haiku's own SwapCandies refuse reads Tiles; the effect could read the two tile ids from Tiles instead of the payload. Not a model limit." },
+    { "from": "gemini", "kind": "gap", "text": "No presentation system has the 'board' role (boardView extension needed).", "verdict": "true", "evidence": "core.json roles has 'board'; presentation systems are controller, hud, menus, camera, audio, feedback only." },
+    { "from": "gemini", "kind": "gap", "text": "ShopDefs has no bundle count; shop.deliver-item hardcodes count 1.", "verdict": "true", "evidence": "core.json shop link deliver-item maps count: '1'." },
+    { "from": "gemini", "kind": "gap", "text": "GridDefs/LevelDefs lack board layout fields (masks, spawners, starting blockers, colour weights, combo rules).", "verdict": "partly", "evidence": "True that no content table holds a per-level board layout or spawn weights, and nothing loads one into Tiles on LevelLoaded. But per-cell colour and state exist in tilemap Tiles (keyed map, layer, cell), so the board data itself needs no extension." },
+    { "from": "gemini", "kind": "gap", "text": "Unity mapping assumes networked authority for a solo game (NetworkBehaviour, NetworkVariable).", "verdict": "true", "evidence": "core.json roles rules-authority unity: 'Server-side GameManager (NetworkBehaviour)'; no solo variant." },
+    { "from": "gemini", "kind": "extension", "text": "BoardCells data extension: GridState.cells has no per-cell colour, special or blocker.", "verdict": "partly", "evidence": "True of GridState, but tilemap Tiles has tileId and state per cell and layer (Haiku used it with no data extension). Only blocker HP would need a field." },
+    { "from": "gemini", "kind": "cannot", "text": "Mapping: win-conditions wins when all objectives are done even on the final move's cascade.", "verdict": "false", "evidence": "Judge scenario G1: with 1 move left, the swap spends it and win-conditions declares 'out of moves' on CandiesSwapped before ResolveMatch arrives; the winning clear then completes nothing." },
+    { "from": "gemini", "kind": "cannot", "text": "Summary/strengths: points-formula reading Tallies cascade gives cascade-multiplied scoring.", "verdict": "false", "evidence": "Nothing raises the cascade tally (level-setup sets it to 1; ResolveMatch ignores its cascade field). Judge scenario G2: ResolveMatch with cascade 3 scores 180, not 540." },
+    { "from": "gemini", "kind": "cannot", "text": "Content: jelly/blocker objectives (obj-jelly-5) are counted by CellsCleared.", "verdict": "false", "evidence": "ResolveMatch puts the colour in CellsCleared.by, so a 'jelly' target never matches. Judge scenario G7: clearing a jelly cell leaves the jelly objective at 0." }
+  ],
+  "merged": {
+    "score": 6,
+    "fitPercent": 60,
+    "verdict": "fits the meta loop, strains on the board",
+    "summary": "v1.2 carries Candy Crush's outer loop with no extensions: a level as a round scope, per-level moves and star thresholds from LevelDefs.rulesOverride, colour and score objectives, win/lose, saga unlocks, best score, 5 lives with a real-clock regen timer and offline catch-up, boosters and a Gold Bar shop. The board is the weak part: grid-groups has no behaviour, the grid system only knows falling pieces (and spawns one on every clear), and there is no pattern finder, gravity refill, cascade or special-candy rule, so swap and clear are extensions fed by engine code. Deeper faults: the lose check runs on the last swap before the engine's clear arrives, so a final-move match cannot win; core commands cannot take a game rule's refusal (play at 0 lives, hammer on nothing, refill at full lives); stars are paid again on every replay; and AdvanceObjective silently makes stray rows that block win-objectives.",
+    "settings": {
+      "view": "fixed-screen",
+      "camera": "fixed",
+      "platform": ["mobile", "pc", "web"],
+      "input": ["touch", "mouse-keyboard"],
+      "session": "minutes",
+      "save": ["checkpoint", "server"],
+      "world": "save",
+      "time": ["realtime", "real-world"],
+      "players": "solo"
+    },
+    "gaps": [
+      { "text": "No match-3 board rule: grid-groups is declared with no link or effect; there is no run/group finder over a board, no gravity refill from a seeded stream, no cascade and no special-candy creation, so swap and clear need extension commands fed by engine code. A bounded local 'does this swap make a three' refuse is writable with shift() and where(), but only by hand.", "foundBy": ["haiku", "gemini"], "severity": "high", "shownBy": "Both layouts' SwapCandies/ClearMatch/ResolveMatch extensions; judge scenario H4 shows the local refuse test is possible." },
+      { "text": "Ordering across commands: the move is spent and the lose rule decides on the swap, before the engine sends the clear, and settle links only wait within one frame. A last move whose match completes the objectives loses (and the winning DeclareOutcome is refused). The model needs a 'board settled' point, or win rules that wait for it.", "foundBy": ["judge"], "severity": "high", "shownBy": "Judge scenarios H2 (Haiku: LivesOut on the swap) and G1 (Gemini: win-conditions on CandiesSwapped) both declare 'out of' before the clear." },
+      { "text": "The grid system's falling-piece links are not gated by the grid rule: next-after-clear sends SpawnPiece on every CellsCleared, so picking grid-groups spawns Tetris pieces into a match-3 game.", "foundBy": ["gemini"], "severity": "medium", "shownBy": "core.json grid link next-after-clear; judge scenario G2 ends with a GridState row created by SpawnPiece {}." },
+      { "text": "win-lives-out reacts to LivesOut from any pool, so a hearts pool beside the moves pool ends the level; it has no pool parameter.", "foundBy": ["haiku"], "severity": "medium", "shownBy": "Judge scenario H5: LoseLife on 'hearts' declares the level lost." },
+      { "text": "A game cannot add its own refusal to a core command; links only react after. Starting a level with 0 lives is accepted (LoadLevel has no refuse), a hammer on an empty cell is used up, and buying a life refill at full lives spends 10 Gold Bars for nothing.", "foundBy": ["judge"], "severity": "medium", "shownBy": "Judge scenario G6: LoadLevel with Lives 0 runs the whole level; LoadLevel, UseItem and Purchase refuse tests in core.json read only their own data." },
+      { "text": "Stars are paid as currency on every win (payout-table sends GrantCurrency, which adds), so replaying a 1-star level pays its star again; there is no 'pay only the improvement over the level's best' payout.", "foundBy": ["judge"], "severity": "medium", "shownBy": "Judge scenario G5b: with stars 1 and a best already recorded for level-1, winning it again leaves stars at 2." },
+      { "text": "AdvanceObjective upserts: advancing an objective for a holder it was never assigned to makes a new row instead of refusing, and win-objectives counts every ObjectiveState row, so one mismatched id silently blocks the win.", "foundBy": ["judge"], "severity": "medium", "shownBy": "Judge scenario H1: start-level assigns for p1, objective-progress advances playerId '', the '' row completes but no outcome is ever declared." },
+      { "text": "No content for a level's board: no table places starting candies, blockers (jelly, licorice, frosting) with hits left, masked cells, spawners or colour weights, and nothing loads a layout into Tiles on LevelLoaded; special-candy and combo rules have no table.", "foundBy": ["haiku", "gemini"], "severity": "medium", "shownBy": "Both tuningGaps; Gemini's BoardCells is dropped at round end and nothing refills it for the next attempt (judge scenario G5, second swap refused)." },
+      { "text": "CellsCleared carries only count, by and lines: there is no field for what was cleared (colour, blocker kind), so colour and blocker objectives must overload 'by' or use an extension event.", "foundBy": ["judge"], "severity": "low", "shownBy": "Gemini puts the colour in 'by'; judge scenario G7 shows its jelly objective can then never advance." },
+      { "text": "Offline catch-up needs the resets module, which needs persistent-backend even for a single-player local save; life regen itself works with a real-clock StartTimer and PlayerSeen.", "foundBy": ["haiku"], "severity": "low", "shownBy": "core.json modules.resets needs persistent-backend; Gemini scenarios 2 and 3 pass." },
+      { "text": "shop.deliver-item hardcodes count 1; a 3-pack of boosters delivers one.", "foundBy": ["gemini"], "severity": "low", "shownBy": "core.json shop link deliver-item; Gemini scenario 5." },
+      { "text": "Unity mapping assumes a networked rules authority (NetworkBehaviour, NetworkVariable) even for a solo offline game.", "foundBy": ["gemini"], "severity": "low", "shownBy": "core.json roles rules-authority and homes for Unity." },
+      { "text": "No presentation system with the 'board' role, though the role exists.", "foundBy": ["gemini"], "severity": "low", "shownBy": "Gemini's boardView extension; core.json presentation systems." },
+      { "text": "Monetisation has no place: no real-money or ad port and no setting for a free-to-play energy gate; lives cannot be gifted (SendMail carries items and currency).", "foundBy": ["haiku", "gemini"], "severity": "low", "shownBy": "Both missingSettings; core.json gameSettings." },
+      { "text": "Dry-run limits: win rules decide once per scenario, so a replay or a second level cannot be proved in one scenario; match finding, random refill and cascades are engine-side and cannot be proved at all.", "foundBy": ["judge"], "severity": "low", "shownBy": "Judge scenario G5: the second win of level-1 sends no DeclareOutcome (check.js 'decided' is never reset)." }
+    ],
+    "extensionsNeeded": [
+      "Swap command with a match test (or a core SwapTiles in tilemap)",
+      "Match/run finder with gravity refill, cascades and special-candy creation (engine code feeding a clear command)",
+      "A 'board settled' event so the move-limit loss waits for the cascade",
+      "A level-start command that refuses at 0 lives (core LoadLevel cannot be guarded)"
+    ],
+    "recommendations": [
+      "Give grid-groups (or tilemap) a real rule: a runs/groups helper over a keyed board, a SwapTiles command refused when no run forms, and a gravity-fill step from a seeded stream.",
+      "Gate the grid system's falling-piece links (next-after-clear, gravity) on grid-lines.",
+      "Add a settle point across commands (a BoardSettled event, or win rules that wait for it) so the last move's cascade is counted before a move-limit loss.",
+      "Let a game add a refuse test to a core command (LoadLevel, UseItem, Purchase).",
+      "Add a pool parameter to win-lives-out.",
+      "Add a payout that pays only the improvement over the level's best (stars per level), or let payout-table write TallyBests.",
+      "Make AdvanceObjective refuse an objective that was not assigned to that holder.",
+      "Add a kind/what field to CellsCleared, a count to ShopDefs, and a level board layout to LevelDefs or tilemap content.",
+      "Let resets' offline catch-up run without persistent-backend for single-player saves; give Unity a solo mapping."
+    ],
+    "genrePattern": {
+      "genre": "Match-3 swap puzzle with levels, a move limit, objectives and free-to-play lives",
+      "signatureMechanics": [
+        "Swap two neighbouring candies; only a swap that makes a run of three or more is allowed",
+        "Runs clear, candies fall and refill, cascades score more, 4/5/T/L matches make special candies",
+        "A move limit per level; the last move's cascade still counts",
+        "Per-level objectives (colours, blockers, score) and 1-3 stars from the score",
+        "A saga map of levels unlocked in order",
+        "Five lives that regenerate on the real clock, boosters and a premium-currency shop"
+      ],
+      "modulesThatMatter": [
+        "tilemap (Tiles per cell and layer: candies and blockers)",
+        "levels (LoadLevel, levels.open-scope, CompleteLevel) with LevelDefs.rulesOverride",
+        "tallies (moves left, best score per level)",
+        "objectives with links reading ObjectiveDefs.counts",
+        "scoring (points-formula) and win (win-conditions, payout-table)",
+        "vitals Lives as the hearts pool, clock real-time timer, resets (OfflineTimePassed)",
+        "progression (GrantUnlock), inventory (UseItem), economy and shop (Purchase)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players swap two neighbouring pieces on a fixed board, rather than drop or move a piece?",
+        "Do matching pieces disappear, with the ones above falling and new ones filling in?",
+        "Does each level have its own number of moves, and is running out a loss?",
+        "Does each level have goals such as collecting a colour, clearing obstacles or reaching a score?",
+        "Do players earn one to three stars per level and unlock the next level on a map?",
+        "Do players have lives that are lost on failing and refill over real time, even with the game closed?",
+        "Can players buy or earn single-use boosters and spend a premium currency in a shop?"
+      ],
+      "missingSettings": [
+        "Monetisation / energy gate (free-to-play lives and real-money purchases versus premium)",
+        "Board kind (swap-and-match versus falling pieces versus free placement), which today is only implied by a grid rule",
+        "Offline-first save with cloud sync (between checkpoint and always-online server)",
+        "Screen orientation (portrait for one-handed mobile play)"
+      ]
+    }
+  },
+  "missPass": {
+    "checked": [
+      "Ordering: found. The move-limit loss is decided on the swap, before the engine's clear arrives as its own command; a final-move winning match loses in both layouts (H2, G1).",
+      "Values fixed at spawn: nothing new in the model. Haiku copies one global movesPerLevel at LevelLoaded (layout choice; rulesOverride works, as Gemini shows). Star thresholds are read live at payout.",
+      "Clamps and refusals: found. LoadLevel at 0 lives, UseItem on an empty cell and Purchase of a refill at full lives are all accepted and swallowed; a game cannot add a refuse to a core command (G6). Stars are added again on replay (G5b). LoseLife clamps at 0 harmlessly.",
+      "Fields that name the wrong thing: found two. AdvanceObjective upserts a stray row for an unassigned holder, which blocks win-objectives (Haiku's playerId '' versus p1, H1); CellsCleared has no field for what was cleared, so Gemini puts the colour in 'by' and its jelly objectives never count (G7). Gemini also hardcodes playerId 'p1' in links (harmless for solo).",
+      "Save and session rules: layout faults only. Haiku keeps core lifetimes, so boosters (Inventories, round) would vanish each level and level progress (LevelState, match) is not saved; Gemini sets Lives, Inventories and Wallets saved and uses Profile unlocks. Neither charges a life for quitting mid-level, though a LevelExited link could.",
+      "Dry-run limits: found. Win rules decide once per scenario, so a replay cannot be proved in one scenario (G5); match finding, random refill and cascades are engine code the checker cannot prove; the checker passes refused commands unless expected otherwise (Haiku's 'no moves left is refused' scenario never tests a refusal)."
+    ],
+    "found": 5
+  },
+  "disagreements": [
+    { "topic": "Where the board lives", "haiku": "tilemap Tiles (layer candy, tileId = colour), no data extension", "gemini": "A BoardCells data extension, saying GridState has no per-cell colour, plus the grid module with grid-groups", "resolved": "Haiku is right: Tiles already holds per-cell tile and state. Gemini's grid module adds only Tetris links (SpawnPiece on every clear)." },
+    { "topic": "Moves limit", "haiku": "A Lives pool 'moves' with LoseLife and win-lives-out", "gemini": "A movesLeft tally with win-conditions", "resolved": "Gemini's is better: win-lives-out reacts to any pool, so Haiku's choice blocks a hearts pool. Both lose the last-move cascade (judge-found ordering gap)." },
+    { "topic": "Per-level moves and colour objectives", "haiku": "Not expressible: rulesOverride and ObjectiveDefs.counts are unread", "gemini": "Expressed with links reading LevelDefs.rulesOverride and ObjectiveDefs.counts.target", "resolved": "Gemini is right; its scenario 1 passes. Haiku's claims are false." },
+    { "topic": "Lives regeneration", "haiku": "Not possible without persistent-backend; resets only does daily and weekly", "gemini": "Real-clock StartTimer every 1800 s plus PlayerSeen -> OfflineTimePassed", "resolved": "Gemini shows it works (scenarios 2 and 3). The persistent-backend need is the only true part." },
+    { "topic": "Score and fit", "haiku": "6 / 55%, strains", "gemini": "7 / 65%, fits with extensions", "resolved": "6 / 60%: the outer loop fits better than Haiku says; the board and the ordering and refusal faults weigh more than Gemini says." }
+  ]
+}

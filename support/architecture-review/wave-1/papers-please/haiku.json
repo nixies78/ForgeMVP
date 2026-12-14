@@ -1,0 +1,4109 @@
+{
+  "id": "papers-please",
+  "name": "Papers, Please",
+  "type": "Narrative document-inspection puzzle sim",
+  "round": "wave-1",
+  "preset": "puzzle_mystery",
+  "engine": "godot",
+  "players": "solo",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 1)"
+  },
+  "summary": "A border inspector admits, denies or detains each entrant across 31 shifts, checking papers against a bulletin that is the same for the whole game; the pay buys food, heat and medicine for a family at home, and three reprimands or a dead family end the run.",
+  "settings": {
+    "view": "fixed-screen",
+    "camera": "fixed",
+    "platform": [
+      "pc",
+      "console",
+      "web"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "run",
+    "save": "end-of-day",
+    "world": "save",
+    "time": "calendar",
+    "players": "solo"
+  },
+  "modules": [
+    "calendar",
+    "queues",
+    "mystery",
+    "economy",
+    "shop",
+    "inventory",
+    "attributes",
+    "vitals",
+    "dialogue",
+    "tallies",
+    "win"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "player",
+          "result": "lose",
+          "reads": [
+            "LifeState"
+          ],
+          "when": "default(LifeState['family'].alive, true) == false",
+          "reason": "the family dies"
+        },
+        {
+          "side": "player",
+          "result": "lose",
+          "reads": [
+            "Lives"
+          ],
+          "when": "default(Lives['reprimands'].left, 3) <= 0",
+          "reason": "dismissed after three reprimands"
+        },
+        {
+          "side": "player",
+          "result": "win",
+          "reads": [
+            "Calendar",
+            "GameRules"
+          ],
+          "when": "Calendar.day > GameRules.tuning.lastDay",
+          "reason": "the last shift is over"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "Secret": "encounter",
+    "Guesses": "encounter",
+    "Queues": "day",
+    "Tallies": "day",
+    "Lives": "match",
+    "Calendar": "saved",
+    "Wallets": "saved",
+    "Inventories": "saved",
+    "AttributeState": "saved",
+    "ActiveEffects": "saved",
+    "Conversations": "saved"
+  },
+  "needs": [
+    "two-d"
+  ],
+  "tags": {
+    "commands": {},
+    "events": {}
+  },
+  "links": [
+    {
+      "id": "family-arrives",
+      "on": "RoundStarted",
+      "send": "SpawnEntity",
+      "set": {
+        "entityId": "family",
+        "defId": "family",
+        "owner": "p1"
+      },
+      "copy": false,
+      "line": "The household is spawned once at the start of the run; its heat, food and medicine start from EntityDefs.startAttributes."
+    },
+    {
+      "id": "morning-brief",
+      "on": "DayStarted",
+      "send": "StartDialogue",
+      "set": {
+        "playerId": "p1",
+        "nodeId": "morning-brief"
+      },
+      "copy": false,
+      "line": "Each morning the supervisor's brief runs as a dialogue node before the booth opens.",
+      "order": 0
+    },
+    {
+      "id": "day-arrivals",
+      "on": "DayStarted",
+      "forEach": "EntrantDefs",
+      "send": "Enqueue",
+      "if": {
+        "reads": [
+          "EntrantDefs"
+        ],
+        "test": "row.day == event.day"
+      },
+      "set": {
+        "holder": "booth",
+        "queue": "line",
+        "cost": 1
+      },
+      "map": {
+        "defId": "row.entrantId"
+      },
+      "copy": false,
+      "line": "Every entrant whose day is today joins the booth's line, in table order.",
+      "order": 1
+    },
+    {
+      "id": "open-first-entrant",
+      "on": "DayStarted",
+      "order": 2,
+      "send": "StartScope",
+      "if": {
+        "reads": [
+          "Queues",
+          "Secret"
+        ],
+        "test": "count(Queues['booth']['line'].items) > 0 and default(Secret.answer, '') == ''"
+      },
+      "set": {
+        "scope": "encounter",
+        "for": "game"
+      },
+      "map": {
+        "id": "first(Queues['booth']['line'].items)"
+      },
+      "copy": false,
+      "line": "After the day's arrivals are in line (order 2, after day-arrivals), the head of the line opens an encounter scope. The mystery system draws the case's secret when that scope starts."
+    },
+    {
+      "id": "open-next-entrant",
+      "on": "ScopeEnded",
+      "send": "StartScope",
+      "if": {
+        "reads": [
+          "Queues"
+        ],
+        "test": "event.scope == 'encounter' and count(Queues['booth']['line'].items) > 0"
+      },
+      "set": {
+        "scope": "encounter",
+        "for": "game"
+      },
+      "map": {
+        "id": "first(Queues['booth']['line'].items)"
+      },
+      "copy": false,
+      "line": "When a case is decided, the next entrant opens. The queue has already popped the finished entrant when ScopeEnded is handled, so the head is the next entrant."
+    },
+    {
+      "id": "interview-starts",
+      "on": "ScopeStarted",
+      "send": "StartDialogue",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'encounter'"
+      },
+      "set": {
+        "playerId": "p1",
+        "nodeId": "interview"
+      },
+      "copy": false,
+      "line": "An open case starts the interview dialogue: the inspector checks papers by choosing lines, and the decision is a separate command."
+    },
+    {
+      "id": "clue-flag-reveals",
+      "on": "WorldFlagChanged",
+      "send": "RevealClue",
+      "if": {
+        "reads": [
+          "Secret"
+        ],
+        "test": "startsWith(event.flag, 'clue:') and event.value == true and has(Secret.clues, event.flag)"
+      },
+      "map": {
+        "clueId": "event.flag"
+      },
+      "set": {
+        "by": "dialogue"
+      },
+      "copy": false,
+      "line": "A paper check (a dialogue choice that sets a clue flag) reveals that clue in the open case."
+    },
+    {
+      "id": "wage-for-right-decision",
+      "on": "GuessJudged",
+      "send": "GrantCurrency",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.right == true"
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "expr": {
+        "amount": "GameRules.tuning.wage"
+      },
+      "set": {
+        "currency": "coins"
+      },
+      "copy": false,
+      "line": "A correct decision pays the wage (GameRules.tuning.wage) in coins."
+    },
+    {
+      "id": "reprimand-for-wrong-decision",
+      "on": "GuessJudged",
+      "send": "LoseLife",
+      "if": {
+        "reads": [],
+        "test": "event.right == false"
+      },
+      "set": {
+        "pool": "reprimands",
+        "count": 1
+      },
+      "copy": false,
+      "line": "A wrong decision costs one reprimand from the reprimands pool; the win rule dismisses the inspector at zero."
+    },
+    {
+      "id": "count-processed",
+      "on": "GuessJudged",
+      "send": "AddTally",
+      "map": {
+        "for": "event.playerId"
+      },
+      "set": {
+        "name": "processed",
+        "key": "'shift'"
+      },
+      "copy": false,
+      "line": "Every decision counts toward the shift's processed tally."
+    },
+    {
+      "id": "count-mistakes",
+      "on": "GuessJudged",
+      "send": "AddTally",
+      "if": {
+        "reads": [],
+        "test": "event.right == false"
+      },
+      "map": {
+        "for": "event.playerId"
+      },
+      "set": {
+        "name": "mistakes",
+        "key": "'shift'"
+      },
+      "copy": false,
+      "line": "Wrong decisions also count toward the mistakes tally, which the ending reads."
+    },
+    {
+      "id": "decide-entrant",
+      "on": "GuessJudged",
+      "sends": [
+        {
+          "send": "AdvanceQueue",
+          "set": {
+            "holder": "booth",
+            "queue": "line",
+            "amount": 1
+          },
+          "copy": false
+        },
+        {
+          "send": "EndScope",
+          "set": {
+            "scope": "encounter",
+            "for": "game",
+            "reason": "decided"
+          },
+          "copy": false
+        }
+      ],
+      "line": "A decision finishes the head of the line (AdvanceQueue, which pops it through the queues reaction) and ends the encounter, which clears the case's secret and guesses."
+    },
+    {
+      "id": "upkeep-food-and-heat",
+      "on": "DayEnded",
+      "sends": [
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "daily-meals",
+            "target": "family",
+            "source": "calendar"
+          },
+          "copy": false
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "daily-heat",
+            "target": "family",
+            "source": "calendar"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Each night the household eats and burns heat (instant effects that lower food and heat)."
+    },
+    {
+      "id": "rent-is-paid",
+      "on": "DayEnded",
+      "send": "SpendCurrency",
+      "set": {
+        "playerId": "p1",
+        "currency": "coins"
+      },
+      "expr": {
+        "amount": "GameRules.tuning.rent"
+      },
+      "copy": false,
+      "line": "Rent is taken from the wallet each night. SpendCurrency is refused when the wallet cannot pay, which the next link handles."
+    },
+    {
+      "id": "unpaid-rent-chills-the-house",
+      "on": "DayEnded",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "Wallets",
+          "GameRules"
+        ],
+        "test": "default(Wallets['p1']['coins'].amount, 0) < GameRules.tuning.rent"
+      },
+      "set": {
+        "effectId": "unpaid-rent",
+        "target": "family",
+        "source": "landlord"
+      },
+      "copy": false,
+      "line": "Rent that cannot be paid cuts the household's heat."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Shift one opens: the supervisor brief runs, the family is spawned, the day's three entrants join the booth line, and the head of the line opens an encounter (its verdict is not drawn in the dry run, so the scenario leaves it open)",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "lives": 3,
+            "seed": 1,
+            "tuning": {
+              "wage": 5,
+              "rent": 4,
+              "lastDay": 31
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "coins",
+            "start": 0,
+            "max": 999,
+            "keptAcross": "saved"
+          }
+        ],
+        "EntrantDefs": [
+          {
+            "entrantId": "entrant-1a",
+            "day": 1,
+            "nationality": "Arstotzkan",
+            "papers": "passport, entry permit"
+          },
+          {
+            "entrantId": "entrant-1b",
+            "day": 1,
+            "nationality": "Kolechian",
+            "papers": "passport, work pass"
+          },
+          {
+            "entrantId": "entrant-1c",
+            "day": 1,
+            "nationality": "Antegrean",
+            "papers": "passport, permit with an old stamp"
+          },
+          {
+            "entrantId": "entrant-2a",
+            "day": 2,
+            "nationality": "Obristani",
+            "papers": "passport, vaccination certificate"
+          }
+        ],
+        "MysteryDefs": [
+          {
+            "answerId": "admit",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          },
+          {
+            "answerId": "deny",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          },
+          {
+            "answerId": "detain",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "morning-brief",
+            "speaker": "supervisor",
+            "line": "Shift one. The line is long. Stamp fast, be fair.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "open-booth",
+                "minutes": 2
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "interview",
+            "speaker": "entrant",
+            "line": "Papers, please. Hurry, the line is behind me.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "check-passport",
+                "next": "interview",
+                "setsFlag": "clue:passport-photo",
+                "minutes": 1
+              },
+              {
+                "choiceId": "check-permit",
+                "next": "interview",
+                "setsFlag": "clue:permit-dates",
+                "minutes": 1
+              },
+              {
+                "choiceId": "check-bulletin",
+                "next": "interview",
+                "setsFlag": "clue:bulletin-nationality",
+                "minutes": 1
+              }
+            ],
+            "minutes": 1
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "heat",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "atZero": "none"
+          },
+          {
+            "attribute": "food",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "medicine",
+            "min": 0,
+            "max": 5,
+            "default": 2,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "daily-meals",
+            "duration": "instant",
+            "attribute": "food",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "daily-heat",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "subtract",
+            "amount": 1
+          },
+          {
+            "effectId": "unpaid-rent",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "eat-bread",
+            "duration": "instant",
+            "attribute": "food",
+            "attributeChange": "add",
+            "amount": 4
+          },
+          {
+            "effectId": "burn-coal",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "add",
+            "amount": 3
+          },
+          {
+            "effectId": "give-medicine",
+            "duration": "instant",
+            "attribute": "medicine",
+            "attributeChange": "add",
+            "amount": 1
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "bread",
+            "stack": 10,
+            "useEffect": "eat-bread",
+            "consumedOnUse": true,
+            "sellPrice": 1
+          },
+          {
+            "itemId": "coal",
+            "stack": 10,
+            "useEffect": "burn-coal",
+            "consumedOnUse": true,
+            "sellPrice": 1
+          },
+          {
+            "itemId": "medicine",
+            "stack": 5,
+            "useEffect": "give-medicine",
+            "consumedOnUse": true,
+            "sellPrice": 3
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "bread",
+            "sells": "bread",
+            "price": {
+              "amount": 2,
+              "currency": "coins"
+            },
+            "stock": 20,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          },
+          {
+            "offerId": "coal",
+            "sells": "coal",
+            "price": {
+              "amount": 3,
+              "currency": "coins"
+            },
+            "stock": 10,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          },
+          {
+            "offerId": "medicine",
+            "sells": "medicine",
+            "price": {
+              "amount": 6,
+              "currency": "coins"
+            },
+            "stock": 4,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "family",
+            "prefab": "household",
+            "startTags": [],
+            "startAttributes": {
+              "heat": 5,
+              "food": 5,
+              "medicine": 2
+            },
+            "startAbilities": [],
+            "poolSize": 1
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "",
+            "timeOfDay": 8,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Inspector",
+            "entityId": "inspector"
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "reprimands",
+            "left": 3
+          }
+        ],
+        "Queues": [],
+        "Secret": [],
+        "Wallets": [],
+        "AttributeState": []
+      },
+      "random": 0.5,
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "RoundStarted"
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "family",
+            "defId": "family"
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 1
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "morning-brief"
+          }
+        },
+        {
+          "id": "QueueChanged",
+          "payload": {
+            "holder": "booth",
+            "queue": "line"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "encounter",
+            "id": "entrant-1a"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "interview"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Queues['booth']['line'].items) == 3",
+        "first(Queues['booth']['line'].items) == 'entrant-1a'",
+        "AttributeState['family']['food'].current == 5",
+        "default(Secret.answer, '') == ''"
+      ]
+    },
+    {
+      "name": "Checking papers reveals the case's clues, a right decision pays the wage and finishes the head of the line; the next entrant opens at once",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "lives": 3,
+            "seed": 1,
+            "tuning": {
+              "wage": 5,
+              "rent": 4,
+              "lastDay": 31
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "coins",
+            "start": 0,
+            "max": 999,
+            "keptAcross": "saved"
+          }
+        ],
+        "EntrantDefs": [
+          {
+            "entrantId": "entrant-1a",
+            "day": 1,
+            "nationality": "Arstotzkan",
+            "papers": "passport, entry permit"
+          },
+          {
+            "entrantId": "entrant-1b",
+            "day": 1,
+            "nationality": "Kolechian",
+            "papers": "passport, work pass"
+          },
+          {
+            "entrantId": "entrant-1c",
+            "day": 1,
+            "nationality": "Antegrean",
+            "papers": "passport, permit with an old stamp"
+          },
+          {
+            "entrantId": "entrant-2a",
+            "day": 2,
+            "nationality": "Obristani",
+            "papers": "passport, vaccination certificate"
+          }
+        ],
+        "MysteryDefs": [
+          {
+            "answerId": "admit",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          },
+          {
+            "answerId": "deny",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          },
+          {
+            "answerId": "detain",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "morning-brief",
+            "speaker": "supervisor",
+            "line": "Shift one. The line is long. Stamp fast, be fair.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "open-booth",
+                "minutes": 2
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "interview",
+            "speaker": "entrant",
+            "line": "Papers, please. Hurry, the line is behind me.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "check-passport",
+                "next": "interview",
+                "setsFlag": "clue:passport-photo",
+                "minutes": 1
+              },
+              {
+                "choiceId": "check-permit",
+                "next": "interview",
+                "setsFlag": "clue:permit-dates",
+                "minutes": 1
+              },
+              {
+                "choiceId": "check-bulletin",
+                "next": "interview",
+                "setsFlag": "clue:bulletin-nationality",
+                "minutes": 1
+              }
+            ],
+            "minutes": 1
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "heat",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "atZero": "none"
+          },
+          {
+            "attribute": "food",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "medicine",
+            "min": 0,
+            "max": 5,
+            "default": 2,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "daily-meals",
+            "duration": "instant",
+            "attribute": "food",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "daily-heat",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "subtract",
+            "amount": 1
+          },
+          {
+            "effectId": "unpaid-rent",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "eat-bread",
+            "duration": "instant",
+            "attribute": "food",
+            "attributeChange": "add",
+            "amount": 4
+          },
+          {
+            "effectId": "burn-coal",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "add",
+            "amount": 3
+          },
+          {
+            "effectId": "give-medicine",
+            "duration": "instant",
+            "attribute": "medicine",
+            "attributeChange": "add",
+            "amount": 1
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "bread",
+            "stack": 10,
+            "useEffect": "eat-bread",
+            "consumedOnUse": true,
+            "sellPrice": 1
+          },
+          {
+            "itemId": "coal",
+            "stack": 10,
+            "useEffect": "burn-coal",
+            "consumedOnUse": true,
+            "sellPrice": 1
+          },
+          {
+            "itemId": "medicine",
+            "stack": 5,
+            "useEffect": "give-medicine",
+            "consumedOnUse": true,
+            "sellPrice": 3
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "bread",
+            "sells": "bread",
+            "price": {
+              "amount": 2,
+              "currency": "coins"
+            },
+            "stock": 20,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          },
+          {
+            "offerId": "coal",
+            "sells": "coal",
+            "price": {
+              "amount": 3,
+              "currency": "coins"
+            },
+            "stock": 10,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          },
+          {
+            "offerId": "medicine",
+            "sells": "medicine",
+            "price": {
+              "amount": 6,
+              "currency": "coins"
+            },
+            "stock": 4,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "family",
+            "prefab": "household",
+            "startTags": [],
+            "startAttributes": {
+              "heat": 5,
+              "food": 5,
+              "medicine": 2
+            },
+            "startAbilities": [],
+            "poolSize": 1
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "",
+            "timeOfDay": 8,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Inspector",
+            "entityId": "inspector"
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "reprimands",
+            "left": 3
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "coins",
+            "amount": 10
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "booth",
+            "queue": "line",
+            "items": [
+              "entrant-1a",
+              "entrant-1b"
+            ],
+            "limit": 0
+          }
+        ],
+        "Secret": [
+          {
+            "answer": "admit",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "revealed": []
+          }
+        ],
+        "Conversations": [
+          {
+            "playerId": "p1",
+            "nodeId": "interview",
+            "history": [
+              "interview"
+            ]
+          }
+        ]
+      },
+      "random": 0.5,
+      "events": [
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "check-passport"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "check-permit"
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "admit"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LineChosen",
+          "payload": {
+            "playerId": "p1",
+            "choice": "check-passport"
+          }
+        },
+        {
+          "id": "ClueRevealed",
+          "payload": {
+            "clueId": "clue:passport-photo"
+          }
+        },
+        {
+          "id": "ClueRevealed",
+          "payload": {
+            "clueId": "clue:permit-dates"
+          }
+        },
+        {
+          "id": "GuessJudged",
+          "payload": {
+            "playerId": "p1",
+            "right": true
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "coins",
+            "amount": 15
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "booth",
+            "queue": "line",
+            "defId": "entrant-1a"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "encounter"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "encounter",
+            "id": "entrant-1b"
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['coins'].amount == 15",
+        "Tallies['p1']['processed'].value == 1",
+        "Lives['reprimands'].left == 3",
+        "WorldFlags['clue:permit-dates'].value == true",
+        "Secret.answer in ['admit', 'deny', 'detain']"
+      ]
+    },
+    {
+      "name": "A wrong decision costs a reprimand and a mistake and pays nothing: the case was deny and the inspector admits",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "lives": 3,
+            "seed": 1,
+            "tuning": {
+              "wage": 5,
+              "rent": 4,
+              "lastDay": 31
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "coins",
+            "start": 0,
+            "max": 999,
+            "keptAcross": "saved"
+          }
+        ],
+        "EntrantDefs": [
+          {
+            "entrantId": "entrant-1a",
+            "day": 1,
+            "nationality": "Arstotzkan",
+            "papers": "passport, entry permit"
+          },
+          {
+            "entrantId": "entrant-1b",
+            "day": 1,
+            "nationality": "Kolechian",
+            "papers": "passport, work pass"
+          },
+          {
+            "entrantId": "entrant-1c",
+            "day": 1,
+            "nationality": "Antegrean",
+            "papers": "passport, permit with an old stamp"
+          },
+          {
+            "entrantId": "entrant-2a",
+            "day": 2,
+            "nationality": "Obristani",
+            "papers": "passport, vaccination certificate"
+          }
+        ],
+        "MysteryDefs": [
+          {
+            "answerId": "admit",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          },
+          {
+            "answerId": "deny",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          },
+          {
+            "answerId": "detain",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "morning-brief",
+            "speaker": "supervisor",
+            "line": "Shift one. The line is long. Stamp fast, be fair.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "open-booth",
+                "minutes": 2
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "interview",
+            "speaker": "entrant",
+            "line": "Papers, please. Hurry, the line is behind me.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "check-passport",
+                "next": "interview",
+                "setsFlag": "clue:passport-photo",
+                "minutes": 1
+              },
+              {
+                "choiceId": "check-permit",
+                "next": "interview",
+                "setsFlag": "clue:permit-dates",
+                "minutes": 1
+              },
+              {
+                "choiceId": "check-bulletin",
+                "next": "interview",
+                "setsFlag": "clue:bulletin-nationality",
+                "minutes": 1
+              }
+            ],
+            "minutes": 1
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "heat",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "atZero": "none"
+          },
+          {
+            "attribute": "food",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "medicine",
+            "min": 0,
+            "max": 5,
+            "default": 2,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "daily-meals",
+            "duration": "instant",
+            "attribute": "food",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "daily-heat",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "subtract",
+            "amount": 1
+          },
+          {
+            "effectId": "unpaid-rent",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "eat-bread",
+            "duration": "instant",
+            "attribute": "food",
+            "attributeChange": "add",
+            "amount": 4
+          },
+          {
+            "effectId": "burn-coal",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "add",
+            "amount": 3
+          },
+          {
+            "effectId": "give-medicine",
+            "duration": "instant",
+            "attribute": "medicine",
+            "attributeChange": "add",
+            "amount": 1
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "bread",
+            "stack": 10,
+            "useEffect": "eat-bread",
+            "consumedOnUse": true,
+            "sellPrice": 1
+          },
+          {
+            "itemId": "coal",
+            "stack": 10,
+            "useEffect": "burn-coal",
+            "consumedOnUse": true,
+            "sellPrice": 1
+          },
+          {
+            "itemId": "medicine",
+            "stack": 5,
+            "useEffect": "give-medicine",
+            "consumedOnUse": true,
+            "sellPrice": 3
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "bread",
+            "sells": "bread",
+            "price": {
+              "amount": 2,
+              "currency": "coins"
+            },
+            "stock": 20,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          },
+          {
+            "offerId": "coal",
+            "sells": "coal",
+            "price": {
+              "amount": 3,
+              "currency": "coins"
+            },
+            "stock": 10,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          },
+          {
+            "offerId": "medicine",
+            "sells": "medicine",
+            "price": {
+              "amount": 6,
+              "currency": "coins"
+            },
+            "stock": 4,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "family",
+            "prefab": "household",
+            "startTags": [],
+            "startAttributes": {
+              "heat": 5,
+              "food": 5,
+              "medicine": 2
+            },
+            "startAbilities": [],
+            "poolSize": 1
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "",
+            "timeOfDay": 8,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Inspector",
+            "entityId": "inspector"
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "reprimands",
+            "left": 3
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "coins",
+            "amount": 10
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "booth",
+            "queue": "line",
+            "items": [
+              "entrant-1c"
+            ],
+            "limit": 0
+          }
+        ],
+        "Secret": [
+          {
+            "answer": "deny",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "revealed": []
+          }
+        ]
+      },
+      "random": 0.5,
+      "events": [
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "admit"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "GuessJudged",
+          "payload": {
+            "playerId": "p1",
+            "right": false
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "booth",
+            "queue": "line",
+            "defId": "entrant-1c"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "encounter"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives['reprimands'].left == 2",
+        "Wallets['p1']['coins'].amount == 10",
+        "Tallies['p1']['mistakes'].value == 1",
+        "count(Queues['booth']['line'].items) == 0"
+      ]
+    },
+    {
+      "name": "Three reprimands dismiss the inspector: the last wrong decision empties the reprimands pool and the win rule declares the outcome",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "lives": 3,
+            "seed": 1,
+            "tuning": {
+              "wage": 5,
+              "rent": 4,
+              "lastDay": 31
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "coins",
+            "start": 0,
+            "max": 999,
+            "keptAcross": "saved"
+          }
+        ],
+        "EntrantDefs": [
+          {
+            "entrantId": "entrant-1a",
+            "day": 1,
+            "nationality": "Arstotzkan",
+            "papers": "passport, entry permit"
+          },
+          {
+            "entrantId": "entrant-1b",
+            "day": 1,
+            "nationality": "Kolechian",
+            "papers": "passport, work pass"
+          },
+          {
+            "entrantId": "entrant-1c",
+            "day": 1,
+            "nationality": "Antegrean",
+            "papers": "passport, permit with an old stamp"
+          },
+          {
+            "entrantId": "entrant-2a",
+            "day": 2,
+            "nationality": "Obristani",
+            "papers": "passport, vaccination certificate"
+          }
+        ],
+        "MysteryDefs": [
+          {
+            "answerId": "admit",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          },
+          {
+            "answerId": "deny",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          },
+          {
+            "answerId": "detain",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "morning-brief",
+            "speaker": "supervisor",
+            "line": "Shift one. The line is long. Stamp fast, be fair.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "open-booth",
+                "minutes": 2
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "interview",
+            "speaker": "entrant",
+            "line": "Papers, please. Hurry, the line is behind me.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "check-passport",
+                "next": "interview",
+                "setsFlag": "clue:passport-photo",
+                "minutes": 1
+              },
+              {
+                "choiceId": "check-permit",
+                "next": "interview",
+                "setsFlag": "clue:permit-dates",
+                "minutes": 1
+              },
+              {
+                "choiceId": "check-bulletin",
+                "next": "interview",
+                "setsFlag": "clue:bulletin-nationality",
+                "minutes": 1
+              }
+            ],
+            "minutes": 1
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "heat",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "atZero": "none"
+          },
+          {
+            "attribute": "food",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "medicine",
+            "min": 0,
+            "max": 5,
+            "default": 2,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "daily-meals",
+            "duration": "instant",
+            "attribute": "food",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "daily-heat",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "subtract",
+            "amount": 1
+          },
+          {
+            "effectId": "unpaid-rent",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "eat-bread",
+            "duration": "instant",
+            "attribute": "food",
+            "attributeChange": "add",
+            "amount": 4
+          },
+          {
+            "effectId": "burn-coal",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "add",
+            "amount": 3
+          },
+          {
+            "effectId": "give-medicine",
+            "duration": "instant",
+            "attribute": "medicine",
+            "attributeChange": "add",
+            "amount": 1
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "bread",
+            "stack": 10,
+            "useEffect": "eat-bread",
+            "consumedOnUse": true,
+            "sellPrice": 1
+          },
+          {
+            "itemId": "coal",
+            "stack": 10,
+            "useEffect": "burn-coal",
+            "consumedOnUse": true,
+            "sellPrice": 1
+          },
+          {
+            "itemId": "medicine",
+            "stack": 5,
+            "useEffect": "give-medicine",
+            "consumedOnUse": true,
+            "sellPrice": 3
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "bread",
+            "sells": "bread",
+            "price": {
+              "amount": 2,
+              "currency": "coins"
+            },
+            "stock": 20,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          },
+          {
+            "offerId": "coal",
+            "sells": "coal",
+            "price": {
+              "amount": 3,
+              "currency": "coins"
+            },
+            "stock": 10,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          },
+          {
+            "offerId": "medicine",
+            "sells": "medicine",
+            "price": {
+              "amount": 6,
+              "currency": "coins"
+            },
+            "stock": 4,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "family",
+            "prefab": "household",
+            "startTags": [],
+            "startAttributes": {
+              "heat": 5,
+              "food": 5,
+              "medicine": 2
+            },
+            "startAbilities": [],
+            "poolSize": 1
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "",
+            "timeOfDay": 8,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Inspector",
+            "entityId": "inspector"
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "reprimands",
+            "left": 1
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "coins",
+            "amount": 10
+          }
+        ],
+        "Queues": [
+          {
+            "holder": "booth",
+            "queue": "line",
+            "items": [
+              "entrant-1c"
+            ],
+            "limit": 0
+          }
+        ],
+        "Secret": [
+          {
+            "answer": "detain",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "revealed": []
+          }
+        ]
+      },
+      "random": 0.5,
+      "events": [
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "admit"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "GuessJudged",
+          "payload": {
+            "playerId": "p1",
+            "right": false
+          }
+        },
+        {
+          "id": "LivesOut",
+          "payload": {
+            "pool": "reprimands"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "reason": "dismissed after three reprimands"
+          }
+        }
+      ],
+      "expectState": [
+        "Lives['reprimands'].left == 0",
+        "Outcome.reason == 'dismissed after three reprimands'"
+      ]
+    },
+    {
+      "name": "Buying bread and eating it feeds the household, then the night ends: the daily meals and heat come off, rent is paid and the next day starts",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "lives": 3,
+            "seed": 1,
+            "tuning": {
+              "wage": 5,
+              "rent": 4,
+              "lastDay": 31
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "coins",
+            "start": 0,
+            "max": 999,
+            "keptAcross": "saved"
+          }
+        ],
+        "EntrantDefs": [
+          {
+            "entrantId": "entrant-1a",
+            "day": 1,
+            "nationality": "Arstotzkan",
+            "papers": "passport, entry permit"
+          },
+          {
+            "entrantId": "entrant-1b",
+            "day": 1,
+            "nationality": "Kolechian",
+            "papers": "passport, work pass"
+          },
+          {
+            "entrantId": "entrant-1c",
+            "day": 1,
+            "nationality": "Antegrean",
+            "papers": "passport, permit with an old stamp"
+          },
+          {
+            "entrantId": "entrant-2a",
+            "day": 2,
+            "nationality": "Obristani",
+            "papers": "passport, vaccination certificate"
+          }
+        ],
+        "MysteryDefs": [
+          {
+            "answerId": "admit",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          },
+          {
+            "answerId": "deny",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          },
+          {
+            "answerId": "detain",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "morning-brief",
+            "speaker": "supervisor",
+            "line": "Shift one. The line is long. Stamp fast, be fair.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "open-booth",
+                "minutes": 2
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "interview",
+            "speaker": "entrant",
+            "line": "Papers, please. Hurry, the line is behind me.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "check-passport",
+                "next": "interview",
+                "setsFlag": "clue:passport-photo",
+                "minutes": 1
+              },
+              {
+                "choiceId": "check-permit",
+                "next": "interview",
+                "setsFlag": "clue:permit-dates",
+                "minutes": 1
+              },
+              {
+                "choiceId": "check-bulletin",
+                "next": "interview",
+                "setsFlag": "clue:bulletin-nationality",
+                "minutes": 1
+              }
+            ],
+            "minutes": 1
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "heat",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "atZero": "none"
+          },
+          {
+            "attribute": "food",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "medicine",
+            "min": 0,
+            "max": 5,
+            "default": 2,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "daily-meals",
+            "duration": "instant",
+            "attribute": "food",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "daily-heat",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "subtract",
+            "amount": 1
+          },
+          {
+            "effectId": "unpaid-rent",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "eat-bread",
+            "duration": "instant",
+            "attribute": "food",
+            "attributeChange": "add",
+            "amount": 4
+          },
+          {
+            "effectId": "burn-coal",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "add",
+            "amount": 3
+          },
+          {
+            "effectId": "give-medicine",
+            "duration": "instant",
+            "attribute": "medicine",
+            "attributeChange": "add",
+            "amount": 1
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "bread",
+            "stack": 10,
+            "useEffect": "eat-bread",
+            "consumedOnUse": true,
+            "sellPrice": 1
+          },
+          {
+            "itemId": "coal",
+            "stack": 10,
+            "useEffect": "burn-coal",
+            "consumedOnUse": true,
+            "sellPrice": 1
+          },
+          {
+            "itemId": "medicine",
+            "stack": 5,
+            "useEffect": "give-medicine",
+            "consumedOnUse": true,
+            "sellPrice": 3
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "bread",
+            "sells": "bread",
+            "price": {
+              "amount": 2,
+              "currency": "coins"
+            },
+            "stock": 20,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          },
+          {
+            "offerId": "coal",
+            "sells": "coal",
+            "price": {
+              "amount": 3,
+              "currency": "coins"
+            },
+            "stock": 10,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          },
+          {
+            "offerId": "medicine",
+            "sells": "medicine",
+            "price": {
+              "amount": 6,
+              "currency": "coins"
+            },
+            "stock": 4,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "family",
+            "prefab": "household",
+            "startTags": [],
+            "startAttributes": {
+              "heat": 5,
+              "food": 5,
+              "medicine": 2
+            },
+            "startAbilities": [],
+            "poolSize": 1
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "",
+            "timeOfDay": 8,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Inspector",
+            "entityId": "inspector"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "coins",
+            "amount": 10
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "family",
+            "defId": "family",
+            "owner": "p1",
+            "location": "home"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "family",
+            "attribute": "food",
+            "base": 3,
+            "current": 3,
+            "max": 10,
+            "soaked": 0
+          },
+          {
+            "entityId": "family",
+            "attribute": "heat",
+            "base": 5,
+            "current": 5,
+            "max": 10,
+            "soaked": 0
+          },
+          {
+            "entityId": "family",
+            "attribute": "medicine",
+            "base": 2,
+            "current": 2,
+            "max": 5,
+            "soaked": 0
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "reprimands",
+            "left": 3
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "family",
+            "alive": true,
+            "downed": false
+          }
+        ]
+      },
+      "random": 0.5,
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "bread"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "bread",
+            "target": "family"
+          }
+        },
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "bread"
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "bread",
+            "target": "family"
+          }
+        },
+        {
+          "id": "DayEnded",
+          "payload": {
+            "day": 1
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 2
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['family']['food'].current == 5",
+        "AttributeState['family']['heat'].current == 4",
+        "Wallets['p1']['coins'].amount == 4",
+        "Calendar.day == 2"
+      ]
+    },
+    {
+      "name": "A cold, unpaid house: the household's food is down to two, the night takes two more, rent cannot be paid so the heat drops too, and the household dies of hunger, which declares the outcome",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "lives": 3,
+            "seed": 1,
+            "tuning": {
+              "wage": 5,
+              "rent": 4,
+              "lastDay": 31
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "coins",
+            "start": 0,
+            "max": 999,
+            "keptAcross": "saved"
+          }
+        ],
+        "EntrantDefs": [
+          {
+            "entrantId": "entrant-1a",
+            "day": 1,
+            "nationality": "Arstotzkan",
+            "papers": "passport, entry permit"
+          },
+          {
+            "entrantId": "entrant-1b",
+            "day": 1,
+            "nationality": "Kolechian",
+            "papers": "passport, work pass"
+          },
+          {
+            "entrantId": "entrant-1c",
+            "day": 1,
+            "nationality": "Antegrean",
+            "papers": "passport, permit with an old stamp"
+          },
+          {
+            "entrantId": "entrant-2a",
+            "day": 2,
+            "nationality": "Obristani",
+            "papers": "passport, vaccination certificate"
+          }
+        ],
+        "MysteryDefs": [
+          {
+            "answerId": "admit",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          },
+          {
+            "answerId": "deny",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          },
+          {
+            "answerId": "detain",
+            "clues": [
+              "clue:passport-photo",
+              "clue:permit-dates",
+              "clue:bulletin-nationality"
+            ],
+            "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "morning-brief",
+            "speaker": "supervisor",
+            "line": "Shift one. The line is long. Stamp fast, be fair.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "open-booth",
+                "minutes": 2
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "interview",
+            "speaker": "entrant",
+            "line": "Papers, please. Hurry, the line is behind me.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "check-passport",
+                "next": "interview",
+                "setsFlag": "clue:passport-photo",
+                "minutes": 1
+              },
+              {
+                "choiceId": "check-permit",
+                "next": "interview",
+                "setsFlag": "clue:permit-dates",
+                "minutes": 1
+              },
+              {
+                "choiceId": "check-bulletin",
+                "next": "interview",
+                "setsFlag": "clue:bulletin-nationality",
+                "minutes": 1
+              }
+            ],
+            "minutes": 1
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "heat",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "atZero": "none"
+          },
+          {
+            "attribute": "food",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "medicine",
+            "min": 0,
+            "max": 5,
+            "default": 2,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "daily-meals",
+            "duration": "instant",
+            "attribute": "food",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "daily-heat",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "subtract",
+            "amount": 1
+          },
+          {
+            "effectId": "unpaid-rent",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "subtract",
+            "amount": 2
+          },
+          {
+            "effectId": "eat-bread",
+            "duration": "instant",
+            "attribute": "food",
+            "attributeChange": "add",
+            "amount": 4
+          },
+          {
+            "effectId": "burn-coal",
+            "duration": "instant",
+            "attribute": "heat",
+            "attributeChange": "add",
+            "amount": 3
+          },
+          {
+            "effectId": "give-medicine",
+            "duration": "instant",
+            "attribute": "medicine",
+            "attributeChange": "add",
+            "amount": 1
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "bread",
+            "stack": 10,
+            "useEffect": "eat-bread",
+            "consumedOnUse": true,
+            "sellPrice": 1
+          },
+          {
+            "itemId": "coal",
+            "stack": 10,
+            "useEffect": "burn-coal",
+            "consumedOnUse": true,
+            "sellPrice": 1
+          },
+          {
+            "itemId": "medicine",
+            "stack": 5,
+            "useEffect": "give-medicine",
+            "consumedOnUse": true,
+            "sellPrice": 3
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "bread",
+            "sells": "bread",
+            "price": {
+              "amount": 2,
+              "currency": "coins"
+            },
+            "stock": 20,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          },
+          {
+            "offerId": "coal",
+            "sells": "coal",
+            "price": {
+              "amount": 3,
+              "currency": "coins"
+            },
+            "stock": 10,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          },
+          {
+            "offerId": "medicine",
+            "sells": "medicine",
+            "price": {
+              "amount": 6,
+              "currency": "coins"
+            },
+            "stock": 4,
+            "restocks": "run",
+            "currency": "coins",
+            "kind": "item"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "family",
+            "prefab": "household",
+            "startTags": [],
+            "startAttributes": {
+              "heat": 5,
+              "food": 5,
+              "medicine": 2
+            },
+            "startAbilities": [],
+            "poolSize": 1
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "",
+            "timeOfDay": 8,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Inspector",
+            "entityId": "inspector"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "coins",
+            "amount": 1
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "family",
+            "defId": "family",
+            "owner": "p1",
+            "location": "home"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "family",
+            "attribute": "food",
+            "base": 2,
+            "current": 2,
+            "max": 10,
+            "soaked": 0
+          },
+          {
+            "entityId": "family",
+            "attribute": "heat",
+            "base": 5,
+            "current": 5,
+            "max": 10,
+            "soaked": 0
+          },
+          {
+            "entityId": "family",
+            "attribute": "medicine",
+            "base": 2,
+            "current": 2,
+            "max": 5,
+            "soaked": 0
+          }
+        ],
+        "Lives": [
+          {
+            "pool": "reprimands",
+            "left": 3
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "family",
+            "alive": true,
+            "downed": false
+          }
+        ]
+      },
+      "random": 0.5,
+      "events": [
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "DayEnded",
+          "payload": {
+            "day": 1
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "family",
+            "attribute": "food",
+            "to": 0
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "reason": "the family dies"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "family"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['family']['heat'].current == 2",
+        "LifeState['family'].alive == false",
+        "Outcome.reason == 'the family dies'"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "One row: lives 3, seed 1, and tuning: wage (coins per correct decision), rent (coins taken each night), lastDay (31)."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "One currency, coins, from nothing, kept across every scope."
+    },
+    {
+      "table": "EntrantDefs",
+      "rows": "Extension data table (see extensions): the day's entrants in line order, each with its day, the papers it carries and its nationality."
+    },
+    {
+      "table": "MysteryDefs",
+      "rows": "Three verdicts (admit, deny, detain). The secret is drawn from these at random when an encounter opens; each carries the same three paper-check clues."
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "The supervisor's morning brief, and the interview node: three paper checks (passport photo, permit dates, bulletin nationality) that set clue flags and loop back to the interview."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "Household heat, food and medicine: each 0 to a maximum, with food at zero killing the household and the rest only lowering it."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Instant effects: daily meals and heat, unpaid rent, and the effects of bread, coal and medicine."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Bread, coal and medicine: stackable, consumed when used, each with its use effect."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "The market stall: bread, coal and medicine, each sold for coins as an item, with a stock that restocks each run."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "The household: a single entity with its starting heat, food and medicine."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Daily shift and the end-of-day save",
+      "to": "Calendar (calendar); DayStarted, DayEnded, RequestSleep",
+      "how": "The morning brief starts on DayStarted; a shift ends when the inspector sleeps (RequestSleep), which saves and starts the next day."
+    },
+    {
+      "concept": "The line of entrants",
+      "to": "Queues holder 'booth', queue 'line' (queues); Enqueue, AdvanceQueue, QueueItemDone",
+      "how": "DayStarted enqueues the day's entrants from EntrantDefs; each decision advances the head, and the queues reaction pops it."
+    },
+    {
+      "concept": "Each entrant as a case with a hidden verdict",
+      "to": "Secret and Guesses (mystery), scoped by the encounter lifetime",
+      "how": "ScopeStarted draws the verdict from MysteryDefs; SubmitGuess is the decision (admit, deny, detain) and GuessJudged says whether it was right."
+    },
+    {
+      "concept": "Checking a paper",
+      "to": "DialogueDefs choices with setsFlag; WorldFlagChanged; RevealClue (mystery)",
+      "how": "Each check is a dialogue choice that loops back to the interview and sets a clue flag, which reveals that clue in the open case."
+    },
+    {
+      "concept": "Wages and reprimands",
+      "to": "GrantCurrency and LoseLife (economy, vitals); GuessJudged",
+      "how": "A right decision pays GameRules.tuning.wage; a wrong one loses a reprimand and counts a mistake."
+    },
+    {
+      "concept": "Dismissal and the end of the run",
+      "to": "win-conditions: LifeState, Lives and Calendar",
+      "how": "Three reprimands lose, a dead household loses, and passing lastDay wins; the reason is the outcome's reason."
+    },
+    {
+      "concept": "The household's heat, food and medicine",
+      "to": "AttributeState on entity 'family' (attributes); ApplyEffect with instant effects",
+      "how": "Each night ApplyEffect lowers food and heat; food at zero kills the household through AttributeDefs.atZero."
+    },
+    {
+      "concept": "Buying supplies",
+      "to": "Purchase and ShopDefs (shop) into Inventories (inventory)",
+      "how": "A purchase delivers the item to the player's container; UseItem applies ItemDefs.useEffect to the household."
+    },
+    {
+      "concept": "Rent",
+      "to": "SpendCurrency on Wallets (economy), with a link when it is refused",
+      "how": "Rent is taken each night; a short wallet chills the house with the unpaid-rent effect."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "data",
+      "id": "EntrantDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "entrantId",
+        "day",
+        "nationality",
+        "papers"
+      ],
+      "why": "The model has no content table for a day's arrivals: each day's entrant list (order, day, papers) is authored data, and nothing in the catalogue carries it. Owner: none in the model; the day-arrivals link reads it."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Booth scene and shift state",
+      "home": "Booth.tscn root (Node2D) with a booth.gd controller; the line, open case and calendar as plain Dictionaries and ints on it"
+    },
+    {
+      "thing": "Documents on the desk",
+      "home": "Control nodes (TextureRect) per paper, drawn from the entrant's papers field; clicks become ChooseLine choices"
+    },
+    {
+      "thing": "Household and wallet",
+      "home": "Autoload Save singleton holding the household attributes, Wallets and Lives so they survive a scene change and the save file"
+    },
+    {
+      "thing": "Decision buttons",
+      "home": "Admit, Deny and Detain Buttons under the booth; each emits SubmitGuess with the answer id"
+    },
+    {
+      "thing": "Dialogue and story",
+      "home": "A DialogueRunner Node reading DialogueDefs from a JSON resource; flags go to Save, not the scene"
+    }
+  ],
+  "review": {
+    "score": 5,
+    "fitPercent": 50,
+    "verdict": "strains",
+    "summary": "Papers, Please is a verdict-per-case game: each entrant is inspected against a rulebook and admitted, denied or detained, with pay and reprimands around it, plus a household at home bought and fed from that pay. v1.2 expresses the economy, the household, the shift, the dialogue checks and the dismissal and death endings with no strain, and the mystery module gives the guess-and-judge shape. It does not express the verdict itself: the dry run does not draw a secret, and no field ties the secret to the papers or to a day-by-day bulletin, so the decision is only as good as the state each scenario hands in. Six scenarios pass with one extension (the day arrivals table), 0 errors.",
+    "strengths": [
+      "Dialogue choices that set clue flags reveal clues through the same path disco-elysium uses (scenario 2 reveals two clues from two paper checks), so inspection is part of the chain, not a stand-in.",
+      "The household is ordinary model data: instant attribute effects each night, Purchase delivering bread into a container, and UseItem applying the item effect (scenario 5 buys, feeds, and runs the night and rent to Calendar.day 2).",
+      "The run ends are win-conditions over data: three reprimands (LivesOut and Lives), a dead household (LifeState) and the last shift (Calendar); scenarios 4 and 6 prove the first and the second.",
+      "Right and wrong decisions pay and cost through GuessJudged with no extension: GrantCurrency and LoseLife (scenarios 2 and 3) and the processed and mistakes tallies."
+    ],
+    "scenariosProve": [
+      "1 Shift one: the brief runs, the day-arrivals link enqueues three entrants, and the first case opens an encounter scope (the verdict is left open: the dry run does not draw it).",
+      "2 Checking papers: two dialogue checks reveal two clues; a right decision pays 5 coins, tallies one processed, pops the head and opens the next entrant.",
+      "3 A wrong decision: a reprimand is lost, the mistakes tally rises, nothing is paid, and the queue empties.",
+      "4 Three reprimands: the last wrong decision reaches LivesOut and the win rule declares dismissal.",
+      "5 Shopping and the night: bread is bought and eaten (food 3 to 7), the night takes 2 food and 1 heat, rent of 4 is paid, and the calendar reaches day 2.",
+      "6 Starvation: unpaid rent cuts heat, food reaches zero, the household is killed and the family-dies outcome is declared."
+    ],
+    "gaps": [
+      "The verdict is not derived (scenarios 2-4 and 6): MysteryDefs draws nothing in the dry run and the secret is not derived from the papers, so the checker cannot test the game’s central mechanic. mystery says it draws the secret when a scope starts (scenario 1), but the dry run does not draw it, and every decision scenario hands in Secret by state.",
+      "No bulletin (scenarios 2-4): the entry rules change per day and the verdict depends on them; no table holds a rule set per day and no expression reads a verdict from papers, so the rulebook is a content string only.",
+      "Per-case scope (scenario 2): mystery keys Secret and Guesses to the game and to a lifetime. Papers Please needs one secret per entrant, so the layout overrides both lifetimes to encounter and opens one scope per entrant, which is a stand-in for a case scope.",
+      "Day arrivals (scenario 1): there is no content table for a day’s entrants. EntrantDefs is an extension data table with no owning model system, which the checker accepts without a complaint.",
+      "Event order (scenarios 2 and 6): the queue pops the finished entrant before ScopeEnded is handled, and OutcomeReached is announced before the Died it follows from (scenario 6). The outcome is correct, but link order has to be set by hand: morning-brief (order 0), day-arrivals (order 1) and open-first-entrant (order 2) all wait on DayStarted, and the checker notes the file-order fallback.",
+      "Daily quota and household members (tuningGaps): the quota fine and the per-member needs and deaths have no field; the household is one entity with three attributes."
+    ],
+    "recommendations": [
+      "Make the dry run draw the secret on ScopeStarted from MysteryDefs (or let a scenario state a draw), so the case chain is tested rather than handed in.",
+      "Add a rule-set content table keyed by day (for example BulletinDefs) and let MysteryDefs derive its answer from a check expression over clues, so a verdict follows from papers and the bulletin.",
+      "Add a case scope to the mystery module: Secret and Guesses keyed by a case id with a case lifetime, so one game can run many cases a day without overrides.",
+      "Give content a day-arrivals table owned by the queues module (or a schedule system), so the day list is a model table rather than an extension.",
+      "Say in the model which of two same-event links runs first (queue pop versus ScopeEnded, and the outcome versus the death event it follows from), rather than relying on file order."
+    ],
+    "extensions": 1,
+    "genrePattern": {
+      "genre": "Narrative document-inspection puzzle sim",
+      "signatureMechanics": [
+        "Checking each entrant's papers against a bulletin that holds for the whole run",
+        "Deciding admit, deny or detain for each case, with pay for right decisions and reprimands for wrong ones",
+        "A daily queue of arrivals with a shift that ends when the inspector sleeps",
+        "Spending the pay on food, heat and medicine for a household at home, with rent each night",
+        "A story told in dialogue whose choices change which ending the run reaches"
+      ],
+      "modulesThatMatter": [
+        "mystery (Secret, Guesses, SubmitGuess, RevealClue)",
+        "queues (the entrant line)",
+        "calendar (days, DayEnded)",
+        "economy and shop (wages, rent, purchases)",
+        "attributes and inventory (household heat, food and medicine)",
+        "dialogue (the brief, the interview, clue flags)",
+        "win-conditions (dismissal, family death, last shift)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Does the player look at documents and decide yes or no for each person who comes to a desk?",
+        "Is there a rulebook that the player must follow, and does it stay the same for the whole game?",
+        "Do the earnings have to pay for things at home, like food, heating and rent?",
+        "Does the game last many days, with a clear end to each working day?",
+        "Is the story told through short conversations that change depending on what the player chose?",
+        "Can the player lose the whole run by making too many mistakes?"
+      ],
+      "missingSettings": [
+        "A rulebook setting: whether the entry rules are fixed for the run or change per day, and that the verdict is derived from them",
+        "A verdict setting: the secret is derived from the case papers (derived) or drawn at random (drawn), and which one the game uses"
+      ]
+    }
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "lives": 3,
+        "seed": 1,
+        "tuning": {
+          "wage": 5,
+          "rent": 4,
+          "lastDay": 31
+        }
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "coins",
+        "start": 0,
+        "max": 999,
+        "keptAcross": "saved"
+      }
+    ],
+    "EntrantDefs": [
+      {
+        "entrantId": "entrant-1a",
+        "day": 1,
+        "nationality": "Arstotzkan",
+        "papers": "passport, entry permit"
+      },
+      {
+        "entrantId": "entrant-1b",
+        "day": 1,
+        "nationality": "Kolechian",
+        "papers": "passport, work pass"
+      },
+      {
+        "entrantId": "entrant-1c",
+        "day": 1,
+        "nationality": "Antegrean",
+        "papers": "passport, permit with an old stamp"
+      },
+      {
+        "entrantId": "entrant-2a",
+        "day": 2,
+        "nationality": "Obristani",
+        "papers": "passport, vaccination certificate"
+      }
+    ],
+    "MysteryDefs": [
+      {
+        "answerId": "admit",
+        "clues": [
+          "clue:passport-photo",
+          "clue:permit-dates",
+          "clue:bulletin-nationality"
+        ],
+        "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+      },
+      {
+        "answerId": "deny",
+        "clues": [
+          "clue:passport-photo",
+          "clue:permit-dates",
+          "clue:bulletin-nationality"
+        ],
+        "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+      },
+      {
+        "answerId": "detain",
+        "clues": [
+          "clue:passport-photo",
+          "clue:permit-dates",
+          "clue:bulletin-nationality"
+        ],
+        "behaviour": "drawn at random when an encounter opens; the three paper checks reveal the clues"
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "morning-brief",
+        "speaker": "supervisor",
+        "line": "Shift one. The line is long. Stamp fast, be fair.",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "open-booth",
+            "minutes": 2
+          }
+        ],
+        "minutes": 2
+      },
+      {
+        "nodeId": "interview",
+        "speaker": "entrant",
+        "line": "Papers, please. Hurry, the line is behind me.",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "check-passport",
+            "next": "interview",
+            "setsFlag": "clue:passport-photo",
+            "minutes": 1
+          },
+          {
+            "choiceId": "check-permit",
+            "next": "interview",
+            "setsFlag": "clue:permit-dates",
+            "minutes": 1
+          },
+          {
+            "choiceId": "check-bulletin",
+            "next": "interview",
+            "setsFlag": "clue:bulletin-nationality",
+            "minutes": 1
+          }
+        ],
+        "minutes": 1
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "heat",
+        "min": 0,
+        "max": 10,
+        "default": 5,
+        "atZero": "none"
+      },
+      {
+        "attribute": "food",
+        "min": 0,
+        "max": 10,
+        "default": 5,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "medicine",
+        "min": 0,
+        "max": 5,
+        "default": 2,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "daily-meals",
+        "duration": "instant",
+        "attribute": "food",
+        "attributeChange": "subtract",
+        "amount": 2
+      },
+      {
+        "effectId": "daily-heat",
+        "duration": "instant",
+        "attribute": "heat",
+        "attributeChange": "subtract",
+        "amount": 1
+      },
+      {
+        "effectId": "unpaid-rent",
+        "duration": "instant",
+        "attribute": "heat",
+        "attributeChange": "subtract",
+        "amount": 2
+      },
+      {
+        "effectId": "eat-bread",
+        "duration": "instant",
+        "attribute": "food",
+        "attributeChange": "add",
+        "amount": 4
+      },
+      {
+        "effectId": "burn-coal",
+        "duration": "instant",
+        "attribute": "heat",
+        "attributeChange": "add",
+        "amount": 3
+      },
+      {
+        "effectId": "give-medicine",
+        "duration": "instant",
+        "attribute": "medicine",
+        "attributeChange": "add",
+        "amount": 1
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "bread",
+        "stack": 10,
+        "useEffect": "eat-bread",
+        "consumedOnUse": true,
+        "sellPrice": 1
+      },
+      {
+        "itemId": "coal",
+        "stack": 10,
+        "useEffect": "burn-coal",
+        "consumedOnUse": true,
+        "sellPrice": 1
+      },
+      {
+        "itemId": "medicine",
+        "stack": 5,
+        "useEffect": "give-medicine",
+        "consumedOnUse": true,
+        "sellPrice": 3
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "bread",
+        "sells": "bread",
+        "price": {
+          "amount": 2,
+          "currency": "coins"
+        },
+        "stock": 20,
+        "restocks": "run",
+        "currency": "coins",
+        "kind": "item"
+      },
+      {
+        "offerId": "coal",
+        "sells": "coal",
+        "price": {
+          "amount": 3,
+          "currency": "coins"
+        },
+        "stock": 10,
+        "restocks": "run",
+        "currency": "coins",
+        "kind": "item"
+      },
+      {
+        "offerId": "medicine",
+        "sells": "medicine",
+        "price": {
+          "amount": 6,
+          "currency": "coins"
+        },
+        "stock": 4,
+        "restocks": "run",
+        "currency": "coins",
+        "kind": "item"
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "family",
+        "prefab": "household",
+        "startTags": [],
+        "startAttributes": {
+          "heat": 5,
+          "food": 5,
+          "medicine": 2
+        },
+        "startAbilities": [],
+        "poolSize": 1
+      }
+    ]
+  },
+  "tuningNote": "Designed for this plan, not copied from the game: the wage (5 coins a right decision) and the rent (4 coins a night) are set so a few right decisions a day roughly cover rent and food. Papers Please itself paid a few coins per entrant and charged rent in the same order of size, but the exact figures are not known here. Heat, food and medicine run 0-10 (medicine 0-5); daily meals cost 2 food and daily heat 1, a loaf restores 4 food for 2 coins, and coal restores 3 heat for 3 coins. Units: coins, attribute points per night.",
+  "tuningGaps": [
+    "The bulletin: the rule set for entry (which nations and papers are admitted this day) that changes over the game and that the verdict depends on. No table holds it and no expression can read a verdict from papers.",
+    "The verdict itself: the secret is drawn at random from MysteryDefs; nothing ties it to the papers an entrant carries.",
+    "Daily quota: the game charges a fine or a reprimand when the day is short of entrants processed; no field holds a quota and nothing reads the processed tally at the day end.",
+    "Family members: the real game tracks each member, with their own needs and their own deaths; here the household is one entity with three attributes."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to FlagChanged (from Game flags).",
+        "ids": [
+          "blackboard",
+          "FlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemsTransferred (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemsTransferred"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemDropped (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemDropped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Sold (from Shop).",
+        "ids": [
+          "shop",
+          "Sold"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to QueueChanged (from Queues).",
+        "ids": [
+          "queues",
+          "QueueChanged"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "5 links wait for GuessJudged and not all have an order, so they run in file order.",
+        "ids": [
+          "GuessJudged"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "3 links wait for DayEnded and not all have an order, so they run in file order.",
+        "ids": [
+          "DayEnded"
+        ]
+      }
+    ],
+    "modules": [
+      "dialogue",
+      "calendar",
+      "attributes",
+      "vitals",
+      "inventory",
+      "economy",
+      "shop",
+      "mystery",
+      "tallies",
+      "win",
+      "queues"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "dialogue",
+      "calendar",
+      "attributes",
+      "vitals",
+      "inventory",
+      "economy",
+      "shop",
+      "win",
+      "mystery",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "queues"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 24,
+    "totalSystems": 81,
+    "usedPercent": 30,
+    "usedModules": 11,
+    "totalModules": 68,
+    "extensionCount": 1,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Shift one opens: the supervisor brief runs, the family is spawned, the day's three entrants join the booth line, and the head of the line opens an encounter (its verdict is not drawn in the dry run, so the scenario leaves it open)",
+        "sent": [
+          {
+            "link": "family-arrives",
+            "send": "SpawnEntity",
+            "fields": {
+              "entityId": "family",
+              "defId": "family",
+              "owner": "p1"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "morning-brief",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "morning-brief"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "day-arrivals",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "booth",
+              "queue": "line",
+              "cost": 1,
+              "defId": "entrant-1a"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "day-arrivals",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "booth",
+              "queue": "line",
+              "cost": 1,
+              "defId": "entrant-1b"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "day-arrivals",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "booth",
+              "queue": "line",
+              "cost": 1,
+              "defId": "entrant-1c"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "open-first-entrant",
+            "send": "StartScope",
+            "fields": {
+              "scope": "encounter",
+              "for": "game",
+              "id": "entrant-1a"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "interview-starts",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "interview"
+            },
+            "on": "ScopeStarted"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "EntitySpawned",
+          "DayStarted",
+          "DialogueLine",
+          "QueueChanged",
+          "QueueChanged",
+          "QueueChanged",
+          "ScopeStarted",
+          "DialogueLine"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Checking papers reveals the case's clues, a right decision pays the wage and finishes the head of the line; the next entrant opens at once",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "check-passport"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dialogue.set-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "clue:passport-photo",
+              "value": true
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "clue-flag-reveals",
+            "send": "RevealClue",
+            "fields": {
+              "by": "dialogue",
+              "clueId": "clue:passport-photo"
+            },
+            "on": "WorldFlagChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "check-permit"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "dialogue.set-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "clue:permit-dates",
+              "value": true
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 1,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "clue-flag-reveals",
+            "send": "RevealClue",
+            "fields": {
+              "by": "dialogue",
+              "clueId": "clue:permit-dates"
+            },
+            "on": "WorldFlagChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "admit"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "wage-for-right-decision",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "coins",
+              "playerId": "p1",
+              "amount": 5
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "count-processed",
+            "send": "AddTally",
+            "fields": {
+              "name": "processed",
+              "key": "'shift'",
+              "for": "p1"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "decide-entrant",
+            "send": "AdvanceQueue",
+            "fields": {
+              "holder": "booth",
+              "queue": "line",
+              "amount": 1
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "decide-entrant",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "for": "game",
+              "reason": "decided"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "booth",
+              "queue": "line"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "open-next-entrant",
+            "send": "StartScope",
+            "fields": {
+              "scope": "encounter",
+              "for": "game",
+              "id": "entrant-1b"
+            },
+            "on": "ScopeEnded"
+          },
+          {
+            "link": "interview-starts",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "interview"
+            },
+            "on": "ScopeStarted"
+          }
+        ],
+        "events": [
+          "LineChosen",
+          "DialogueLine",
+          "WorldFlagChanged",
+          "TimeAdvanced",
+          "ClueRevealed",
+          "LineChosen",
+          "DialogueLine",
+          "WorldFlagChanged",
+          "TimeAdvanced",
+          "ClueRevealed",
+          "GuessJudged",
+          "CurrencyChanged",
+          "TallyChanged",
+          "QueueItemDone",
+          "ScopeEnded",
+          "QueueChanged",
+          "ScopeStarted",
+          "DialogueLine"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A wrong decision costs a reprimand and a mistake and pays nothing: the case was deny and the inspector admits",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "admit"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "reprimand-for-wrong-decision",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "reprimands",
+              "count": 1
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "count-processed",
+            "send": "AddTally",
+            "fields": {
+              "name": "processed",
+              "key": "'shift'",
+              "for": "p1"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "count-mistakes",
+            "send": "AddTally",
+            "fields": {
+              "name": "mistakes",
+              "key": "'shift'",
+              "for": "p1"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "decide-entrant",
+            "send": "AdvanceQueue",
+            "fields": {
+              "holder": "booth",
+              "queue": "line",
+              "amount": 1
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "decide-entrant",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "for": "game",
+              "reason": "decided"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "booth",
+              "queue": "line"
+            },
+            "on": "QueueItemDone"
+          }
+        ],
+        "events": [
+          "GuessJudged",
+          "TallyChanged",
+          "TallyChanged",
+          "QueueItemDone",
+          "ScopeEnded",
+          "QueueChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Three reprimands dismiss the inspector: the last wrong decision empties the reprimands pool and the win rule declares the outcome",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "admit"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "reprimand-for-wrong-decision",
+            "send": "LoseLife",
+            "fields": {
+              "pool": "reprimands",
+              "count": 1
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "count-processed",
+            "send": "AddTally",
+            "fields": {
+              "name": "processed",
+              "key": "'shift'",
+              "for": "p1"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "count-mistakes",
+            "send": "AddTally",
+            "fields": {
+              "name": "mistakes",
+              "key": "'shift'",
+              "for": "p1"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "decide-entrant",
+            "send": "AdvanceQueue",
+            "fields": {
+              "holder": "booth",
+              "queue": "line",
+              "amount": 1
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "decide-entrant",
+            "send": "EndScope",
+            "fields": {
+              "scope": "encounter",
+              "for": "game",
+              "reason": "decided"
+            },
+            "on": "GuessJudged"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "booth",
+              "queue": "line"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "player",
+              "reason": "dismissed after three reprimands"
+            },
+            "on": "GuessJudged"
+          }
+        ],
+        "events": [
+          "GuessJudged",
+          "LivesOut",
+          "TallyChanged",
+          "TallyChanged",
+          "QueueItemDone",
+          "OutcomeReached",
+          "ScopeEnded",
+          "QueueChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Buying bread and eating it feeds the household, then the night ends: the daily meals and heat come off, rent is paid and the next day starts",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "bread"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "bread",
+              "count": 1
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "bread",
+              "target": "family"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.use-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "eat-bread",
+              "target": "family",
+              "source": "bread"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "scenario",
+            "send": "RequestSleep",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "upkeep-food-and-heat",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "daily-meals",
+              "target": "family",
+              "source": "calendar"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "upkeep-food-and-heat",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "daily-heat",
+              "target": "family",
+              "source": "calendar"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "rent-is-paid",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "coins",
+              "amount": 4
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "EndScope",
+            "fields": {
+              "scope": "day",
+              "reason": "slept"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "StartScope",
+            "fields": {
+              "scope": "day",
+              "id": "day 2"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "SkipTo",
+            "fields": {
+              "timeOfDay": 6,
+              "day": 2
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "morning-brief",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "morning-brief"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "day-arrivals",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "booth",
+              "queue": "line",
+              "cost": 1,
+              "defId": "entrant-2a"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "open-first-entrant",
+            "send": "StartScope",
+            "fields": {
+              "scope": "encounter",
+              "for": "game",
+              "id": "entrant-2a"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "interview-starts",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "interview"
+            },
+            "on": "ScopeStarted"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded",
+          "ItemUsed",
+          "AttributeChanged",
+          "EffectApplied",
+          "DayEnded",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "CurrencyChanged",
+          "ScopeEnded",
+          "ScopeStarted",
+          "DayStarted",
+          "DialogueLine",
+          "QueueChanged",
+          "ScopeStarted",
+          "DialogueLine"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A cold, unpaid house: the household's food is down to two, the night takes two more, rent cannot be paid so the heat drops too, and the household dies of hunger, which declares the outcome",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "RequestSleep",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "upkeep-food-and-heat",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "daily-meals",
+              "target": "family",
+              "source": "calendar"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "upkeep-food-and-heat",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "daily-heat",
+              "target": "family",
+              "source": "calendar"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "rent-is-paid",
+            "send": "SpendCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "coins",
+              "amount": 4
+            },
+            "on": "DayEnded",
+            "refused": true
+          },
+          {
+            "link": "unpaid-rent-chills-the-house",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "unpaid-rent",
+              "target": "family",
+              "source": "landlord"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "EndScope",
+            "fields": {
+              "scope": "day",
+              "reason": "slept"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "StartScope",
+            "fields": {
+              "scope": "day",
+              "id": "day 2"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "SkipTo",
+            "fields": {
+              "timeOfDay": 6,
+              "day": 2
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "family",
+              "cause": "food",
+              "by": "calendar"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "player",
+              "reason": "the family dies"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "morning-brief",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "morning-brief"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "day-arrivals",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "booth",
+              "queue": "line",
+              "cost": 1,
+              "defId": "entrant-2a"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "open-first-entrant",
+            "send": "StartScope",
+            "fields": {
+              "scope": "encounter",
+              "for": "game",
+              "id": "entrant-2a"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "interview-starts",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "interview"
+            },
+            "on": "ScopeStarted"
+          }
+        ],
+        "events": [
+          "DayEnded",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "OutcomeReached",
+          "ScopeEnded",
+          "ScopeStarted",
+          "DayStarted",
+          "Died",
+          "DialogueLine",
+          "QueueChanged",
+          "ScopeStarted",
+          "DialogueLine"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

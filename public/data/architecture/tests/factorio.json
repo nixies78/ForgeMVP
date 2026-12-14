@@ -5,7 +5,31 @@
   "preset": "sim_tycoon",
   "engine": "ue",
   "players": "1-64 (co-op, deterministic lockstep)",
-  "summary": "One persistent, procedurally grown world where players mine ore, hand-craft, then automate mining, belts, inserters, assemblers, fluids and electric networks, research a tech tree with science packs, defend against biters drawn by pollution and grown by evolution, and launch a rocket; played solo or in lockstep co-op and saved as a whole world.",
+  "laidOutBy": {
+    "model": "Claude",
+    "via": "Claude Code subagent (v1.2 re-run)"
+  },
+  "settings": {
+    "view": "top-down",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": "realtime",
+    "players": [
+      "solo",
+      "online-small"
+    ]
+  },
+  "summary": "One persistent, procedurally grown world where players mine ore, hand-craft, then automate mining, belts, inserters, assemblers, fluids and electric networks, queue research for the whole force, defend against biters drawn by pollution and grown by evolution, and launch a rocket; played solo or in lockstep co-op at a fixed 60 ticks a second and saved as a whole world.",
   "modules": [
     "online",
     "spawning",
@@ -14,6 +38,7 @@
     "production",
     "bulk",
     "research",
+    "queues",
     "progression",
     "tilemap",
     "procgen",
@@ -64,7 +89,8 @@
   },
   "needs": [
     "many-entities",
-    "procedural-geometry"
+    "procedural-geometry",
+    "fixed-step"
   ],
   "content": [
     {
@@ -101,7 +127,7 @@
     },
     {
       "table": "TechDefs",
-      "rows": "About 200 technologies: requires (prerequisites), cost (science packs per unit times units), seconds, unlocks (recipes and bonuses). The research-unlocks link grants the tech id itself as the unlock, so RecipeDefs.requires names techs"
+      "rows": "About 200 technologies: requires (prerequisites), cost (units and science packs per unit), seconds per unit, unlocks (recipes and bonuses). labs-research reads cost.units and seconds to advance the force's research queue; research-done grants the tech id itself as the unlock, so RecipeDefs.requires names techs"
     },
     {
       "table": "GenDefs",
@@ -173,13 +199,13 @@
     },
     {
       "concept": "Research tree and labs",
-      "to": "research (ResearchState, TechDefs, QueueResearch, FeedResearch, ResearchCompleted) + progression (Profile.unlocks via GrantUnlock) + research-unlocks link",
-      "how": "QueueResearch (choice) from the menus; bulk sends FeedResearch with the packs inserters bring to labs; research takes each tech's cost over its seconds and emits ResearchCompleted. The research-unlocks link sends GrantUnlock { for: the force }, which writes WorldUnlocks, and v1.0's SetRecipe reads WorldUnlocks for the owner's team (Teams) and 'game', so research is shared by the force and saved with the world, not in a player's Profile (scenarios 1 and 2). QueueResearch and FeedResearch still have no effect in v1.1, so ResearchCompleted is handed in."
+      "to": "queues (Queues, QueueProgress: Enqueue, CancelQueued, AdvanceQueue, QueueItemDone) for the force's research queue + labs-research and research-done links + progression (WorldUnlocks via GrantUnlock); research keeps TechDefs and the research-unlocks link for a handed-in ResearchCompleted",
+      "how": "v1.2: the player Enqueues techs on the force's research queue (holder = team id) and can cancel one; a repeating labs timer runs labs-research, which advances the head by labs x seconds / TechDefs.seconds units against TechDefs.cost.units; QueueItemDone runs research-done, which sends GrantUnlock { for: the force }, and the queue system pops the head (scenario 6). SetRecipe reads WorldUnlocks for the owner's team, so research is shared and saved with the world. research's own QueueResearch and FeedResearch still have no effect, so labs consume no science packs and scenarios 1 and 2 still hand in ResearchCompleted."
     },
     {
       "concept": "Pollution, biter attacks, expansion, evolution",
       "to": "pollution + enemies extensions; links bank-pollution, send-attack (sends), count-spawner-kills (sends), start-evolution-clock, evolution-over-time (sends, a timer); tallies (evolution, spawnersKilled, a pollutionBank per spawner); clock; squads, ai, pathfinding, motion, combat",
-      "how": "pollution keeps a field keyed by chunk and announces PollutionAbsorbed per spawner; bank-pollution adds it to the spawner's pollutionBank tally; when that tally reaches GameRules.tuning.attackPollutionCost (80), send-attack pays the cost back out and sends FormSquad with a squad picked by the evolution tally against GameRules.tuning.mediumGroupEvolution. v1.0's squads reactions spawn SquadDefs.member size times with owner = the squad and JoinSquad each (scenario 4: three medium biters). Evolution: one evolve timer with every: 60 adds the time share (GameRules.tuning.evolutionTimeFactor) (no re-arming link), each spawner kill adds GameRules.tuning.evolutionSpawnerKill * (1 - e) in the link that counts it, and enemies adds the pollution share. Nothing yet sends the squad's SetAiGoal (no effect). Expansion is enemies' search for a site."
+      "how": "pollution keeps a field keyed by chunk and announces PollutionAbsorbed per spawner; bank-pollution adds it to the spawner's pollutionBank tally; when that tally reaches GameRules.tuning.attackPollutionCost (80), send-attack pays the cost back out and sends FormSquad with a squad picked by the evolution tally against GameRules.tuning.mediumGroupEvolution. v1.0's squads reactions spawn SquadDefs.member size times with owner = the squad and JoinSquad each (scenario 4: three medium biters). Evolution: one evolve timer with every: 60 adds the time share (GameRules.tuning.evolutionTimeFactor) (no re-arming link), each spawner kill adds GameRules.tuning.evolutionSpawnerKill * (1 - e) in the link that counts it, and enemies adds the pollution share. Nothing yet sends the squad's SetAiGoal (no effect). Expansion is enemies' search for a site. v1.2: once a squad is full, the squad-attacks link gives each member an attack goal through SetAiGoal, which now writes AiState (scenario 4)."
     },
     {
       "concept": "Turrets and damage with resistances",
@@ -375,6 +401,10 @@
       "home": "GAS on the engineer and turrets; a compact health array in the subsystem for buildings and biters, since one UAbilitySystemComponent per thing is too heavy"
     },
     {
+      "thing": "Research queue (Queues, QueueProgress keyed by the force)",
+      "home": "A per-force struct in the factory world subsystem, stepped in the fixed tick and written by the world serializer; the model's keyedBy entity home (UActorComponent) is wrong for a force, which is not an actor"
+    },
+    {
       "thing": "ResearchState, Tallies, PollutionMap and Chunks (keyedBy chunk)",
       "home": "Fields and per-chunk arrays in a world subsystem. The model's chunk home (World Partition cell or a runtime grid of actors) is still wrong for lockstep data: World Partition streams cells out, but every peer must simulate every chunk all the time. The 'keyedBy game' home (AGameStateBase) is replicated, which lockstep never uses"
     },
@@ -451,67 +481,116 @@
       "fitPercent": 80,
       "verdict": "fits with extensions",
       "extensions": 6
+    },
+    {
+      "modelVersion": "1.0.0-draft",
+      "score": 8,
+      "fitPercent": 82,
+      "verdict": "fits with extensions",
+      "extensions": 6
     }
   ],
   "previous": {
-    "modelVersion": "1.0.0-draft",
+    "modelVersion": "1.1.0-draft",
     "score": 8,
-    "fitPercent": 82,
+    "fitPercent": 85,
     "verdict": "fits with extensions",
     "extensions": 6
   },
   "review": {
     "score": 8,
-    "fitPercent": 85,
+    "fitPercent": 86,
     "verdict": "fits with extensions",
-    "summary": "v1.1 lets four of five scenarios start from the player's input (SetRecipe, PlaceStructure, ActOnCell, ActivateAbility) and runs the first machine in the dry run: a machines timer makes the silo build 100 rocket parts, and the launch is read from Machines.made. PlaceStructure now pays the drill item through StructureDefs.materials and checks the whole footprint, so the place-from-inventory link is gone; DisconnectNetwork and forget on saved data fix both v1.0 faults scenarios 2 and 5 recorded; resistedBy applies a spawner's percent resistance; and nearly all tuning gaps moved into StructureDefs, GameRules and EntityDefs tuning maps, which the evolution and attack links now read. Five scenarios pass with no opaque command. The factory loop still does not play: RunMachines takes no inputs and delivers no outputs, nothing sends TransferItems, and research still arrives as a handed-in event. Three v1.1 faults: RunMachines ignores containers and power, ActOnCell has no layer, and ConnectNetwork '' still joins the first network of any kind. Extensions stay at 6.",
+    "extensions": 6,
+    "summary": "v1.2 adds little that Factorio was waiting for, but two pieces land: the new queues module lets research start from the player's input (Enqueue on the force's queue, a labs timer advancing it by TechDefs cost and seconds, QueueItemDone granting the tech to the force; scenario 6), and SetAiGoal now has an effect, so a full biter squad gets its attack goal in AiState (scenario 4). The game also states its settings (top-down, follow camera, PC and console, open sessions, save any time, real time, solo or small online), and needs fixed-step for the 60 UPS lockstep. All three v1.1 faults are untouched: RunMachines still ignores containers and power, ActOnCell has no layer, and ConnectNetwork '' joins the first network of any kind. The factory loop itself (items through machines, belts, inserters) still does not play. Six scenarios pass, extensions stay at 6.",
     "fixed": [
-      "DisconnectNetwork has an effect: a destroyed drill leaves its network (scenario 2, rewritten from the v1.0 fault to prove the fix).",
-      "forget reaches saved data: a destroyed turret's saved ammo container goes with it (scenario 5, rewritten from the v1.0 fault).",
-      "ActOnCell has an effect: hand mining starts from the player's input, not a handed-in CellActed (scenario 3).",
-      "StructureDefs.materials and the whole-footprint check: the drill item is paid by PlaceStructure itself and an engineer without one is refused, an overlapping drill is refused, and the place-from-inventory link is dropped (scenario 2).",
-      "Machines work: the machines timer sends RunMachines, scaled by StructureDefs.tuning.craftSpeed, so the rocket launch comes from the silo's own production (Machines.made reaching partsPerLaunch) instead of a handed-in ItemProduced (scenario 1).",
-      "Win conditions are tested after the frame's commands; the launch outcome still comes once, after ObjectiveCompleted (scenario 1).",
-      "EffectDefs.resistedBy: a spawner's 15% physical resistance cuts a bullet (scenario 5); every damage effect names its percent attribute.",
-      "Kill carries by (the turret) and `refused: true` marks the turret's cooldown refusal and the two refused placements in expect (scenarios 2 and 5).",
-      "Ability trigger match: gun-turret-fire's triggers fire only for their own ability (scenario 5).",
-      "Tuning gaps answered by new fields: crafting and mining speed, mining area, module slots, power, pollution, slots, fluid capacity and pole supply area (StructureDefs.tuning); evolution factors, attack cost, diffusion, expansion cooldowns, peaceful mode and day length (GameRules.tuning, read by links in scenario 4); attack cost per unit and health regeneration (EntityDefs.tuning); maxAttributes per type; uranium's sulfuric acid (RecipeDefs.inputs as { itemId, count })."
+      "Research starts from input: queues (Enqueue, CancelQueued, AdvanceQueue, QueueItemDone, the pop reaction) carry the force's research queue, labs-research advances it from a labs timer by TechDefs.cost.units and seconds, and research-done grants the tech to the force; a recipe refused before is accepted after (scenario 6, new). In v1.1 research only arrived as a handed-in ResearchCompleted.",
+      "SetAiGoal has an effect: the squad-attacks link gives each member of a full medium squad the attack-pollution goal, written to AiState and announced by AiGoalChanged (scenario 4, extended).",
+      "Game settings: settings names view, camera, platform, input, session, save, world, time and players, and needs adds fixed-step (the checker warns UE only partly does it, which is honest for a deterministic 60 UPS sim).",
+      "TransferItems is refused when a source lacks the item, which is the rule an inserter needs once something sends it (no scenario: still nothing in Factorio sends TransferItems)."
     ],
     "strengths": [
-      "Input-first chains: SetRecipe (refused, accepted), PlaceStructure (accepted, refused on overlap, accepted, refused without the item), ActOnCell (ore, grass), ActivateAbility (accepted, refused in cooldown, accepted, no-ammo no-op).",
-      "The first working machine: a timer, RunMachines with craftSpeed, Machines.made and a launch threshold from StructureDefs.tuning, then objectives and the win rule.",
-      "Research is force-wide world data gating recipes for every member of the force.",
-      "Defence end to end in model terms: triggers, ApplyEffect with resistance, AttributeChanged, Kill with by, Died, tallies, evolution, and a building's despawn taking its saved data with it.",
-      "Designer numbers live in tuning maps that links read with defaults, so the evolution and attack links carry no magic numbers."
+      "Input-first chains in all six scenarios: SetRecipe, PlaceStructure, ActOnCell, ActivateAbility, Enqueue and CancelQueued.",
+      "A generic queue fits research exactly: one queue per force, a cost per head, progress carried between ticks, cancel by index, and the head popped after QueueItemDone.",
+      "Research is force-wide world data gating recipes for every member of the force, whether it arrives from the queue or a handed-in ResearchCompleted.",
+      "Defence and attack end to end in model terms: triggers, resistedBy, Kill with by, tallies, evolution, a squad sized by evolution, filled by the squads reaction and given an AI goal.",
+      "Designer numbers live in tuning maps and content (TechDefs cost and seconds, GameRules.tuning, StructureDefs.tuning) that links read with defaults."
     ],
     "scenariosProve": [
-      "1: SetRecipe refused before research and accepted after; a 300 s machines run makes 100 rocket parts (craftSpeed 1) and 300 gears (craftSpeed 0.5); the launch completes the objective and the win once; a second launch decides nothing; records RunMachines making parts from an empty container.",
-      "2: PlaceStructure pays materials, refuses an overlapping footprint and an engineer without the item; research gates the drill's recipe; a destroyed drill leaves Structures, its entity and its network; records ConnectNetwork joining a pipe network listed first.",
-      "3: ActOnCell mines two ore from an ore-only cell and nothing from grass; records ActOnCell reporting the terrain row of a two-layer cell.",
-      "4: a repeating evolve timer, spawner kill and pollution bank read GameRules.tuning; a medium squad forms and fills.",
-      "5: the turret's shots through triggers, resistedBy, zero-health Kill, cooldown refusal, no-ammo no-op, and forget reaching the saved ammo container."
+      "1: SetRecipe refused before research and accepted after; a 300 s machines run makes 100 rocket parts and 300 gears; the launch completes the objective and the win once; still records RunMachines making parts from an empty container.",
+      "2: PlaceStructure pays materials, refuses an overlapping footprint and an engineer without the item; research gates the drill recipe; a destroyed drill leaves Structures, its entity and its network; still records ConnectNetwork joining a pipe network listed first.",
+      "3: ActOnCell mines two ore from an ore-only cell and nothing from grass; still records ActOnCell reporting the terrain row of a two-layer cell.",
+      "4: a repeating evolve timer, a spawner kill and the pollution bank read GameRules.tuning; a medium squad forms, fills, and each of its three biters gets the attack goal through SetAiGoal (AiState).",
+      "5: the turret's shots through triggers, resistedBy, zero-health Kill, cooldown refusal, no-ammo no-op, and forget reaching the saved ammo container.",
+      "6: research from input: three Enqueues and a CancelQueued; two labs finish automation in one 50 s tick; QueueItemDone grants it to the force and pops it; logistics carries 6.67 of 50; the lab still holds all 10 packs."
     ],
     "gaps": [
-      "v1.1 fault: RunMachines neither takes RecipeDefs.inputs from the machine's container nor puts outputs in it, and ignores Networks.satisfaction, though production's purpose says it pulls, works by power and pushes. Scenario 1: the silo makes 200 parts with an empty container and Inventories['silo-1'] stays empty.",
-      "v1.1 fault: ActOnCell has no layer and reports first(Tiles at map and cell), so a cell with a terrain row before its ore row reports the grass and mines nothing (scenario 3, cell 30,8).",
-      "v1.0 fault still in v1.1: ConnectNetwork with networkId '' joins first(Networks.networkId), the first network of any kind; with a pipe network listed first both drills join the pipes (scenario 2).",
-      "RunMachines emits one ItemProduced per run however many it made (scenario 1: 100 parts, one event), so a link counting events undercounts; the launch reads Machines.made instead.",
-      "ApplyEffect floors after resistedBy, so a small hit can do 0 where Factorio deals at least 1, and flat resistance has no field (scenario 5 shows the floor: 4.25 to 4).",
-      "SellStructure refunds only a currency; picking a building back up returns no materials (no scenario: the command would refund 0 items).",
-      "Still not modelled and they matter: QueueResearch, FeedResearch, SetAiGoal, GenerateChunk; no bulk step sends TransferItems, so no belt or inserter moves items and research arrives as a handed-in ResearchCompleted (scenarios 1 and 2).",
-      "Pollution diffusion, the pollution share of evolution, expansion site search and drill depletion over the footprint stay extensions (6).",
-      "Clock and squads are not serializable, so a world save cannot hold timers or attack groups in flight.",
-      "UE mapping unchanged: chunk streaming against lockstep, actor homes at 100k buildings, no Mass-fragment home, no render port behind world-view."
+      "v1.1 fault still in v1.2: RunMachines neither takes RecipeDefs.inputs from the machine's container nor puts outputs in it, and ignores Networks.satisfaction. Scenario 1: the silo makes 200 parts with an empty container and Inventories['silo-1'] stays empty.",
+      "v1.1 fault still in v1.2: ActOnCell has no layer and reports the first Tiles row in the cell, so a swing at ore drawn over grass reports grass and mines nothing (scenario 3, cell 30,8).",
+      "v1.0 fault still in v1.2: ConnectNetwork with networkId '' joins first(Networks.networkId), the first network of any kind; with a pipe network listed first both drills join the pipes (scenario 2).",
+      "research's QueueResearch and FeedResearch still have no effect, so research needs the generic queue plus two links, labs consume no science packs (scenario 6: lab-1 still holds 10), and Enqueue has no refuse for TechDefs.requires (scenario 6 queues electronics before automation). Two routes to an unlock now exist: ResearchCompleted (scenarios 1, 2) and QueueItemDone (scenario 6).",
+      "SetAiGoal with only a group emits AiGoalChanged and writes nothing; no system hands the goal to the members, though the command says the AI system does. squad-attacks fans it out itself with forEach and a per-member guard (scenario 4).",
+      "Nothing sends TransferItems: no bulk step moves items on belts or through inserters, so the factory loop never plays in a dry run (scenarios 1 and 6 show machines and labs working on empty containers).",
+      "procgen's new UnloadChunk drops a chunk when its last watcher leaves; Factorio's lockstep needs every generated chunk simulated on every peer all the time, and there is no setting or rule to keep chunks loaded (no scenario; LoadChunk and UnloadChunk go unused).",
+      "RunMachines emits one ItemProduced per run however many it made; ApplyEffect floors after resistedBy with no minimum damage or flat resistance; SellStructure refunds only a currency (scenarios 1 and 5).",
+      "Pollution diffusion, the pollution share of evolution, expansion site search, drill depletion over the footprint and instanced world drawing stay extensions (6). Clock and squads are still not serializable, so a world save cannot hold timers or attack groups in flight.",
+      "UE mapping: fixed-step is only partly available (checker warning), chunk homes stream out in World Partition, actor and UActorComponent homes do not scale to 100k buildings, and Queues keyed by entity homes to a component though a force is not an actor."
     ],
     "recommendations": [
       "production: RunMachines should refuse a step without RecipeDefs.inputs in the machine's container, RemoveItem them, AddItem outputs (count times made), scale by Networks.satisfaction, and emit ItemProduced with a count.",
+      "research: give QueueResearch an effect that Enqueues on the team's research queue with TechDefs.cost and refuses a tech whose requires are not in WorldUnlocks, and FeedResearch one that removes packs from a lab container and AdvanceQueue's by the units paid; announce ResearchCompleted from QueueItemDone so one route remains.",
       "tilemap: ActOnCell should take a layer (or report the top non-terrain row), and CellActed carry it.",
-      "bulk: ConnectNetwork '' should pick the network of the structure's kind with a member next to Structures.at.",
-      "building: a refund in materials (StructureDefs.refund as [{ itemId, count }] returned to the player's container), and a rotate command.",
-      "effects: a flat resistance step (resistedFlatBy) and a minimum damage, or apply calc-damage-types in ApplyEffect.",
-      "research: effects for QueueResearch and FeedResearch (packs from a lab's container, progress per unit, ResearchCompleted at the cost), so research starts from input.",
-      "tuning maps on ItemDefs, TileDefs, TechDefs and SquadDefs for the gaps left; save: serializable clock and squads; engine: a lockstep-aware chunk home, a Mass-fragment home and a render port."
-    ]
+      "bulk: ConnectNetwork '' should pick the network of the structure's kind with a member next to Structures.at; add a belt and inserter step that sends batched TransferItems.",
+      "ai: hand a group SetAiGoal to every member of the squad or group named (Squads.members or Groups.members).",
+      "procgen: a keepLoaded rule or a world setting (settings.world 'save' with lockstep) that stops UnloadChunk; save: serializable clock and squads; effects: resistedFlatBy and a minimum damage; building: material refunds and rotate.",
+      "engine (UE): a lockstep-aware chunk home, a Mass-fragment home for buildings and biters, a team-keyed home (a world subsystem struct) for Queues and ResearchState, and a render port behind world-view."
+    ],
+    "genrePattern": {
+      "genre": "Factory-building automation with tower defence",
+      "signatureMechanics": [
+        "Placing machines on a grid and linking them with belts, pipes and power",
+        "Recipes that turn items into items over time",
+        "A research tree paid for with produced items",
+        "Mining finite ore patches",
+        "Enemies drawn by the factory's pollution and growing stronger over time",
+        "A large end goal (the rocket) reached by scaling up"
+      ],
+      "modulesThatMatter": [
+        "building",
+        "production",
+        "bulk",
+        "inventory",
+        "research",
+        "queues",
+        "progression",
+        "tilemap",
+        "procgen",
+        "combat",
+        "squads",
+        "ai",
+        "tallies",
+        "objectives",
+        "win-objectives",
+        "net-lockstep",
+        "calc-damage-types"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players build machines that keep working without them?",
+        "Do items move between buildings on their own (belts, pipes, arms)?",
+        "Do players unlock new buildings by researching them with things they make?",
+        "Is the world generated and does it grow as you explore?",
+        "Do enemies react to what the player builds?",
+        "Can friends play in the same world at the same time?",
+        "Is there one big goal at the end, or is it endless?"
+      ],
+      "missingSettings": [
+        "World generation options (resource richness and size, enemy bases, cliffs, map seed): no gameSettings entry for map generation",
+        "Enemy pressure (peaceful mode, evolution and expansion on or off): a difficulty or threat setting",
+        "Simulation determinism: a lockstep or deterministic-tick option under players or time, rather than only the frames time model asking for fixed-step",
+        "Mod support (game content loaded from mods, checked identical on every peer)",
+        "Keep the whole world simulated vs stream chunks in and out"
+      ]
+    }
   },
   "tags": {
     "data": {
@@ -704,6 +783,51 @@
       "copy": false
     },
     {
+      "id": "labs-research",
+      "on": "TimerExpired",
+      "let": {
+        "head": "first(default(Queues[event.for]['research'].items, []))",
+        "labs": "count(where(default(Structures, []), 'structureId', 'lab'))"
+      },
+      "if": {
+        "reads": [
+          "Queues",
+          "Structures",
+          "TechDefs"
+        ],
+        "test": "event.name == 'labs' and head != '' and exists(head)"
+      },
+      "send": "AdvanceQueue",
+      "map": {
+        "holder": "event.for"
+      },
+      "set": {
+        "queue": "research"
+      },
+      "expr": {
+        "amount": "labs * default(event.data, 1) / max(1, default(TechDefs[head].seconds, 1))",
+        "cost": "default(TechDefs[head].cost.units, 1)"
+      },
+      "copy": false
+    },
+    {
+      "id": "research-done",
+      "on": "QueueItemDone",
+      "if": {
+        "reads": [],
+        "test": "event.queue == 'research'"
+      },
+      "send": "GrantUnlock",
+      "map": {
+        "for": "event.holder",
+        "unlockId": "event.defId"
+      },
+      "set": {
+        "playerId": ""
+      },
+      "copy": false
+    },
+    {
       "id": "rocket-launched",
       "on": "ItemProduced",
       "if": {
@@ -771,6 +895,33 @@
       "let": {
         "cost": "default(GameRules.tuning.attackPollutionCost, 80)"
       }
+    },
+    {
+      "id": "squad-attacks",
+      "on": "SquadChanged",
+      "let": {
+        "sq": "Squads[event.squadId]"
+      },
+      "if": {
+        "reads": [
+          "Squads",
+          "SquadDefs",
+          "AiState"
+        ],
+        "test": "exists(sq) and count(sq.members) > 0 and count(sq.members) >= default(SquadDefs[sq.squadDef].size, 1) and default(AiState[item].goal, '') != 'attack-pollution'"
+      },
+      "forEach": "Squads[event.squadId].members",
+      "send": "SetAiGoal",
+      "map": {
+        "entityId": "item"
+      },
+      "set": {
+        "goal": "attack-pollution"
+      },
+      "expr": {
+        "target": "sq.owner"
+      },
+      "copy": false
     }
   ],
   "scenarios": [
@@ -1668,7 +1819,7 @@
       "exact": true
     },
     {
-      "name": "Evolution and attack (repeating timer, GameRules.tuning, squad reaction): one evolve timer with every: 60 adds two minutes of time evolution, a spawner kill adds its share in the same link that counts it, and pollution banked past GameRules.tuning.attackPollutionCost (80) pays for a squad that is medium because evolution has crossed mediumGroupEvolution (0.2); the squads system spawns its three biters and joins them",
+      "name": "Evolution and attack (repeating timer, GameRules.tuning, squad reaction): one evolve timer with every: 60 adds two minutes of time evolution, a spawner kill adds its share in the same link that counts it, and pollution banked past GameRules.tuning.attackPollutionCost (80) pays for a squad that is medium because evolution has crossed mediumGroupEvolution (0.2); the squads system spawns its three biters and joins them; once the squad is full, the squad-attacks link gives each member the attack goal through SetAiGoal, which v1.2 gives an effect (AiState holds three attack goals)",
       "state": {
         "ClockState": [
           {
@@ -1872,6 +2023,27 @@
           "fields": {
             "squadId": "medium-biter-group#1"
           }
+        },
+        {
+          "send": "SetAiGoal",
+          "fields": {
+            "goal": "attack-pollution",
+            "target": "spawner-12"
+          }
+        },
+        {
+          "send": "SetAiGoal",
+          "fields": {
+            "goal": "attack-pollution",
+            "target": "spawner-12"
+          }
+        },
+        {
+          "send": "SetAiGoal",
+          "fields": {
+            "goal": "attack-pollution",
+            "target": "spawner-12"
+          }
         }
       ],
       "exact": true,
@@ -1923,6 +2095,14 @@
             "defId": "medium-biter",
             "owner": "medium-biter-group#1"
           }
+        },
+        {
+          "id": "AiGoalChanged",
+          "payload": {
+            "goal": "attack-pollution",
+            "target": "spawner-12",
+            "previous": ""
+          }
         }
       ],
       "expectState": [
@@ -1934,7 +2114,8 @@
         "count(Squads) == 1",
         "Squads['medium-biter-group#1'].owner == 'spawner-12'",
         "count(Squads['medium-biter-group#1'].members) == 3",
-        "count(where(EntityRegistry, 'defId', 'medium-biter')) == 3"
+        "count(where(EntityRegistry, 'defId', 'medium-biter')) == 3",
+        "count(where(AiState, 'goal', 'attack-pollution')) == 3"
       ]
     },
     {
@@ -2307,10 +2488,343 @@
         "not exists(Inventories['turret-3'])",
         "not exists(EntityRegistry['turret-3'])"
       ]
+    },
+    {
+      "name": "Research from input (v1.2 queues): the player queues automation, then logistics, then electronics, and cancels electronics; a repeating 50 s labs timer advances the head of the force's research queue by labs x seconds / TechDefs.seconds units against TechDefs.cost.units, so two labs finish automation (10 units of 10 s) in one tick; QueueItemDone grants it to the whole force through research-done and the queue system pops it, so logistics (50 units of 15 s) is next and the second tick leaves it at 6.67 of 50; a recipe needing automation, refused before, is accepted after. Records what is still missing: no science pack leaves a lab (FeedResearch has no effect), and Enqueue accepts electronics before its prerequisite",
+      "state": {
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "player"
+          },
+          {
+            "playerId": "p2",
+            "teamId": "player"
+          }
+        ],
+        "TechDefs": [
+          {
+            "techId": "automation",
+            "requires": [],
+            "cost": {
+              "units": 10,
+              "perUnit": [
+                {
+                  "itemId": "automation-science-pack",
+                  "count": 1
+                }
+              ]
+            },
+            "seconds": 10,
+            "unlocks": []
+          },
+          {
+            "techId": "logistics",
+            "requires": [],
+            "cost": {
+              "units": 50,
+              "perUnit": [
+                {
+                  "itemId": "automation-science-pack",
+                  "count": 1
+                }
+              ]
+            },
+            "seconds": 15,
+            "unlocks": []
+          },
+          {
+            "techId": "electronics",
+            "requires": [
+              "automation"
+            ],
+            "cost": {
+              "units": 30,
+              "perUnit": [
+                {
+                  "itemId": "automation-science-pack",
+                  "count": 1
+                }
+              ]
+            },
+            "seconds": 15,
+            "unlocks": []
+          }
+        ],
+        "Structures": [
+          {
+            "entityId": "lab-1",
+            "structureId": "lab",
+            "owner": "p1",
+            "at": "40,10",
+            "facing": "north"
+          },
+          {
+            "entityId": "lab-2",
+            "structureId": "lab",
+            "owner": "p2",
+            "at": "43,10",
+            "facing": "north"
+          },
+          {
+            "entityId": "assembler-1",
+            "structureId": "assembling-machine-1",
+            "owner": "p2",
+            "at": "50,10",
+            "facing": "north"
+          }
+        ],
+        "RecipeDefs": [
+          {
+            "recipeId": "iron-gear-wheel",
+            "inputs": [
+              {
+                "itemId": "iron-plate",
+                "count": 2
+              }
+            ],
+            "outputs": [
+              {
+                "itemId": "iron-gear-wheel",
+                "count": 1
+              }
+            ],
+            "seconds": 0.5,
+            "where": "hand",
+            "requires": [
+              "automation"
+            ]
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "lab-1",
+            "slots": [
+              {
+                "itemId": "automation-science-pack",
+                "count": 10
+              }
+            ]
+          },
+          {
+            "containerId": "lab-2",
+            "slots": [
+              {
+                "itemId": "automation-science-pack",
+                "count": 10
+              }
+            ]
+          }
+        ],
+        "ClockState": [
+          {
+            "now": 0,
+            "scales": {},
+            "paused": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "SetRecipe",
+          "fields": {
+            "entityId": "assembler-1",
+            "recipeId": "iron-gear-wheel"
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "player",
+            "queue": "research",
+            "defId": "automation",
+            "cost": 10
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "player",
+            "queue": "research",
+            "defId": "logistics",
+            "cost": 50
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "player",
+            "queue": "research",
+            "defId": "electronics",
+            "cost": 30
+          }
+        },
+        {
+          "send": "CancelQueued",
+          "fields": {
+            "holder": "player",
+            "queue": "research",
+            "index": 2
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "labs",
+            "seconds": 50,
+            "every": 50,
+            "for": "player",
+            "data": 50
+          }
+        },
+        {
+          "wait": 50
+        },
+        {
+          "send": "SetRecipe",
+          "fields": {
+            "entityId": "assembler-1",
+            "recipeId": "iron-gear-wheel"
+          }
+        },
+        {
+          "wait": 50
+        }
+      ],
+      "expect": [
+        {
+          "send": "SetRecipe",
+          "fields": {
+            "entityId": "assembler-1",
+            "recipeId": "iron-gear-wheel"
+          },
+          "refused": true
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "player",
+            "queue": "research",
+            "defId": "automation"
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "player",
+            "queue": "research",
+            "defId": "logistics"
+          }
+        },
+        {
+          "send": "Enqueue",
+          "fields": {
+            "holder": "player",
+            "queue": "research",
+            "defId": "electronics"
+          }
+        },
+        {
+          "send": "CancelQueued",
+          "fields": {
+            "holder": "player",
+            "queue": "research",
+            "index": 2
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "labs",
+            "seconds": 50,
+            "every": 50
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "player",
+            "queue": "research",
+            "amount": 10,
+            "cost": 10
+          }
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "",
+            "for": "player",
+            "unlockId": "automation"
+          }
+        },
+        {
+          "send": "PopQueue",
+          "fields": {
+            "holder": "player",
+            "queue": "research"
+          }
+        },
+        {
+          "send": "SetRecipe",
+          "fields": {
+            "entityId": "assembler-1",
+            "recipeId": "iron-gear-wheel"
+          }
+        },
+        {
+          "send": "AdvanceQueue",
+          "fields": {
+            "holder": "player",
+            "queue": "research",
+            "cost": 50
+          }
+        }
+      ],
+      "exact": true,
+      "expectEvents": [
+        {
+          "id": "QueueChanged",
+          "payload": {
+            "holder": "player",
+            "queue": "research"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "labs"
+          }
+        },
+        {
+          "id": "QueueItemDone",
+          "payload": {
+            "holder": "player",
+            "queue": "research",
+            "defId": "automation"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "player",
+            "unlockId": "automation"
+          }
+        }
+      ],
+      "expectState": [
+        "hasAll(WorldUnlocks['player'].unlocks, ['automation'])",
+        "not has(WorldUnlocks['player'].unlocks, 'logistics')",
+        "count(Queues['player']['research'].items) == 1",
+        "first(Queues['player']['research'].items) == 'logistics'",
+        "abs(QueueProgress['player']['research'].progress - 20 / 3) < 0.0001",
+        "QueueProgress['player']['research'].cost == 50",
+        "Machines['assembler-1'].recipe == 'iron-gear-wheel'",
+        "Inventories['lab-1'].slots[0].count == 10"
+      ]
     }
   ],
   "checker": {
-    "modelVersion": "1.1.0-draft",
+    "modelVersion": "1.2.0-draft",
     "errors": [],
     "warnings": [
       {
@@ -2318,6 +2832,13 @@
         "text": "Unreal Engine can only partly do tens of thousands of simulated things (needed by Bulk simulation). Check the limits before building.",
         "ids": [
           "many-entities"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do fixed-step deterministic simulation (needed by this game). Check the limits before building.",
+        "ids": [
+          "fixed-step"
         ]
       }
     ],
@@ -2368,6 +2889,14 @@
       },
       {
         "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
         "text": "In this game nothing reacts to EntityDespawned (from Entities).",
         "ids": [
           "entities",
@@ -2400,6 +2929,22 @@
       },
       {
         "rule": "messages",
+        "text": "In this game nothing reacts to ChunkLoaded (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ChunkUnloaded (from Generated layouts).",
+        "ids": [
+          "procgen",
+          "ChunkUnloaded"
+        ]
+      },
+      {
+        "rule": "messages",
         "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
         "ids": [
           "calendar",
@@ -2408,10 +2953,10 @@
       },
       {
         "rule": "messages",
-        "text": "In this game nothing reacts to EffectRemoved (from Stats and effects).",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
         "ids": [
-          "attributes",
-          "EffectRemoved"
+          "calendar",
+          "TimeAdvanced"
         ]
       },
       {
@@ -2452,6 +2997,14 @@
         "ids": [
           "ai",
           "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
         ]
       },
       {
@@ -2503,6 +3056,14 @@
         ]
       },
       {
+        "rule": "messages",
+        "text": "In this game nothing reacts to QueueChanged (from Queues).",
+        "ids": [
+          "queues",
+          "QueueChanged"
+        ]
+      },
+      {
         "rule": "ports",
         "text": "Unreal Engine has no built-in deterministic lockstep simulation; Forge's adapter has to provide it (needed by the Deterministic lockstep rule).",
         "ids": [
@@ -2514,6 +3075,13 @@
         "text": "2 links wait for Died and not all have an order, so they run in file order.",
         "ids": [
           "Died"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for TimerExpired and not all have an order, so they run in file order.",
+        "ids": [
+          "TimerExpired"
         ]
       },
       {
@@ -2555,7 +3123,8 @@
       "tallies",
       "win",
       "research",
-      "progression"
+      "progression",
+      "queues"
     ],
     "systems": [
       "director",
@@ -2601,6 +3170,7 @@
       "camera",
       "audio",
       "feedback",
+      "queues",
       "mining",
       "pollution",
       "enemies",
@@ -2656,17 +3226,23 @@
         "support": "yes"
       },
       {
+        "id": "fixed-step",
+        "name": "Fixed-step deterministic simulation",
+        "by": "this game",
+        "support": "partial"
+      },
+      {
         "id": "lockstep",
         "name": "Deterministic lockstep simulation",
         "by": "the Deterministic lockstep rule",
         "support": "build"
       }
     ],
-    "usedSystems": 37,
-    "totalSystems": 69,
-    "usedPercent": 54,
-    "usedModules": 24,
-    "totalModules": 56,
+    "usedSystems": 38,
+    "totalSystems": 81,
+    "usedPercent": 47,
+    "usedModules": 25,
+    "totalModules": 68,
     "extensionCount": 6,
     "extensionSystems": 4,
     "scenarios": [
@@ -3046,7 +3622,7 @@
         "passed": true
       },
       {
-        "name": "Evolution and attack (repeating timer, GameRules.tuning, squad reaction): one evolve timer with every: 60 adds two minutes of time evolution, a spawner kill adds its share in the same link that counts it, and pollution banked past GameRules.tuning.attackPollutionCost (80) pays for a squad that is medium because evolution has crossed mediumGroupEvolution (0.2); the squads system spawns its three biters and joins them",
+        "name": "Evolution and attack (repeating timer, GameRules.tuning, squad reaction): one evolve timer with every: 60 adds two minutes of time evolution, a spawner kill adds its share in the same link that counts it, and pollution banked past GameRules.tuning.attackPollutionCost (80) pays for a squad that is medium because evolution has crossed mediumGroupEvolution (0.2); the squads system spawns its three biters and joins them; once the squad is full, the squad-attacks link gives each member the attack goal through SetAiGoal, which v1.2 gives an effect (AiState holds three attack goals)",
         "sent": [
           {
             "link": "start-evolution-clock",
@@ -3193,6 +3769,36 @@
               "entityId": "medium-biter#3"
             },
             "on": "EntitySpawned"
+          },
+          {
+            "link": "squad-attacks",
+            "send": "SetAiGoal",
+            "fields": {
+              "goal": "attack-pollution",
+              "entityId": "medium-biter#1",
+              "target": "spawner-12"
+            },
+            "on": "SquadChanged"
+          },
+          {
+            "link": "squad-attacks",
+            "send": "SetAiGoal",
+            "fields": {
+              "goal": "attack-pollution",
+              "entityId": "medium-biter#2",
+              "target": "spawner-12"
+            },
+            "on": "SquadChanged"
+          },
+          {
+            "link": "squad-attacks",
+            "send": "SetAiGoal",
+            "fields": {
+              "goal": "attack-pollution",
+              "entityId": "medium-biter#3",
+              "target": "spawner-12"
+            },
+            "on": "SquadChanged"
           }
         ],
         "events": [
@@ -3215,7 +3821,10 @@
           "EntitySpawned",
           "SquadChanged",
           "SquadChanged",
-          "SquadChanged"
+          "SquadChanged",
+          "AiGoalChanged",
+          "AiGoalChanged",
+          "AiGoalChanged"
         ],
         "opaque": [],
         "chain": true,
@@ -3376,6 +3985,140 @@
           "Died",
           "StructureRemoved",
           "EntityDespawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Research from input (v1.2 queues): the player queues automation, then logistics, then electronics, and cancels electronics; a repeating 50 s labs timer advances the head of the force's research queue by labs x seconds / TechDefs.seconds units against TechDefs.cost.units, so two labs finish automation (10 units of 10 s) in one tick; QueueItemDone grants it to the whole force through research-done and the queue system pops it, so logistics (50 units of 15 s) is next and the second tick leaves it at 6.67 of 50; a recipe needing automation, refused before, is accepted after. Records what is still missing: no science pack leaves a lab (FeedResearch has no effect), and Enqueue accepts electronics before its prerequisite",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "SetRecipe",
+            "fields": {
+              "entityId": "assembler-1",
+              "recipeId": "iron-gear-wheel"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "player",
+              "queue": "research",
+              "defId": "automation",
+              "cost": 10
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "player",
+              "queue": "research",
+              "defId": "logistics",
+              "cost": 50
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "Enqueue",
+            "fields": {
+              "holder": "player",
+              "queue": "research",
+              "defId": "electronics",
+              "cost": 30
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "CancelQueued",
+            "fields": {
+              "holder": "player",
+              "queue": "research",
+              "index": 2
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "StartTimer",
+            "fields": {
+              "name": "labs",
+              "seconds": 50,
+              "every": 50,
+              "for": "player",
+              "data": 50
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "labs-research",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "research",
+              "holder": "player",
+              "amount": 10,
+              "cost": 10
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "research-done",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "",
+              "for": "player",
+              "unlockId": "automation"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "queues.pop",
+            "send": "PopQueue",
+            "fields": {
+              "holder": "player",
+              "queue": "research"
+            },
+            "on": "QueueItemDone"
+          },
+          {
+            "link": "scenario",
+            "send": "SetRecipe",
+            "fields": {
+              "entityId": "assembler-1",
+              "recipeId": "iron-gear-wheel"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "labs-research",
+            "send": "AdvanceQueue",
+            "fields": {
+              "queue": "research",
+              "holder": "player",
+              "amount": 6.666666666666667,
+              "cost": 50
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "QueueChanged",
+          "QueueChanged",
+          "QueueChanged",
+          "QueueChanged",
+          "TimerExpired",
+          "QueueItemDone",
+          "Unlocked",
+          "QueueChanged",
+          "TimerExpired"
         ],
         "opaque": [],
         "chain": true,

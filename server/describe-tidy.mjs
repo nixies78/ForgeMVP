@@ -7,7 +7,9 @@
  * OpenRouter DeepSeek (OPENROUTER_API_KEY from the environment only); otherwise the GenMedia work service. No key or
  * address is in this file.
  *
- * POST /api/describe-tidy  { text }  ->  { ok: true, text, tidied: true|false, model? }  (always 200 when the request is valid)
+ * POST /api/describe-tidy  { text }  ->  { ok: true, text, tidied: true|false, model?, reason? }  (always 200 when the request is valid)
+ * When nothing was tidied, `reason` says why so the page can tell the creator: 'off' (no AI is set up on this server) or
+ * 'failed' (the AI call errored or its reply was not usable).
  */
 import { genmediaConfig, callGenMedia, cleanStr, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
 
@@ -40,13 +42,14 @@ export function createDescribeTidy({ env = process.env, fetchImpl = fetch, pollM
     const text = cleanStr(body && body.text, MAX_DESCRIPTION);
     if (!text) return { ok: false, error: 'Write a few words first.' };
     const cfg = genmediaConfig(env, 'fast');
-    if (!cfg.ready) return { ok: true, text, tidied: false };
+    if (!cfg.ready) return { ok: true, text, tidied: false, reason: 'off' };
     try {
       const reply = await callGenMedia({ model: cfg.model, prompt: buildTidyPrompt(text), env, fetchImpl, pollMs, maxTokens: 400, temperature: 0.2, timeoutMs: 25000, application: 'ForgeMVP describe your game' });
       const tidy = acceptTidy(text, reply);
-      return tidy ? { ok: true, text: tidy, tidied: true, model: cfg.model } : { ok: true, text, tidied: false };
-    } catch {
-      return { ok: true, text, tidied: false };
+      return tidy ? { ok: true, text: tidy, tidied: true, model: cfg.model } : { ok: true, text, tidied: false, reason: 'failed' };
+    } catch (e) {
+      console.error('[describe-tidy] AI call failed:', e && e.message ? e.message : e);
+      return { ok: true, text, tidied: false, reason: 'failed' };
     }
   };
 }
@@ -65,7 +68,7 @@ export function createDescribeTidyHandler(options = {}) {
     } catch (e) {
       console.error('[describe-tidy]', e && e.message ? e.message : e);
       const text = cleanStr(body && body.text, MAX_DESCRIPTION);
-      return sendJson(res, 200, { ok: true, text, tidied: false });
+      return sendJson(res, 200, { ok: true, text, tidied: false, reason: 'failed' });
     }
   };
 }

@@ -1,0 +1,3509 @@
+{
+  "id": "portal-2",
+  "name": "Portal 2",
+  "type": "First-person physics puzzle",
+  "preset": "puzzle_mystery",
+  "engine": "ue",
+  "players": "1-2",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "First-person physics puzzle game with a single-player campaign and 2-player co-op: players fire linked blue and orange portals onto portalable surfaces, traverse them while preserving momentum, manipulate weighted cubes, floor/pedestal buttons, laser relays, gels, faith plates, and emancipation grills to solve test chambers, and evade or topple Aperture Sentry Turrets.",
+  "settings": {
+    "view": "first-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": [
+      "minutes",
+      "match"
+    ],
+    "save": [
+      "checkpoint",
+      "anytime"
+    ],
+    "world": [
+      "run",
+      "save"
+    ],
+    "time": "realtime",
+    "players": [
+      "solo",
+      "couch",
+      "online-small"
+    ]
+  },
+  "modules": [
+    "space",
+    "motion",
+    "interaction",
+    "zones",
+    "hazards",
+    "attributes",
+    "abilities",
+    "vitals",
+    "spawning",
+    "levels",
+    "inventory",
+    "objectives",
+    "win",
+    "online",
+    "teams",
+    "communication",
+    "dialogue",
+    "ai",
+    "perception",
+    "tallies",
+    "progression"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "teams-chosen",
+    "spawn-checkpoint",
+    "move-character",
+    "calc-add-multiply",
+    "win-any",
+    "win-final-level",
+    "win-objectives"
+  ],
+  "ruleSettings": {
+    "win-any": {
+      "rules": [
+        "win-final-level",
+        "win-objectives"
+      ]
+    },
+    "win-final-level": {
+      "finalLevel": "chamber-final",
+      "side": "players"
+    },
+    "win-objectives": {
+      "side": "players"
+    }
+  },
+  "lifetimes": {
+    "WorldUnlocks": "saved",
+    "Tallies": "round"
+  },
+  "needs": [
+    "physics-ball",
+    "runtime-spawn",
+    "world-pointer"
+  ],
+  "tags": {
+    "commands": {
+      "OpenPortal": [
+        "input"
+      ],
+      "ClosePortals": [
+        "input"
+      ]
+    },
+    "events": {
+      "PortalOpened": [
+        "cue",
+        "progress"
+      ],
+      "PortalsCleared": [
+        "cue"
+      ],
+      "TallyChanged": [
+        "cue"
+      ]
+    },
+    "data": {
+      "Portals": [
+        "hud"
+      ]
+    }
+  },
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "set": {
+        "scope": "round"
+      },
+      "map": {
+        "id": "event.levelId"
+      },
+      "order": 1
+    },
+    {
+      "use": "levels.close-scope",
+      "set": {
+        "scope": "round",
+        "reason": "completed"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "chamber-timer-start",
+      "on": "ScopeStarted",
+      "if": {
+        "reads": [],
+        "test": "event.scope == 'round'"
+      },
+      "send": "StartTallyTimer",
+      "set": {
+        "for": "game",
+        "name": "chamberTime"
+      },
+      "map": {
+        "key": "event.id"
+      },
+      "copy": false,
+      "order": 2
+    },
+    {
+      "id": "chamber-timer-stop",
+      "on": "LevelCompleted",
+      "send": "StopTallyTimer",
+      "set": {
+        "for": "game",
+        "name": "chamberTime"
+      },
+      "map": {
+        "key": "event.levelId"
+      },
+      "copy": false,
+      "order": 0
+    },
+    {
+      "id": "chamber-best-time",
+      "on": "TallyChanged",
+      "if": {
+        "reads": [],
+        "test": "event.for == 'game' and event.name == 'chamberTime' and event.value > 0"
+      },
+      "send": "RecordBest",
+      "set": {
+        "for": "game",
+        "name": "chamberTime",
+        "lowerIsBetter": true
+      },
+      "map": {
+        "key": "event.key"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "fire-portal",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "has(AbilityDefs[event.abilityId].tags, 'portal')"
+      },
+      "send": "OpenPortal",
+      "map": {
+        "owner": "event.entityId",
+        "at": "event.target",
+        "surface": "event.target"
+      },
+      "expr": {
+        "color": "if(event.abilityId == 'fire-blue-portal', 'blue', 'orange')"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "portal-traverse",
+      "on": "TriggerEntered",
+      "if": {
+        "reads": [
+          "Portals"
+        ],
+        "test": "exists(first(where(Portals, 'portalId', event.volumeId))) and exists(Portals[first(where(Portals, 'portalId', event.volumeId)).owner][if(first(where(Portals, 'portalId', event.volumeId)).color == 'blue', 'orange', 'blue')])"
+      },
+      "let": {
+        "entry": "first(where(Portals, 'portalId', event.volumeId))",
+        "otherColor": "if(entry.color == 'blue', 'orange', 'blue')",
+        "dest": "Portals[entry.owner][otherColor]"
+      },
+      "send": "Teleport",
+      "map": {
+        "entityId": "event.entityId",
+        "at": "dest.at"
+      },
+      "set": {
+        "resetVelocity": false
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "fizzler-clears-portals",
+      "on": "ZoneEntered",
+      "if": {
+        "reads": [
+          "ZoneDefs",
+          "Tags"
+        ],
+        "test": "has(default(ZoneDefs[event.zoneId].properties, []), 'fizzler') and hasTag(event.entityId, 'player')"
+      },
+      "send": "ClosePortals",
+      "map": {
+        "owner": "event.entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "fizzler-destroys-cube",
+      "on": "ZoneEntered",
+      "if": {
+        "reads": [
+          "ZoneDefs",
+          "Tags"
+        ],
+        "test": "has(default(ZoneDefs[event.zoneId].properties, []), 'fizzler') and hasTag(event.entityId, 'cube')"
+      },
+      "send": "DespawnEntity",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "button-pressed",
+      "on": "TriggerEntered",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.volumeId, 'floorButton') and (hasTag(event.entityId, 'player') or hasTag(event.entityId, 'cube'))"
+      },
+      "send": "SetFixture",
+      "map": {
+        "entityId": "event.volumeId",
+        "by": "event.entityId"
+      },
+      "set": {
+        "state": "open"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "button-released",
+      "on": "TriggerExited",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.volumeId, 'floorButton') and (hasTag(event.entityId, 'player') or hasTag(event.entityId, 'cube'))"
+      },
+      "send": "SetFixture",
+      "map": {
+        "entityId": "event.volumeId",
+        "by": "event.entityId"
+      },
+      "set": {
+        "state": "closed"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "pedestal-button",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'pedestalButton')"
+      },
+      "send": "SetFixture",
+      "map": {
+        "entityId": "event.entityId",
+        "by": "event.playerId"
+      },
+      "set": {
+        "state": "open"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "faith-plate-launch",
+      "on": "ZoneEntered",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "has(default(ZoneDefs[event.zoneId].properties, []), 'faithPlate')"
+      },
+      "send": "ApplyForce",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "set": {
+        "force": "0,0,1200"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "chamber-exit",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [
+          "Tags",
+          "LevelState"
+        ],
+        "test": "hasTag(event.entityId, 'chamberExit')"
+      },
+      "send": "CompleteLevel",
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "use": "zones.enter-effect",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "default(ZoneDefs[event.zoneId].enterEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "ZoneDefs[event.zoneId].enterEffect",
+        "target": "event.entityId"
+      },
+      "set": {
+        "source": "zone"
+      },
+      "copy": false
+    },
+    {
+      "use": "zones.leave-effect",
+      "if": {
+        "reads": [
+          "ZoneDefs"
+        ],
+        "test": "default(ZoneDefs[event.zoneId].leaveEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "ZoneDefs[event.zoneId].leaveEffect",
+        "target": "event.entityId"
+      },
+      "copy": false
+    },
+    {
+      "use": "hazards.kill",
+      "if": {
+        "reads": [
+          "EntityRegistry"
+        ],
+        "test": "exists(EntityRegistry[event.victim])"
+      },
+      "map": {
+        "entityId": "event.victim",
+        "by": "event.entityId"
+      },
+      "set": {
+        "cause": "hazard"
+      },
+      "copy": false
+    },
+    {
+      "id": "turret-spots-player",
+      "on": "Perceived",
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'turret') and hasTag(event.target, 'player')"
+      },
+      "send": "ActivateAbility",
+      "map": {
+        "entityId": "event.entityId",
+        "target": "event.target"
+      },
+      "set": {
+        "abilityId": "turret-fire"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "id": "turret-hit",
+      "on": "AbilityActivated",
+      "if": {
+        "reads": [],
+        "test": "event.abilityId == 'turret-fire'"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "target": "event.target",
+        "source": "event.entityId"
+      },
+      "set": {
+        "effectId": "turretBullet"
+      },
+      "copy": false,
+      "order": 1
+    },
+    {
+      "use": "spawning.respawn",
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "count(where(Players, 'entityId', event.entityId)) > 0"
+      },
+      "map": {
+        "defId": "event.defId",
+        "owner": "first(where(Players, 'entityId', event.entityId)).playerId"
+      },
+      "set": {
+        "at": "checkpoint",
+        "controlled": true
+      },
+      "copy": false
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Portal placement, non-portalable refusal, and momentum-preserving traversal",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Chell",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "chell"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "chell",
+            "defId": "chell",
+            "owner": "p1"
+          },
+          {
+            "entityId": "wall_bad",
+            "defId": "wall",
+            "owner": ""
+          },
+          {
+            "entityId": "wall_a",
+            "defId": "wall",
+            "owner": ""
+          },
+          {
+            "entityId": "wall_b",
+            "defId": "wall",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "chell",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "wall_bad",
+            "tags": [
+              "non-portalable"
+            ]
+          },
+          {
+            "entityId": "wall_a",
+            "tags": [
+              "portalable"
+            ]
+          },
+          {
+            "entityId": "wall_b",
+            "tags": [
+              "portalable"
+            ]
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "fire-blue-portal",
+            "cost": 0,
+            "cooldown": 0.2,
+            "tags": [
+              "portal"
+            ]
+          },
+          {
+            "abilityId": "fire-orange-portal",
+            "cost": 0,
+            "cooldown": 0.2,
+            "tags": [
+              "portal"
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "chell",
+            "abilityId": "fire-blue-portal",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "chell",
+            "abilityId": "fire-orange-portal",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "chell",
+            "position": "0,0,500",
+            "velocity": [
+              0,
+              0,
+              -800
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "chamber-01"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "chell",
+            "abilityId": "fire-blue-portal",
+            "target": "wall_bad"
+          }
+        },
+        {
+          "wait": 0.5
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "chell",
+            "abilityId": "fire-blue-portal",
+            "target": "wall_a"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "chell",
+            "abilityId": "fire-orange-portal",
+            "target": "wall_b"
+          }
+        },
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "portal#1",
+            "entityId": "chell"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "chamber-01"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "chamber-01"
+          }
+        },
+        {
+          "send": "StartTallyTimer",
+          "fields": {
+            "for": "game",
+            "name": "chamberTime",
+            "key": "chamber-01"
+          }
+        },
+        {
+          "send": "OpenPortal",
+          "fields": {
+            "owner": "chell",
+            "color": "blue",
+            "surface": "wall_bad"
+          },
+          "refused": true
+        },
+        {
+          "send": "OpenPortal",
+          "fields": {
+            "owner": "chell",
+            "color": "blue",
+            "surface": "wall_a"
+          },
+          "refused": false
+        },
+        {
+          "send": "OpenPortal",
+          "fields": {
+            "owner": "chell",
+            "color": "orange",
+            "surface": "wall_b"
+          },
+          "refused": false
+        },
+        {
+          "send": "Teleport",
+          "fields": {
+            "entityId": "chell",
+            "at": "wall_b",
+            "resetVelocity": false
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "chamber-01"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "chamber-01"
+          }
+        },
+        {
+          "id": "PortalOpened",
+          "payload": {
+            "portalId": "portal#1",
+            "owner": "chell",
+            "color": "blue",
+            "at": "wall_a"
+          }
+        },
+        {
+          "id": "PortalOpened",
+          "payload": {
+            "portalId": "portal#2",
+            "owner": "chell",
+            "color": "orange",
+            "at": "wall_b"
+          }
+        },
+        {
+          "id": "Teleported",
+          "payload": {
+            "entityId": "chell",
+            "at": "wall_b"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Portals) == 2",
+        "Portals['chell']['blue'].at == 'wall_a'",
+        "Portals['chell']['orange'].at == 'wall_b'",
+        "Motion['chell'].position == 'wall_b'",
+        "Motion['chell'].velocity[2] == -800",
+        "Tallies['game']['chamberTime']['chamber-01'].timerStartedAt == 0"
+      ]
+    },
+    {
+      "name": "Weighted cube carry, floor button press and release, and emancipation grill fizzler",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Chell",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "chell"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "chell",
+            "defId": "chell",
+            "owner": "p1"
+          },
+          {
+            "entityId": "cube#1",
+            "defId": "weighted-cube",
+            "owner": ""
+          },
+          {
+            "entityId": "btn_1",
+            "defId": "floor-button",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "chell",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "cube#1",
+            "tags": [
+              "cube"
+            ]
+          },
+          {
+            "entityId": "btn_1",
+            "tags": [
+              "floorButton"
+            ]
+          }
+        ],
+        "WorldItems": [
+          {
+            "entityId": "cube#1",
+            "itemId": "weighted-cube-item",
+            "count": 1,
+            "state": "",
+            "heldBy": ""
+          }
+        ],
+        "Portals": [
+          {
+            "portalId": "portal#1",
+            "owner": "chell",
+            "color": "blue",
+            "surface": "wall_a",
+            "at": "wall_a",
+            "normal": "0,0,1",
+            "active": true
+          }
+        ],
+        "ZoneDefs": [
+          {
+            "zoneId": "fizzler_1",
+            "properties": [
+              "fizzler"
+            ],
+            "enterEffect": "",
+            "leaveEffect": ""
+          }
+        ],
+        "Fixtures": [
+          {
+            "entityId": "btn_1",
+            "state": "closed",
+            "progress": 0,
+            "brokenBy": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PickUpItem",
+          "fields": {
+            "entityId": "cube#1",
+            "containerId": "chell",
+            "holdUntil": "ItemDropped"
+          }
+        },
+        {
+          "id": "TriggerEntered",
+          "payload": {
+            "volumeId": "btn_1",
+            "entityId": "cube#1"
+          }
+        },
+        {
+          "id": "TriggerExited",
+          "payload": {
+            "volumeId": "btn_1",
+            "entityId": "cube#1"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "fizzler_1",
+            "entityId": "chell"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "fizzler_1",
+            "entityId": "cube#1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PickUpItem",
+          "fields": {
+            "entityId": "cube#1",
+            "containerId": "chell"
+          },
+          "refused": false
+        },
+        {
+          "send": "SetFixture",
+          "fields": {
+            "entityId": "btn_1",
+            "state": "open",
+            "by": "cube#1"
+          }
+        },
+        {
+          "send": "SetFixture",
+          "fields": {
+            "entityId": "btn_1",
+            "state": "closed",
+            "by": "cube#1"
+          }
+        },
+        {
+          "send": "ClosePortals",
+          "fields": {
+            "owner": "chell"
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "cube#1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemPickedUp",
+          "payload": {
+            "containerId": "chell",
+            "entityId": "cube#1"
+          }
+        },
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "btn_1",
+            "state": "open"
+          }
+        },
+        {
+          "id": "FixtureChanged",
+          "payload": {
+            "entityId": "btn_1",
+            "state": "closed"
+          }
+        },
+        {
+          "id": "PortalsCleared",
+          "payload": {
+            "owner": "chell"
+          }
+        },
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "cube#1"
+          }
+        }
+      ],
+      "expectState": [
+        "Fixtures['btn_1'].state == 'closed'",
+        "count(Portals) == 0",
+        "not exists(EntityRegistry['cube#1'])",
+        "not exists(WorldItems['cube#1'])"
+      ]
+    },
+    {
+      "name": "Propulsion gel speed boost with revert and faith plate launch",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Chell",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "chell"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "chell",
+            "defId": "chell",
+            "owner": "p1"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "speed",
+            "min": 0,
+            "max": 2000,
+            "default": 450,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "chell",
+            "attribute": "speed",
+            "base": 450,
+            "current": 450,
+            "max": 2000
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "propulsionGel",
+            "duration": "forever",
+            "attribute": "speed",
+            "attributeChange": "add",
+            "amount": 450,
+            "reverts": true,
+            "grantsTags": [
+              "propulsion"
+            ]
+          }
+        ],
+        "ZoneDefs": [
+          {
+            "zoneId": "propulsion-gel-zone",
+            "properties": [
+              "gel"
+            ],
+            "enterEffect": "propulsionGel",
+            "leaveEffect": "propulsionGel"
+          },
+          {
+            "zoneId": "faith-plate-pad",
+            "properties": [
+              "faithPlate"
+            ],
+            "enterEffect": "",
+            "leaveEffect": ""
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "chell",
+            "position": "0,0,0",
+            "velocity": [
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "propulsion-gel-zone",
+            "entityId": "chell"
+          }
+        },
+        {
+          "id": "ZoneLeft",
+          "payload": {
+            "zoneId": "propulsion-gel-zone",
+            "entityId": "chell"
+          }
+        },
+        {
+          "id": "ZoneEntered",
+          "payload": {
+            "zoneId": "faith-plate-pad",
+            "entityId": "chell"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "propulsionGel",
+            "target": "chell",
+            "source": "zone"
+          }
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "chell",
+            "tag": "propulsion"
+          }
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "propulsionGel",
+            "target": "chell"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "chell",
+            "tag": "propulsion"
+          }
+        },
+        {
+          "send": "ApplyForce",
+          "fields": {
+            "entityId": "chell",
+            "force": "0,0,1200"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "chell",
+            "attribute": "speed",
+            "from": 450,
+            "to": 900
+          }
+        },
+        {
+          "id": "EffectApplied",
+          "payload": {
+            "effectId": "propulsionGel",
+            "target": "chell"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "chell",
+            "tag": "propulsion",
+            "added": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "chell",
+            "attribute": "speed",
+            "from": 900,
+            "to": 450
+          }
+        },
+        {
+          "id": "EffectRemoved",
+          "payload": {
+            "effectId": "propulsionGel",
+            "target": "chell"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "chell",
+            "tag": "propulsion",
+            "added": false
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['chell']['speed'].current == 450",
+        "not exists(ActiveEffects['propulsionGel']['chell'])",
+        "not hasTag('chell', 'propulsion')",
+        "Motion['chell'].lastForce == '0,0,1200'"
+      ]
+    },
+    {
+      "name": "Sentry turret perception, gunfire kill, and co-op reassembly respawn",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Atlas",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "atlas"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "atlas",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100
+            },
+            "startAbilities": [
+              "fire-blue-portal",
+              "fire-orange-portal"
+            ]
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "atlas",
+            "defId": "atlas",
+            "owner": "p1"
+          },
+          {
+            "entityId": "turret#1",
+            "defId": "sentry-turret",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "atlas",
+            "tags": [
+              "player"
+            ]
+          },
+          {
+            "entityId": "turret#1",
+            "tags": [
+              "turret"
+            ]
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 100,
+            "atZero": "kill"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "atlas",
+            "attribute": "health",
+            "base": 100,
+            "current": 15,
+            "max": 100
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "atlas",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "turret-fire",
+            "cost": 0,
+            "cooldown": 0.1,
+            "tags": [
+              "turret"
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "turret#1",
+            "abilityId": "turret-fire",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "turretBullet",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 15
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "id": "Perceived",
+          "payload": {
+            "entityId": "turret#1",
+            "target": "atlas",
+            "how": "sight"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "turret#1",
+            "target": "atlas",
+            "abilityId": "turret-fire"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "turretBullet",
+            "target": "atlas",
+            "source": "turret#1"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "atlas",
+            "cause": "health",
+            "by": "turret#1"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "atlas",
+            "owner": "p1",
+            "at": "checkpoint",
+            "controlled": true
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "turret#1",
+            "abilityId": "turret-fire",
+            "target": "atlas"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "atlas",
+            "attribute": "health",
+            "from": 15,
+            "to": 0,
+            "source": "turret#1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "atlas",
+            "by": "turret#1",
+            "cause": "health",
+            "defId": "atlas"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "atlas#1",
+            "defId": "atlas",
+            "owner": "p1"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['atlas'].alive == false",
+        "Players['p1'].entityId == 'atlas#1'",
+        "exists(EntityRegistry['atlas#1'])",
+        "AttributeState['atlas#1']['health'].current == 100",
+        "hasTag('atlas#1', 'player')"
+      ]
+    },
+    {
+      "name": "Toxic goo hazard kill with respawn and co-op objective completion",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p2",
+            "name": "P-Body",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "pbody"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pbody",
+            "startTags": [
+              "player"
+            ],
+            "startAttributes": {
+              "health": 100
+            },
+            "startAbilities": [
+              "fire-blue-portal",
+              "fire-orange-portal"
+            ]
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "pbody",
+            "defId": "pbody",
+            "owner": "p2"
+          },
+          {
+            "entityId": "goo_1",
+            "defId": "toxic-goo",
+            "owner": ""
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "pbody",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "complete-coop-calibration",
+            "required": 1,
+            "perPlayer": false,
+            "lists": [
+              "coop"
+            ]
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p2",
+            "objectiveId": "complete-coop-calibration",
+            "count": 0,
+            "done": false,
+            "fake": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "goo_1",
+            "hazardId": "toxic-goo",
+            "victim": "pbody"
+          }
+        },
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "playerId": "p2",
+            "objectiveId": "complete-coop-calibration"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "pbody",
+            "cause": "hazard",
+            "by": "goo_1"
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "pbody",
+            "owner": "p2",
+            "at": "checkpoint",
+            "controlled": true
+          }
+        },
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "playerId": "p2",
+            "objectiveId": "complete-coop-calibration"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "players",
+            "reason": "objectives done"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "pbody",
+            "by": "goo_1",
+            "cause": "hazard",
+            "defId": "pbody"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "entityId": "pbody#1",
+            "defId": "pbody",
+            "owner": "p2"
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "complete-coop-calibration",
+            "playerId": "p2"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "players",
+            "reason": "objectives done"
+          }
+        }
+      ],
+      "expectState": [
+        "Players['p2'].entityId == 'pbody#1'",
+        "ObjectiveState['p2']['complete-coop-calibration'].done == true",
+        "Outcome.winner == 'players'",
+        "Outcome.reason == 'objectives done'"
+      ]
+    },
+    {
+      "name": "Chamber completion, challenge mode best time, and final chamber win",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Chell",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "chell"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "chell",
+            "defId": "chell",
+            "owner": "p1"
+          },
+          {
+            "entityId": "exit_door",
+            "defId": "chamberExit",
+            "owner": ""
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "exit_door",
+            "tags": [
+              "chamberExit"
+            ]
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "chamberExit",
+            "holdSeconds": 0,
+            "players": 1,
+            "range": 3
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "chamber-final",
+            "map": "sp_a4_finale4",
+            "next": "",
+            "tags": [
+              "final"
+            ]
+          }
+        ],
+        "TallyBests": [
+          {
+            "for": "game",
+            "name": "chamberTime",
+            "key": "chamber-final",
+            "best": 60,
+            "lowerIsBetter": true
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "paused": false,
+          "scales": {}
+        }
+      },
+      "events": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "chamber-final"
+          }
+        },
+        {
+          "wait": 42
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "exit_door",
+            "phase": "pressed"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "LoadLevel",
+          "fields": {
+            "levelId": "chamber-final"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "round",
+            "id": "chamber-final"
+          }
+        },
+        {
+          "send": "StartTallyTimer",
+          "fields": {
+            "for": "game",
+            "name": "chamberTime",
+            "key": "chamber-final"
+          }
+        },
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "exit_door",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "CompleteLevel",
+          "fields": {
+            "levelId": "chamber-final"
+          }
+        },
+        {
+          "send": "StopTallyTimer",
+          "fields": {
+            "for": "game",
+            "name": "chamberTime",
+            "key": "chamber-final"
+          }
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "round",
+            "reason": "completed"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "players",
+            "reason": "final level"
+          }
+        },
+        {
+          "send": "RecordBest",
+          "fields": {
+            "for": "game",
+            "name": "chamberTime",
+            "key": "chamber-final",
+            "lowerIsBetter": true
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "chamber-final"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "round",
+            "id": "chamber-final"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "exit_door",
+            "defId": "chamberExit"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "chamber-final"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "game",
+            "name": "chamberTime",
+            "key": "chamber-final",
+            "value": 42
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "players",
+            "reason": "final level"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "round",
+            "reason": "completed"
+          }
+        },
+        {
+          "id": "NewBest",
+          "payload": {
+            "for": "game",
+            "name": "chamberTime",
+            "key": "chamber-final",
+            "best": 42,
+            "previousBest": 60
+          }
+        }
+      ],
+      "expectState": [
+        "ClockState.now == 42",
+        "Outcome.winner == 'players'",
+        "Outcome.reason == 'final level'",
+        "TallyBests['game']['chamberTime']['chamber-final'].best == 42",
+        "not exists(Tallies['game']['chamberTime'])"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: runs; scopes: [round]; phases: title, playing, paused, results; each test chamber is one round."
+    },
+    {
+      "table": "GameRules",
+      "rows": "respawnSeconds 2.5 for co-op reassembly, teamCount 1, lives 0 (infinite reassembly in co-op), tuning for cube mass, portal reach, and gel multipliers."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Single-player chapters and co-op courses (chamber-01 through chamber-final, coop-hub, coop-course-1-01)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "chell, atlas, p-body (player characters with health 100 and portal abilities), weighted-cube, companion-cube, reflection-cube, sentry-turret, defective-turret, wheatley-core."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "test-subject (walk, jump, crouch, air control) and physics-prop (gravity, bounce, friction for cubes and turrets)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (0-100, default 100, atZero kill) and speed (0-2000, default 450)."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "turretBullet (instant -15 health), propulsionGel (speed multiplier), repulsionGel (bounce/jump boost), laserBurn (instant -25 health), toxicGoo (instant lethal)."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "fire-blue-portal, fire-orange-portal (portal gun shots, tagged portal), turret-fire (0.1s cooldown ranged hitscan)."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "player, cube, turret, portal, floorButton, pedestalButton, chamberExit, non-portalable, portalable."
+    },
+    {
+      "table": "CueDefs",
+      "rows": "portalBlueOpen, portalOrangeOpen, fizzlerBuzz, turretAlert, faithPlateLaunch, buttonClick."
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "pedestalButton (instant press), chamberExit (instant elevator/airlock trigger), cubePickup (carry)."
+    },
+    {
+      "table": "ZoneDefs",
+      "rows": "emancipation-grill (fizzler property), propulsion-gel-zone (propulsionGel), repulsion-gel-zone (repulsionGel), faith-plate-pad (faithPlate property), excursion-funnel (zero-g beam)."
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "toxic-goo (lethal), laser-field (lethal), thermal-discouragement-beam (laserBurn)."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "weighted-cube-item, reflection-cube-item (worldEntity references for PickUpItem/DropItem carry state)."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "sentry-turret-ai (scan cone, alert on Perceived, fire turret-fire while target visible, shut down if tipped over)."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "complete-coop-calibration, complete-chamber-01, complete-final-chamber."
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "glados-welcome, wheatley-intro, cave-johnson-gels (voiced lines triggered at chamber entry or switches)."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "coop-course-2, coop-course-3, challenge-mode."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Portal Gun & Linked Portals",
+      "to": "abilities (fire-blue-portal, fire-orange-portal) + portals extension (Portals, OpenPortal, ClosePortals) + motion.Teleport",
+      "how": "Activating a portal ability triggers the fire-portal link which sends OpenPortal; OpenPortal refuses non-portalable surfaces and upserts the owner's blue or orange endpoint. Entering a portal trigger volume (TriggerEntered) fires portal-traverse, which looks up the partner portal in Portals and sends Teleport with resetVelocity: false."
+    },
+    {
+      "concept": "Momentum Conservation & Faith Plates",
+      "to": "motion (Motion.velocity, ApplyForce, Teleport) + zones (faithPlate property)",
+      "how": "Teleport keeps resetVelocity: false so speed carries across portals, while faith-plate-launch applies an upward/angled impulse via ApplyForce on ZoneEntered. Exact vector reorientation from entry normal to exit normal stays in the UE engine adapter."
+    },
+    {
+      "concept": "Test Chambers & Checkpoints",
+      "to": "levels (LevelDefs, LevelState, LoadLevel, CompleteLevel) + flow round scope + spawning (spawn-checkpoint)",
+      "how": "Loading a chamber opens a round scope (levels.open-scope) and starts the chamberTime tally timer. Reaching the elevator/airlock sends CompleteLevel, which stops the timer, records best time via RecordBest, and closes the round scope."
+    },
+    {
+      "concept": "Weighted Cubes & Floor/Pedestal Buttons",
+      "to": "inventory (PickUpItem with holdUntil, WorldItems) + space (TriggerEntered/Exited) + interaction (SetFixture, Fixtures)",
+      "how": "Players pick up cubes via PickUpItem (heldBy set on WorldItems) and drop them onto floorButton trigger volumes. TriggerEntered/Exited fire button-pressed/button-released to set the button Fixture state to open/closed; pedestal buttons use InteractionCompleted."
+    },
+    {
+      "concept": "Emancipation Grills (Fizzlers)",
+      "to": "zones (ZoneDefs with fizzler property) + links fizzler-clears-portals & fizzler-destroys-cube",
+      "how": "Entering a fizzler zone emits ZoneEntered: if the entity is a player, ClosePortals clears their Portals rows; if the entity is a cube, DespawnEntity removes it."
+    },
+    {
+      "concept": "Aperture Gels (Propulsion & Repulsion)",
+      "to": "zones (ZoneDefs enterEffect/leaveEffect) + attributes (EffectDefs)",
+      "how": "Gel surfaces are modeled as static ZoneDefs that apply speed-boosting or bounce-boosting effects on ZoneEntered and remove them on ZoneLeft."
+    },
+    {
+      "concept": "Toxic Goo & Laser Hazards",
+      "to": "hazards (HazardDefs, HazardTriggered) + vitals (Kill, Died) + spawning.respawn",
+      "how": "Falling into toxic goo triggers HazardTriggered, which sends Kill via hazards.kill. On Died, spawning.respawn respawns the player at the last checkpoint."
+    },
+    {
+      "concept": "Sentry Turrets",
+      "to": "ai + perception (Perceived) + abilities (turret-fire) + attributes (turretBullet)",
+      "how": "Perception emits Perceived when a player enters the turret's sight cone; turret-spots-player activates turret-fire, which applies turretBullet (-15 health) to the player."
+    },
+    {
+      "concept": "2-Player Co-op & Pings",
+      "to": "online + teams (teams-chosen) + communication (SendPing) + spawning",
+      "how": "Co-op runs over online with Atlas and P-Body on the test-subjects team, using SendPing for world-space markers and spawning.respawn for infinite reassembly."
+    },
+    {
+      "concept": "Story Announcements & Challenge Bests",
+      "to": "dialogue (StartDialogue) + tallies (StartTallyTimer, StopTallyTimer, RecordBest, TallyBests)",
+      "how": "Chamber entry or switches start DialogueDefs nodes for GLaDOS/Wheatley/Cave Johnson; chamber completion records best times in saved TallyBests."
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "portals",
+      "name": "Linked Portals",
+      "layer": "systems",
+      "pattern": "Linked spatial pair",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "simulation",
+      "owns": [
+        "Portals"
+      ],
+      "reads": [
+        "EntityRegistry",
+        "Tags",
+        "Motion"
+      ],
+      "handles": [
+        "OpenPortal",
+        "ClosePortals"
+      ],
+      "listens": [
+        "AbilityActivated",
+        "ZoneEntered"
+      ],
+      "sends": [
+        "Teleport",
+        "ApplyForce"
+      ],
+      "emits": [
+        "PortalOpened",
+        "PortalsCleared"
+      ],
+      "uses": [],
+      "implements": [
+        "resettable"
+      ],
+      "purpose": "Tracks each player's active blue and orange portal pair on valid surfaces and clears them when fizzled or reset.",
+      "why": "Core TeleportLinks are static content tables and cannot represent player-placed, movable portal pairs per player."
+    },
+    {
+      "kind": "data",
+      "id": "Portals",
+      "lifetime": "round",
+      "authority": "replicated",
+      "keyedBy": "entity",
+      "key": [
+        "owner",
+        "color"
+      ],
+      "holder": "owner",
+      "fields": [
+        "portalId",
+        "owner",
+        "color",
+        "surface",
+        "at",
+        "normal",
+        "active"
+      ],
+      "tags": [
+        "hud"
+      ],
+      "why": "Stores the dynamic blue and orange portal endpoints per player for traversal and HUD crosshair indicators."
+    },
+    {
+      "kind": "command",
+      "id": "OpenPortal",
+      "payload": [
+        "owner",
+        "color",
+        "at",
+        "normal",
+        "surface"
+      ],
+      "tags": [
+        "input"
+      ],
+      "refuse": "default(cmd.surface, '') != '' and hasTag(cmd.surface, 'non-portalable')",
+      "effect": [
+        {
+          "data": "Portals",
+          "op": "upsert",
+          "match": {
+            "owner": "cmd.owner",
+            "color": "cmd.color"
+          },
+          "set": {
+            "portalId": "nextId('portal')",
+            "at": "cmd.at",
+            "normal": "default(cmd.normal, '0,0,1')",
+            "surface": "default(cmd.surface, '')",
+            "active": "true"
+          },
+          "emits": [
+            {
+              "event": "PortalOpened",
+              "map": {
+                "portalId": "row.portalId",
+                "owner": "cmd.owner",
+                "color": "cmd.color",
+                "at": "cmd.at"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Places or moves a player's blue or orange portal on a valid surface, refusing non-portalable surfaces."
+    },
+    {
+      "kind": "command",
+      "id": "ClosePortals",
+      "payload": [
+        "owner"
+      ],
+      "tags": [
+        "input"
+      ],
+      "effect": [
+        {
+          "data": "Portals",
+          "op": "remove",
+          "match": {
+            "owner": "cmd.owner"
+          },
+          "emits": [
+            {
+              "event": "PortalsCleared",
+              "map": {
+                "owner": "cmd.owner"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Clears a player's active portals when passing through an Emancipation Grill or resetting."
+    },
+    {
+      "kind": "event",
+      "id": "PortalOpened",
+      "payload": [
+        "portalId",
+        "owner",
+        "color",
+        "at"
+      ],
+      "tags": [
+        "cue",
+        "progress"
+      ],
+      "why": "Announces that a portal was placed or moved so audio/VFX cues and traversal triggers can react."
+    },
+    {
+      "kind": "event",
+      "id": "PortalsCleared",
+      "payload": [
+        "owner"
+      ],
+      "tags": [
+        "cue"
+      ],
+      "why": "Announces that a player's portals were fizzled."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "flow, levels, links, portals, spawning (rules authorities & match state)",
+      "home": "AGameModeBase + AGameStateBase in a persistent master map; test chambers stream in via ULevelStreamingDynamic so MatchState, Tallies, and co-op session state survive transitions."
+    },
+    {
+      "thing": "Player characters (Chell, Atlas, P-Body) & Portal Gun abilities",
+      "home": "ACharacter with custom UCharacterMovementComponent (air control, momentum retention) and UAbilitySystemComponent on APlayerState for fire-blue-portal, fire-orange-portal, and turret health/gel GameplayEffects."
+    },
+    {
+      "thing": "Portals system & Portals data",
+      "home": "UPortalSubsystem (UWorldSubsystem) managing APortalActor pairs with USceneCaptureComponent2D render targets, custom collision channel ignoring behind-portal wall geometry, and velocity/rotation transform on traversal."
+    },
+    {
+      "thing": "Weighted Cubes, Turrets & Carry Physics",
+      "home": "AActor with Chaos-simulating UStaticMeshComponent; player carries cubes via UPhysicsHandleComponent driven by PickUpItem/DropItem."
+    },
+    {
+      "thing": "Zones, Hazards, Faith Plates & Gels",
+      "home": "AVolume / UBoxComponent trigger actors firing ZoneEntered/ZoneLeft and HazardTriggered to the Gameplay Message Subsystem; faith plates call LaunchCharacter via ApplyForce."
+    },
+    {
+      "thing": "Sentry Turret AI & Perception",
+      "home": "AAIController with UAIPerceptionComponent (UAISense_Sight) and StateTree/BehaviorTree firing turret-fire on Perceived."
+    },
+    {
+      "thing": "Content tables & Saved data (Profile, TallyBests, WorldUnlocks)",
+      "home": "UDataTable / UPrimaryDataAsset for chambers, entities, abilities, and dialogue; USaveGame in a UGameInstanceSubsystem for persistent unlocks and best chamber times."
+    },
+    {
+      "thing": "Co-op networking, Pings & HUD",
+      "home": "EOS Online Subsystem + APlayerController RPCs for co-op; CommonUI / UMG widgets for portal crosshair state, co-op ping wheel, and chamber signage."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 75,
+    "verdict": "fits with extensions",
+    "summary": "Portal 2 fits Forge v1.2's progression, chamber-scope, interaction, zone, hazard, and co-op systems cleanly, with all 6 scenarios and 18 content tables passing and tuned. However, the signature linked-portal mechanic cannot be expressed by static TeleportLinks and requires a 6-part portals extension, while 3D momentum reorientation, gel bounce, and laser/funnel physics remain in the Unreal Engine adapter.",
+    "strengths": [
+      "levels + flow round scopes + tallies (StartTallyTimer, StopTallyTimer, RecordBest, TallyBests) cleanly model test-chamber entry, challenge-mode speedrun timers, and persistent best times.",
+      "zones (ZoneDefs enterEffect/leaveEffect) paired with attributes (EffectDefs with reverts: true and grantsTags) express propulsion/repulsion gel buffs and clean state removal on exit.",
+      "space triggers (TriggerEntered/Exited), interaction (SetFixture, InteractionCompleted), and inventory (PickUpItem with holdUntil) cover floor buttons, pedestal buttons, exit airlocks, and cube carrying.",
+      "ai + perception + abilities + vitals + spawning.respawn model Sentry Turret sight-cone detection, gunfire lethality, and infinite co-op reassembly at checkpoints.",
+      "win-any combining win-final-level and win-objectives handles both single-player finale completion and co-op course completion."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves portal-gun ability activation, non-portalable surface refusal via OpenPortal, dynamic blue/orange Portals tracking, momentum-preserving Teleport (resetVelocity: false), and chamberTime tally timer start.",
+      "Scenario 2 proves weighted cube pickup (PickUpItem with holdUntil), floor button fixture open/close on TriggerEntered/TriggerExited, and emancipation grill ZoneEntered clearing player portals (ClosePortals) and despawning cubes (DespawnEntity).",
+      "Scenario 3 proves propulsion gel speed boost (+450) with automatic attribute and tag revert on ZoneLeft, plus faith-plate launch via ApplyForce.",
+      "Scenario 4 proves Sentry Turret perception (Perceived), turret-fire ability activation, lethal health reduction, and co-op checkpoint respawn (EntitySpawned with controlled: true).",
+      "Scenario 5 proves lethal toxic-goo HazardTriggered -> Kill -> respawn alongside co-op objective completion triggering DeclareOutcome.",
+      "Scenario 6 proves full chamber completion (CompleteLevel), StopTallyTimer, round ScopeEnded clearing round Tallies while preserving saved TallyBests (NewBest: 42s < 60s), and final-level win."
+    ],
+    "gaps": [
+      "Static TeleportLinks cannot model dynamic, player-placed, movable portal pairs per owner or surface-tag refusal, requiring the 6-part portals extension (Scenario 1 & 2).",
+      "motion.Teleport (resetVelocity: false) preserves scalar/raw velocity in data but has no model field or step for 3D entry-normal-to-exit-normal velocity vector reorientation or repulsion-gel surface-normal bounce restitution (Scenario 1 & 3).",
+      "inventory.PickUpItem supports holdUntil for carrying a WorldItems cube, but releasing a held world entity back into free physics space (distinct from DropItem removing a slot from Inventories) and detaching it from floor-button volumes are not modeled as a unified carry/release verb (Scenario 2).",
+      "Continuous spatial raycasting and beam deflection (Thermal Discouragement Beams hitting Reflection Cubes, Excursion Funnels) have no representation in zones, hazards, or entities.",
+      "communication (needed for co-op SendPing) unconditionally pulls in the voice-chat capability, which triggers a ports warning on Unreal Engine ('Unreal Engine can only partly do voice and proximity chat you control') even when a game only needs pings and platform voice.",
+      "UE engine-mapping: core.json maps abilities/attributes to GAS (UAbilitySystemComponent) which is heavyweight for simple puzzle-chamber state, while UE's physics-body (Chaos) and camera (APlayerCameraManager) lack mapping notes for recursive USceneCaptureComponent2D portal rendering and custom behind-portal collision channels."
+    ],
+    "recommendations": [
+      "Add a dynamic-link or spatial-portal capability to levels/motion (or a dedicated portals module) supporting runtime-placed paired endpoints per owner with surface-tag validation and normal-based velocity transform.",
+      "Separate world-entity carrying/releasing (GrabEntity / ReleaseEntity on interaction or motion) from slot-based inventory DropItem so physics puzzle props do not have to masquerade as Inventory items.",
+      "Split communication into lightweight pings (SendPing, no voice-chat capability required) and voice/text chat so games like Portal 2 co-op do not incur a UE voice-chat ports warning.",
+      "Add optional beam/raycast deflection fields to ZoneDefs or HazardDefs for continuous lasers and tractor funnels."
+    ],
+    "extensions": 6,
+    "genrePattern": {
+      "genre": "First-person physics puzzle",
+      "signatureMechanics": [
+        "Linked spatial portal placement on valid surfaces with momentum-preserving traversal",
+        "Physical prop carrying, placement, and pressure-plate/button fixture activation",
+        "Environmental surface modifiers (gels, faith plates) and portal-clearing fizzler zones",
+        "Hazard avoidance and turret line-of-sight combat with checkpoint respawn",
+        "Chamber-scoped progression with challenge-mode speedrun timers and 2-player co-op pings"
+      ],
+      "modulesThatMatter": [
+        "space",
+        "motion",
+        "interaction",
+        "zones",
+        "hazards",
+        "levels",
+        "inventory",
+        "tallies",
+        "spawning",
+        "win",
+        "abilities",
+        "attributes",
+        "vitals",
+        "ai",
+        "perception",
+        "online",
+        "teams",
+        "communication",
+        "dialogue",
+        "progression"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do players solve rooms by manipulating physics objects, switches, and spatial traversal tools in first-person 3D?",
+        "Is the game divided into discrete test chambers or puzzle levels with checkpoint respawns and optional best-time challenges?",
+        "Do environmental zones or surfaces temporarily alter movement speed, bounce, or clear active player tools?",
+        "Are there hazards or stationary enemies (like turrets) that can kill the player and reset them to a checkpoint?",
+        "Can two players solve chambers together in co-op using world pings and shared objectives?"
+      ],
+      "missingSettings": [
+        "Physics simulation model (rigid-body Chaos/PhysX vs. deterministic puzzle grid)",
+        "Co-op communication tier (pings-only vs. full voice/text chat)",
+        "Split-screen + online hybrid co-op support in players/session settings"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "runs",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "tallies",
+            "progression"
+          ]
+        },
+        "phases": [
+          "title",
+          "playing",
+          "paused",
+          "results"
+        ],
+        "roundsToPlay": 1
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 0,
+        "teamCount": 1,
+        "seed": 1979,
+        "respawnSeconds": 2.5,
+        "tuning": {
+          "cubeMassKg": 40,
+          "portalMaxRange": 10000,
+          "propulsionSpeedMultiplier": 2,
+          "repulsionJumpImpulse": 900,
+          "turretTipAngleDeg": 45
+        }
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "chamber-01",
+        "map": "sp_a1_intro1",
+        "next": "chamber-02",
+        "tags": [
+          "singleplayer"
+        ]
+      },
+      {
+        "levelId": "chamber-02",
+        "map": "sp_a1_intro2",
+        "next": "chamber-final",
+        "tags": [
+          "singleplayer"
+        ]
+      },
+      {
+        "levelId": "chamber-final",
+        "map": "sp_a4_finale4",
+        "next": "",
+        "tags": [
+          "singleplayer",
+          "final"
+        ]
+      },
+      {
+        "levelId": "coop-hub",
+        "map": "mp_coop_lobby_3",
+        "next": "coop-course-1-01",
+        "tags": [
+          "coop"
+        ]
+      },
+      {
+        "levelId": "coop-course-1-01",
+        "map": "mp_coop_doors",
+        "next": "",
+        "tags": [
+          "coop"
+        ]
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "chell",
+        "prefab": "BP_Chell",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "speed": 450
+        },
+        "maxAttributes": {
+          "health": 100,
+          "speed": 2000
+        },
+        "startAbilities": [
+          "fire-blue-portal",
+          "fire-orange-portal"
+        ],
+        "movementProfile": "test-subject",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "atlas",
+        "prefab": "BP_Atlas",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "speed": 450
+        },
+        "maxAttributes": {
+          "health": 100,
+          "speed": 2000
+        },
+        "startAbilities": [
+          "fire-blue-portal",
+          "fire-orange-portal"
+        ],
+        "movementProfile": "test-subject",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "pbody",
+        "prefab": "BP_PBody",
+        "startTags": [
+          "player"
+        ],
+        "startAttributes": {
+          "health": 100,
+          "speed": 450
+        },
+        "maxAttributes": {
+          "health": 100,
+          "speed": 2000
+        },
+        "startAbilities": [
+          "fire-blue-portal",
+          "fire-orange-portal"
+        ],
+        "movementProfile": "test-subject",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "weighted-cube",
+        "prefab": "BP_WeightedCube",
+        "startTags": [
+          "cube"
+        ],
+        "movementProfile": "physics-prop",
+        "dataLifetime": "round",
+        "tuning": {
+          "massKg": 40
+        }
+      },
+      {
+        "defId": "companion-cube",
+        "prefab": "BP_CompanionCube",
+        "startTags": [
+          "cube"
+        ],
+        "movementProfile": "physics-prop",
+        "dataLifetime": "round",
+        "tuning": {
+          "massKg": 40
+        }
+      },
+      {
+        "defId": "reflection-cube",
+        "prefab": "BP_ReflectionCube",
+        "startTags": [
+          "cube"
+        ],
+        "movementProfile": "physics-prop",
+        "dataLifetime": "round",
+        "tuning": {
+          "massKg": 40
+        }
+      },
+      {
+        "defId": "sentry-turret",
+        "prefab": "BP_SentryTurret",
+        "startTags": [
+          "turret"
+        ],
+        "startAttributes": {
+          "health": 100
+        },
+        "startAbilities": [
+          "turret-fire"
+        ],
+        "movementProfile": "physics-prop",
+        "dataLifetime": "round",
+        "tuning": {
+          "visionRange": 2500,
+          "coneAngleDeg": 60
+        }
+      },
+      {
+        "defId": "defective-turret",
+        "prefab": "BP_DefectiveTurret",
+        "startTags": [
+          "turret"
+        ],
+        "startAttributes": {
+          "health": 100
+        },
+        "movementProfile": "physics-prop",
+        "dataLifetime": "round"
+      },
+      {
+        "defId": "wheatley-core",
+        "prefab": "BP_WheatleyCore",
+        "startTags": [
+          "cube"
+        ],
+        "movementProfile": "physics-prop",
+        "dataLifetime": "round"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "test-subject",
+        "rule": "move-character",
+        "speed": 450,
+        "accel": 1800,
+        "jump": 420,
+        "coyoteMs": 100,
+        "bufferMs": 100,
+        "tuning": {
+          "airControl": 0.35,
+          "crouchSpeedScale": 0.5,
+          "terminalVelocity": 3500
+        }
+      },
+      {
+        "profileId": "physics-prop",
+        "rule": "move-physics",
+        "speed": 0,
+        "accel": 0,
+        "jump": 0,
+        "tuning": {
+          "gravityScale": 1,
+          "restitution": 0.15,
+          "friction": 0.6
+        }
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "speed",
+        "min": 0,
+        "max": 2000,
+        "default": 450,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "turretBullet",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 15,
+        "cue": "turretAlert"
+      },
+      {
+        "effectId": "propulsionGel",
+        "duration": "forever",
+        "attribute": "speed",
+        "attributeChange": "add",
+        "amount": 450,
+        "grantsTags": [
+          "propulsion"
+        ],
+        "reverts": true
+      },
+      {
+        "effectId": "repulsionGel",
+        "duration": "forever",
+        "grantsTags": [
+          "repulsion"
+        ],
+        "reverts": true
+      },
+      {
+        "effectId": "laserBurn",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 25
+      },
+      {
+        "effectId": "toxicGoo",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 100
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "fire-blue-portal",
+        "cost": 0,
+        "cooldown": 0.2,
+        "tags": [
+          "portal"
+        ],
+        "targets": "portalable"
+      },
+      {
+        "abilityId": "fire-orange-portal",
+        "cost": 0,
+        "cooldown": 0.2,
+        "tags": [
+          "portal"
+        ],
+        "targets": "portalable"
+      },
+      {
+        "abilityId": "turret-fire",
+        "cost": 0,
+        "cooldown": 0.1,
+        "effects": [
+          "turretBullet"
+        ],
+        "tags": [
+          "turret"
+        ],
+        "targets": "player"
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "player"
+      },
+      {
+        "tag": "cube"
+      },
+      {
+        "tag": "turret"
+      },
+      {
+        "tag": "portal"
+      },
+      {
+        "tag": "floorButton"
+      },
+      {
+        "tag": "pedestalButton"
+      },
+      {
+        "tag": "chamberExit"
+      },
+      {
+        "tag": "non-portalable"
+      },
+      {
+        "tag": "portalable"
+      }
+    ],
+    "CueDefs": [
+      {
+        "cue": "portalBlueOpen",
+        "sound": "SFX_Portal_Blue_Open",
+        "visual": "NS_Portal_Blue_Ring"
+      },
+      {
+        "cue": "portalOrangeOpen",
+        "sound": "SFX_Portal_Orange_Open",
+        "visual": "NS_Portal_Orange_Ring"
+      },
+      {
+        "cue": "fizzlerBuzz",
+        "sound": "SFX_Fizzler_Pulse",
+        "visual": "NS_Fizzler_Dissolve"
+      },
+      {
+        "cue": "turretAlert",
+        "sound": "VO_Turret_TargetAcquired",
+        "visual": "NS_Turret_MuzzleFlash"
+      },
+      {
+        "cue": "faithPlateLaunch",
+        "sound": "SFX_FaithPlate_Launch",
+        "visual": "NS_FaithPlate_Arc"
+      },
+      {
+        "cue": "buttonClick",
+        "sound": "SFX_Button_Press",
+        "visual": "NS_Button_Indicator"
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "pedestalButton",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 200,
+        "result": "SetFixture"
+      },
+      {
+        "defId": "chamberExit",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 250,
+        "result": "CompleteLevel"
+      },
+      {
+        "defId": "cubePickup",
+        "holdSeconds": 0,
+        "players": 1,
+        "range": 220,
+        "result": "PickUpItem"
+      }
+    ],
+    "ZoneDefs": [
+      {
+        "zoneId": "emancipation-grill",
+        "volume": "box",
+        "properties": [
+          "fizzler"
+        ],
+        "enterEffect": "",
+        "leaveEffect": ""
+      },
+      {
+        "zoneId": "propulsion-gel-zone",
+        "volume": "box",
+        "properties": [
+          "gel"
+        ],
+        "enterEffect": "propulsionGel",
+        "leaveEffect": "propulsionGel"
+      },
+      {
+        "zoneId": "repulsion-gel-zone",
+        "volume": "box",
+        "properties": [
+          "gel"
+        ],
+        "enterEffect": "repulsionGel",
+        "leaveEffect": "repulsionGel"
+      },
+      {
+        "zoneId": "faith-plate-pad",
+        "volume": "box",
+        "properties": [
+          "faithPlate"
+        ],
+        "enterEffect": "",
+        "leaveEffect": ""
+      },
+      {
+        "zoneId": "excursion-funnel",
+        "volume": "cylinder",
+        "properties": [
+          "funnel"
+        ],
+        "enterEffect": "",
+        "leaveEffect": ""
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "toxic-goo",
+        "effect": "toxicGoo",
+        "interval": 0
+      },
+      {
+        "hazardId": "laser-field",
+        "effect": "toxicGoo",
+        "interval": 0
+      },
+      {
+        "hazardId": "thermal-discouragement-beam",
+        "effect": "laserBurn",
+        "interval": 0.25
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "weighted-cube-item",
+        "stack": 1,
+        "worldEntity": "weighted-cube",
+        "consumedOnUse": false
+      },
+      {
+        "itemId": "reflection-cube-item",
+        "stack": 1,
+        "worldEntity": "reflection-cube",
+        "consumedOnUse": false
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "sentry-turret-ai",
+        "behaviour": "stationary-cone-guard",
+        "senses": [
+          "sight"
+        ],
+        "abilities": [
+          "turret-fire"
+        ]
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "complete-coop-calibration",
+        "counts": "LevelCompleted",
+        "required": 1,
+        "perPlayer": false,
+        "lists": [
+          "coop"
+        ],
+        "total": 1
+      },
+      {
+        "objectiveId": "complete-chamber-01",
+        "counts": "LevelCompleted",
+        "required": 1,
+        "perPlayer": false,
+        "lists": [
+          "singleplayer"
+        ],
+        "total": 1
+      },
+      {
+        "objectiveId": "complete-final-chamber",
+        "counts": "LevelCompleted",
+        "required": 1,
+        "perPlayer": false,
+        "lists": [
+          "singleplayer"
+        ],
+        "total": 1
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "glados-welcome",
+        "speaker": "GLaDOS",
+        "line": "Oh, it's you. It's been a long time.",
+        "priority": 10
+      },
+      {
+        "nodeId": "wheatley-intro",
+        "speaker": "Wheatley",
+        "line": "Most test subjects do experience some cognitive deterioration after a few months in suspension.",
+        "priority": 5
+      },
+      {
+        "nodeId": "cave-johnson-gels",
+        "speaker": "Cave Johnson",
+        "line": "Cave Johnson here. Just a heads-up: that repulsion gel is not a toy.",
+        "priority": 5
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "coop-course-2",
+        "requires": [
+          "complete-coop-calibration"
+        ],
+        "grants": [
+          "coop-course-2-access"
+        ]
+      },
+      {
+        "unlockId": "coop-course-3",
+        "requires": [
+          "coop-course-2"
+        ],
+        "grants": [
+          "coop-course-3-access"
+        ]
+      },
+      {
+        "unlockId": "challenge-mode",
+        "requires": [
+          "complete-final-chamber"
+        ],
+        "grants": [
+          "challenge-mode-access"
+        ]
+      }
+    ]
+  },
+  "tuningNote": "Movement speed (450 u/s), jump impulse (420 u/s), turret cooldown (0.1s), and co-op respawn delay (2.5s) are adapted from Portal 2 conventions in Unreal Engine centimetres-per-second; health, damage, and gel modifiers are designed to fit.",
+  "tuningGaps": [
+    "No built-in field in MovementDefs or EffectDefs for portal-entry-to-exit velocity vector reorientation or repulsion gel surface-normal bounce restitution.",
+    "No built-in field in ZoneDefs or EntityDefs for continuous laser or excursion-funnel beam raycast deflection angles (reflection-cube)."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do voice and proximity chat you control (needed by Chat and pings). Check the limits before building.",
+        "ids": [
+          "voice-chat"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldFlagChanged (from Dialogue).",
+        "ids": [
+          "dialogue",
+          "WorldFlagChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LostSight (from Perception).",
+        "ids": [
+          "perception",
+          "LostSight"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "4 links wait for ZoneEntered and not all have an order, so they run in file order.",
+        "ids": [
+          "ZoneEntered"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "communication",
+      "dialogue",
+      "space",
+      "interaction",
+      "zones",
+      "levels",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "hazards",
+      "ai",
+      "perception",
+      "inventory",
+      "objectives",
+      "tallies",
+      "win",
+      "progression"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "communication",
+      "dialogue",
+      "space",
+      "interaction",
+      "levels",
+      "attributes",
+      "abilities",
+      "vitals",
+      "hazards",
+      "ai",
+      "perception",
+      "inventory",
+      "objectives",
+      "win",
+      "progression",
+      "motion",
+      "zones",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "portals"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "voice-chat",
+        "name": "Voice and proximity chat you control",
+        "by": "Chat and pings",
+        "support": "partial"
+      },
+      {
+        "id": "text-input",
+        "name": "Typing free text",
+        "by": "Chat and pings",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "physics-ball",
+        "name": "Responsive physics objects (balls, crates)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "ChatLog (seen by a group only)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 34,
+    "totalSystems": 81,
+    "usedPercent": 42,
+    "usedModules": 21,
+    "totalModules": 68,
+    "extensionCount": 6,
+    "extensionSystems": 1,
+    "scenarios": [
+      {
+        "name": "Portal placement, non-portalable refusal, and momentum-preserving traversal",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "chamber-01"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "chamber-01"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "chamber-timer-start",
+            "send": "StartTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "chamberTime",
+              "key": "chamber-01"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "chell",
+              "abilityId": "fire-blue-portal",
+              "target": "wall_bad"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "fire-portal",
+            "send": "OpenPortal",
+            "fields": {
+              "owner": "chell",
+              "at": "wall_bad",
+              "surface": "wall_bad",
+              "color": "blue"
+            },
+            "on": "AbilityActivated",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "chell",
+              "abilityId": "fire-blue-portal",
+              "target": "wall_a"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "fire-portal",
+            "send": "OpenPortal",
+            "fields": {
+              "owner": "chell",
+              "at": "wall_a",
+              "surface": "wall_a",
+              "color": "blue"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "chell",
+              "abilityId": "fire-orange-portal",
+              "target": "wall_b"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "fire-portal",
+            "send": "OpenPortal",
+            "fields": {
+              "owner": "chell",
+              "at": "wall_b",
+              "surface": "wall_b",
+              "color": "orange"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "portal-traverse",
+            "send": "Teleport",
+            "fields": {
+              "resetVelocity": false,
+              "entityId": "chell",
+              "at": "wall_b"
+            },
+            "on": "TriggerEntered"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "AbilityActivated",
+          "AbilityActivated",
+          "PortalOpened",
+          "AbilityActivated",
+          "PortalOpened",
+          "TriggerEntered",
+          "Teleported"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Weighted cube carry, floor button press and release, and emancipation grill fizzler",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PickUpItem",
+            "fields": {
+              "entityId": "cube#1",
+              "containerId": "chell",
+              "holdUntil": "ItemDropped"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "button-pressed",
+            "send": "SetFixture",
+            "fields": {
+              "state": "open",
+              "entityId": "btn_1",
+              "by": "cube#1"
+            },
+            "on": "TriggerEntered"
+          },
+          {
+            "link": "button-released",
+            "send": "SetFixture",
+            "fields": {
+              "state": "closed",
+              "entityId": "btn_1",
+              "by": "cube#1"
+            },
+            "on": "TriggerExited"
+          },
+          {
+            "link": "fizzler-clears-portals",
+            "send": "ClosePortals",
+            "fields": {
+              "owner": "chell"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "fizzler-destroys-cube",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "cube#1"
+            },
+            "on": "ZoneEntered"
+          }
+        ],
+        "events": [
+          "ItemPickedUp",
+          "TriggerEntered",
+          "FixtureChanged",
+          "TriggerExited",
+          "FixtureChanged",
+          "ZoneEntered",
+          "PortalsCleared",
+          "ZoneEntered",
+          "EntityDespawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Propulsion gel speed boost with revert and faith plate launch",
+        "sent": [
+          {
+            "link": "zones.enter-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "source": "zone",
+              "effectId": "propulsionGel",
+              "target": "chell"
+            },
+            "on": "ZoneEntered"
+          },
+          {
+            "link": "tags.effect-tags",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "chell",
+              "tag": "propulsion"
+            },
+            "on": "EffectApplied"
+          },
+          {
+            "link": "zones.leave-effect",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "propulsionGel",
+              "target": "chell"
+            },
+            "on": "ZoneLeft"
+          },
+          {
+            "link": "tags.effect-tags-end",
+            "send": "RemoveTag",
+            "fields": {
+              "entityId": "chell",
+              "tag": "propulsion"
+            },
+            "on": "EffectRemoved"
+          },
+          {
+            "link": "faith-plate-launch",
+            "send": "ApplyForce",
+            "fields": {
+              "force": "0,0,1200",
+              "entityId": "chell"
+            },
+            "on": "ZoneEntered"
+          }
+        ],
+        "events": [
+          "ZoneEntered",
+          "AttributeChanged",
+          "EffectApplied",
+          "TagChanged",
+          "ZoneLeft",
+          "AttributeChanged",
+          "EffectRemoved",
+          "TagChanged",
+          "ZoneEntered"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Sentry turret perception, gunfire kill, and co-op reassembly respawn",
+        "sent": [
+          {
+            "link": "turret-spots-player",
+            "send": "ActivateAbility",
+            "fields": {
+              "abilityId": "turret-fire",
+              "entityId": "turret#1",
+              "target": "atlas"
+            },
+            "on": "Perceived"
+          },
+          {
+            "link": "turret-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "turretBullet",
+              "target": "atlas",
+              "source": "turret#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "atlas",
+              "cause": "health",
+              "by": "turret#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "spawning.respawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "at": "checkpoint",
+              "controlled": true,
+              "defId": "atlas",
+              "owner": "p1"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "Perceived",
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Toxic goo hazard kill with respawn and co-op objective completion",
+        "sent": [
+          {
+            "link": "hazards.kill",
+            "send": "Kill",
+            "fields": {
+              "cause": "hazard",
+              "entityId": "pbody",
+              "by": "goo_1"
+            },
+            "on": "HazardTriggered"
+          },
+          {
+            "link": "spawning.respawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "at": "checkpoint",
+              "controlled": true,
+              "defId": "pbody",
+              "owner": "p2"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "scenario",
+            "send": "CompleteObjective",
+            "fields": {
+              "playerId": "p2",
+              "objectiveId": "complete-coop-calibration"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "rule:win-objectives",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "players",
+              "reason": "objectives done"
+            },
+            "on": "ObjectiveCompleted"
+          }
+        ],
+        "events": [
+          "HazardTriggered",
+          "Died",
+          "EntitySpawned",
+          "ObjectiveCompleted",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Chamber completion, challenge mode best time, and final chamber win",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "LoadLevel",
+            "fields": {
+              "levelId": "chamber-final"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {
+              "scope": "round",
+              "id": "chamber-final"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "chamber-timer-start",
+            "send": "StartTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "chamberTime",
+              "key": "chamber-final"
+            },
+            "on": "ScopeStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "exit_door",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "chamber-exit",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "chamber-final"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "chamber-timer-stop",
+            "send": "StopTallyTimer",
+            "fields": {
+              "for": "game",
+              "name": "chamberTime",
+              "key": "chamber-final"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {
+              "scope": "round",
+              "reason": "completed"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "rule:win-final-level",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "players",
+              "reason": "final level"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "chamber-best-time",
+            "send": "RecordBest",
+            "fields": {
+              "for": "game",
+              "name": "chamberTime",
+              "lowerIsBetter": true,
+              "key": "chamber-final"
+            },
+            "on": "TallyChanged"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "Interacted",
+          "InteractionCompleted",
+          "LevelCompleted",
+          "TallyChanged",
+          "OutcomeReached",
+          "ScopeEnded",
+          "NewBest"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

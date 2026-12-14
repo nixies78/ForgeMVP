@@ -1,0 +1,2123 @@
+{
+  "id": "fall-guys",
+  "name": "Fall Guys",
+  "type": "Party battle royale: obstacle rounds",
+  "preset": "party_minigames",
+  "engine": "unity",
+  "players": "60",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 1)"
+  },
+  "summary": "Sixty players online run a show of obstacle rounds: a race round where the first 40 finishers (GameRules.tuning.qualifyPlaces) qualify and the rest are knocked out, a survival round where a fall off the course eliminates, another race round, and a final survival round where the last player standing wins. Placings pay points into a tally, obstacle contacts knock players down for a short stun, and the show runs on one match-long life state.",
+  "settings": {
+    "view": "third-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "gamepad",
+      "mouse-keyboard"
+    ],
+    "session": "match",
+    "save": "scores",
+    "world": "match",
+    "time": "realtime",
+    "players": "online-large"
+  },
+  "modules": [
+    "online",
+    "space",
+    "motion",
+    "levels",
+    "racing",
+    "hazards",
+    "vitals",
+    "spawning",
+    "scoring",
+    "tallies",
+    "win"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "move-physics",
+    "spawn-fixed",
+    "points-race",
+    "win-any",
+    "win-last-standing",
+    "win-final-level"
+  ],
+  "ruleSettings": {
+    "points-race": {
+      "table": "[20, 17, 15, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]",
+      "tally": "points"
+    },
+    "win-any": {
+      "rules": [
+        "win-last-standing",
+        "win-final-level"
+      ]
+    },
+    "win-final-level": {
+      "finalLevel": "final",
+      "side": "players"
+    }
+  },
+  "lifetimes": {
+    "LifeState": "match"
+  },
+  "needs": [
+    "many-entities"
+  ],
+  "tags": {},
+  "links": [
+    {
+      "use": "levels.open-scope",
+      "order": 0
+    },
+    {
+      "use": "levels.close-scope",
+      "order": 3
+    },
+    {
+      "use": "hazards.kill"
+    },
+    {
+      "id": "round-clock",
+      "on": "LevelLoaded",
+      "order": 1,
+      "send": "StartTimer",
+      "set": {
+        "name": "round"
+      },
+      "map": {
+        "seconds": "GameRules.roundSeconds"
+      },
+      "copy": false,
+      "reads": [
+        "GameRules"
+      ],
+      "line": "Each obstacle round runs on a round timer of GameRules.roundSeconds. When it ends, the round is over (round-time-up)."
+    },
+    {
+      "id": "spawn-players",
+      "on": "LevelLoaded",
+      "order": 2,
+      "forEach": "Players",
+      "send": "SpawnEntity",
+      "set": {
+        "defId": "fall-guy",
+        "at": "start",
+        "controlled": true
+      },
+      "map": {
+        "owner": "row.playerId"
+      },
+      "if": {
+        "reads": [
+          "Players",
+          "LifeState"
+        ],
+        "test": "default(LifeState[row.entityId].alive, true)"
+      },
+      "copy": false,
+      "line": "Every player still in the show (not knocked out in an earlier round) gets a new character at the start. The spawn rule does not run here: the spawning module reacts to RoundStarted, which the level loads do not send."
+    },
+    {
+      "id": "race-cut",
+      "on": "RaceFinished",
+      "if": {
+        "reads": [
+          "GameRules",
+          "LevelState"
+        ],
+        "test": "event.place == GameRules.tuning.qualifyPlaces"
+      },
+      "send": "CompleteLevel",
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "copy": false,
+      "line": "The finisher who fills the last qualifying place completes the race round."
+    },
+    {
+      "id": "round-time-up",
+      "on": "TimerExpired",
+      "order": 1,
+      "if": {
+        "reads": [
+          "LevelState"
+        ],
+        "test": "event.name == 'round'"
+      },
+      "send": "CompleteLevel",
+      "map": {
+        "levelId": "LevelState['main'].levelId"
+      },
+      "copy": false,
+      "line": "When the round timer runs out the round completes. Survival rounds end here, with whoever is still alive qualifying; race rounds end here with the racers who did not finish."
+    },
+    {
+      "id": "cut-unqualified",
+      "on": "LevelCompleted",
+      "order": 1,
+      "forEach": "Players",
+      "send": "Kill",
+      "set": {
+        "cause": "eliminated"
+      },
+      "map": {
+        "entityId": "row.entityId"
+      },
+      "if": {
+        "reads": [
+          "LevelDefs",
+          "LifeState",
+          "RaceState",
+          "GameRules",
+          "Players"
+        ],
+        "test": "has(LevelDefs[event.levelId].tags, 'race') and default(LifeState[row.entityId].alive, true) and not (default(RaceState[row.playerId].place, 0) >= 1 and default(RaceState[row.playerId].place, 0) <= GameRules.tuning.qualifyPlaces)"
+      },
+      "copy": false,
+      "line": "In a race round, every player still alive who did not finish inside the qualifying places is eliminated for the rest of the show."
+    },
+    {
+      "id": "next-round",
+      "on": "LevelCompleted",
+      "order": 2,
+      "send": "LoadLevel",
+      "map": {
+        "levelId": "LevelDefs[event.levelId].next"
+      },
+      "set": {
+        "location": "main"
+      },
+      "if": {
+        "reads": [
+          "LevelDefs"
+        ],
+        "test": "default(LevelDefs[event.levelId].next, '') != ''"
+      },
+      "copy": false,
+      "line": "The show moves on to the round named by LevelDefs.next. The final round has no next, so the show ends there."
+    },
+    {
+      "id": "bump-knocks",
+      "on": "Collided",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.impulse >= GameRules.tuning.knockImpulse"
+      },
+      "send": "Knock",
+      "map": {
+        "entityId": "event.b",
+        "by": "event.a"
+      },
+      "copy": false,
+      "line": "A hard contact (a sweeper arm, another player's dive) knocks the body it hits down."
+    },
+    {
+      "id": "stun-on-knock",
+      "on": "Knocked",
+      "sends": [
+        {
+          "send": "AddTag",
+          "set": {
+            "tag": "Stunned"
+          },
+          "map": {
+            "entityId": "event.entityId"
+          }
+        },
+        {
+          "send": "StartTimer",
+          "set": {
+            "name": "stun",
+            "clock": "game"
+          },
+          "map": {
+            "for": "event.entityId",
+            "seconds": "GameRules.tuning.stunSeconds"
+          }
+        }
+      ],
+      "reads": [
+        "GameRules"
+      ],
+      "copy": false,
+      "line": "A knocked-down player is stunned for GameRules.tuning.stunSeconds: tagged Stunned, so MoveAction refuses them until the stun timer ends."
+    },
+    {
+      "id": "unstun",
+      "on": "TimerExpired",
+      "order": 2,
+      "if": {
+        "reads": [],
+        "test": "event.name == 'stun'"
+      },
+      "send": "RemoveTag",
+      "map": {
+        "entityId": "event.for"
+      },
+      "set": {
+        "tag": "Stunned"
+      },
+      "copy": false,
+      "line": "When the stun timer ends the player gets up: the Stunned tag comes off."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Round 1: the first two finishers qualify, the two who did not finish are knocked out, round 2 loads",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 150,
+          "scoreToWin": 0,
+          "lives": 1,
+          "teamCount": 1,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "tuning": {
+            "qualifyPlaces": 2,
+            "knockImpulse": 6,
+            "stunSeconds": 1.5
+          }
+        },
+        "LevelDefs": [
+          {
+            "levelId": "round-1",
+            "map": "race-course",
+            "next": "round-2",
+            "rewardPool": "",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "race"
+            ]
+          },
+          {
+            "levelId": "round-2",
+            "map": "survival-course",
+            "next": "round-3",
+            "rewardPool": "",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "survival"
+            ]
+          },
+          {
+            "levelId": "round-3",
+            "map": "race-course-2",
+            "next": "final",
+            "rewardPool": "",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "race"
+            ]
+          },
+          {
+            "levelId": "final",
+            "map": "final-course",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "survival",
+              "final"
+            ]
+          }
+        ],
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "round-1",
+            "loaded": true,
+            "occupants": [],
+            "completed": false,
+            "offered": false
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "A",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          },
+          {
+            "playerId": "p2",
+            "name": "B",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          },
+          {
+            "playerId": "p3",
+            "name": "C",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          },
+          {
+            "playerId": "p4",
+            "name": "D",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": ""
+          }
+        ],
+        "TrackDefs": {
+          "trackId": "race-course",
+          "checkpoints": 2,
+          "laps": 1
+        },
+        "EntityDefs": [
+          {
+            "defId": "fall-guy",
+            "prefab": "Bean",
+            "startTags": [],
+            "startAttributes": {},
+            "startAbilities": [],
+            "poolSize": 0,
+            "dataLifetime": "round",
+            "movementProfile": "bean",
+            "bounty": 0,
+            "livesCost": 0,
+            "startLoadout": [],
+            "lifespan": 0,
+            "maxAttributes": {},
+            "tuning": {}
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "bean",
+            "rule": "move-physics",
+            "speed": 6.5,
+            "accel": 30,
+            "jump": 8.5,
+            "dash": 0,
+            "coyoteMs": 100,
+            "bufferMs": 120,
+            "stamina": 0,
+            "actions": {
+              "dive": {
+                "resource": "dive",
+                "drainPerSecond": 0
+              }
+            },
+            "tuning": {}
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "round-1"
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p2",
+            "checkpoint": 1,
+            "time": 5
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p1",
+            "checkpoint": 1,
+            "time": 6
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p1",
+            "checkpoint": 0,
+            "time": 20
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p3",
+            "checkpoint": 1,
+            "time": 8
+          }
+        },
+        {
+          "send": "PassCheckpoint",
+          "fields": {
+            "playerId": "p3",
+            "checkpoint": 0,
+            "time": 25
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "RaceFinished",
+          "payload": {
+            "playerId": "p1",
+            "place": 1
+          }
+        },
+        {
+          "id": "RaceFinished",
+          "payload": {
+            "playerId": "p3",
+            "place": 2
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "round-1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "cause": "eliminated"
+          }
+        },
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "round-2"
+          }
+        }
+      ],
+      "expectState": [
+        "default(LifeState[Players['p1'].entityId].alive, true) == true",
+        "default(LifeState[Players['p3'].entityId].alive, true) == true",
+        "LifeState[Players['p2'].entityId].alive == false",
+        "LifeState[Players['p4'].entityId].alive == false",
+        "Tallies['p1']['points'].value == 20",
+        "Tallies['p3']['points'].value == 17"
+      ],
+      "exact": false
+    },
+    {
+      "name": "Survival round: falling off the kill plane eliminates the player and no one else",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 150,
+          "scoreToWin": 0,
+          "lives": 1,
+          "teamCount": 1,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "tuning": {
+            "qualifyPlaces": 40,
+            "knockImpulse": 6,
+            "stunSeconds": 1.5
+          }
+        },
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "round-2",
+            "loaded": true,
+            "occupants": [],
+            "completed": false,
+            "offered": false
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "round-2",
+            "map": "survival-course",
+            "next": "round-3",
+            "rewardPool": "",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "survival"
+            ]
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "A",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "e1"
+          },
+          {
+            "playerId": "p2",
+            "name": "B",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "e2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "e1",
+            "defId": "fall-guy",
+            "owner": "p1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "start"
+          },
+          {
+            "entityId": "e2",
+            "defId": "fall-guy",
+            "owner": "p2",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "start"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "e1",
+            "alive": true,
+            "downed": false,
+            "lives": 1
+          },
+          {
+            "entityId": "e2",
+            "alive": true,
+            "downed": false,
+            "lives": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "e1",
+            "hazardId": "kill-plane",
+            "victim": "e1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "e1"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['e1'].alive == false",
+        "LifeState['e2'].alive == true"
+      ],
+      "exact": false
+    },
+    {
+      "name": "Final round: the last player standing wins the show",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 150,
+          "scoreToWin": 0,
+          "lives": 1,
+          "teamCount": 1,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "tuning": {
+            "qualifyPlaces": 40,
+            "knockImpulse": 6,
+            "stunSeconds": 1.5
+          }
+        },
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "final",
+            "loaded": true,
+            "occupants": [],
+            "completed": false,
+            "offered": false
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "final",
+            "map": "final-course",
+            "next": "",
+            "rewardPool": "",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "survival",
+              "final"
+            ]
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "A",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "e1"
+          },
+          {
+            "playerId": "p2",
+            "name": "B",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "e2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "e1",
+            "defId": "fall-guy",
+            "owner": "p1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "start"
+          },
+          {
+            "entityId": "e2",
+            "defId": "fall-guy",
+            "owner": "p2",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "start"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "e1",
+            "alive": true,
+            "downed": false,
+            "lives": 1
+          },
+          {
+            "entityId": "e2",
+            "alive": true,
+            "downed": false,
+            "lives": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "id": "HazardTriggered",
+          "payload": {
+            "entityId": "e2",
+            "hazardId": "kill-plane",
+            "victim": "e2"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "e2"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "e1",
+            "reason": "last standing"
+          }
+        }
+      ],
+      "expectState": [
+        "Outcome.winner == 'e1'",
+        "Outcome.reason == 'last standing'"
+      ],
+      "exact": false
+    },
+    {
+      "name": "Knocked by a sweeper, the player is stunned and cannot dive until the stun ends",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 150,
+          "scoreToWin": 0,
+          "lives": 1,
+          "teamCount": 1,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "tuning": {
+            "qualifyPlaces": 40,
+            "knockImpulse": 6,
+            "stunSeconds": 1.5
+          }
+        },
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "round-2",
+            "loaded": true,
+            "occupants": [],
+            "completed": false,
+            "offered": false
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "round-2",
+            "map": "survival-course",
+            "next": "round-3",
+            "rewardPool": "",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "survival"
+            ]
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "A",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "e1"
+          },
+          {
+            "playerId": "p2",
+            "name": "B",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "e2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "e1",
+            "defId": "fall-guy",
+            "owner": "p1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "start"
+          },
+          {
+            "entityId": "e2",
+            "defId": "fall-guy",
+            "owner": "p2",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "start"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "e1",
+            "alive": true,
+            "downed": false,
+            "lives": 1
+          },
+          {
+            "entityId": "e2",
+            "alive": true,
+            "downed": false,
+            "lives": 1
+          }
+        ],
+        "Motion": [
+          {
+            "entityId": "e1",
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": 0,
+            "velocity": [
+              0,
+              0,
+              0
+            ],
+            "angularVelocity": 0,
+            "grounded": true,
+            "moveState": "",
+            "resources": {
+              "dive": 1
+            },
+            "timers": {},
+            "frame": 0,
+            "lastTouchedBy": "",
+            "lastForce": 0
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "e1",
+            "tags": []
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "id": "Collided",
+          "payload": {
+            "a": "e2",
+            "b": "e1",
+            "impulse": 8
+          }
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "e1",
+            "action": "dive",
+            "phase": "pressed",
+            "frame": 10
+          }
+        },
+        {
+          "wait": 2
+        },
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "e1",
+            "action": "dive",
+            "phase": "pressed",
+            "frame": 130
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "MoveAction",
+          "fields": {
+            "entityId": "e1",
+            "action": "dive",
+            "phase": "pressed",
+            "frame": 10
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Knocked",
+          "payload": {
+            "entityId": "e1"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "stun"
+          }
+        },
+        {
+          "id": "MoveStateChanged",
+          "payload": {
+            "entityId": "e1",
+            "to": "dive"
+          }
+        }
+      ],
+      "expectState": [
+        "!hasTag('e1', 'Stunned')",
+        "Motion['e1'].moveState == 'dive'"
+      ],
+      "exact": false
+    },
+    {
+      "name": "Round clock runs out: the racer who finished qualifies, the one who did not is knocked out",
+      "state": {
+        "GameRules": {
+          "roundSeconds": 150,
+          "scoreToWin": 0,
+          "lives": 1,
+          "teamCount": 1,
+          "seed": 0,
+          "respawnSeconds": 0,
+          "tuning": {
+            "qualifyPlaces": 40,
+            "knockImpulse": 6,
+            "stunSeconds": 1.5
+          }
+        },
+        "LevelState": [
+          {
+            "location": "main",
+            "levelId": "round-1",
+            "loaded": true,
+            "occupants": [],
+            "completed": false,
+            "offered": false
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "round-1",
+            "map": "race-course",
+            "next": "round-2",
+            "rewardPool": "",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "race"
+            ]
+          },
+          {
+            "levelId": "round-2",
+            "map": "survival-course",
+            "next": "round-3",
+            "rewardPool": "",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "survival"
+            ]
+          }
+        ],
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "A",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "e1"
+          },
+          {
+            "playerId": "p2",
+            "name": "B",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "e2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "e1",
+            "defId": "fall-guy",
+            "owner": "p1",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "start"
+          },
+          {
+            "entityId": "e2",
+            "defId": "fall-guy",
+            "owner": "p2",
+            "pooled": false,
+            "expiresAt": 0,
+            "location": "start"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "e1",
+            "alive": true,
+            "downed": false,
+            "lives": 1
+          },
+          {
+            "entityId": "e2",
+            "alive": true,
+            "downed": false,
+            "lives": 1
+          }
+        ],
+        "RaceState": [
+          {
+            "playerId": "p1",
+            "lap": 1,
+            "checkpoint": 0,
+            "progress": 1,
+            "finishTime": 40,
+            "place": 1
+          }
+        ],
+        "Timers": [
+          {
+            "name": "round",
+            "endsAt": 150,
+            "paused": false,
+            "for": "",
+            "data": "",
+            "clock": "game",
+            "every": 0,
+            "scope": ""
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "wait": 150
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "round"
+          }
+        },
+        {
+          "id": "LevelCompleted",
+          "payload": {
+            "levelId": "round-1"
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "e2",
+            "cause": "eliminated"
+          }
+        },
+        {
+          "id": "LevelLoaded",
+          "payload": {
+            "levelId": "round-2"
+          }
+        }
+      ],
+      "expectState": [
+        "LifeState['e1'].alive == true",
+        "LifeState['e2'].alive == false"
+      ],
+      "exact": false
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "One row. roundSeconds 150 (the round timer), scoreToWin 0, lives 1, seed 0 (random each show). tuning: qualifyPlaces 40 (how many finishers qualify from a race round), knockImpulse 6 (contact impulse that knocks a body down), stunSeconds 1.5 (how long a knocked player stays stunned)."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "Four rounds in a chain: round-1 (race, tags race) -> round-2 (survival, tags survival) -> round-3 (race) -> final (survival and final, no next). Each names its map (the course scene) and its next round."
+    },
+    {
+      "table": "TrackDefs",
+      "rows": "One race course shared by the race rounds: 6 checkpoints in order (0 is the finish line), 1 lap."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "fall-guy: the player's bean character, movementProfile bean, dataLifetime round, no attributes (a fall or a knock is the death or stun, not health). sweeper: an obstacle arm, movementProfile sweeper."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "bean: move-physics with speed 6.5 m/s, a jump, and the dive action (resource dive, one per round). sweeper: move-physics with speed 0 (its motion is scripted by the engine's animation, see the gaps)."
+    },
+    {
+      "table": "HazardDefs",
+      "rows": "kill-plane: the fall-off volume under each course, deadly on touch (no effect, interval 0)."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "A show of rounds",
+      "to": "LevelDefs chain (levels module: LoadLevel, LevelCompleted, next); LevelState",
+      "how": "Each round is a level with a next. levels.open-scope starts the round scope and levels.close-scope ends it, which clears round data (RaceState, Timers) but keeps LifeState for the whole match."
+    },
+    {
+      "concept": "Sixty players online",
+      "to": "settings.players online-large; online module; net-authoritative",
+      "how": "The server runs the show and clients send PassCheckpoint, MoveAction and their inputs. The settings check says massive-scale is partial on Unity (100+ players in one match is the engine's limit, and 60 sits under it)."
+    },
+    {
+      "concept": "Race placings and qualifying",
+      "to": "racing module (PassCheckpoint, RaceFinished, place); points-race; game links race-cut and cut-unqualified",
+      "how": "Checkpoints run in order and the place is set on the finish. Points go into the points tally by place. The finisher at qualifyPlaces completes the round, and cut-unqualified Kills every alive racer who did not finish inside the cut."
+    },
+    {
+      "concept": "Survival round and falls",
+      "to": "hazards module: kill-plane HazardDefs; HazardTriggered -> Kill (hazards.kill); vitals Died",
+      "how": "Touching a kill-plane volume sends HazardTriggered, which kills on touch with no health needed. Round-time-up ends a survival round, and whoever is still alive qualifies."
+    },
+    {
+      "concept": "Knocks and stuns from obstacles and bumps",
+      "to": "space Collided; game links bump-knocks, stun-on-knock, unstun; vitals Knock, Knocked; tags Stunned",
+      "how": "A hard contact sends Knock. Knocked tags the player Stunned and starts a stun timer. MoveAction is refused while the entity is Stunned (built-in), and the tag comes off when the timer ends."
+    },
+    {
+      "concept": "Round clock",
+      "to": "clock timers (StartTimer name round); TimerExpired",
+      "how": "The round-clock link starts a game-time timer from GameRules.roundSeconds when a round loads. Its expiry completes the round."
+    },
+    {
+      "concept": "Final round and the winner",
+      "to": "win-any: win-last-standing and win-final-level; Outcome",
+      "how": "The last player with LifeState alive wins (last standing, reason last standing). The final level's completion is a second win path with side players."
+    },
+    {
+      "concept": "Spawning at the start of each round",
+      "to": "spawning module (spawn-fixed) is wired to RoundStarted; game link spawn-players on LevelLoaded",
+      "how": "The spawn link creates a character for each player still in the show, and sets Players.entityId. The spawn rule does not decide the place because the spawning module does not react to level loads."
+    },
+    {
+      "concept": "Dive action",
+      "to": "MovementDefs.actions dive (resource dive); MoveAction; Motion.resources",
+      "how": "Dive spends one of the player's dive resource each round. A stunned player's MoveAction is refused, which the scenarios check."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Rules authority and show flow (levels, race-cut, round-time-up, next-round, win)",
+      "home": "A server-side GameManager NetworkBehaviour (role rules-authority) that owns the match state and runs the links in order. Round data and the race state live on it, reset when a round's scope ends."
+    },
+    {
+      "thing": "Players and LifeState (the match-long alive flag)",
+      "home": "A Player NetworkObject with a data component for playerId, entityId, LifeState. NetworkVariables hold alive, so eliminated players stay out for the match."
+    },
+    {
+      "thing": "Fall-guy character (Motion, dive, stun)",
+      "home": "A character prefab with a Rigidbody (physics-body port) and a movement script; Stunned is a tag component the controller reads to refuse input."
+    },
+    {
+      "thing": "Obstacles and courses (sweeper, kill-plane)",
+      "home": "Scene prefabs for each course: sweeper arms as kinematic Rigidbodies driven by Animator clips (the engine's own motion, not model movement); kill-plane as a trigger volume under the course that reports HazardTriggered."
+    },
+    {
+      "thing": "Race checkpoints and finish",
+      "home": "Trigger colliders on the course, in order, reporting PassCheckpoint to the server; the server sets place and RaceFinished."
+    },
+    {
+      "thing": "Points, tallies and the results screen",
+      "home": "Tallies and Scores are server-side dictionaries on the GameManager, replicated to the results screen; TallyBests and the show's history are saved to the player's profile through the cloud save port."
+    }
+  ],
+  "review": {
+    "score": 6,
+    "fitPercent": 60,
+    "verdict": "strains",
+    "summary": "The model expresses most of the show's parts: race placings and points (racing, points-race), falls off a course (hazards), last standing (win-last-standing), a round clock and round chain (levels, Timers), and knocks with a stun (Collided, Knock, Stunned). It strains at the show itself. Qualifying is not a model rule: the cut is written as two game links, one number (qualifyPlaces) serves every race round, and the spawn rule never runs at a level load, so the game links carry the show's logic. The 60-player scale is only partial on Unity, and the physical obstacle courses sit outside the model.",
+    "strengths": [
+      "Race placings are a real chain: checkpoints in order, place, RaceFinished, and points-race paying a tally by place, all in the model.",
+      "Survival and falls map to hazards.kill and vitals Died without health, which is how Fall Guys' fall-off works.",
+      "Knock, the Stunned tag and the built-in MoveAction refusal express a stun from a bump, and the scenario shows the refusal and the recovery.",
+      "The LifeState match lifetime keeps eliminated players out across rounds, with no extension."
+    ],
+    "scenariosProve": [
+      "Round 1: the two finishers qualify, the two who did not finish are Killed by the cut link, round 2 loads and the points tally pays 20 and 17 by place.",
+      "Survival: a fall on the kill plane kills that player only.",
+      "Final: when one of two is killed, win-last-standing declares the other as the outcome (reason last standing).",
+      "Knock and stun: a sweeper's contact knocks the player, the Stunned tag refuses the dive (refused: true), the tag comes off when the stun timer ends, and the dive then works.",
+      "Round clock: the timer ends the round, and the racer who did not finish is knocked out while the finisher stays in."
+    ],
+    "gaps": [
+      "Qualifying is not a rule in the model. The cut is written as game links (race-cut, cut-unqualified) that read a round tag, so a designer cannot pick 'top N qualify' from the settings or strategies (round 1 scenario).",
+      "One quota for all races: GameRules.tuning.qualifyPlaces is a single number, and LevelDefs.rulesOverride is read by nothing, so round 3 cannot have its own cut (round 1 and clock scenarios).",
+      "The spawn rule does not run for a level load: spawning reacts to RoundStarted only, so spawn-players had to be written by hand and spawn-fixed is not used for the show's starts (round 1 scenario).",
+      "win-last-standing and win-final-level give an entity id or the side 'players', not a player id, so the show's winner is an entity; win-race cannot be limited to one level, so a 'first across the line in the final' rule is not expressible (final scenario).",
+      "Obstacles: sweepers and moving platforms are engine animation with no model pattern. move-physics drives physics bodies and FollowLane drives paths, but a kinematic sweep that pushes on contact has no owner (knock scenario, tuning sweeper row).",
+      "Scale: massive-scale is partial on Unity, so 60 online players in one match is a stated risk, not a fit (settings.players online-large).",
+      "Lives and vitals: vitals.death-costs-life sends LoseLife on every death, and nothing reads the pool, so the lives pool is noise here (round 2 scenario). Knocked players cannot be revived by the model without a teammate (Knock says so), and a stun wears off by a game link, not a state of the model.",
+      "Points table: points-race pays only the first 16 places in this file (the table has 16 values), and there is no points per knockout in this show (no per-elimination rule).",
+      "Alive is implied: a freshly spawned character has no LifeState row until something kills it, so every read of alive needs default(..., true). The model has no 'alive on spawn' step (round 1 and clock scenarios)."
+    ],
+    "recommendations": [
+      "v1.3: add a qualifying rule to the racing or levels module: a quota per round (LevelDefs.qualify) that completes the round and eliminates the rest, so the cut is a setting, not two links.",
+      "v1.3: make LevelLoaded a trigger for spawning (or give spawn rules a LevelLoaded link), so a round's starts use the spawn strategy.",
+      "v1.3: let win-race take a level filter (or an 'in level' field), and let win rules return a player id (playerId) as well as an entity id.",
+      "v1.3: add a kinematic-motion pattern for obstacles that pushes on contact (a sweep with a contact event), and a 'scale' capability that Unity marks yes for 100+ players."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Party battle royale of obstacle rounds (60 players, elimination by race and survival)",
+      "signatureMechanics": [
+        "Sixty players run a course of obstacles at once, and only the best finishers qualify for the next round",
+        "Survival rounds where a fall off the course eliminates the player",
+        "Physical contacts that knock players down for a short stun",
+        "A final round where the last player standing wins the crown",
+        "Points paid by finishing place across the show"
+      ],
+      "modulesThatMatter": [
+        "levels (the round chain, LoadLevel and LevelCompleted)",
+        "racing (checkpoints, the finishing place)",
+        "hazards (kill-plane falls)",
+        "vitals (Died, Knock and Knocked) with win-last-standing",
+        "scoring with points-race and tallies, with online for the 60-player show",
+        "space (Collided) and motion (move-physics, dive)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do many players play at once in the same match, and do they all race or fight to survive?",
+        "Are players knocked out of the round when they fall off the course or fail to finish in time?",
+        "Does the game have rounds that get harder, with fewer players going on each time?",
+        "Do the players get points for where they finish across the whole show?",
+        "Is there one winner at the end of the show, decided by a final round?",
+        "Do obstacles knock players over and make them lose control for a moment?"
+      ],
+      "missingSettings": [
+        "A qualifying rule: how many players go through each round (a quota per round, or a fraction of those still in)",
+        "A show structure: a fixed sequence of rounds, or a random pick of rounds from a pool",
+        "A round winner rule: the first across the line in a race round versus the last player still alive in a survival round, chosen per round",
+        "A team option: solo, or squads and teams with a team points tally (Fall Guys has team rounds)"
+      ]
+    }
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 150,
+        "scoreToWin": 0,
+        "lives": 1,
+        "teamCount": 1,
+        "seed": 0,
+        "respawnSeconds": 0,
+        "tuning": {
+          "qualifyPlaces": 40,
+          "knockImpulse": 6,
+          "stunSeconds": 1.5
+        }
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "round-1",
+        "map": "race-course",
+        "next": "round-2",
+        "rewardPool": "",
+        "rulesOverride": "",
+        "encounter": "",
+        "tags": [
+          "race"
+        ]
+      },
+      {
+        "levelId": "round-2",
+        "map": "survival-course",
+        "next": "round-3",
+        "rewardPool": "",
+        "rulesOverride": "",
+        "encounter": "",
+        "tags": [
+          "survival"
+        ]
+      },
+      {
+        "levelId": "round-3",
+        "map": "race-course-2",
+        "next": "final",
+        "rewardPool": "",
+        "rulesOverride": "",
+        "encounter": "",
+        "tags": [
+          "race"
+        ]
+      },
+      {
+        "levelId": "final",
+        "map": "final-course",
+        "next": "",
+        "rewardPool": "",
+        "rulesOverride": "",
+        "encounter": "",
+        "tags": [
+          "survival",
+          "final"
+        ]
+      }
+    ],
+    "TrackDefs": [
+      {
+        "trackId": "race-course",
+        "checkpoints": 6,
+        "laps": 1
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "fall-guy",
+        "prefab": "Bean",
+        "startTags": [],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 0,
+        "dataLifetime": "round",
+        "movementProfile": "bean",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {}
+      },
+      {
+        "defId": "sweeper",
+        "prefab": "SweeperArm",
+        "startTags": [],
+        "startAttributes": {},
+        "startAbilities": [],
+        "poolSize": 0,
+        "dataLifetime": "round",
+        "movementProfile": "sweeper",
+        "bounty": 0,
+        "livesCost": 0,
+        "startLoadout": [],
+        "lifespan": 0,
+        "maxAttributes": {},
+        "tuning": {}
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "bean",
+        "rule": "move-physics",
+        "speed": 6.5,
+        "accel": 30,
+        "jump": 8.5,
+        "dash": 0,
+        "coyoteMs": 100,
+        "bufferMs": 120,
+        "stamina": 0,
+        "actions": {
+          "dive": {
+            "resource": "dive",
+            "drainPerSecond": 0
+          }
+        },
+        "tuning": {}
+      },
+      {
+        "profileId": "sweeper",
+        "rule": "move-physics",
+        "speed": 0,
+        "accel": 0,
+        "jump": 0,
+        "dash": 0,
+        "coyoteMs": 0,
+        "bufferMs": 0,
+        "stamina": 0,
+        "actions": {},
+        "tuning": {}
+      }
+    ],
+    "HazardDefs": [
+      {
+        "hazardId": "kill-plane",
+        "effect": "",
+        "interval": 0
+      }
+    ]
+  },
+  "tuningNote": "Designed to fit the show, not the published values of the real game: 60 players, a 150-second round clock, a 40-place qualifying cut for the first race, a 6.5 m/s character speed in metres per second, 1.5 seconds of stun in seconds, and the 16-place points table (20 down to 1) in points. Times are seconds, speeds metres per second, and the impulse threshold is in the engine's impulse units.",
+  "tuningGaps": [
+    "Qualifying quota per round: one qualifyPlaces number serves every race round; a quota on LevelDefs would hold it per round, but LevelDefs has no such field the rules read.",
+    "Obstacle animation: sweeper arms rotate on a scripted animation with a speed and a sweep angle, and no table has a field for that. Their speed is 0 here because the engine plays the motion.",
+    "Stun recovery: the knockdown lasts stunSeconds (GameRules.tuning), but no field says a stunned body gets up on its own or needs a button press.",
+    "Camera and character size: the player's collision radius and the course's kill-plane height are engine values, with no field in EntityDefs or HazardDefs."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do 100+ players in one match (needed by the players setting (50-100 online)). Check the limits before building.",
+        "ids": [
+          "massive-scale"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ScopeStarted (from Game flow).",
+        "ids": [
+          "flow",
+          "ScopeStarted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LapCompleted (from Racing).",
+        "ids": [
+          "racing",
+          "LapCompleted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "spawning",
+      "space",
+      "levels",
+      "motion",
+      "vitals",
+      "hazards",
+      "tallies",
+      "scoring",
+      "win",
+      "racing"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "spawning",
+      "space",
+      "levels",
+      "vitals",
+      "hazards",
+      "scoring",
+      "win",
+      "racing",
+      "motion",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "many-entities",
+        "name": "Tens of thousands of simulated things",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "massive-scale",
+        "name": "100+ players in one match",
+        "by": "the players setting (50-100 online)",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 24,
+    "totalSystems": 81,
+    "usedPercent": 30,
+    "usedModules": 11,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Round 1: the first two finishers qualify, the two who did not finish are knocked out, round 2 loads",
+        "sent": [
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {},
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "round",
+              "seconds": 150
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "spawn-players",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "fall-guy",
+              "at": "start",
+              "controlled": true,
+              "owner": "p1"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "spawn-players",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "fall-guy",
+              "at": "start",
+              "controlled": true,
+              "owner": "p2"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "spawn-players",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "fall-guy",
+              "at": "start",
+              "controlled": true,
+              "owner": "p3"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "spawn-players",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "fall-guy",
+              "at": "start",
+              "controlled": true,
+              "owner": "p4"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p2",
+              "checkpoint": 1,
+              "time": 5
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p1",
+              "checkpoint": 1,
+              "time": 6
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p1",
+              "checkpoint": 0,
+              "time": 20
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "rule:points-race",
+            "send": "AddTally",
+            "fields": {
+              "name": "points",
+              "for": "p1",
+              "amount": 20
+            },
+            "on": "RaceFinished"
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p3",
+              "checkpoint": 1,
+              "time": 8
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "PassCheckpoint",
+            "fields": {
+              "playerId": "p3",
+              "checkpoint": 0,
+              "time": 25
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "race-cut",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "round-1"
+            },
+            "on": "RaceFinished"
+          },
+          {
+            "link": "rule:points-race",
+            "send": "AddTally",
+            "fields": {
+              "name": "points",
+              "for": "p3",
+              "amount": 17
+            },
+            "on": "RaceFinished"
+          },
+          {
+            "link": "cut-unqualified",
+            "send": "Kill",
+            "fields": {
+              "cause": "eliminated",
+              "entityId": "fall-guy#2"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "cut-unqualified",
+            "send": "Kill",
+            "fields": {
+              "cause": "eliminated",
+              "entityId": "fall-guy#4"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "next-round",
+            "send": "LoadLevel",
+            "fields": {
+              "location": "main",
+              "levelId": "round-2"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {},
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "rule:win-last-standing",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "last standing",
+              "winner": ""
+            },
+            "on": "Died"
+          },
+          {
+            "link": "rule:win-last-standing",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "last standing",
+              "winner": ""
+            },
+            "on": "Died",
+            "refused": true
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {},
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "round",
+              "seconds": 150
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "spawn-players",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "fall-guy",
+              "at": "start",
+              "controlled": true,
+              "owner": "p1"
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "spawn-players",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "fall-guy",
+              "at": "start",
+              "controlled": true,
+              "owner": "p3"
+            },
+            "on": "LevelLoaded"
+          }
+        ],
+        "events": [
+          "LevelLoaded",
+          "ScopeStarted",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "EntitySpawned",
+          "CheckpointPassed",
+          "CheckpointPassed",
+          "CheckpointPassed",
+          "RaceFinished",
+          "TallyChanged",
+          "CheckpointPassed",
+          "CheckpointPassed",
+          "RaceFinished",
+          "LevelCompleted",
+          "TallyChanged",
+          "Died",
+          "Died",
+          "LevelLoaded",
+          "OutcomeReached",
+          "ScopeEnded",
+          "ScopeStarted",
+          "EntitySpawned",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Survival round: falling off the kill plane eliminates the player and no one else",
+        "sent": [
+          {
+            "link": "hazards.kill",
+            "send": "Kill",
+            "fields": {
+              "entityId": "e1"
+            },
+            "on": "HazardTriggered",
+            "copied": [
+              "entityId"
+            ]
+          },
+          {
+            "link": "rule:win-last-standing",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "last standing",
+              "winner": "e2"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "HazardTriggered",
+          "Died",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Final round: the last player standing wins the show",
+        "sent": [
+          {
+            "link": "hazards.kill",
+            "send": "Kill",
+            "fields": {
+              "entityId": "e2"
+            },
+            "on": "HazardTriggered",
+            "copied": [
+              "entityId"
+            ]
+          },
+          {
+            "link": "rule:win-last-standing",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "last standing",
+              "winner": "e1"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "HazardTriggered",
+          "Died",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Knocked by a sweeper, the player is stunned and cannot dive until the stun ends",
+        "sent": [
+          {
+            "link": "bump-knocks",
+            "send": "Knock",
+            "fields": {
+              "entityId": "e1",
+              "by": "e2"
+            },
+            "on": "Collided"
+          },
+          {
+            "link": "stun-on-knock",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Stunned",
+              "entityId": "e1"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "stun-on-knock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "stun",
+              "clock": "game",
+              "for": "e1",
+              "seconds": 1.5
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "tags.downed",
+            "send": "AddTag",
+            "fields": {
+              "entityId": "e1",
+              "tag": "Downed"
+            },
+            "on": "Knocked"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveAction",
+            "fields": {
+              "entityId": "e1",
+              "action": "dive",
+              "phase": "pressed",
+              "frame": 10
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "unstun",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "Stunned",
+              "entityId": "e1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "scenario",
+            "send": "MoveAction",
+            "fields": {
+              "entityId": "e1",
+              "action": "dive",
+              "phase": "pressed",
+              "frame": 130
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "Collided",
+          "Knocked",
+          "TagChanged",
+          "TagChanged",
+          "TimerExpired",
+          "TagChanged",
+          "MoveStateChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Round clock runs out: the racer who finished qualifies, the one who did not is knocked out",
+        "sent": [
+          {
+            "link": "round-time-up",
+            "send": "CompleteLevel",
+            "fields": {
+              "levelId": "round-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "cut-unqualified",
+            "send": "Kill",
+            "fields": {
+              "cause": "eliminated",
+              "entityId": "e2"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "next-round",
+            "send": "LoadLevel",
+            "fields": {
+              "location": "main",
+              "levelId": "round-2"
+            },
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "levels.close-scope",
+            "send": "EndScope",
+            "fields": {},
+            "on": "LevelCompleted"
+          },
+          {
+            "link": "rule:win-last-standing",
+            "send": "DeclareOutcome",
+            "fields": {
+              "reason": "last standing",
+              "winner": "e1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "levels.open-scope",
+            "send": "StartScope",
+            "fields": {},
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "round-clock",
+            "send": "StartTimer",
+            "fields": {
+              "name": "round",
+              "seconds": 150
+            },
+            "on": "LevelLoaded"
+          },
+          {
+            "link": "spawn-players",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "fall-guy",
+              "at": "start",
+              "controlled": true,
+              "owner": "p1"
+            },
+            "on": "LevelLoaded"
+          }
+        ],
+        "events": [
+          "TimerExpired",
+          "LevelCompleted",
+          "Died",
+          "LevelLoaded",
+          "OutcomeReached",
+          "ScopeEnded",
+          "ScopeStarted",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

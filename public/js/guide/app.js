@@ -646,11 +646,11 @@ function createActions(ctx) {
       const words = cleanWords(text);
       try {
         const result = await Promise.race([postJson('/api/describe-tidy', { text: words }), new Promise((resolve) => setTimeout(() => resolve(null), 30000))]);
-        if (result && result.ok && result.text) return { text: cleanWords(result.text), tidied: Boolean(result.tidied) };
+        if (result && result.ok && result.text) return { text: cleanWords(result.text), tidied: Boolean(result.tidied), reason: result.tidied ? '' : result.reason || 'failed' };
       } catch {
         /* the words stay as typed */
       }
-      return { text: words, tidied: false };
+      return { text: words, tidied: false, reason: 'failed' };
     },
 
     /**

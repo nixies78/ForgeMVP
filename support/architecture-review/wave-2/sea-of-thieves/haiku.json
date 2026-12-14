@@ -1,0 +1,6273 @@
+{
+  "id": "sea-of-thieves",
+  "name": "Sea of Thieves",
+  "type": "Online shared-world pirate adventure",
+  "preset": "combat",
+  "engine": "ue",
+  "players": "1-4 per crew, crews online in a shared world",
+  "laidOutBy": {
+    "model": "Claude Haiku",
+    "via": "Claude Code subagent (wave 2)"
+  },
+  "round": "wave-2",
+  "summary": "A shared-world pirate sea: a crew of up to four sails a sloop (helm and sails through vehicle physics, cannons as an ability that spends one shot), fights skeletons and the kraken with a cutlass, digs for treasure chests, repairs the sloop with planks, buys a sloop deed from the shop, runs Tall Tale objectives in a private copy of a level, and earns reputation with trading companies.",
+  "settings": {
+    "view": "third-person",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "server",
+    "world": "shared",
+    "time": [
+      "realtime",
+      "calendar"
+    ],
+    "players": "online-small"
+  },
+  "modules": [
+    "online",
+    "teams",
+    "spawning",
+    "motion",
+    "vehicles",
+    "combat",
+    "abilities",
+    "attributes",
+    "vitals",
+    "pickups",
+    "inventory",
+    "economy",
+    "shop",
+    "objectives",
+    "relationships",
+    "interaction",
+    "instances",
+    "levels",
+    "ai",
+    "calendar",
+    "weather",
+    "communication"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "teams-chosen",
+    "spawn-fixed",
+    "move-character",
+    "move-physics",
+    "calc-add-multiply"
+  ],
+  "lifetimes": {
+    "Wallets": "saved"
+  },
+  "needs": [],
+  "links": [
+    {
+      "id": "sea.cannon-hit",
+      "on": "AbilityActivated",
+      "reads": [
+        "AbilityDefs"
+      ],
+      "copy": false,
+      "sends": [
+        {
+          "send": "ApplyEffect",
+          "map": {
+            "effectId": "first(default(AbilityDefs[event.abilityId].effects, []))",
+            "target": "event.target",
+            "source": "event.entityId"
+          }
+        }
+      ],
+      "line": "An ability hits its target with the first effect it names (cannonball for cannon-fire, sword-slash for cutlass-slash). The attributes system then takes the health and, at 0, sends Kill."
+    },
+    {
+      "id": "sea.ship-sink",
+      "on": "Died",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'sloop'"
+      },
+      "send": "DespawnEntity",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "line": "A sloop that reaches 0 health sinks: it despawns. (A simplification: there is no flooding or bailing step.)"
+    },
+    {
+      "id": "sea.crew-down",
+      "on": "Died",
+      "order": 2,
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'pirate'"
+      },
+      "reads": [
+        "EntityRegistry",
+        "GameRules"
+      ],
+      "send": "StartTimer",
+      "set": {
+        "name": "respawn"
+      },
+      "map": {
+        "for": "EntityRegistry[event.entityId].owner",
+        "seconds": "GameRules.respawnSeconds",
+        "data": "event.entityId"
+      },
+      "copy": false,
+      "line": "A dead pirate starts a respawn timer for its player, GameRules.respawnSeconds long."
+    },
+    {
+      "id": "sea.crew-respawn",
+      "on": "TimerExpired",
+      "if": {
+        "reads": [],
+        "test": "event.name == 'respawn'"
+      },
+      "send": "SpawnEntity",
+      "set": {
+        "defId": "pirate",
+        "at": "outpost-1",
+        "controlled": true
+      },
+      "map": {
+        "owner": "event.for"
+      },
+      "copy": false,
+      "line": "When the respawn timer ends, the player gets a new pirate at the nearest outpost, and controls it."
+    },
+    {
+      "id": "sea.loot-skeleton",
+      "on": "Died",
+      "order": 3,
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'skeleton'"
+      },
+      "reads": [
+        "EntityRegistry"
+      ],
+      "send": "SpawnPickup",
+      "set": {
+        "tableId": "skeleton-loot"
+      },
+      "map": {
+        "at": "EntityRegistry[event.entityId].location"
+      },
+      "copy": false,
+      "line": "A dead skeleton drops from its loot table where it fell."
+    },
+    {
+      "id": "sea.dig-reward",
+      "on": "InteractionCompleted",
+      "if": {
+        "reads": [],
+        "test": "event.defId == 'dig-spot'"
+      },
+      "send": "AddItem",
+      "set": {
+        "itemId": "treasure-chest",
+        "count": 1
+      },
+      "map": {
+        "containerId": "event.playerId"
+      },
+      "copy": false,
+      "line": "A finished dig gives the digger a treasure chest in their own inventory."
+    },
+    {
+      "id": "sea.chest-count",
+      "on": "ItemAdded",
+      "if": {
+        "reads": [],
+        "test": "event.itemId == 'treasure-chest'"
+      },
+      "send": "AdvanceObjective",
+      "set": {
+        "objectiveId": "tt-chests"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "amount": "event.count"
+      },
+      "copy": false,
+      "line": "Every treasure chest a player holds counts towards the Tall Tale objective."
+    },
+    {
+      "id": "sea.objective-done",
+      "on": "ObjectiveUpdated",
+      "if": {
+        "reads": [
+          "ObjectiveDefs"
+        ],
+        "test": "event.count >= ObjectiveDefs[event.objectiveId].required"
+      },
+      "send": "CompleteObjective",
+      "map": {
+        "objectiveId": "event.objectiveId",
+        "playerId": "event.playerId"
+      },
+      "copy": false,
+      "line": "Once the count reaches the objective's required number, it is completed."
+    },
+    {
+      "id": "sea.reputation",
+      "on": "ObjectiveCompleted",
+      "if": {
+        "reads": [],
+        "test": "event.objectiveId == 'tt-chests'"
+      },
+      "send": "AdjustAffinity",
+      "set": {
+        "b": "gold-hoarders",
+        "amount": 25,
+        "reason": "tall tale: chests delivered"
+      },
+      "map": {
+        "a": "event.playerId"
+      },
+      "copy": false,
+      "line": "A finished Tall Tale raises the player's reputation with the Gold Hoarders (Affinity pair, not a per-company progression)."
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Four cannon volleys sink an enemy sloop: 75 damage each against 300 health, one shot paid per volley (ability-cost), the cooldown waited out between volleys, and the sloop despawns when it dies",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "respawnSeconds": 15,
+            "seed": 0,
+            "tuning": {
+              "crewLimit": 4,
+              "cargoSeconds": 0,
+              "sinkSeconds": 0
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pirate",
+            "startAttributes": {
+              "health": 100
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "sloop",
+            "startAttributes": {
+              "health": 300,
+              "shot": 6
+            },
+            "startAbilities": [
+              "cannon-fire"
+            ],
+            "movementProfile": "ship-sail",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 300,
+              "shot": 12
+            }
+          },
+          {
+            "defId": "skeleton",
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "kraken",
+            "startAttributes": {
+              "health": 2000
+            },
+            "startAbilities": [
+              "tentacle-slam"
+            ],
+            "movementProfile": "kraken-swim",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 2000
+            }
+          },
+          {
+            "defId": "dig-spot",
+            "startAttributes": {},
+            "dataLifetime": "entity"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shot",
+            "min": 0,
+            "max": 12,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "sword-slash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 35
+          },
+          {
+            "effectId": "cannonball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 75,
+            "amountMax": 75
+          },
+          {
+            "effectId": "tentacle-slam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120,
+            "amountMax": 160
+          },
+          {
+            "effectId": "ship-repair",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 50,
+            "amountMax": 50
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "cutlass-slash",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "sword-slash"
+            ],
+            "targets": "enemy within 2 m"
+          },
+          {
+            "abilityId": "cannon-fire",
+            "cost": 1,
+            "cooldown": 2,
+            "effects": [
+              "cannonball"
+            ],
+            "costAttribute": "shot",
+            "targets": "enemy ship within 300 m"
+          },
+          {
+            "abilityId": "tentacle-slam",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "tentacle-slam"
+            ],
+            "targets": "ship within 40 m"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "cutlass",
+            "ability": "cutlass-slash",
+            "damageEffect": "sword-slash",
+            "range": 2
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "treasure-chest",
+            "stack": 10,
+            "sellPrice": 150
+          },
+          {
+            "itemId": "planks",
+            "stack": 20,
+            "useEffect": "ship-repair",
+            "consumedOnUse": true,
+            "price": 5
+          },
+          {
+            "itemId": "sloop-deed",
+            "stack": 1,
+            "price": 1500
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "skeleton-loot",
+            "entries": [
+              {
+                "itemId": "treasure-chest",
+                "weight": 1,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ],
+        "VehicleDefs": [
+          {
+            "vehicleId": "sloop",
+            "seats": 4,
+            "handling": "sails and helm; the engine vehicle physics take DriveIntent"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "pirate-walk",
+            "rule": "move-character",
+            "speed": 4.5,
+            "accel": 20,
+            "jump": 1.2,
+            "coyoteMs": 100,
+            "bufferMs": 120,
+            "tuning": {
+              "turnRate": 360
+            }
+          },
+          {
+            "profileId": "ship-sail",
+            "rule": "move-physics",
+            "speed": 9,
+            "accel": 2,
+            "tuning": {
+              "turnRate": 12
+            }
+          },
+          {
+            "profileId": "kraken-swim",
+            "rule": "move-physics",
+            "speed": 6,
+            "accel": 1.5,
+            "tuning": {
+              "turnRate": 8
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "max": 1000000,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "buy-planks",
+            "sells": "planks",
+            "price": {
+              "amount": 5,
+              "currency": "gold"
+            },
+            "stock": 40,
+            "restocks": "never",
+            "kind": "item"
+          },
+          {
+            "offerId": "buy-sloop",
+            "sells": "sloop-deed",
+            "price": {
+              "amount": 1500,
+              "currency": "gold"
+            },
+            "stock": 5,
+            "restocks": "never",
+            "kind": "item"
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "tt-chests",
+            "counts": "treasure chests added to the player",
+            "required": 3,
+            "perPlayer": true,
+            "reward": "25 reputation with the Gold Hoarders",
+            "lists": [
+              "tall-tale"
+            ],
+            "total": false
+          }
+        ],
+        "RelationshipDefs": [
+          {
+            "with": "gold-hoarders",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "merchant-alliance",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "order-of-souls",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "dig-spot",
+            "holdSeconds": 4,
+            "players": 1,
+            "range": 2,
+            "result": "AddItem"
+          }
+        ],
+        "AiDefs": [
+          {
+            "aiId": "skeleton",
+            "behaviour": "guards its fort; attacks a crew or ship in sight",
+            "senses": "sight 25 m",
+            "abilities": [
+              "cutlass-slash"
+            ],
+            "schedule": "on guard in the fort"
+          },
+          {
+            "aiId": "kraken",
+            "behaviour": "roams the open sea; grabs and sinks a ship it reaches",
+            "senses": "sense 150 m",
+            "abilities": [
+              "tentacle-slam"
+            ],
+            "schedule": "roams the deep"
+          }
+        ],
+        "WeatherDefs": [
+          {
+            "season": "all",
+            "kinds": [
+              {
+                "kind": "clear",
+                "weight": 6
+              },
+              {
+                "kind": "storm",
+                "weight": 2
+              },
+              {
+                "kind": "fog",
+                "weight": 2
+              }
+            ],
+            "forcedDays": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "tall-tale-1",
+            "map": "skeleton-fort",
+            "next": "",
+            "rewardPool": "tall-tale-rewards",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "tall-tale"
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "scales": {},
+          "paused": false
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Crew one",
+            "ready": true,
+            "connected": true,
+            "location": "open sea",
+            "entityId": "pirate-p1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "crew-1"
+          }
+        ],
+        "Timers": [],
+        "Tags": [],
+        "EntityRegistry": [
+          {
+            "entityId": "sloop-p1",
+            "defId": "sloop",
+            "owner": "p1",
+            "location": "open sea"
+          },
+          {
+            "entityId": "sloop-e1",
+            "defId": "sloop",
+            "owner": "ai",
+            "location": "open sea"
+          },
+          {
+            "entityId": "pirate-p1",
+            "defId": "pirate",
+            "owner": "p1",
+            "location": "sloop-p1"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "sloop-p1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "sloop-e1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "pirate-p1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "sloop-e1",
+            "attribute": "health",
+            "base": 300,
+            "current": 300,
+            "max": 300
+          },
+          {
+            "entityId": "sloop-p1",
+            "attribute": "health",
+            "base": 300,
+            "current": 300,
+            "max": 300
+          },
+          {
+            "entityId": "sloop-p1",
+            "attribute": "shot",
+            "base": 6,
+            "current": 6,
+            "max": 12
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "sloop-p1",
+            "abilityId": "cannon-fire",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "sloop-p1",
+            "abilityId": "cannon-fire",
+            "target": "sloop-e1"
+          }
+        },
+        {
+          "wait": 2
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "sloop-p1",
+            "abilityId": "cannon-fire",
+            "target": "sloop-e1"
+          }
+        },
+        {
+          "wait": 2
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "sloop-p1",
+            "abilityId": "cannon-fire",
+            "target": "sloop-e1"
+          }
+        },
+        {
+          "wait": 2
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "sloop-p1",
+            "abilityId": "cannon-fire",
+            "target": "sloop-e1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "abilityId": "cannon-fire",
+            "target": "sloop-e1"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "sloop-e1",
+            "attribute": "health",
+            "to": 225
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "sloop-e1",
+            "attribute": "health",
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "sloop-e1",
+            "defId": "sloop"
+          }
+        },
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "sloop-e1"
+          }
+        }
+      ],
+      "expectState": [
+        "not exists(AttributeState['sloop-e1']['health'])",
+        "AttributeState['sloop-p1']['shot'].current == 2",
+        "not exists(EntityRegistry['sloop-e1'])"
+      ]
+    },
+    {
+      "name": "A volley inside the reload time is refused: the cooldown (GrantedAbilities.cooldownEndsAt) is still running, so the second ActivateAbility changes nothing and pays no shot",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "respawnSeconds": 15,
+            "seed": 0,
+            "tuning": {
+              "crewLimit": 4,
+              "cargoSeconds": 0,
+              "sinkSeconds": 0
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pirate",
+            "startAttributes": {
+              "health": 100
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "sloop",
+            "startAttributes": {
+              "health": 300,
+              "shot": 6
+            },
+            "startAbilities": [
+              "cannon-fire"
+            ],
+            "movementProfile": "ship-sail",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 300,
+              "shot": 12
+            }
+          },
+          {
+            "defId": "skeleton",
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "kraken",
+            "startAttributes": {
+              "health": 2000
+            },
+            "startAbilities": [
+              "tentacle-slam"
+            ],
+            "movementProfile": "kraken-swim",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 2000
+            }
+          },
+          {
+            "defId": "dig-spot",
+            "startAttributes": {},
+            "dataLifetime": "entity"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shot",
+            "min": 0,
+            "max": 12,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "sword-slash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 35
+          },
+          {
+            "effectId": "cannonball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 75,
+            "amountMax": 75
+          },
+          {
+            "effectId": "tentacle-slam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120,
+            "amountMax": 160
+          },
+          {
+            "effectId": "ship-repair",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 50,
+            "amountMax": 50
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "cutlass-slash",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "sword-slash"
+            ],
+            "targets": "enemy within 2 m"
+          },
+          {
+            "abilityId": "cannon-fire",
+            "cost": 1,
+            "cooldown": 2,
+            "effects": [
+              "cannonball"
+            ],
+            "costAttribute": "shot",
+            "targets": "enemy ship within 300 m"
+          },
+          {
+            "abilityId": "tentacle-slam",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "tentacle-slam"
+            ],
+            "targets": "ship within 40 m"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "cutlass",
+            "ability": "cutlass-slash",
+            "damageEffect": "sword-slash",
+            "range": 2
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "treasure-chest",
+            "stack": 10,
+            "sellPrice": 150
+          },
+          {
+            "itemId": "planks",
+            "stack": 20,
+            "useEffect": "ship-repair",
+            "consumedOnUse": true,
+            "price": 5
+          },
+          {
+            "itemId": "sloop-deed",
+            "stack": 1,
+            "price": 1500
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "skeleton-loot",
+            "entries": [
+              {
+                "itemId": "treasure-chest",
+                "weight": 1,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ],
+        "VehicleDefs": [
+          {
+            "vehicleId": "sloop",
+            "seats": 4,
+            "handling": "sails and helm; the engine vehicle physics take DriveIntent"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "pirate-walk",
+            "rule": "move-character",
+            "speed": 4.5,
+            "accel": 20,
+            "jump": 1.2,
+            "coyoteMs": 100,
+            "bufferMs": 120,
+            "tuning": {
+              "turnRate": 360
+            }
+          },
+          {
+            "profileId": "ship-sail",
+            "rule": "move-physics",
+            "speed": 9,
+            "accel": 2,
+            "tuning": {
+              "turnRate": 12
+            }
+          },
+          {
+            "profileId": "kraken-swim",
+            "rule": "move-physics",
+            "speed": 6,
+            "accel": 1.5,
+            "tuning": {
+              "turnRate": 8
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "max": 1000000,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "buy-planks",
+            "sells": "planks",
+            "price": {
+              "amount": 5,
+              "currency": "gold"
+            },
+            "stock": 40,
+            "restocks": "never",
+            "kind": "item"
+          },
+          {
+            "offerId": "buy-sloop",
+            "sells": "sloop-deed",
+            "price": {
+              "amount": 1500,
+              "currency": "gold"
+            },
+            "stock": 5,
+            "restocks": "never",
+            "kind": "item"
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "tt-chests",
+            "counts": "treasure chests added to the player",
+            "required": 3,
+            "perPlayer": true,
+            "reward": "25 reputation with the Gold Hoarders",
+            "lists": [
+              "tall-tale"
+            ],
+            "total": false
+          }
+        ],
+        "RelationshipDefs": [
+          {
+            "with": "gold-hoarders",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "merchant-alliance",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "order-of-souls",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "dig-spot",
+            "holdSeconds": 4,
+            "players": 1,
+            "range": 2,
+            "result": "AddItem"
+          }
+        ],
+        "AiDefs": [
+          {
+            "aiId": "skeleton",
+            "behaviour": "guards its fort; attacks a crew or ship in sight",
+            "senses": "sight 25 m",
+            "abilities": [
+              "cutlass-slash"
+            ],
+            "schedule": "on guard in the fort"
+          },
+          {
+            "aiId": "kraken",
+            "behaviour": "roams the open sea; grabs and sinks a ship it reaches",
+            "senses": "sense 150 m",
+            "abilities": [
+              "tentacle-slam"
+            ],
+            "schedule": "roams the deep"
+          }
+        ],
+        "WeatherDefs": [
+          {
+            "season": "all",
+            "kinds": [
+              {
+                "kind": "clear",
+                "weight": 6
+              },
+              {
+                "kind": "storm",
+                "weight": 2
+              },
+              {
+                "kind": "fog",
+                "weight": 2
+              }
+            ],
+            "forcedDays": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "tall-tale-1",
+            "map": "skeleton-fort",
+            "next": "",
+            "rewardPool": "tall-tale-rewards",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "tall-tale"
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "scales": {},
+          "paused": false
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Crew one",
+            "ready": true,
+            "connected": true,
+            "location": "open sea",
+            "entityId": "pirate-p1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "crew-1"
+          }
+        ],
+        "Timers": [],
+        "Tags": [],
+        "EntityRegistry": [
+          {
+            "entityId": "sloop-p1",
+            "defId": "sloop",
+            "owner": "p1",
+            "location": "open sea"
+          },
+          {
+            "entityId": "sloop-e1",
+            "defId": "sloop",
+            "owner": "ai",
+            "location": "open sea"
+          },
+          {
+            "entityId": "pirate-p1",
+            "defId": "pirate",
+            "owner": "p1",
+            "location": "sloop-p1"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "sloop-p1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "sloop-e1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "pirate-p1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "sloop-e1",
+            "attribute": "health",
+            "base": 300,
+            "current": 300,
+            "max": 300
+          },
+          {
+            "entityId": "sloop-p1",
+            "attribute": "shot",
+            "base": 6,
+            "current": 6,
+            "max": 12
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "sloop-p1",
+            "abilityId": "cannon-fire",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "sloop-p1",
+            "abilityId": "cannon-fire",
+            "target": "sloop-e1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "sloop-p1",
+            "abilityId": "cannon-fire",
+            "target": "sloop-e1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "sloop-p1",
+            "abilityId": "cannon-fire",
+            "target": "sloop-e1"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "sloop-p1",
+            "abilityId": "cannon-fire",
+            "target": "sloop-e1"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "abilityId": "cannon-fire"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "sloop-e1",
+            "attribute": "health",
+            "to": 225
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['sloop-e1']['health'].current == 225",
+        "AttributeState['sloop-p1']['shot'].current == 5"
+      ]
+    },
+    {
+      "name": "A dig takes four seconds of holding Interact; the finished dig gives the digger a treasure chest, and the chest counts towards the Tall Tale objective (ItemAdded, AdvanceObjective)",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "respawnSeconds": 15,
+            "seed": 0,
+            "tuning": {
+              "crewLimit": 4,
+              "cargoSeconds": 0,
+              "sinkSeconds": 0
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pirate",
+            "startAttributes": {
+              "health": 100
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "sloop",
+            "startAttributes": {
+              "health": 300,
+              "shot": 6
+            },
+            "startAbilities": [
+              "cannon-fire"
+            ],
+            "movementProfile": "ship-sail",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 300,
+              "shot": 12
+            }
+          },
+          {
+            "defId": "skeleton",
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "kraken",
+            "startAttributes": {
+              "health": 2000
+            },
+            "startAbilities": [
+              "tentacle-slam"
+            ],
+            "movementProfile": "kraken-swim",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 2000
+            }
+          },
+          {
+            "defId": "dig-spot",
+            "startAttributes": {},
+            "dataLifetime": "entity"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shot",
+            "min": 0,
+            "max": 12,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "sword-slash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 35
+          },
+          {
+            "effectId": "cannonball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 75,
+            "amountMax": 75
+          },
+          {
+            "effectId": "tentacle-slam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120,
+            "amountMax": 160
+          },
+          {
+            "effectId": "ship-repair",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 50,
+            "amountMax": 50
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "cutlass-slash",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "sword-slash"
+            ],
+            "targets": "enemy within 2 m"
+          },
+          {
+            "abilityId": "cannon-fire",
+            "cost": 1,
+            "cooldown": 2,
+            "effects": [
+              "cannonball"
+            ],
+            "costAttribute": "shot",
+            "targets": "enemy ship within 300 m"
+          },
+          {
+            "abilityId": "tentacle-slam",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "tentacle-slam"
+            ],
+            "targets": "ship within 40 m"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "cutlass",
+            "ability": "cutlass-slash",
+            "damageEffect": "sword-slash",
+            "range": 2
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "treasure-chest",
+            "stack": 10,
+            "sellPrice": 150
+          },
+          {
+            "itemId": "planks",
+            "stack": 20,
+            "useEffect": "ship-repair",
+            "consumedOnUse": true,
+            "price": 5
+          },
+          {
+            "itemId": "sloop-deed",
+            "stack": 1,
+            "price": 1500
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "skeleton-loot",
+            "entries": [
+              {
+                "itemId": "treasure-chest",
+                "weight": 1,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ],
+        "VehicleDefs": [
+          {
+            "vehicleId": "sloop",
+            "seats": 4,
+            "handling": "sails and helm; the engine vehicle physics take DriveIntent"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "pirate-walk",
+            "rule": "move-character",
+            "speed": 4.5,
+            "accel": 20,
+            "jump": 1.2,
+            "coyoteMs": 100,
+            "bufferMs": 120,
+            "tuning": {
+              "turnRate": 360
+            }
+          },
+          {
+            "profileId": "ship-sail",
+            "rule": "move-physics",
+            "speed": 9,
+            "accel": 2,
+            "tuning": {
+              "turnRate": 12
+            }
+          },
+          {
+            "profileId": "kraken-swim",
+            "rule": "move-physics",
+            "speed": 6,
+            "accel": 1.5,
+            "tuning": {
+              "turnRate": 8
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "max": 1000000,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "buy-planks",
+            "sells": "planks",
+            "price": {
+              "amount": 5,
+              "currency": "gold"
+            },
+            "stock": 40,
+            "restocks": "never",
+            "kind": "item"
+          },
+          {
+            "offerId": "buy-sloop",
+            "sells": "sloop-deed",
+            "price": {
+              "amount": 1500,
+              "currency": "gold"
+            },
+            "stock": 5,
+            "restocks": "never",
+            "kind": "item"
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "tt-chests",
+            "counts": "treasure chests added to the player",
+            "required": 3,
+            "perPlayer": true,
+            "reward": "25 reputation with the Gold Hoarders",
+            "lists": [
+              "tall-tale"
+            ],
+            "total": false
+          }
+        ],
+        "RelationshipDefs": [
+          {
+            "with": "gold-hoarders",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "merchant-alliance",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "order-of-souls",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "dig-spot",
+            "holdSeconds": 4,
+            "players": 1,
+            "range": 2,
+            "result": "AddItem"
+          }
+        ],
+        "AiDefs": [
+          {
+            "aiId": "skeleton",
+            "behaviour": "guards its fort; attacks a crew or ship in sight",
+            "senses": "sight 25 m",
+            "abilities": [
+              "cutlass-slash"
+            ],
+            "schedule": "on guard in the fort"
+          },
+          {
+            "aiId": "kraken",
+            "behaviour": "roams the open sea; grabs and sinks a ship it reaches",
+            "senses": "sense 150 m",
+            "abilities": [
+              "tentacle-slam"
+            ],
+            "schedule": "roams the deep"
+          }
+        ],
+        "WeatherDefs": [
+          {
+            "season": "all",
+            "kinds": [
+              {
+                "kind": "clear",
+                "weight": 6
+              },
+              {
+                "kind": "storm",
+                "weight": 2
+              },
+              {
+                "kind": "fog",
+                "weight": 2
+              }
+            ],
+            "forcedDays": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "tall-tale-1",
+            "map": "skeleton-fort",
+            "next": "",
+            "rewardPool": "tall-tale-rewards",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "tall-tale"
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "scales": {},
+          "paused": false
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Crew one",
+            "ready": true,
+            "connected": true,
+            "location": "open sea",
+            "entityId": "pirate-p1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "crew-1"
+          }
+        ],
+        "Timers": [],
+        "Tags": [],
+        "EntityRegistry": [
+          {
+            "entityId": "dig-1",
+            "defId": "dig-spot",
+            "owner": "world",
+            "location": "beach"
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "tt-chests",
+            "count": 0,
+            "done": false,
+            "fake": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "dig-1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "wait": 4
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Interacted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "dig-1",
+            "state": "pressed"
+          }
+        },
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "dig-1",
+            "defId": "dig-spot"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "treasure-chest",
+            "count": 1
+          }
+        },
+        {
+          "id": "ObjectiveUpdated",
+          "payload": {
+            "objectiveId": "tt-chests",
+            "playerId": "p1",
+            "count": 1
+          }
+        }
+      ],
+      "expectState": [
+        "sum(where(Inventories['p1'].slots, 'itemId', 'treasure-chest').count) == 1",
+        "ObjectiveState['p1']['tt-chests'].count == 1"
+      ]
+    },
+    {
+      "name": "Planks repair the sloop: UseItem spends one plank (consumedOnUse), the inventory applies ship-repair to the sloop (+50 health), and the sloop goes from 150 to 200",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "respawnSeconds": 15,
+            "seed": 0,
+            "tuning": {
+              "crewLimit": 4,
+              "cargoSeconds": 0,
+              "sinkSeconds": 0
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pirate",
+            "startAttributes": {
+              "health": 100
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "sloop",
+            "startAttributes": {
+              "health": 300,
+              "shot": 6
+            },
+            "startAbilities": [
+              "cannon-fire"
+            ],
+            "movementProfile": "ship-sail",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 300,
+              "shot": 12
+            }
+          },
+          {
+            "defId": "skeleton",
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "kraken",
+            "startAttributes": {
+              "health": 2000
+            },
+            "startAbilities": [
+              "tentacle-slam"
+            ],
+            "movementProfile": "kraken-swim",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 2000
+            }
+          },
+          {
+            "defId": "dig-spot",
+            "startAttributes": {},
+            "dataLifetime": "entity"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shot",
+            "min": 0,
+            "max": 12,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "sword-slash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 35
+          },
+          {
+            "effectId": "cannonball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 75,
+            "amountMax": 75
+          },
+          {
+            "effectId": "tentacle-slam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120,
+            "amountMax": 160
+          },
+          {
+            "effectId": "ship-repair",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 50,
+            "amountMax": 50
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "cutlass-slash",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "sword-slash"
+            ],
+            "targets": "enemy within 2 m"
+          },
+          {
+            "abilityId": "cannon-fire",
+            "cost": 1,
+            "cooldown": 2,
+            "effects": [
+              "cannonball"
+            ],
+            "costAttribute": "shot",
+            "targets": "enemy ship within 300 m"
+          },
+          {
+            "abilityId": "tentacle-slam",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "tentacle-slam"
+            ],
+            "targets": "ship within 40 m"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "cutlass",
+            "ability": "cutlass-slash",
+            "damageEffect": "sword-slash",
+            "range": 2
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "treasure-chest",
+            "stack": 10,
+            "sellPrice": 150
+          },
+          {
+            "itemId": "planks",
+            "stack": 20,
+            "useEffect": "ship-repair",
+            "consumedOnUse": true,
+            "price": 5
+          },
+          {
+            "itemId": "sloop-deed",
+            "stack": 1,
+            "price": 1500
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "skeleton-loot",
+            "entries": [
+              {
+                "itemId": "treasure-chest",
+                "weight": 1,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ],
+        "VehicleDefs": [
+          {
+            "vehicleId": "sloop",
+            "seats": 4,
+            "handling": "sails and helm; the engine vehicle physics take DriveIntent"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "pirate-walk",
+            "rule": "move-character",
+            "speed": 4.5,
+            "accel": 20,
+            "jump": 1.2,
+            "coyoteMs": 100,
+            "bufferMs": 120,
+            "tuning": {
+              "turnRate": 360
+            }
+          },
+          {
+            "profileId": "ship-sail",
+            "rule": "move-physics",
+            "speed": 9,
+            "accel": 2,
+            "tuning": {
+              "turnRate": 12
+            }
+          },
+          {
+            "profileId": "kraken-swim",
+            "rule": "move-physics",
+            "speed": 6,
+            "accel": 1.5,
+            "tuning": {
+              "turnRate": 8
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "max": 1000000,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "buy-planks",
+            "sells": "planks",
+            "price": {
+              "amount": 5,
+              "currency": "gold"
+            },
+            "stock": 40,
+            "restocks": "never",
+            "kind": "item"
+          },
+          {
+            "offerId": "buy-sloop",
+            "sells": "sloop-deed",
+            "price": {
+              "amount": 1500,
+              "currency": "gold"
+            },
+            "stock": 5,
+            "restocks": "never",
+            "kind": "item"
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "tt-chests",
+            "counts": "treasure chests added to the player",
+            "required": 3,
+            "perPlayer": true,
+            "reward": "25 reputation with the Gold Hoarders",
+            "lists": [
+              "tall-tale"
+            ],
+            "total": false
+          }
+        ],
+        "RelationshipDefs": [
+          {
+            "with": "gold-hoarders",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "merchant-alliance",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "order-of-souls",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "dig-spot",
+            "holdSeconds": 4,
+            "players": 1,
+            "range": 2,
+            "result": "AddItem"
+          }
+        ],
+        "AiDefs": [
+          {
+            "aiId": "skeleton",
+            "behaviour": "guards its fort; attacks a crew or ship in sight",
+            "senses": "sight 25 m",
+            "abilities": [
+              "cutlass-slash"
+            ],
+            "schedule": "on guard in the fort"
+          },
+          {
+            "aiId": "kraken",
+            "behaviour": "roams the open sea; grabs and sinks a ship it reaches",
+            "senses": "sense 150 m",
+            "abilities": [
+              "tentacle-slam"
+            ],
+            "schedule": "roams the deep"
+          }
+        ],
+        "WeatherDefs": [
+          {
+            "season": "all",
+            "kinds": [
+              {
+                "kind": "clear",
+                "weight": 6
+              },
+              {
+                "kind": "storm",
+                "weight": 2
+              },
+              {
+                "kind": "fog",
+                "weight": 2
+              }
+            ],
+            "forcedDays": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "tall-tale-1",
+            "map": "skeleton-fort",
+            "next": "",
+            "rewardPool": "tall-tale-rewards",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "tall-tale"
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "scales": {},
+          "paused": false
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Crew one",
+            "ready": true,
+            "connected": true,
+            "location": "open sea",
+            "entityId": "pirate-p1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "crew-1"
+          }
+        ],
+        "Timers": [],
+        "Tags": [],
+        "EntityRegistry": [
+          {
+            "entityId": "sloop-p1",
+            "defId": "sloop",
+            "owner": "p1",
+            "location": "open sea"
+          },
+          {
+            "entityId": "sloop-e1",
+            "defId": "sloop",
+            "owner": "ai",
+            "location": "open sea"
+          },
+          {
+            "entityId": "pirate-p1",
+            "defId": "pirate",
+            "owner": "p1",
+            "location": "sloop-p1"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "sloop-p1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "pirate-p1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "sloop-p1",
+            "attribute": "health",
+            "base": 150,
+            "current": 150,
+            "max": 300
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "planks",
+                "count": 2,
+                "state": ""
+              }
+            ],
+            "selected": 0,
+            "filter": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "planks",
+            "target": "sloop-p1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "containerId": "p1",
+            "itemId": "planks",
+            "target": "sloop-p1",
+            "consumed": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "sloop-p1",
+            "attribute": "health",
+            "from": 150,
+            "to": 200
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['sloop-p1']['health'].current == 200",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'planks').count) == 1"
+      ]
+    },
+    {
+      "name": "Refused: a plank repair with no planks in the hold changes nothing, and no ship-repair effect runs",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "respawnSeconds": 15,
+            "seed": 0,
+            "tuning": {
+              "crewLimit": 4,
+              "cargoSeconds": 0,
+              "sinkSeconds": 0
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pirate",
+            "startAttributes": {
+              "health": 100
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "sloop",
+            "startAttributes": {
+              "health": 300,
+              "shot": 6
+            },
+            "startAbilities": [
+              "cannon-fire"
+            ],
+            "movementProfile": "ship-sail",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 300,
+              "shot": 12
+            }
+          },
+          {
+            "defId": "skeleton",
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "kraken",
+            "startAttributes": {
+              "health": 2000
+            },
+            "startAbilities": [
+              "tentacle-slam"
+            ],
+            "movementProfile": "kraken-swim",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 2000
+            }
+          },
+          {
+            "defId": "dig-spot",
+            "startAttributes": {},
+            "dataLifetime": "entity"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shot",
+            "min": 0,
+            "max": 12,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "sword-slash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 35
+          },
+          {
+            "effectId": "cannonball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 75,
+            "amountMax": 75
+          },
+          {
+            "effectId": "tentacle-slam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120,
+            "amountMax": 160
+          },
+          {
+            "effectId": "ship-repair",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 50,
+            "amountMax": 50
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "cutlass-slash",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "sword-slash"
+            ],
+            "targets": "enemy within 2 m"
+          },
+          {
+            "abilityId": "cannon-fire",
+            "cost": 1,
+            "cooldown": 2,
+            "effects": [
+              "cannonball"
+            ],
+            "costAttribute": "shot",
+            "targets": "enemy ship within 300 m"
+          },
+          {
+            "abilityId": "tentacle-slam",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "tentacle-slam"
+            ],
+            "targets": "ship within 40 m"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "cutlass",
+            "ability": "cutlass-slash",
+            "damageEffect": "sword-slash",
+            "range": 2
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "treasure-chest",
+            "stack": 10,
+            "sellPrice": 150
+          },
+          {
+            "itemId": "planks",
+            "stack": 20,
+            "useEffect": "ship-repair",
+            "consumedOnUse": true,
+            "price": 5
+          },
+          {
+            "itemId": "sloop-deed",
+            "stack": 1,
+            "price": 1500
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "skeleton-loot",
+            "entries": [
+              {
+                "itemId": "treasure-chest",
+                "weight": 1,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ],
+        "VehicleDefs": [
+          {
+            "vehicleId": "sloop",
+            "seats": 4,
+            "handling": "sails and helm; the engine vehicle physics take DriveIntent"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "pirate-walk",
+            "rule": "move-character",
+            "speed": 4.5,
+            "accel": 20,
+            "jump": 1.2,
+            "coyoteMs": 100,
+            "bufferMs": 120,
+            "tuning": {
+              "turnRate": 360
+            }
+          },
+          {
+            "profileId": "ship-sail",
+            "rule": "move-physics",
+            "speed": 9,
+            "accel": 2,
+            "tuning": {
+              "turnRate": 12
+            }
+          },
+          {
+            "profileId": "kraken-swim",
+            "rule": "move-physics",
+            "speed": 6,
+            "accel": 1.5,
+            "tuning": {
+              "turnRate": 8
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "max": 1000000,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "buy-planks",
+            "sells": "planks",
+            "price": {
+              "amount": 5,
+              "currency": "gold"
+            },
+            "stock": 40,
+            "restocks": "never",
+            "kind": "item"
+          },
+          {
+            "offerId": "buy-sloop",
+            "sells": "sloop-deed",
+            "price": {
+              "amount": 1500,
+              "currency": "gold"
+            },
+            "stock": 5,
+            "restocks": "never",
+            "kind": "item"
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "tt-chests",
+            "counts": "treasure chests added to the player",
+            "required": 3,
+            "perPlayer": true,
+            "reward": "25 reputation with the Gold Hoarders",
+            "lists": [
+              "tall-tale"
+            ],
+            "total": false
+          }
+        ],
+        "RelationshipDefs": [
+          {
+            "with": "gold-hoarders",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "merchant-alliance",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "order-of-souls",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "dig-spot",
+            "holdSeconds": 4,
+            "players": 1,
+            "range": 2,
+            "result": "AddItem"
+          }
+        ],
+        "AiDefs": [
+          {
+            "aiId": "skeleton",
+            "behaviour": "guards its fort; attacks a crew or ship in sight",
+            "senses": "sight 25 m",
+            "abilities": [
+              "cutlass-slash"
+            ],
+            "schedule": "on guard in the fort"
+          },
+          {
+            "aiId": "kraken",
+            "behaviour": "roams the open sea; grabs and sinks a ship it reaches",
+            "senses": "sense 150 m",
+            "abilities": [
+              "tentacle-slam"
+            ],
+            "schedule": "roams the deep"
+          }
+        ],
+        "WeatherDefs": [
+          {
+            "season": "all",
+            "kinds": [
+              {
+                "kind": "clear",
+                "weight": 6
+              },
+              {
+                "kind": "storm",
+                "weight": 2
+              },
+              {
+                "kind": "fog",
+                "weight": 2
+              }
+            ],
+            "forcedDays": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "tall-tale-1",
+            "map": "skeleton-fort",
+            "next": "",
+            "rewardPool": "tall-tale-rewards",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "tall-tale"
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "scales": {},
+          "paused": false
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Crew one",
+            "ready": true,
+            "connected": true,
+            "location": "open sea",
+            "entityId": "pirate-p1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "crew-1"
+          }
+        ],
+        "Timers": [],
+        "Tags": [],
+        "EntityRegistry": [
+          {
+            "entityId": "sloop-p1",
+            "defId": "sloop",
+            "owner": "p1",
+            "location": "open sea"
+          },
+          {
+            "entityId": "sloop-e1",
+            "defId": "sloop",
+            "owner": "ai",
+            "location": "open sea"
+          },
+          {
+            "entityId": "pirate-p1",
+            "defId": "pirate",
+            "owner": "p1",
+            "location": "sloop-p1"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "sloop-p1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "pirate-p1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "sloop-p1",
+            "attribute": "health",
+            "base": 150,
+            "current": 150,
+            "max": 300
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [],
+            "selected": 0,
+            "filter": ""
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "planks",
+            "target": "sloop-p1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "planks",
+            "target": "sloop-p1"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [],
+      "expectState": [
+        "AttributeState['sloop-p1']['health'].current == 150"
+      ]
+    },
+    {
+      "name": "Shop: a sloop deed at 1500 gold is refused with 200 gold in the wallet; planks at 5 gold go through (CurrencyChanged, Purchased, and the shop delivers the planks as an item)",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "respawnSeconds": 15,
+            "seed": 0,
+            "tuning": {
+              "crewLimit": 4,
+              "cargoSeconds": 0,
+              "sinkSeconds": 0
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pirate",
+            "startAttributes": {
+              "health": 100
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "sloop",
+            "startAttributes": {
+              "health": 300,
+              "shot": 6
+            },
+            "startAbilities": [
+              "cannon-fire"
+            ],
+            "movementProfile": "ship-sail",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 300,
+              "shot": 12
+            }
+          },
+          {
+            "defId": "skeleton",
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "kraken",
+            "startAttributes": {
+              "health": 2000
+            },
+            "startAbilities": [
+              "tentacle-slam"
+            ],
+            "movementProfile": "kraken-swim",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 2000
+            }
+          },
+          {
+            "defId": "dig-spot",
+            "startAttributes": {},
+            "dataLifetime": "entity"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shot",
+            "min": 0,
+            "max": 12,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "sword-slash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 35
+          },
+          {
+            "effectId": "cannonball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 75,
+            "amountMax": 75
+          },
+          {
+            "effectId": "tentacle-slam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120,
+            "amountMax": 160
+          },
+          {
+            "effectId": "ship-repair",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 50,
+            "amountMax": 50
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "cutlass-slash",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "sword-slash"
+            ],
+            "targets": "enemy within 2 m"
+          },
+          {
+            "abilityId": "cannon-fire",
+            "cost": 1,
+            "cooldown": 2,
+            "effects": [
+              "cannonball"
+            ],
+            "costAttribute": "shot",
+            "targets": "enemy ship within 300 m"
+          },
+          {
+            "abilityId": "tentacle-slam",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "tentacle-slam"
+            ],
+            "targets": "ship within 40 m"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "cutlass",
+            "ability": "cutlass-slash",
+            "damageEffect": "sword-slash",
+            "range": 2
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "treasure-chest",
+            "stack": 10,
+            "sellPrice": 150
+          },
+          {
+            "itemId": "planks",
+            "stack": 20,
+            "useEffect": "ship-repair",
+            "consumedOnUse": true,
+            "price": 5
+          },
+          {
+            "itemId": "sloop-deed",
+            "stack": 1,
+            "price": 1500
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "skeleton-loot",
+            "entries": [
+              {
+                "itemId": "treasure-chest",
+                "weight": 1,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ],
+        "VehicleDefs": [
+          {
+            "vehicleId": "sloop",
+            "seats": 4,
+            "handling": "sails and helm; the engine vehicle physics take DriveIntent"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "pirate-walk",
+            "rule": "move-character",
+            "speed": 4.5,
+            "accel": 20,
+            "jump": 1.2,
+            "coyoteMs": 100,
+            "bufferMs": 120,
+            "tuning": {
+              "turnRate": 360
+            }
+          },
+          {
+            "profileId": "ship-sail",
+            "rule": "move-physics",
+            "speed": 9,
+            "accel": 2,
+            "tuning": {
+              "turnRate": 12
+            }
+          },
+          {
+            "profileId": "kraken-swim",
+            "rule": "move-physics",
+            "speed": 6,
+            "accel": 1.5,
+            "tuning": {
+              "turnRate": 8
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "max": 1000000,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "buy-planks",
+            "sells": "planks",
+            "price": {
+              "amount": 5,
+              "currency": "gold"
+            },
+            "stock": 40,
+            "restocks": "never",
+            "kind": "item"
+          },
+          {
+            "offerId": "buy-sloop",
+            "sells": "sloop-deed",
+            "price": {
+              "amount": 1500,
+              "currency": "gold"
+            },
+            "stock": 5,
+            "restocks": "never",
+            "kind": "item"
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "tt-chests",
+            "counts": "treasure chests added to the player",
+            "required": 3,
+            "perPlayer": true,
+            "reward": "25 reputation with the Gold Hoarders",
+            "lists": [
+              "tall-tale"
+            ],
+            "total": false
+          }
+        ],
+        "RelationshipDefs": [
+          {
+            "with": "gold-hoarders",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "merchant-alliance",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "order-of-souls",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "dig-spot",
+            "holdSeconds": 4,
+            "players": 1,
+            "range": 2,
+            "result": "AddItem"
+          }
+        ],
+        "AiDefs": [
+          {
+            "aiId": "skeleton",
+            "behaviour": "guards its fort; attacks a crew or ship in sight",
+            "senses": "sight 25 m",
+            "abilities": [
+              "cutlass-slash"
+            ],
+            "schedule": "on guard in the fort"
+          },
+          {
+            "aiId": "kraken",
+            "behaviour": "roams the open sea; grabs and sinks a ship it reaches",
+            "senses": "sense 150 m",
+            "abilities": [
+              "tentacle-slam"
+            ],
+            "schedule": "roams the deep"
+          }
+        ],
+        "WeatherDefs": [
+          {
+            "season": "all",
+            "kinds": [
+              {
+                "kind": "clear",
+                "weight": 6
+              },
+              {
+                "kind": "storm",
+                "weight": 2
+              },
+              {
+                "kind": "fog",
+                "weight": 2
+              }
+            ],
+            "forcedDays": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "tall-tale-1",
+            "map": "skeleton-fort",
+            "next": "",
+            "rewardPool": "tall-tale-rewards",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "tall-tale"
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "scales": {},
+          "paused": false
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Crew one",
+            "ready": true,
+            "connected": true,
+            "location": "open sea",
+            "entityId": "pirate-p1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "crew-1"
+          }
+        ],
+        "Timers": [],
+        "Tags": [],
+        "EntityRegistry": [
+          {
+            "entityId": "sloop-p1",
+            "defId": "sloop",
+            "owner": "p1",
+            "location": "open sea"
+          },
+          {
+            "entityId": "sloop-e1",
+            "defId": "sloop",
+            "owner": "ai",
+            "location": "open sea"
+          },
+          {
+            "entityId": "pirate-p1",
+            "defId": "pirate",
+            "owner": "p1",
+            "location": "sloop-p1"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 200
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "ShopStock": [
+          {
+            "offerId": "buy-planks",
+            "left": 40
+          },
+          {
+            "offerId": "buy-sloop",
+            "left": 5
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "buy-sloop"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "buy-planks"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "buy-sloop"
+          },
+          "refused": true
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "buy-planks"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 195,
+            "previous": 200
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "buy-planks"
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "planks",
+            "count": 1
+          }
+        }
+      ],
+      "expectState": [
+        "Wallets['p1']['gold'].amount == 195",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'planks').count) == 1"
+      ]
+    },
+    {
+      "name": "A pirate who falls respawns: Died starts the respawn timer for its player, 15 seconds pass, and a new pirate spawns at the outpost and is the player's character",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "respawnSeconds": 15,
+            "seed": 0,
+            "tuning": {
+              "crewLimit": 4,
+              "cargoSeconds": 0,
+              "sinkSeconds": 0
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pirate",
+            "startAttributes": {
+              "health": 100
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "sloop",
+            "startAttributes": {
+              "health": 300,
+              "shot": 6
+            },
+            "startAbilities": [
+              "cannon-fire"
+            ],
+            "movementProfile": "ship-sail",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 300,
+              "shot": 12
+            }
+          },
+          {
+            "defId": "skeleton",
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "kraken",
+            "startAttributes": {
+              "health": 2000
+            },
+            "startAbilities": [
+              "tentacle-slam"
+            ],
+            "movementProfile": "kraken-swim",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 2000
+            }
+          },
+          {
+            "defId": "dig-spot",
+            "startAttributes": {},
+            "dataLifetime": "entity"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shot",
+            "min": 0,
+            "max": 12,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "sword-slash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 35
+          },
+          {
+            "effectId": "cannonball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 75,
+            "amountMax": 75
+          },
+          {
+            "effectId": "tentacle-slam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120,
+            "amountMax": 160
+          },
+          {
+            "effectId": "ship-repair",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 50,
+            "amountMax": 50
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "cutlass-slash",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "sword-slash"
+            ],
+            "targets": "enemy within 2 m"
+          },
+          {
+            "abilityId": "cannon-fire",
+            "cost": 1,
+            "cooldown": 2,
+            "effects": [
+              "cannonball"
+            ],
+            "costAttribute": "shot",
+            "targets": "enemy ship within 300 m"
+          },
+          {
+            "abilityId": "tentacle-slam",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "tentacle-slam"
+            ],
+            "targets": "ship within 40 m"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "cutlass",
+            "ability": "cutlass-slash",
+            "damageEffect": "sword-slash",
+            "range": 2
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "treasure-chest",
+            "stack": 10,
+            "sellPrice": 150
+          },
+          {
+            "itemId": "planks",
+            "stack": 20,
+            "useEffect": "ship-repair",
+            "consumedOnUse": true,
+            "price": 5
+          },
+          {
+            "itemId": "sloop-deed",
+            "stack": 1,
+            "price": 1500
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "skeleton-loot",
+            "entries": [
+              {
+                "itemId": "treasure-chest",
+                "weight": 1,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ],
+        "VehicleDefs": [
+          {
+            "vehicleId": "sloop",
+            "seats": 4,
+            "handling": "sails and helm; the engine vehicle physics take DriveIntent"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "pirate-walk",
+            "rule": "move-character",
+            "speed": 4.5,
+            "accel": 20,
+            "jump": 1.2,
+            "coyoteMs": 100,
+            "bufferMs": 120,
+            "tuning": {
+              "turnRate": 360
+            }
+          },
+          {
+            "profileId": "ship-sail",
+            "rule": "move-physics",
+            "speed": 9,
+            "accel": 2,
+            "tuning": {
+              "turnRate": 12
+            }
+          },
+          {
+            "profileId": "kraken-swim",
+            "rule": "move-physics",
+            "speed": 6,
+            "accel": 1.5,
+            "tuning": {
+              "turnRate": 8
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "max": 1000000,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "buy-planks",
+            "sells": "planks",
+            "price": {
+              "amount": 5,
+              "currency": "gold"
+            },
+            "stock": 40,
+            "restocks": "never",
+            "kind": "item"
+          },
+          {
+            "offerId": "buy-sloop",
+            "sells": "sloop-deed",
+            "price": {
+              "amount": 1500,
+              "currency": "gold"
+            },
+            "stock": 5,
+            "restocks": "never",
+            "kind": "item"
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "tt-chests",
+            "counts": "treasure chests added to the player",
+            "required": 3,
+            "perPlayer": true,
+            "reward": "25 reputation with the Gold Hoarders",
+            "lists": [
+              "tall-tale"
+            ],
+            "total": false
+          }
+        ],
+        "RelationshipDefs": [
+          {
+            "with": "gold-hoarders",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "merchant-alliance",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "order-of-souls",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "dig-spot",
+            "holdSeconds": 4,
+            "players": 1,
+            "range": 2,
+            "result": "AddItem"
+          }
+        ],
+        "AiDefs": [
+          {
+            "aiId": "skeleton",
+            "behaviour": "guards its fort; attacks a crew or ship in sight",
+            "senses": "sight 25 m",
+            "abilities": [
+              "cutlass-slash"
+            ],
+            "schedule": "on guard in the fort"
+          },
+          {
+            "aiId": "kraken",
+            "behaviour": "roams the open sea; grabs and sinks a ship it reaches",
+            "senses": "sense 150 m",
+            "abilities": [
+              "tentacle-slam"
+            ],
+            "schedule": "roams the deep"
+          }
+        ],
+        "WeatherDefs": [
+          {
+            "season": "all",
+            "kinds": [
+              {
+                "kind": "clear",
+                "weight": 6
+              },
+              {
+                "kind": "storm",
+                "weight": 2
+              },
+              {
+                "kind": "fog",
+                "weight": 2
+              }
+            ],
+            "forcedDays": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "tall-tale-1",
+            "map": "skeleton-fort",
+            "next": "",
+            "rewardPool": "tall-tale-rewards",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "tall-tale"
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "scales": {},
+          "paused": false
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Crew one",
+            "ready": true,
+            "connected": true,
+            "location": "open sea",
+            "entityId": "pirate-p1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "crew-1"
+          }
+        ],
+        "Timers": [],
+        "Tags": [],
+        "EntityRegistry": [
+          {
+            "entityId": "sloop-p1",
+            "defId": "sloop",
+            "owner": "p1",
+            "location": "open sea"
+          },
+          {
+            "entityId": "sloop-e1",
+            "defId": "sloop",
+            "owner": "ai",
+            "location": "open sea"
+          },
+          {
+            "entityId": "pirate-p1",
+            "defId": "pirate",
+            "owner": "p1",
+            "location": "sloop-p1"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "sloop-p1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          },
+          {
+            "entityId": "pirate-p1",
+            "alive": true,
+            "downed": false,
+            "lives": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "pirate-p1",
+            "attribute": "health",
+            "base": 100,
+            "current": 100,
+            "max": 100
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "pirate-p1",
+            "cause": "cutlass",
+            "by": "skeleton-1"
+          }
+        },
+        {
+          "wait": 15
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "pirate-p1",
+            "defId": "pirate"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "respawn",
+            "for": "p1"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "pirate",
+            "owner": "p1"
+          }
+        }
+      ],
+      "expectState": [
+        "Players['p1'].entityId != 'pirate-p1'"
+      ]
+    },
+    {
+      "name": "A Tall Tale finishes: the third chest completes the objective (CompleteObjective), which raises the crew's reputation with the Gold Hoarders by 25 (AdjustAffinity, AffinityChanged)",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "respawnSeconds": 15,
+            "seed": 0,
+            "tuning": {
+              "crewLimit": 4,
+              "cargoSeconds": 0,
+              "sinkSeconds": 0
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pirate",
+            "startAttributes": {
+              "health": 100
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "sloop",
+            "startAttributes": {
+              "health": 300,
+              "shot": 6
+            },
+            "startAbilities": [
+              "cannon-fire"
+            ],
+            "movementProfile": "ship-sail",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 300,
+              "shot": 12
+            }
+          },
+          {
+            "defId": "skeleton",
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "kraken",
+            "startAttributes": {
+              "health": 2000
+            },
+            "startAbilities": [
+              "tentacle-slam"
+            ],
+            "movementProfile": "kraken-swim",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 2000
+            }
+          },
+          {
+            "defId": "dig-spot",
+            "startAttributes": {},
+            "dataLifetime": "entity"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shot",
+            "min": 0,
+            "max": 12,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "sword-slash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 35
+          },
+          {
+            "effectId": "cannonball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 75,
+            "amountMax": 75
+          },
+          {
+            "effectId": "tentacle-slam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120,
+            "amountMax": 160
+          },
+          {
+            "effectId": "ship-repair",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 50,
+            "amountMax": 50
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "cutlass-slash",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "sword-slash"
+            ],
+            "targets": "enemy within 2 m"
+          },
+          {
+            "abilityId": "cannon-fire",
+            "cost": 1,
+            "cooldown": 2,
+            "effects": [
+              "cannonball"
+            ],
+            "costAttribute": "shot",
+            "targets": "enemy ship within 300 m"
+          },
+          {
+            "abilityId": "tentacle-slam",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "tentacle-slam"
+            ],
+            "targets": "ship within 40 m"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "cutlass",
+            "ability": "cutlass-slash",
+            "damageEffect": "sword-slash",
+            "range": 2
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "treasure-chest",
+            "stack": 10,
+            "sellPrice": 150
+          },
+          {
+            "itemId": "planks",
+            "stack": 20,
+            "useEffect": "ship-repair",
+            "consumedOnUse": true,
+            "price": 5
+          },
+          {
+            "itemId": "sloop-deed",
+            "stack": 1,
+            "price": 1500
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "skeleton-loot",
+            "entries": [
+              {
+                "itemId": "treasure-chest",
+                "weight": 1,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ],
+        "VehicleDefs": [
+          {
+            "vehicleId": "sloop",
+            "seats": 4,
+            "handling": "sails and helm; the engine vehicle physics take DriveIntent"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "pirate-walk",
+            "rule": "move-character",
+            "speed": 4.5,
+            "accel": 20,
+            "jump": 1.2,
+            "coyoteMs": 100,
+            "bufferMs": 120,
+            "tuning": {
+              "turnRate": 360
+            }
+          },
+          {
+            "profileId": "ship-sail",
+            "rule": "move-physics",
+            "speed": 9,
+            "accel": 2,
+            "tuning": {
+              "turnRate": 12
+            }
+          },
+          {
+            "profileId": "kraken-swim",
+            "rule": "move-physics",
+            "speed": 6,
+            "accel": 1.5,
+            "tuning": {
+              "turnRate": 8
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "max": 1000000,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "buy-planks",
+            "sells": "planks",
+            "price": {
+              "amount": 5,
+              "currency": "gold"
+            },
+            "stock": 40,
+            "restocks": "never",
+            "kind": "item"
+          },
+          {
+            "offerId": "buy-sloop",
+            "sells": "sloop-deed",
+            "price": {
+              "amount": 1500,
+              "currency": "gold"
+            },
+            "stock": 5,
+            "restocks": "never",
+            "kind": "item"
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "tt-chests",
+            "counts": "treasure chests added to the player",
+            "required": 3,
+            "perPlayer": true,
+            "reward": "25 reputation with the Gold Hoarders",
+            "lists": [
+              "tall-tale"
+            ],
+            "total": false
+          }
+        ],
+        "RelationshipDefs": [
+          {
+            "with": "gold-hoarders",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "merchant-alliance",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "order-of-souls",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "dig-spot",
+            "holdSeconds": 4,
+            "players": 1,
+            "range": 2,
+            "result": "AddItem"
+          }
+        ],
+        "AiDefs": [
+          {
+            "aiId": "skeleton",
+            "behaviour": "guards its fort; attacks a crew or ship in sight",
+            "senses": "sight 25 m",
+            "abilities": [
+              "cutlass-slash"
+            ],
+            "schedule": "on guard in the fort"
+          },
+          {
+            "aiId": "kraken",
+            "behaviour": "roams the open sea; grabs and sinks a ship it reaches",
+            "senses": "sense 150 m",
+            "abilities": [
+              "tentacle-slam"
+            ],
+            "schedule": "roams the deep"
+          }
+        ],
+        "WeatherDefs": [
+          {
+            "season": "all",
+            "kinds": [
+              {
+                "kind": "clear",
+                "weight": 6
+              },
+              {
+                "kind": "storm",
+                "weight": 2
+              },
+              {
+                "kind": "fog",
+                "weight": 2
+              }
+            ],
+            "forcedDays": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "tall-tale-1",
+            "map": "skeleton-fort",
+            "next": "",
+            "rewardPool": "tall-tale-rewards",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "tall-tale"
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "scales": {},
+          "paused": false
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Crew one",
+            "ready": true,
+            "connected": true,
+            "location": "open sea",
+            "entityId": "pirate-p1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "crew-1"
+          }
+        ],
+        "Timers": [],
+        "Tags": [],
+        "EntityRegistry": [
+          {
+            "entityId": "sloop-p1",
+            "defId": "sloop",
+            "owner": "p1",
+            "location": "open sea"
+          },
+          {
+            "entityId": "sloop-e1",
+            "defId": "sloop",
+            "owner": "ai",
+            "location": "open sea"
+          },
+          {
+            "entityId": "pirate-p1",
+            "defId": "pirate",
+            "owner": "p1",
+            "location": "sloop-p1"
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "treasure-chest",
+                "count": 2,
+                "state": ""
+              }
+            ],
+            "selected": 0,
+            "filter": ""
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "tt-chests",
+            "count": 2,
+            "done": false,
+            "fake": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "treasure-chest",
+            "count": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "playerId": "p1",
+            "itemId": "treasure-chest"
+          }
+        },
+        {
+          "id": "ObjectiveUpdated",
+          "payload": {
+            "objectiveId": "tt-chests",
+            "count": 3,
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "tt-chests",
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "AffinityChanged",
+          "payload": {
+            "a": "p1",
+            "b": "gold-hoarders",
+            "value": 25
+          }
+        }
+      ],
+      "expectState": [
+        "ObjectiveState['p1']['tt-chests'].done == true",
+        "Affinity['p1']['gold-hoarders'].value == 25"
+      ]
+    },
+    {
+      "name": "A crew opens a Tall Tale in its own copy: CreateInstance makes a private copy of the level for the crew, and a player enters it (InstanceCreated, InstanceEntered)",
+      "state": {
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "respawnSeconds": 15,
+            "seed": 0,
+            "tuning": {
+              "crewLimit": 4,
+              "cargoSeconds": 0,
+              "sinkSeconds": 0
+            }
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "pirate",
+            "startAttributes": {
+              "health": 100
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "sloop",
+            "startAttributes": {
+              "health": 300,
+              "shot": 6
+            },
+            "startAbilities": [
+              "cannon-fire"
+            ],
+            "movementProfile": "ship-sail",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 300,
+              "shot": 12
+            }
+          },
+          {
+            "defId": "skeleton",
+            "startAttributes": {
+              "health": 50
+            },
+            "startAbilities": [
+              "cutlass-slash"
+            ],
+            "movementProfile": "pirate-walk",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0
+          },
+          {
+            "defId": "kraken",
+            "startAttributes": {
+              "health": 2000
+            },
+            "startAbilities": [
+              "tentacle-slam"
+            ],
+            "movementProfile": "kraken-swim",
+            "dataLifetime": "entity",
+            "bounty": 0,
+            "livesCost": 0,
+            "maxAttributes": {
+              "health": 2000
+            }
+          },
+          {
+            "defId": "dig-spot",
+            "startAttributes": {},
+            "dataLifetime": "entity"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 1000,
+            "default": 100,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "shot",
+            "min": 0,
+            "max": 12,
+            "default": 0,
+            "atZero": "none"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "sword-slash",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 25,
+            "amountMax": 35
+          },
+          {
+            "effectId": "cannonball",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 75,
+            "amountMax": 75
+          },
+          {
+            "effectId": "tentacle-slam",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 120,
+            "amountMax": 160
+          },
+          {
+            "effectId": "ship-repair",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "add",
+            "amount": 50,
+            "amountMax": 50
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "cutlass-slash",
+            "cost": 0,
+            "cooldown": 0.8,
+            "effects": [
+              "sword-slash"
+            ],
+            "targets": "enemy within 2 m"
+          },
+          {
+            "abilityId": "cannon-fire",
+            "cost": 1,
+            "cooldown": 2,
+            "effects": [
+              "cannonball"
+            ],
+            "costAttribute": "shot",
+            "targets": "enemy ship within 300 m"
+          },
+          {
+            "abilityId": "tentacle-slam",
+            "cost": 0,
+            "cooldown": 6,
+            "effects": [
+              "tentacle-slam"
+            ],
+            "targets": "ship within 40 m"
+          }
+        ],
+        "WeaponDefs": [
+          {
+            "weaponId": "cutlass",
+            "ability": "cutlass-slash",
+            "damageEffect": "sword-slash",
+            "range": 2
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "treasure-chest",
+            "stack": 10,
+            "sellPrice": 150
+          },
+          {
+            "itemId": "planks",
+            "stack": 20,
+            "useEffect": "ship-repair",
+            "consumedOnUse": true,
+            "price": 5
+          },
+          {
+            "itemId": "sloop-deed",
+            "stack": 1,
+            "price": 1500
+          }
+        ],
+        "LootTables": [
+          {
+            "tableId": "skeleton-loot",
+            "entries": [
+              {
+                "itemId": "treasure-chest",
+                "weight": 1,
+                "chance": 0.5,
+                "min": 1,
+                "max": 1
+              }
+            ]
+          }
+        ],
+        "VehicleDefs": [
+          {
+            "vehicleId": "sloop",
+            "seats": 4,
+            "handling": "sails and helm; the engine vehicle physics take DriveIntent"
+          }
+        ],
+        "MovementDefs": [
+          {
+            "profileId": "pirate-walk",
+            "rule": "move-character",
+            "speed": 4.5,
+            "accel": 20,
+            "jump": 1.2,
+            "coyoteMs": 100,
+            "bufferMs": 120,
+            "tuning": {
+              "turnRate": 360
+            }
+          },
+          {
+            "profileId": "ship-sail",
+            "rule": "move-physics",
+            "speed": 9,
+            "accel": 2,
+            "tuning": {
+              "turnRate": 12
+            }
+          },
+          {
+            "profileId": "kraken-swim",
+            "rule": "move-physics",
+            "speed": 6,
+            "accel": 1.5,
+            "tuning": {
+              "turnRate": 8
+            }
+          }
+        ],
+        "CurrencyDefs": [
+          {
+            "currency": "gold",
+            "start": 0,
+            "max": 1000000,
+            "keptAcross": "saved"
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "buy-planks",
+            "sells": "planks",
+            "price": {
+              "amount": 5,
+              "currency": "gold"
+            },
+            "stock": 40,
+            "restocks": "never",
+            "kind": "item"
+          },
+          {
+            "offerId": "buy-sloop",
+            "sells": "sloop-deed",
+            "price": {
+              "amount": 1500,
+              "currency": "gold"
+            },
+            "stock": 5,
+            "restocks": "never",
+            "kind": "item"
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "tt-chests",
+            "counts": "treasure chests added to the player",
+            "required": 3,
+            "perPlayer": true,
+            "reward": "25 reputation with the Gold Hoarders",
+            "lists": [
+              "tall-tale"
+            ],
+            "total": false
+          }
+        ],
+        "RelationshipDefs": [
+          {
+            "with": "gold-hoarders",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "merchant-alliance",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          },
+          {
+            "with": "order-of-souls",
+            "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+            "gifts": "loved: gold; liked: planks",
+            "dailyLimit": 2,
+            "weeklyLimit": 10,
+            "decay": 0,
+            "birthday": ""
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "dig-spot",
+            "holdSeconds": 4,
+            "players": 1,
+            "range": 2,
+            "result": "AddItem"
+          }
+        ],
+        "AiDefs": [
+          {
+            "aiId": "skeleton",
+            "behaviour": "guards its fort; attacks a crew or ship in sight",
+            "senses": "sight 25 m",
+            "abilities": [
+              "cutlass-slash"
+            ],
+            "schedule": "on guard in the fort"
+          },
+          {
+            "aiId": "kraken",
+            "behaviour": "roams the open sea; grabs and sinks a ship it reaches",
+            "senses": "sense 150 m",
+            "abilities": [
+              "tentacle-slam"
+            ],
+            "schedule": "roams the deep"
+          }
+        ],
+        "WeatherDefs": [
+          {
+            "season": "all",
+            "kinds": [
+              {
+                "kind": "clear",
+                "weight": 6
+              },
+              {
+                "kind": "storm",
+                "weight": 2
+              },
+              {
+                "kind": "fog",
+                "weight": 2
+              }
+            ],
+            "forcedDays": ""
+          }
+        ],
+        "LevelDefs": [
+          {
+            "levelId": "tall-tale-1",
+            "map": "skeleton-fort",
+            "next": "",
+            "rewardPool": "tall-tale-rewards",
+            "rulesOverride": "",
+            "encounter": "",
+            "tags": [
+              "tall-tale"
+            ]
+          }
+        ],
+        "ClockState": {
+          "now": 0,
+          "realNow": 0,
+          "scales": {},
+          "paused": false
+        },
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Crew one",
+            "ready": true,
+            "connected": true,
+            "location": "open sea",
+            "entityId": "pirate-p1"
+          }
+        ],
+        "Teams": [
+          {
+            "playerId": "p1",
+            "teamId": "crew-1"
+          }
+        ],
+        "Timers": [],
+        "Tags": [],
+        "EntityRegistry": [
+          {
+            "entityId": "sloop-p1",
+            "defId": "sloop",
+            "owner": "p1",
+            "location": "open sea"
+          },
+          {
+            "entityId": "sloop-e1",
+            "defId": "sloop",
+            "owner": "ai",
+            "location": "open sea"
+          },
+          {
+            "entityId": "pirate-p1",
+            "defId": "pirate",
+            "owner": "p1",
+            "location": "sloop-p1"
+          }
+        ],
+        "Instances": [],
+        "Lockouts": []
+      },
+      "events": [
+        {
+          "send": "CreateInstance",
+          "fields": {
+            "levelId": "tall-tale-1",
+            "group": "crew-1",
+            "difficulty": "normal"
+          }
+        },
+        {
+          "send": "EnterInstance",
+          "fields": {
+            "playerId": "p1",
+            "instanceId": "inst#1"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "InstanceCreated",
+          "payload": {
+            "levelId": "tall-tale-1",
+            "group": "crew-1"
+          }
+        },
+        {
+          "id": "InstanceEntered",
+          "payload": {
+            "playerId": "p1",
+            "levelId": "tall-tale-1"
+          }
+        }
+      ],
+      "expectState": [
+        "count(Instances) == 1"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "GameRules",
+      "rows": "One row: respawnSeconds 15, the crew limit of four in tuning."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Pirate (player character), sloop (ship, health and shot), skeleton, kraken (boss), dig-spot (a world object)."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (killing at 0) and shot (cannonballs in the hold, which cost one per volley)."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "sword-slash, cannonball (75 each), tentacle-slam, and ship-repair (+50 health)."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "cutlass-slash, cannon-fire (cooldown 2 s, one shot), tentacle-slam."
+    },
+    {
+      "table": "WeaponDefs",
+      "rows": "cutlass."
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "treasure-chest (sells for gold), planks (repair, used up), sloop-deed."
+    },
+    {
+      "table": "LootTables",
+      "rows": "skeleton-loot: a chest half the time."
+    },
+    {
+      "table": "VehicleDefs",
+      "rows": "sloop with four seats."
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "pirate-walk (character), ship-sail (physics), kraken-swim (physics)."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold, kept across sessions."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "buy-planks (5 gold), buy-sloop (1500 gold, five in stock)."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "tt-chests: three chests for a Tall Tale."
+    },
+    {
+      "table": "RelationshipDefs",
+      "rows": "Gold Hoarders, Merchant Alliance and Order of Souls, with reputation levels."
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "dig-spot: hold four seconds."
+    },
+    {
+      "table": "AiDefs",
+      "rows": "skeleton (guards a fort) and kraken (roams the deep)."
+    },
+    {
+      "table": "WeatherDefs",
+      "rows": "clear, storm and fog, by weight."
+    },
+    {
+      "table": "LevelDefs",
+      "rows": "tall-tale-1, one level for a Tall Tale copy."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Crew of up to four on a sloop",
+      "to": "TeamChanged (teams, teams-chosen); VehicleState (vehicles, seats 4)",
+      "how": "Players pick a crew with ChooseTeam; EnterVehicle and ExitVehicle seat them. The model's EnterVehicle and DriveIntent have no effect, so boarding is not checked."
+    },
+    {
+      "concept": "Sloop steering and sails",
+      "to": "Motion (move-physics on the ship profile); engine vehicle physics",
+      "how": "DriveIntent carries throttle and steer to the engine. Wind and waves stay in the engine."
+    },
+    {
+      "concept": "Cannon volley",
+      "to": "AbilityDefs.cannon-fire (cost 1 of shot, cooldown 2 s); cannon-hit link",
+      "how": "ActivateAbility is refused while cooling down or without a shot; the attributes system pays the shot (ability-cost); the link applies cannonball to the target."
+    },
+    {
+      "concept": "Cutlass fight",
+      "to": "WeaponDefs.cutlass; AbilityDefs.cutlass-slash; EffectDefs.sword-slash",
+      "how": "EquipWeapon and an ability; the ability hits through the cannon-hit link."
+    },
+    {
+      "concept": "Ship health and sinking",
+      "to": "AttributeState health (atZero kill); Died; sea.ship-sink",
+      "how": "zero-health sends Kill; a sloop that dies despawns. No flooding or bailing: the model has no per-second effect in the dry run."
+    },
+    {
+      "concept": "Pirate respawn at an outpost",
+      "to": "Died; StartTimer respawn; TimerExpired; SpawnEntity (controlled)",
+      "how": "sea.crew-down starts a timer of GameRules.respawnSeconds; sea.crew-respawn spawns the pirate and sets Players.entityId."
+    },
+    {
+      "concept": "Digging for treasure",
+      "to": "Interact (hold for InteractionDefs.holdSeconds); InteractionCompleted; AddItem",
+      "how": "The interaction system runs the hold timer; sea.dig-reward gives the chest."
+    },
+    {
+      "concept": "Treasure chests and the Tall Tale objective",
+      "to": "ItemAdded; ObjectiveState; AdvanceObjective; CompleteObjective",
+      "how": "sea.chest-count counts chests; sea.objective-done completes at three."
+    },
+    {
+      "concept": "Shop: planks and the sloop deed",
+      "to": "Purchase; ShopDefs; Wallets (gold); shop deliver-item",
+      "how": "Purchase is refused without the gold; the shop adds the item."
+    },
+    {
+      "concept": "Selling a chest to a merchant",
+      "to": "Sell (shop)",
+      "how": "Sell has no effect in v1.2: the trading loop (chest to gold) is not checked."
+    },
+    {
+      "concept": "Reputation with trading companies",
+      "to": "Affinity (relationships) per pair; AdjustAffinity; sea.reputation",
+      "how": "Each company is a pair of player and company, so reputation is an Affinity row, not a progression XP total."
+    },
+    {
+      "concept": "Tall Tale in a private copy",
+      "to": "CreateInstance; EnterInstance; Instances (instances module)",
+      "how": "The crew gets a copy of tall-tale-1; lockouts are not used (Tall Tales repeat)."
+    },
+    {
+      "concept": "Kraken and skeletons",
+      "to": "AiDefs; EntityDefs.startAbilities; SetAiGoal (ai)",
+      "how": "The AI decides; no scenario runs the boss."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Sloop (vehicle with four seats)",
+      "home": "A replicated Actor (APawn-like) with a physics body and seats as Scene Graph components; VehicleState on the actor, replicated to the crew"
+    },
+    {
+      "thing": "Crew and team (Teams, Players)",
+      "home": "Players: APlayerState (replicated); Teams: AGameStateBase, keyed by playerId"
+    },
+    {
+      "thing": "Shared world and sessions",
+      "home": "Dedicated server (AGameModeBase) running the session; the persistent world is outside the model (world shared is build in UE)"
+    },
+    {
+      "thing": "Wallets, Affinity and saved progress",
+      "home": "Server save via an online backend (cloud-saves is partial in UE); Wallets saved per player"
+    },
+    {
+      "thing": "Cannons and cutlass (AbilityDefs, EffectDefs)",
+      "home": "Gameplay Ability System: UGameplayAbility for each ability, UAttributeSet for health and shot"
+    },
+    {
+      "thing": "Treasure dig, chests, skeleton loot",
+      "home": "Interaction component on a dig actor; pickups as Actors with a replicated PickupState component"
+    },
+    {
+      "thing": "Shop and voice",
+      "home": "UMG (custom-ui) for the shop; proximity voice through an external voice service (partial in UE)"
+    }
+  ],
+  "review": {
+    "score": 5,
+    "fitPercent": 50,
+    "verdict": "strains",
+    "summary": "The v1.2 model covers the sloop's fighting and upkeep well: cannon volleys with a cooldown and a paid shot, repairs with planks, a dig with a hold timer, a shop purchase that refuses without gold, a respawn timer, Tall Tale objectives, and private instances. It has no extensions, and every scenario passes. It does not cover the core of the sea itself: the chest-to-gold trade (Sell), joining a crew (ChooseTeam), boarding and steering (EnterVehicle, DriveIntent) and the rest of the sailing loop all have no effect, and water, weather and AI sight change nothing the dry run can see. Two engine limits (voice and online saves) are partial in UE, and the shared persistent world is a build.",
+    "strengths": [
+      "Fighting and upkeep chain through the model: ActivateAbility refuses on cooldown and on the shot (costAttribute), then ability-cost spends it, then the first effect hits and zero-health kills.",
+      "Respawn with a wait: Died starts a timer for the owner, and TimerExpired spawns a controlled pirate after GameRules.respawnSeconds.",
+      "Hold-to-do actions (dig) run on the interaction timer and finish with InteractionCompleted, which the game turns into a chest.",
+      "Purchases are refused without the gold, and the shop delivers the item on Purchased.",
+      "Objectives (AdvanceObjective, CompleteObjective) and per-pair reputation (Affinity) carry a player's standing with each company.",
+      "The settings catalogue describes an online, open, shared-session game without strain; the two engine warnings are the only ones."
+    ],
+    "scenariosProve": [
+      "Four cannon volleys sink a sloop: each volley is refused while cooling down, the shot is paid by the attributes system, and the sloop despawns at zero health (sea.ship-sink).",
+      "A volley inside the reload time is refused and pays nothing.",
+      "A dig takes four seconds of holding, gives a chest, and advances the Tall Tale objective.",
+      "Planks repair the sloop by 50 and use one up; with no planks, the repair is refused.",
+      "A purchase is refused at 200 gold for a 1500 deed, and planks at 5 gold are delivered as an item.",
+      "A dead pirate respawns after the 15 s timer as its player's controlled character.",
+      "The third chest completes the Tall Tale, which raises the Gold Hoarders pair by 25.",
+      "CreateInstance and EnterInstance give the crew a private copy."
+    ],
+    "gaps": [
+      "Sell has no effect (shop, noeff): a chest cannot be turned into gold, so the trade loop that the game is built on is not checked. The purchase scenario proves only the spending side.",
+      "ChooseTeam has no effect: crew formation and the four-player limit are not checked. GameRules.tuning.crewLimit is named but no field or refusal reads it.",
+      "EnterVehicle, ExitVehicle and DriveIntent have no effect: boarding and steering a sloop, and the seats (VehicleState) it fills, are not checked.",
+      "Shot refill: Purchase adds an item to a container, and nothing adds to an attribute, so a bought cannonball cannot refill the sloop's shot (cannon-fire scenario).",
+      "Water and flooding: an effect with duration seconds applies once in the dry run and nothing ticks it per second, so a holed sloop that takes on water and sinks cannot be shown (the sink scenario shows hull zero only).",
+      "Affinity levels and limits: AdjustAffinity raises the value but leaves level empty (no field computes it from RelationshipDefs.levels), and dailyLimit and weeklyLimit are text that nothing enforces (reputation scenario).",
+      "Weather and time: WeatherDefs are rolled and WeatherChanged is announced, but no system reads them for wind or visibility, so storms change nothing.",
+      "AI sight and behaviour: AiDefs.senses, behaviour and schedule are text. No perception step reads them, so the skeleton fort and kraken are not checked beyond their entity rows.",
+      "Engine: voice and proximity chat are partial in UE (warning), online saves are partial (warning), and the shared persistent world needs a persistent backend that UE does not have built in (note; the world option is build)."
+    ],
+    "recommendations": [
+      "Give Sell an effect: remove the item from the container, grant ItemDefs.sellPrice times its quality multiplier in the merchant's currency, and announce Sold (the event already exists).",
+      "Give ChooseTeam a refusal when the team is full, reading a team size limit (from GameRules or a TeamDefs row), so a crew of four is checked.",
+      "Give EnterVehicle, ExitVehicle and DriveIntent effects on VehicleState (driver and passengers), refusing a full seat set; this lets a ship be a crew object in the model.",
+      "Let a purchase or a container add to an attribute of an entity (for example ShopDefs entries that refill a named attribute), so ammo can come from the shop.",
+      "Let an effect repeat each second while it runs (duration seconds, amount per second, ticked by the clock), so flooding, poison and burning can be shown and the dry run can run them.",
+      "Compute AffinityChanged.level from RelationshipDefs.levels, and let AdjustAffinity refuse past dailyLimit and weeklyLimit.",
+      "Add a perception step that reads AiDefs.senses and behaviour, or a link from Perceived to SetAiGoal in the game file, so AI sight can be checked.",
+      "Add a weather reaction: a system that reads Weather for wind or visibility, so storms change a scenario.",
+      "Add settings for crew size (1-4 per ship) and opponents (players, AI, or both); the players option has no crew size."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Shared-world pirate adventure with crewed ships (online, open-ended)",
+      "signatureMechanics": [
+        "A crew of up to four sails and fights a ship at sea, with cannons and a shared helm",
+        "Ship health that is repaired with planks and lost to cannons, and sinking at zero",
+        "Treasure found by digging and carried back to a merchant to sell for gold",
+        "Quests from trading companies that raise a player's standing with each one",
+        "A shared open world where crews meet other crews and AI enemies",
+        "A respawn at an outpost after a death"
+      ],
+      "modulesThatMatter": [
+        "online and teams (the crew, Teams and Players)",
+        "vehicles and motion (the sloop, move-physics on its profile)",
+        "combat, abilities and attributes (cannon-fire with a shot cost, cutlass-slash)",
+        "vitals and spawning (the respawn timer)",
+        "inventory, interaction and shop (dig, planks, the sloop deed)",
+        "objectives, relationships and instances (Tall Tales, reputation, private copies)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do you play with friends on one ship that you share, while other crews sail the same world?",
+        "Do you fire cannons at other ships and watch them sink?",
+        "Do you dig for treasure and sell it to a trader for gold?",
+        "Do you repair your ship with materials as it takes damage?",
+        "Do quests from trading companies raise your standing with each one?",
+        "Do you play some quests alone in a private copy of the level?",
+        "Is there no end to the game, so you keep sailing and fighting?",
+        "Do you respawn at a port when your character falls?"
+      ],
+      "missingSettings": [
+        "Crew size: how many players share one ship (1 to 4), which the players option does not say",
+        "Opponents: other players, computer enemies, or both",
+        "Voice range: proximity voice for the crew and nearby crews"
+      ]
+    }
+  },
+  "tuning": {
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "respawnSeconds": 15,
+        "seed": 0,
+        "tuning": {
+          "crewLimit": 4,
+          "cargoSeconds": 0,
+          "sinkSeconds": 0
+        }
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "pirate",
+        "startAttributes": {
+          "health": 100
+        },
+        "startAbilities": [
+          "cutlass-slash"
+        ],
+        "movementProfile": "pirate-walk",
+        "dataLifetime": "entity",
+        "bounty": 0,
+        "livesCost": 0
+      },
+      {
+        "defId": "sloop",
+        "startAttributes": {
+          "health": 300,
+          "shot": 6
+        },
+        "startAbilities": [
+          "cannon-fire"
+        ],
+        "movementProfile": "ship-sail",
+        "dataLifetime": "entity",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 300,
+          "shot": 12
+        }
+      },
+      {
+        "defId": "skeleton",
+        "startAttributes": {
+          "health": 50
+        },
+        "startAbilities": [
+          "cutlass-slash"
+        ],
+        "movementProfile": "pirate-walk",
+        "dataLifetime": "entity",
+        "bounty": 0,
+        "livesCost": 0
+      },
+      {
+        "defId": "kraken",
+        "startAttributes": {
+          "health": 2000
+        },
+        "startAbilities": [
+          "tentacle-slam"
+        ],
+        "movementProfile": "kraken-swim",
+        "dataLifetime": "entity",
+        "bounty": 0,
+        "livesCost": 0,
+        "maxAttributes": {
+          "health": 2000
+        }
+      },
+      {
+        "defId": "dig-spot",
+        "startAttributes": {},
+        "dataLifetime": "entity"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 1000,
+        "default": 100,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "shot",
+        "min": 0,
+        "max": 12,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "sword-slash",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 25,
+        "amountMax": 35
+      },
+      {
+        "effectId": "cannonball",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 75,
+        "amountMax": 75
+      },
+      {
+        "effectId": "tentacle-slam",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 120,
+        "amountMax": 160
+      },
+      {
+        "effectId": "ship-repair",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 50,
+        "amountMax": 50
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "cutlass-slash",
+        "cost": 0,
+        "cooldown": 0.8,
+        "effects": [
+          "sword-slash"
+        ],
+        "targets": "enemy within 2 m"
+      },
+      {
+        "abilityId": "cannon-fire",
+        "cost": 1,
+        "cooldown": 2,
+        "effects": [
+          "cannonball"
+        ],
+        "costAttribute": "shot",
+        "targets": "enemy ship within 300 m"
+      },
+      {
+        "abilityId": "tentacle-slam",
+        "cost": 0,
+        "cooldown": 6,
+        "effects": [
+          "tentacle-slam"
+        ],
+        "targets": "ship within 40 m"
+      }
+    ],
+    "WeaponDefs": [
+      {
+        "weaponId": "cutlass",
+        "ability": "cutlass-slash",
+        "damageEffect": "sword-slash",
+        "range": 2
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "treasure-chest",
+        "stack": 10,
+        "sellPrice": 150
+      },
+      {
+        "itemId": "planks",
+        "stack": 20,
+        "useEffect": "ship-repair",
+        "consumedOnUse": true,
+        "price": 5
+      },
+      {
+        "itemId": "sloop-deed",
+        "stack": 1,
+        "price": 1500
+      }
+    ],
+    "LootTables": [
+      {
+        "tableId": "skeleton-loot",
+        "entries": [
+          {
+            "itemId": "treasure-chest",
+            "weight": 1,
+            "chance": 0.5,
+            "min": 1,
+            "max": 1
+          }
+        ]
+      }
+    ],
+    "VehicleDefs": [
+      {
+        "vehicleId": "sloop",
+        "seats": 4,
+        "handling": "sails and helm; the engine vehicle physics take DriveIntent"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "pirate-walk",
+        "rule": "move-character",
+        "speed": 4.5,
+        "accel": 20,
+        "jump": 1.2,
+        "coyoteMs": 100,
+        "bufferMs": 120,
+        "tuning": {
+          "turnRate": 360
+        }
+      },
+      {
+        "profileId": "ship-sail",
+        "rule": "move-physics",
+        "speed": 9,
+        "accel": 2,
+        "tuning": {
+          "turnRate": 12
+        }
+      },
+      {
+        "profileId": "kraken-swim",
+        "rule": "move-physics",
+        "speed": 6,
+        "accel": 1.5,
+        "tuning": {
+          "turnRate": 8
+        }
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 0,
+        "max": 1000000,
+        "keptAcross": "saved"
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "buy-planks",
+        "sells": "planks",
+        "price": {
+          "amount": 5,
+          "currency": "gold"
+        },
+        "stock": 40,
+        "restocks": "never",
+        "kind": "item"
+      },
+      {
+        "offerId": "buy-sloop",
+        "sells": "sloop-deed",
+        "price": {
+          "amount": 1500,
+          "currency": "gold"
+        },
+        "stock": 5,
+        "restocks": "never",
+        "kind": "item"
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "tt-chests",
+        "counts": "treasure chests added to the player",
+        "required": 3,
+        "perPlayer": true,
+        "reward": "25 reputation with the Gold Hoarders",
+        "lists": [
+          "tall-tale"
+        ],
+        "total": false
+      }
+    ],
+    "RelationshipDefs": [
+      {
+        "with": "gold-hoarders",
+        "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+        "gifts": "loved: gold; liked: planks",
+        "dailyLimit": 2,
+        "weeklyLimit": 10,
+        "decay": 0,
+        "birthday": ""
+      },
+      {
+        "with": "merchant-alliance",
+        "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+        "gifts": "loved: gold; liked: planks",
+        "dailyLimit": 2,
+        "weeklyLimit": 10,
+        "decay": 0,
+        "birthday": ""
+      },
+      {
+        "with": "order-of-souls",
+        "levels": "0 Stranger, 50 Known, 150 Trusted, 400 Honoured",
+        "gifts": "loved: gold; liked: planks",
+        "dailyLimit": 2,
+        "weeklyLimit": 10,
+        "decay": 0,
+        "birthday": ""
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "dig-spot",
+        "holdSeconds": 4,
+        "players": 1,
+        "range": 2,
+        "result": "AddItem"
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "skeleton",
+        "behaviour": "guards its fort; attacks a crew or ship in sight",
+        "senses": "sight 25 m",
+        "abilities": [
+          "cutlass-slash"
+        ],
+        "schedule": "on guard in the fort"
+      },
+      {
+        "aiId": "kraken",
+        "behaviour": "roams the open sea; grabs and sinks a ship it reaches",
+        "senses": "sense 150 m",
+        "abilities": [
+          "tentacle-slam"
+        ],
+        "schedule": "roams the deep"
+      }
+    ],
+    "WeatherDefs": [
+      {
+        "season": "all",
+        "kinds": [
+          {
+            "kind": "clear",
+            "weight": 6
+          },
+          {
+            "kind": "storm",
+            "weight": 2
+          },
+          {
+            "kind": "fog",
+            "weight": 2
+          }
+        ],
+        "forcedDays": ""
+      }
+    ],
+    "LevelDefs": [
+      {
+        "levelId": "tall-tale-1",
+        "map": "skeleton-fort",
+        "next": "",
+        "rewardPool": "tall-tale-rewards",
+        "rulesOverride": "",
+        "encounter": "",
+        "tags": [
+          "tall-tale"
+        ]
+      }
+    ]
+  },
+  "tuningNote": "Designed to fit the game as it is known from public descriptions, not the game's published numbers: ship health and cannon damage, the cannon's shot and reload, the 15 s respawn, the 4 s dig, the 1500 gold sloop deed, the 5 gold plank and the chest sale value are designed for the game's pace. Seconds for times, metres for ranges and speeds, gold for prices.",
+  "tuningGaps": [
+    "Ship flooding and bailing: water rises while a sloop is holed and falls when the crew bails. No model field is a per-second effect that the dry run ticks, and nothing reads a rising water level.",
+    "Ammo purchase: a cannonball bought at an outpost should refill the ship's shot attribute. Purchase adds an item to a container, not to an attribute, so the refill is not modelled.",
+    "Sell: the merchant buys a chest for gold. Sell has no effect in v1.2.",
+    "Sloop boarding and driving: EnterVehicle and DriveIntent have no effect.",
+    "Crew size: teams-chosen does not read a per-team limit; GameRules.tuning.crewLimit is named but nothing reads it."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do voice and proximity chat you control (needed by Chat and pings). Check the limits before building.",
+        "ids": [
+          "voice-chat"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine can only partly do saves kept online across devices (needed by the saving setting (On the server, all the time)). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "modules",
+        "text": "Physical world is switched on because Spawning needs it.",
+        "ids": [
+          "space"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TeamChanged (from Teams).",
+        "ids": [
+          "teams",
+          "TeamChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TriggerExited (from Physical world).",
+        "ids": [
+          "space",
+          "TriggerExited"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeAdvanced (from Calendar).",
+        "ids": [
+          "calendar",
+          "TimeAdvanced"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to LivesOut (from Health and death).",
+        "ids": [
+          "vitals",
+          "LivesOut"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PickupSpawned (from Pickups and loot).",
+        "ids": [
+          "pickups",
+          "PickupSpawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceCreated (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceCreated"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceEntered (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceEntered"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to InstanceClosed (from Instances).",
+        "ids": [
+          "instances",
+          "InstanceClosed"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unreal Engine has no built-in persistent server world and database; Forge's adapter has to provide it (needed by the world lifetime setting (One shared world that keeps going)).",
+        "ids": [
+          "persistent-backend"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "teams",
+      "spawning",
+      "communication",
+      "relationships",
+      "space",
+      "interaction",
+      "levels",
+      "vehicles",
+      "weather",
+      "calendar",
+      "motion",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "objectives",
+      "instances"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "teams",
+      "spawning",
+      "communication",
+      "space",
+      "interaction",
+      "levels",
+      "vehicles",
+      "calendar",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "ai",
+      "inventory",
+      "pickups",
+      "economy",
+      "shop",
+      "objectives",
+      "motion",
+      "relationships",
+      "weather",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "instances"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "voice-chat",
+        "name": "Voice and proximity chat you control",
+        "by": "Chat and pings",
+        "support": "partial"
+      },
+      {
+        "id": "text-input",
+        "name": "Typing free text",
+        "by": "Chat and pings",
+        "support": "yes"
+      },
+      {
+        "id": "vehicle-physics",
+        "name": "Drivable vehicle physics",
+        "by": "Vehicles",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "yes"
+      },
+      {
+        "id": "runtime-spawn",
+        "name": "Spawning things while playing",
+        "by": "Pickups and loot",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "the saving setting (On the server, all the time)",
+        "support": "partial"
+      },
+      {
+        "id": "persistent-backend",
+        "name": "Persistent server world and database",
+        "by": "the world lifetime setting (One shared world that keeps going)",
+        "support": "build"
+      },
+      {
+        "id": "hidden-info",
+        "name": "Data only one player may see",
+        "by": "ChatLog (seen by a group only)",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 36,
+    "totalSystems": 81,
+    "usedPercent": 44,
+    "usedModules": 23,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Four cannon volleys sink an enemy sloop: 75 damage each against 300 health, one shot paid per volley (ability-cost), the cooldown waited out between volleys, and the sloop despawns when it dies",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "sloop-p1",
+              "abilityId": "cannon-fire",
+              "target": "sloop-e1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "sea.cannon-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "cannonball",
+              "target": "sloop-e1",
+              "source": "sloop-p1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "sloop-p1",
+              "attribute": "shot",
+              "by": -1,
+              "source": "cannon-fire"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "sloop-p1",
+              "abilityId": "cannon-fire",
+              "target": "sloop-e1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "sea.cannon-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "cannonball",
+              "target": "sloop-e1",
+              "source": "sloop-p1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "sloop-p1",
+              "attribute": "shot",
+              "by": -1,
+              "source": "cannon-fire"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "sloop-p1",
+              "abilityId": "cannon-fire",
+              "target": "sloop-e1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "sea.cannon-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "cannonball",
+              "target": "sloop-e1",
+              "source": "sloop-p1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "sloop-p1",
+              "attribute": "shot",
+              "by": -1,
+              "source": "cannon-fire"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "sloop-p1",
+              "abilityId": "cannon-fire",
+              "target": "sloop-e1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "sea.cannon-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "cannonball",
+              "target": "sloop-e1",
+              "source": "sloop-p1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "sloop-p1",
+              "attribute": "shot",
+              "by": -1,
+              "source": "cannon-fire"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "sloop-e1",
+              "cause": "health",
+              "by": "sloop-p1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "sea.ship-sink",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "sloop-e1"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "Died",
+          "EntityDespawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A volley inside the reload time is refused: the cooldown (GrantedAbilities.cooldownEndsAt) is still running, so the second ActivateAbility changes nothing and pays no shot",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "sloop-p1",
+              "abilityId": "cannon-fire",
+              "target": "sloop-e1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "sea.cannon-hit",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "cannonball",
+              "target": "sloop-e1",
+              "source": "sloop-p1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "sloop-p1",
+              "attribute": "shot",
+              "by": -1,
+              "source": "cannon-fire"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "sloop-p1",
+              "abilityId": "cannon-fire",
+              "target": "sloop-e1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A dig takes four seconds of holding Interact; the finished dig gives the digger a treasure chest, and the chest counts towards the Tall Tale objective (ItemAdded, AdvanceObjective)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "dig-1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "interaction.held-done",
+            "send": "CompleteInteraction",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "dig-1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "sea.dig-reward",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "treasure-chest",
+              "count": 1,
+              "containerId": "p1"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "sea.chest-count",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "tt-chests",
+              "playerId": "p1",
+              "amount": 1
+            },
+            "on": "ItemAdded"
+          }
+        ],
+        "events": [
+          "Interacted",
+          "TimerExpired",
+          "InteractionCompleted",
+          "ItemAdded",
+          "ObjectiveUpdated"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Planks repair the sloop: UseItem spends one plank (consumedOnUse), the inventory applies ship-repair to the sloop (+50 health), and the sloop goes from 150 to 200",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "planks",
+              "target": "sloop-p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.use-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "ship-repair",
+              "target": "sloop-p1",
+              "source": "planks"
+            },
+            "on": "ItemUsed"
+          }
+        ],
+        "events": [
+          "ItemUsed",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Refused: a plank repair with no planks in the hold changes nothing, and no ship-repair effect runs",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "planks",
+              "target": "sloop-p1"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Shop: a sloop deed at 1500 gold is refused with 200 gold in the wallet; planks at 5 gold go through (CurrencyChanged, Purchased, and the shop delivers the planks as an item)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "buy-sloop"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "buy-planks"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-item",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "planks",
+              "count": 1
+            },
+            "on": "Purchased"
+          }
+        ],
+        "events": [
+          "CurrencyChanged",
+          "Purchased",
+          "ItemAdded"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A pirate who falls respawns: Died starts the respawn timer for its player, 15 seconds pass, and a new pirate spawns at the outpost and is the player's character",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Kill",
+            "fields": {
+              "entityId": "pirate-p1",
+              "cause": "cutlass",
+              "by": "skeleton-1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "sea.crew-down",
+            "send": "StartTimer",
+            "fields": {
+              "name": "respawn",
+              "for": "p1",
+              "seconds": 15,
+              "data": "pirate-p1"
+            },
+            "on": "Died"
+          },
+          {
+            "link": "sea.crew-respawn",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "pirate",
+              "at": "outpost-1",
+              "controlled": true,
+              "owner": "p1"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "Died",
+          "TimerExpired",
+          "EntitySpawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A Tall Tale finishes: the third chest completes the objective (CompleteObjective), which raises the crew's reputation with the Gold Hoarders by 25 (AdjustAffinity, AffinityChanged)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "AddItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "treasure-chest",
+              "count": 1
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "sea.chest-count",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "tt-chests",
+              "playerId": "p1",
+              "amount": 1
+            },
+            "on": "ItemAdded"
+          },
+          {
+            "link": "sea.objective-done",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "tt-chests",
+              "playerId": "p1"
+            },
+            "on": "ObjectiveUpdated"
+          },
+          {
+            "link": "sea.reputation",
+            "send": "AdjustAffinity",
+            "fields": {
+              "b": "gold-hoarders",
+              "amount": 25,
+              "reason": "tall tale: chests delivered",
+              "a": "p1"
+            },
+            "on": "ObjectiveCompleted"
+          }
+        ],
+        "events": [
+          "ItemAdded",
+          "ObjectiveUpdated",
+          "ObjectiveCompleted",
+          "AffinityChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "A crew opens a Tall Tale in its own copy: CreateInstance makes a private copy of the level for the crew, and a player enters it (InstanceCreated, InstanceEntered)",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "CreateInstance",
+            "fields": {
+              "levelId": "tall-tale-1",
+              "group": "crew-1",
+              "difficulty": "normal"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "EnterInstance",
+            "fields": {
+              "playerId": "p1",
+              "instanceId": "inst#1"
+            },
+            "on": "(scenario)"
+          }
+        ],
+        "events": [
+          "InstanceCreated",
+          "InstanceEntered"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}

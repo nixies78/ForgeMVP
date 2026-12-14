@@ -1,0 +1,6226 @@
+{
+  "id": "disco-elysium",
+  "name": "Disco Elysium",
+  "type": "Narrative RPG: dialogue and skill checks, no combat",
+  "preset": "adventure_rpg",
+  "engine": "godot",
+  "players": "1",
+  "round": 2,
+  "laidOutBy": {
+    "model": "Claude",
+    "via": "Claude Code subagent"
+  },
+  "summary": "An amnesiac detective solves a hanging over a few in-game days by talking: every response can roll 2d6 + one of 24 skills (white checks retry once the skill rises, red checks once), passive checks let skills notice things, thoughts research in a cabinet over narrative time, clothes and pills shift skills, Health and Morale can kill, and saved world flags decide what anyone says.",
+  "modules": [
+    "dialogue",
+    "checks",
+    "relationships",
+    "attributes",
+    "vitals",
+    "inventory",
+    "economy",
+    "shop",
+    "calendar",
+    "space",
+    "motion",
+    "interaction",
+    "zones",
+    "ai",
+    "pathfinding",
+    "objectives",
+    "mystery",
+    "tallies",
+    "offers",
+    "triggers",
+    "win"
+  ],
+  "strategies": [
+    "calc-add-multiply",
+    "move-character",
+    "win-conditions"
+  ],
+  "ruleSettings": {
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "harry",
+          "result": "win",
+          "reads": [
+            "Guesses",
+            "Secret"
+          ],
+          "when": "count(where(Guesses, 'guess', Secret.answer)) > 0",
+          "reason": "the case is solved"
+        },
+        {
+          "side": "harry",
+          "result": "lose",
+          "reads": [
+            "LifeState",
+            "Players"
+          ],
+          "when": "count(whereIn(where(LifeState, 'alive', false), 'entityId', Players.entityId)) > 0",
+          "reason": "Harry dies"
+        }
+      ]
+    }
+  },
+  "lifetimes": {
+    "AttributeState": "saved",
+    "ActiveEffects": "saved",
+    "Inventories": "saved",
+    "Wallets": "saved",
+    "Calendar": "saved",
+    "ObjectiveState": "saved",
+    "Tallies": "saved",
+    "Conversations": "saved",
+    "EntityRegistry": "saved"
+  },
+  "needs": [],
+  "tags": {},
+  "links": [
+    {
+      "id": "talk-opens-dialogue",
+      "on": "InteractionCompleted",
+      "send": "StartDialogue",
+      "if": {
+        "reads": [
+          "DialogueDefs"
+        ],
+        "test": "exists(DialogueDefs[event.defId + '-hub'])"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "nodeId": "event.defId + '-hub'"
+      },
+      "copy": false
+    },
+    {
+      "id": "allowed-chooses",
+      "on": "ResponseAllowed",
+      "send": "ChooseLine",
+      "map": {
+        "playerId": "event.playerId",
+        "choice": "event.choice"
+      },
+      "copy": false
+    },
+    {
+      "id": "check-branches",
+      "on": "CheckRolled",
+      "send": "StartDialogue",
+      "order": 1,
+      "let": {
+        "node": "default(if(event.passed, CheckBranches[event.checkId].onPass, CheckBranches[event.checkId].onFail), '')"
+      },
+      "if": {
+        "reads": [
+          "CheckBranches"
+        ],
+        "test": "event.kind != 'passive' and node != ''"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "nodeId": "node"
+      },
+      "copy": false
+    },
+    {
+      "id": "check-pass-flag",
+      "on": "CheckRolled",
+      "send": "SetWorldFlag",
+      "order": 2,
+      "if": {
+        "reads": [],
+        "test": "event.passed"
+      },
+      "map": {
+        "flag": "'check:' + event.checkId"
+      },
+      "set": {
+        "value": true
+      },
+      "copy": false
+    },
+    {
+      "id": "check-fail-hurts",
+      "on": "CheckRolled",
+      "send": "ApplyEffect",
+      "order": 3,
+      "if": {
+        "reads": [
+          "CheckBranches"
+        ],
+        "test": "not event.passed and default(CheckBranches[event.checkId].failEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "CheckBranches[event.checkId].failEffect",
+        "target": "Players[event.playerId].entityId",
+        "source": "event.checkId"
+      },
+      "copy": false
+    },
+    {
+      "id": "passive-checks",
+      "on": "DialogueLine",
+      "send": "RollCheck",
+      "forEach": "CheckBranches",
+      "if": {
+        "reads": [
+          "CheckBranches",
+          "CheckDefs",
+          "CheckState"
+        ],
+        "test": "default(CheckDefs[row.checkId].kind, '') == 'passive' and default(row.atNode, '') == event.nodeId and not default(CheckState[event.playerId][row.checkId].passed, false)"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "checkId": "row.checkId"
+      },
+      "set": {
+        "bonus": 6
+      },
+      "copy": false
+    },
+    {
+      "id": "thoughts-finish-on-time",
+      "on": "TimeAdvanced",
+      "send": "CompleteThought",
+      "forEach": "ThoughtCabinet",
+      "if": {
+        "reads": [
+          "ThoughtCabinet",
+          "Calendar"
+        ],
+        "test": "row.state == 'researching' and row.doneAt <= Calendar.day * 24 + Calendar.timeOfDay"
+      },
+      "map": {
+        "playerId": "row.playerId",
+        "thoughtId": "row.thoughtId"
+      },
+      "copy": false
+    },
+    {
+      "id": "thoughts-finish-on-day",
+      "on": "DayStarted",
+      "send": "CompleteThought",
+      "forEach": "ThoughtCabinet",
+      "if": {
+        "reads": [
+          "ThoughtCabinet",
+          "Calendar"
+        ],
+        "test": "row.state == 'researching' and row.doneAt <= Calendar.day * 24 + Calendar.timeOfDay"
+      },
+      "map": {
+        "playerId": "row.playerId",
+        "thoughtId": "row.thoughtId"
+      },
+      "copy": false
+    },
+    {
+      "id": "thought-research-penalty",
+      "on": "ThoughtResearchStarted",
+      "send": "ApplyEffect",
+      "if": {
+        "reads": [
+          "ThoughtDefs"
+        ],
+        "test": "default(ThoughtDefs[event.thoughtId].researchEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "ThoughtDefs[event.thoughtId].researchEffect",
+        "target": "Players[event.playerId].entityId",
+        "source": "event.thoughtId"
+      },
+      "copy": false
+    },
+    {
+      "id": "thought-penalty-off",
+      "on": "ThoughtInternalised",
+      "send": "RemoveEffect",
+      "order": 1,
+      "if": {
+        "reads": [
+          "ThoughtDefs"
+        ],
+        "test": "default(ThoughtDefs[event.thoughtId].researchEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "ThoughtDefs[event.thoughtId].researchEffect",
+        "target": "Players[event.playerId].entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "thought-bonus",
+      "on": "ThoughtInternalised",
+      "send": "ApplyEffect",
+      "order": 2,
+      "if": {
+        "reads": [
+          "ThoughtDefs"
+        ],
+        "test": "default(ThoughtDefs[event.thoughtId].completeEffect, '') != ''"
+      },
+      "map": {
+        "effectId": "ThoughtDefs[event.thoughtId].completeEffect",
+        "target": "Players[event.playerId].entityId",
+        "source": "event.thoughtId"
+      },
+      "copy": false
+    },
+    {
+      "id": "forget-removes",
+      "on": "ThoughtForgotten",
+      "send": "RemoveEffect",
+      "let": {
+        "eff": "default(if(event.was == 'researching', ThoughtDefs[event.thoughtId].researchEffect, ThoughtDefs[event.thoughtId].completeEffect), '')"
+      },
+      "if": {
+        "reads": [
+          "ThoughtDefs"
+        ],
+        "test": "eff != ''"
+      },
+      "map": {
+        "effectId": "eff",
+        "target": "Players[event.playerId].entityId"
+      },
+      "copy": false
+    },
+    {
+      "id": "clue-flag-reveals",
+      "on": "WorldFlagChanged",
+      "send": "RevealClue",
+      "order": 1,
+      "if": {
+        "reads": [
+          "Secret"
+        ],
+        "test": "startsWith(event.flag, 'clue:') and event.value == true and has(Secret.clues, event.flag)"
+      },
+      "map": {
+        "clueId": "event.flag"
+      },
+      "set": {
+        "by": "dialogue"
+      },
+      "copy": false
+    },
+    {
+      "id": "task-flag-completes",
+      "on": "WorldFlagChanged",
+      "send": "CompleteObjective",
+      "order": 2,
+      "forEach": "ObjectiveDefs",
+      "if": {
+        "reads": [
+          "ObjectiveDefs",
+          "Players"
+        ],
+        "test": "event.value == true and row.counts.event == 'WorldFlagChanged' and row.counts.target == event.flag"
+      },
+      "map": {
+        "objectiveId": "row.objectiveId",
+        "playerId": "first(Players.playerId)"
+      },
+      "copy": false
+    },
+    {
+      "id": "task-gives-xp",
+      "on": "ObjectiveCompleted",
+      "send": "AddTally",
+      "if": {
+        "reads": [
+          "ObjectiveDefs"
+        ],
+        "test": "default(ObjectiveDefs[event.objectiveId].reward, 0) > 0"
+      },
+      "map": {
+        "for": "event.playerId",
+        "amount": "ObjectiveDefs[event.objectiveId].reward"
+      },
+      "set": {
+        "name": "xp"
+      },
+      "copy": false
+    },
+    {
+      "id": "level-up-offers-skill",
+      "on": "TallyChanged",
+      "send": "MakeOffer",
+      "if": {
+        "reads": [
+          "GameRules"
+        ],
+        "test": "event.name == 'xp' and floor(event.value / default(GameRules.tuning.xpPerLevel, 100)) > floor(event.previous / default(GameRules.tuning.xpPerLevel, 100))"
+      },
+      "map": {
+        "playerId": "event.for"
+      },
+      "set": {
+        "poolId": "raise-skill",
+        "count": 24
+      },
+      "copy": false
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "White check through the model's checks: PickResponse grab-tie passes the gate and ChooseLine announces LineChosen with checkId fan-tie and 2 minutes; checks.line-check rolls 2d6 (4+2) + Savoir Faire 1 = 7 against Easy 8 and fails; the check choice has no next, so the conversation ends (DialogueEnded) before check-branches opens fan-fail, and the fall costs 1 Health. The gate refuses try-again while the skill is unchanged; wearing the gloves (a reverting effect from the item trigger) raises Savoir Faire to 2, the retry passes (8), opens fan-got-tie, sets the world flag check:fan-tie and the node gives the necktie; a direct third roll is refused (passed); taking the gloves off removes the effect and Savoir Faire goes back to 1. Two choices move the narrative clock 4 minutes.",
+      "random": 0.6,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Harry",
+            "entityId": "harry"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "harry",
+            "defId": "harry",
+            "owner": "p1",
+            "location": "whirling"
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "seed": 1971,
+            "tuning": {
+              "thoughtSlots": 3,
+              "xpPerLevel": 100
+            }
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "",
+            "timeOfDay": 8,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "Conversations": [
+          {
+            "playerId": "p1",
+            "nodeId": "fan-hub",
+            "history": [
+              "fan-hub"
+            ]
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "fan-hub",
+            "speaker": "necktie",
+            "line": "The necktie hangs from the ceiling fan, turning slowly.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "grab-tie",
+                "checkId": "fan-tie",
+                "minutes": 2
+              },
+              {
+                "choiceId": "leave-tie",
+                "next": "room-hub",
+                "minutes": 2
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "fan-fail",
+            "speaker": "savoir-faire",
+            "line": "You jump, miss and land on the floor with a crack.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "try-again",
+                "checkId": "fan-tie",
+                "minutes": 2
+              },
+              {
+                "choiceId": "give-up",
+                "next": "room-hub",
+                "minutes": 2
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "fan-got-tie",
+            "speaker": "necktie",
+            "line": "Got it. The tie wraps itself around your hand like an old friend.",
+            "priority": 1,
+            "sends": [
+              {
+                "send": "AddItem",
+                "map": {
+                  "containerId": "holder"
+                },
+                "set": {
+                  "itemId": "horrific-necktie",
+                  "count": 1
+                },
+                "copy": false
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "room-hub",
+            "speaker": "narrator",
+            "line": "The room. Your room, apparently.",
+            "priority": 1,
+            "minutes": 2
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "fan-tie",
+            "skill": "savoir-faire",
+            "difficulty": 8,
+            "kind": "white",
+            "dice": 2,
+            "sides": 6,
+            "critOn": {
+              "pass": 12,
+              "fail": 2
+            }
+          }
+        ],
+        "CheckBranches": [
+          {
+            "checkId": "fan-tie",
+            "onPass": "fan-got-tie",
+            "onFail": "fan-fail",
+            "failEffect": "fall-hurts"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "fall-hurts",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1,
+            "cue": "health-loss"
+          },
+          {
+            "effectId": "gloves",
+            "duration": "forever",
+            "attribute": "savoir-faire",
+            "attributeChange": "add",
+            "amount": 1,
+            "reverts": true
+          },
+          {
+            "effectId": "necktie",
+            "duration": "forever",
+            "attribute": "electrochemistry",
+            "attributeChange": "add",
+            "amount": 1,
+            "reverts": true
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 20,
+            "default": 3,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "savoir-faire",
+            "min": 0,
+            "max": 20,
+            "default": 1,
+            "atZero": "none"
+          },
+          {
+            "attribute": "electrochemistry",
+            "min": 0,
+            "max": 20,
+            "default": 1,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "harry",
+            "attribute": "health",
+            "base": 3,
+            "current": 3
+          },
+          {
+            "entityId": "harry",
+            "attribute": "savoir-faire",
+            "base": 1,
+            "current": 1
+          },
+          {
+            "entityId": "harry",
+            "attribute": "electrochemistry",
+            "base": 2,
+            "current": 2
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "gloves",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "containerId": "harry",
+            "slots": []
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "gloves",
+            "stack": 1,
+            "price": 0,
+            "sellPrice": 5,
+            "triggers": [
+              {
+                "on": "ItemsTransferred",
+                "match": "event.itemId == def.itemId and event.to == holder and has(Players.entityId, holder)",
+                "send": "ApplyEffect",
+                "map": {
+                  "target": "holder"
+                },
+                "set": {
+                  "effectId": "gloves",
+                  "source": "gloves"
+                }
+              },
+              {
+                "on": "ItemsTransferred",
+                "match": "event.itemId == def.itemId and event.to == holder and has(Players.playerId, holder) and has(Players.entityId, event.from)",
+                "send": "RemoveEffect",
+                "map": {
+                  "target": "Players[holder].entityId"
+                },
+                "set": {
+                  "effectId": "gloves"
+                }
+              }
+            ]
+          },
+          {
+            "itemId": "horrific-necktie",
+            "stack": 1,
+            "price": 0,
+            "sellPrice": 0,
+            "triggers": [
+              {
+                "on": "ItemsTransferred",
+                "match": "event.itemId == def.itemId and event.to == holder and has(Players.entityId, holder)",
+                "send": "ApplyEffect",
+                "map": {
+                  "target": "holder"
+                },
+                "set": {
+                  "effectId": "necktie",
+                  "source": "horrific-necktie"
+                }
+              },
+              {
+                "on": "ItemsTransferred",
+                "match": "event.itemId == def.itemId and event.to == holder and has(Players.playerId, holder) and has(Players.entityId, event.from)",
+                "send": "RemoveEffect",
+                "map": {
+                  "target": "Players[holder].entityId"
+                },
+                "set": {
+                  "effectId": "necktie"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PickResponse",
+          "fields": {
+            "playerId": "p1",
+            "choice": "grab-tie"
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "playerId": "p1",
+            "choice": "try-again"
+          }
+        },
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "p1",
+                "to": "harry",
+                "itemId": "gloves",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "playerId": "p1",
+            "choice": "try-again"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "fan-tie"
+          }
+        },
+        {
+          "send": "TransferItems",
+          "fields": {
+            "moves": [
+              {
+                "from": "harry",
+                "to": "p1",
+                "itemId": "gloves",
+                "count": 1
+              }
+            ]
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PickResponse",
+          "fields": {
+            "choice": "grab-tie"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "playerId": "p1",
+            "choice": "grab-tie"
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 2
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "fan-tie"
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "fan-fail"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "fall-hurts",
+            "target": "harry"
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "choice": "try-again"
+          },
+          "refused": true
+        },
+        {
+          "send": "TransferItems"
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "gloves",
+            "target": "harry"
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "choice": "try-again"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "choice": "try-again"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "fan-tie"
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "fan-got-tie"
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "check:fan-tie",
+            "value": true
+          }
+        },
+        {
+          "send": "AddItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "horrific-necktie"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "fan-tie"
+          },
+          "refused": true
+        },
+        {
+          "send": "TransferItems"
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "gloves",
+            "target": "harry"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "LineChosen",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "fan-hub",
+            "choice": "grab-tie",
+            "checkId": "fan-tie",
+            "minutes": 2
+          }
+        },
+        {
+          "id": "DialogueEnded",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "fan-hub"
+          }
+        },
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "checkId": "fan-tie",
+            "natural": 6,
+            "total": 7,
+            "difficulty": 8,
+            "passed": false,
+            "kind": "white"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "fan-fail"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "harry",
+            "attribute": "health",
+            "from": 3,
+            "to": 2
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "harry",
+            "attribute": "savoir-faire",
+            "from": 1,
+            "to": 2
+          }
+        },
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "checkId": "fan-tie",
+            "natural": 6,
+            "total": 8,
+            "passed": true
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "fan-got-tie"
+          }
+        },
+        {
+          "id": "WorldFlagChanged",
+          "payload": {
+            "flag": "check:fan-tie",
+            "value": true
+          }
+        },
+        {
+          "id": "ItemAdded",
+          "payload": {
+            "itemId": "horrific-necktie",
+            "count": 1
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "harry",
+            "attribute": "savoir-faire",
+            "from": 2,
+            "to": 1
+          }
+        },
+        {
+          "id": "EffectRemoved",
+          "payload": {
+            "effectId": "gloves",
+            "target": "harry"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['harry']['health'].current == 2",
+        "AttributeState['harry']['savoir-faire'].current == 1",
+        "CheckState['p1']['fan-tie'].passed == true and CheckState['p1']['fan-tie'].attempts == 2 and CheckState['p1']['fan-tie'].skillAtLastTry == 2",
+        "WorldFlags['check:fan-tie'].value == true",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'horrific-necktie').count) == 1",
+        "not exists(ActiveEffects['gloves']['harry'])",
+        "Conversations['p1'].nodeId == 'fan-got-tie'",
+        "abs(Calendar.timeOfDay - 8.066666666666666) < 0.001"
+      ]
+    },
+    {
+      "name": "Red check, locked for good, and the situational modifier the model drops: PickResponse shut-up-cuno sends ChooseLine with checkId cuno-authority; checks.line-check rolls 2d6 (3+1) + Authority 2 = 6 against Challenging 12. The world flag knows-cuno-dad is set and CheckDefs.modifiers would add 2, but the module's reaction sends no bonus, so the total stays 6 (a gap). The fail opens cuno-laughs and Morale drops 4 to 3; pep pills raise Authority to 4, but the gate refuses try-cuno-again and a direct RollCheck is refused: a red check is tried once, whatever the skill.",
+      "random": 0.5,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Harry",
+            "entityId": "harry"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "harry",
+            "defId": "harry",
+            "owner": "p1",
+            "location": "whirling"
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "seed": 1971,
+            "tuning": {
+              "thoughtSlots": 3,
+              "xpPerLevel": 100
+            }
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "",
+            "timeOfDay": 13,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "Conversations": [
+          {
+            "playerId": "p1",
+            "nodeId": "cuno-hub",
+            "history": [
+              "yard-hub",
+              "cuno-hub"
+            ]
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "cuno-hub",
+            "speaker": "cuno",
+            "line": "Cuno doesn't care about pigs.",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "shut-up-cuno",
+                "checkId": "cuno-authority",
+                "minutes": 2
+              },
+              {
+                "choiceId": "walk-away",
+                "next": "yard-hub",
+                "minutes": 2
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "cuno-cowed",
+            "speaker": "cuno",
+            "line": "...fine.",
+            "priority": 1,
+            "sends": [
+              {
+                "send": "AdjustAffinity",
+                "map": {
+                  "a": "holder"
+                },
+                "set": {
+                  "b": "kim",
+                  "amount": 1,
+                  "reason": "cuno"
+                },
+                "copy": false
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "cuno-laughs",
+            "speaker": "cuno",
+            "line": "Cuno laughs at you. Cunoesse laughs too.",
+            "priority": 1,
+            "minutes": 2,
+            "choices": [
+              {
+                "choiceId": "try-cuno-again",
+                "checkId": "cuno-authority",
+                "minutes": 2
+              },
+              {
+                "choiceId": "walk-away",
+                "next": "yard-hub",
+                "minutes": 2
+              }
+            ]
+          },
+          {
+            "nodeId": "yard-hub",
+            "speaker": "narrator",
+            "line": "The yard. A body hangs from the tree.",
+            "priority": 1,
+            "minutes": 2
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "cuno-authority",
+            "skill": "authority",
+            "difficulty": 12,
+            "kind": "red",
+            "dice": 2,
+            "sides": 6,
+            "critOn": {
+              "pass": 12,
+              "fail": 2
+            }
+          }
+        ],
+        "CheckBranches": [
+          {
+            "checkId": "cuno-authority",
+            "onPass": "cuno-cowed",
+            "onFail": "cuno-laughs",
+            "failEffect": "cuno-shame",
+            "modifiers": [
+              {
+                "flag": "knows-cuno-dad",
+                "amount": 2
+              },
+              {
+                "flag": "kim-backs-you",
+                "amount": 1
+              }
+            ]
+          }
+        ],
+        "WorldFlags": [
+          {
+            "flag": "knows-cuno-dad",
+            "value": true,
+            "setAt": 0
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "cuno-shame",
+            "duration": "instant",
+            "attribute": "morale",
+            "attributeChange": "subtract",
+            "amount": 1,
+            "cue": "morale-loss"
+          },
+          {
+            "effectId": "pep-buzz",
+            "duration": "instant",
+            "attribute": "authority",
+            "attributeChange": "add",
+            "amount": 2
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "morale",
+            "min": 0,
+            "max": 20,
+            "default": 4,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "authority",
+            "min": 0,
+            "max": 20,
+            "default": 1,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "harry",
+            "attribute": "morale",
+            "base": 4,
+            "current": 4
+          },
+          {
+            "entityId": "harry",
+            "attribute": "authority",
+            "base": 2,
+            "current": 2
+          }
+        ],
+        "Inventories": [
+          {
+            "containerId": "p1",
+            "slots": [
+              {
+                "itemId": "pep-pills",
+                "count": 2
+              }
+            ]
+          }
+        ],
+        "ItemDefs": [
+          {
+            "itemId": "pep-pills",
+            "stack": 10,
+            "useEffect": "pep-buzz",
+            "consumedOnUse": true,
+            "price": 8,
+            "sellPrice": 2
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PickResponse",
+          "fields": {
+            "playerId": "p1",
+            "choice": "shut-up-cuno"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "containerId": "p1",
+            "itemId": "pep-pills"
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "playerId": "p1",
+            "choice": "try-cuno-again"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "cuno-authority"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "choice": "shut-up-cuno"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "playerId": "p1",
+            "checkId": "cuno-authority"
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "nodeId": "cuno-laughs"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "cuno-shame",
+            "target": "harry"
+          }
+        },
+        {
+          "send": "UseItem",
+          "fields": {
+            "itemId": "pep-pills"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "pep-buzz",
+            "target": "harry"
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "choice": "try-cuno-again"
+          },
+          "refused": true
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "checkId": "cuno-authority"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "checkId": "cuno-authority",
+            "kind": "red",
+            "natural": 4,
+            "total": 6,
+            "difficulty": 12,
+            "passed": false
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "nodeId": "cuno-laughs"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "harry",
+            "attribute": "morale",
+            "from": 4,
+            "to": 3
+          }
+        },
+        {
+          "id": "ItemUsed",
+          "payload": {
+            "itemId": "pep-pills",
+            "consumed": true
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "harry",
+            "attribute": "authority",
+            "from": 2,
+            "to": 4
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['harry']['morale'].current == 3",
+        "AttributeState['harry']['authority'].current == 4",
+        "CheckState['p1']['cuno-authority'].passed == false and CheckState['p1']['cuno-authority'].attempts == 1 and CheckState['p1']['cuno-authority'].lastTotal == 6",
+        "not exists(WorldFlags['check:cuno-authority'])",
+        "sum(where(Inventories['p1'].slots, 'itemId', 'pep-pills').count) == 1",
+        "Conversations['p1'].nodeId == 'cuno-laughs'",
+        "count(Affinity) == 0"
+      ]
+    },
+    {
+      "name": "Losing heart kills: a Medium 10 red Volition check with Volition 1 rolls 2d6 (3+1) = 5 and fails; check-branches shows mirror-broken first, then the fail effect takes Morale from 1 to 0, attributes.zero-health kills Harry (AttributeDefs.morale.atZero = kill) and the win-conditions lose rule ends the game. CheckDefs.critOn { pass: 12, fail: 2 } is written but the dry run cannot prove it: dice() draws every die from the one scenario random, and no random gives two ones or two sixes (a gap in the dry run).",
+      "random": 0.5,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Harry",
+            "entityId": "harry"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "harry",
+            "defId": "harry",
+            "owner": "p1",
+            "location": "whirling"
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "seed": 1971,
+            "tuning": {
+              "thoughtSlots": 3,
+              "xpPerLevel": 100
+            }
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 2,
+            "season": "",
+            "timeOfDay": 7,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "Conversations": [
+          {
+            "playerId": "p1",
+            "nodeId": "mirror-hub",
+            "history": [
+              "mirror-hub"
+            ]
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "mirror-hub",
+            "speaker": "volition",
+            "line": "Look at yourself. Who is the woman you keep almost remembering?",
+            "priority": 1,
+            "choices": [
+              {
+                "choiceId": "face-it",
+                "checkId": "face-memory",
+                "minutes": 2
+              },
+              {
+                "choiceId": "look-away",
+                "next": "room-hub",
+                "minutes": 2
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "mirror-broken",
+            "speaker": "inland-empire",
+            "line": "It is too much. Everything goes dark.",
+            "priority": 1,
+            "minutes": 2
+          },
+          {
+            "nodeId": "mirror-ok",
+            "speaker": "volition",
+            "line": "You hold it together. Barely.",
+            "priority": 1,
+            "minutes": 2
+          },
+          {
+            "nodeId": "room-hub",
+            "speaker": "narrator",
+            "line": "The room. Your room, apparently.",
+            "priority": 1,
+            "minutes": 2
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "face-memory",
+            "skill": "volition",
+            "difficulty": 10,
+            "kind": "red",
+            "dice": 2,
+            "sides": 6,
+            "critOn": {
+              "pass": 12,
+              "fail": 2
+            }
+          }
+        ],
+        "CheckBranches": [
+          {
+            "checkId": "face-memory",
+            "onPass": "mirror-ok",
+            "onFail": "mirror-broken",
+            "failEffect": "heartbreak"
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "heartbreak",
+            "duration": "instant",
+            "attribute": "morale",
+            "attributeChange": "subtract",
+            "amount": 1,
+            "cue": "morale-loss"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 20,
+            "default": 3,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "morale",
+            "min": 0,
+            "max": 20,
+            "default": 4,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "volition",
+            "min": 0,
+            "max": 20,
+            "default": 1,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "harry",
+            "attribute": "health",
+            "base": 3,
+            "current": 3
+          },
+          {
+            "entityId": "harry",
+            "attribute": "morale",
+            "base": 1,
+            "current": 1
+          },
+          {
+            "entityId": "harry",
+            "attribute": "volition",
+            "base": 1,
+            "current": 1
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "harry",
+            "alive": true,
+            "downed": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "PickResponse",
+          "fields": {
+            "playerId": "p1",
+            "choice": "face-it"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "choice": "face-it"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "checkId": "face-memory"
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "nodeId": "mirror-broken"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "heartbreak",
+            "target": "harry"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "harry",
+            "cause": "morale"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "loser": "harry",
+            "reason": "Harry dies"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "checkId": "face-memory",
+            "natural": 4,
+            "total": 5,
+            "difficulty": 10,
+            "passed": false
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "nodeId": "mirror-broken"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "harry",
+            "attribute": "morale",
+            "from": 1,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "harry",
+            "cause": "morale"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "loser": "harry",
+            "reason": "Harry dies"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['harry']['morale'].current == 0",
+        "LifeState['harry'].alive == false",
+        "Outcome.loser == 'harry'",
+        "CheckState['p1']['face-memory'].passed == false"
+      ]
+    },
+    {
+      "name": "Talking to Kim: Interact completes at once, the talk link opens kim-hub; its sends discover the Hobocop thought and the passive-checks link rolls the two passive checks placed at kim-hub (CheckDefs.atNode, dice 0, bonus 6): Encyclopedia 4 + 6 meets 10 and sets the world flag check:ency-kineema, Empathy 3 + 6 misses 12. The gate refuses ask-kims-feelings (needs check:empathy-kim); ask-kineema plays and Kim approves (+1); the once-only ask-case plays once and is refused after (setsFlag plus unless). Only the two choices' minutes move the clock (4 minutes): the lines' own DialogueDefs.minutes are applied by nothing.",
+      "random": 0.5,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Harry",
+            "entityId": "harry"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "harry",
+            "defId": "harry",
+            "owner": "p1",
+            "location": "whirling"
+          },
+          {
+            "entityId": "kim-1",
+            "defId": "kim",
+            "owner": "",
+            "location": "whirling"
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "seed": 1971,
+            "tuning": {
+              "thoughtSlots": 3,
+              "xpPerLevel": 100
+            }
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "",
+            "timeOfDay": 9,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "InteractionDefs": [
+          {
+            "defId": "kim",
+            "holdSeconds": 0,
+            "range": 2
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "kim-hub",
+            "speaker": "kim",
+            "line": "Detective. Shall we begin?",
+            "priority": 1,
+            "sends": [
+              {
+                "send": "DiscoverThought",
+                "map": {
+                  "playerId": "holder"
+                },
+                "set": {
+                  "thoughtId": "hobocop"
+                },
+                "copy": false
+              }
+            ],
+            "choices": [
+              {
+                "choiceId": "ask-kineema",
+                "next": "kim-kineema",
+                "requires": [
+                  "check:ency-kineema"
+                ],
+                "minutes": 2
+              },
+              {
+                "choiceId": "ask-kims-feelings",
+                "next": "kim-feelings",
+                "requires": [
+                  "check:empathy-kim"
+                ],
+                "minutes": 2
+              },
+              {
+                "choiceId": "ask-case",
+                "next": "kim-case",
+                "setsFlag": "asked:ask-case",
+                "unless": [
+                  "asked:ask-case"
+                ],
+                "minutes": 2
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "kim-kineema",
+            "speaker": "kim",
+            "line": "It is a Kineema. Coupris Kineema. You know cars?",
+            "priority": 1,
+            "sends": [
+              {
+                "send": "AdjustAffinity",
+                "map": {
+                  "a": "holder"
+                },
+                "set": {
+                  "b": "kim",
+                  "amount": 1,
+                  "reason": "knows the car"
+                },
+                "copy": false
+              }
+            ],
+            "minutes": 2,
+            "choices": [
+              {
+                "choiceId": "ask-case",
+                "next": "kim-case",
+                "setsFlag": "asked:ask-case",
+                "unless": [
+                  "asked:ask-case"
+                ],
+                "minutes": 2
+              }
+            ]
+          },
+          {
+            "nodeId": "kim-feelings",
+            "speaker": "kim",
+            "line": "I am fine, detective. Let us focus on the case.",
+            "priority": 1,
+            "minutes": 2
+          },
+          {
+            "nodeId": "kim-case",
+            "speaker": "kim",
+            "line": "The body has been hanging for a week.",
+            "priority": 1,
+            "minutes": 2,
+            "choices": [
+              {
+                "choiceId": "ask-case",
+                "next": "kim-case",
+                "setsFlag": "asked:ask-case",
+                "unless": [
+                  "asked:ask-case"
+                ],
+                "minutes": 2
+              }
+            ]
+          }
+        ],
+        "CheckDefs": [
+          {
+            "checkId": "ency-kineema",
+            "skill": "encyclopedia",
+            "difficulty": 10,
+            "kind": "passive",
+            "dice": 0,
+            "sides": 6
+          },
+          {
+            "checkId": "empathy-kim",
+            "skill": "empathy",
+            "difficulty": 12,
+            "kind": "passive",
+            "dice": 0,
+            "sides": 6
+          }
+        ],
+        "CheckBranches": [
+          {
+            "checkId": "ency-kineema",
+            "atNode": "kim-hub"
+          },
+          {
+            "checkId": "empathy-kim",
+            "atNode": "kim-hub"
+          }
+        ],
+        "ThoughtDefs": [
+          {
+            "thoughtId": "hobocop",
+            "researchHours": 6,
+            "researchEffect": "hobocop-research",
+            "completeEffect": "hobocop-done"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "encyclopedia",
+            "min": 0,
+            "max": 20,
+            "default": 1,
+            "atZero": "none"
+          },
+          {
+            "attribute": "empathy",
+            "min": 0,
+            "max": 20,
+            "default": 1,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "harry",
+            "attribute": "encyclopedia",
+            "base": 4,
+            "current": 4
+          },
+          {
+            "entityId": "harry",
+            "attribute": "empathy",
+            "base": 3,
+            "current": 3
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "Interact",
+          "fields": {
+            "playerId": "p1",
+            "entityId": "kim-1",
+            "phase": "pressed"
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "playerId": "p1",
+            "choice": "ask-kims-feelings"
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "playerId": "p1",
+            "choice": "ask-kineema"
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "playerId": "p1",
+            "choice": "ask-case"
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "playerId": "p1",
+            "choice": "ask-case"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "Interact"
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "kim-hub"
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "checkId": "ency-kineema",
+            "bonus": 6
+          }
+        },
+        {
+          "send": "RollCheck",
+          "fields": {
+            "checkId": "empathy-kim",
+            "bonus": 6
+          }
+        },
+        {
+          "send": "DiscoverThought",
+          "fields": {
+            "thoughtId": "hobocop"
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "check:ency-kineema",
+            "value": true
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "choice": "ask-kims-feelings"
+          },
+          "refused": true
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "choice": "ask-kineema"
+          }
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "choice": "ask-kineema"
+          }
+        },
+        {
+          "send": "AdjustAffinity",
+          "fields": {
+            "a": "p1",
+            "b": "kim",
+            "amount": 1
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "choice": "ask-case"
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "asked:ask-case",
+            "value": true
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "choice": "ask-case"
+          },
+          "refused": true
+        }
+      ],
+      "exact": false,
+      "expectEvents": [
+        {
+          "id": "InteractionCompleted",
+          "payload": {
+            "playerId": "p1",
+            "entityId": "kim-1",
+            "defId": "kim"
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "playerId": "p1",
+            "nodeId": "kim-hub"
+          }
+        },
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "checkId": "ency-kineema",
+            "kind": "passive",
+            "natural": 0,
+            "total": 10,
+            "passed": true
+          }
+        },
+        {
+          "id": "CheckRolled",
+          "payload": {
+            "checkId": "empathy-kim",
+            "kind": "passive",
+            "natural": 0,
+            "total": 9,
+            "passed": false
+          }
+        },
+        {
+          "id": "WorldFlagChanged",
+          "payload": {
+            "flag": "check:ency-kineema",
+            "value": true
+          }
+        },
+        {
+          "id": "LineChosen",
+          "payload": {
+            "choice": "ask-kineema",
+            "minutes": 2
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "nodeId": "kim-kineema"
+          }
+        },
+        {
+          "id": "AffinityChanged",
+          "payload": {
+            "a": "p1",
+            "b": "kim",
+            "value": 1
+          }
+        },
+        {
+          "id": "DialogueLine",
+          "payload": {
+            "nodeId": "kim-case"
+          }
+        }
+      ],
+      "expectState": [
+        "WorldFlags['check:ency-kineema'].value == true",
+        "not exists(WorldFlags['check:empathy-kim'])",
+        "CheckState['p1']['empathy-kim'].passed == false",
+        "ThoughtCabinet['p1']['hobocop'].state == 'discovered'",
+        "Conversations['p1'].nodeId == 'kim-case'",
+        "Affinity['p1']['kim'].value == 1",
+        "WorldFlags['asked:ask-case'].value == true",
+        "abs(Calendar.timeOfDay - 9.066666666666666) < 0.001"
+      ]
+    },
+    {
+      "name": "Thought Cabinet on narrative time with reverting effects: internalising the Volumetric Shit Compressor fills the third slot (done at hour 49 of the calendar) and puts on vsc-research (Logic -1, reverts); a fourth thought is refused. The good-night choice moves the clock 2 minutes (AdvanceTime, TimeAdvanced) but research is not done; going to bed ends the day, the calendar's next-day reaction starts day 2 at 06:00 (hour 54) and thoughts-finish-on-day completes the thought: RemoveEffect undoes the penalty (Logic back to 4) and vsc-done adds Conceptualization +1. Forgetting the thought removes vsc-done and Conceptualization goes back to 5, with no undo effects written by hand.",
+      "random": 0.5,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Harry",
+            "entityId": "harry"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "harry",
+            "defId": "harry",
+            "owner": "p1",
+            "location": "whirling"
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "seed": 1971,
+            "tuning": {
+              "thoughtSlots": 3,
+              "xpPerLevel": 100
+            }
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 1,
+            "season": "",
+            "timeOfDay": 22,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "Conversations": [
+          {
+            "playerId": "p1",
+            "nodeId": "kim-goodnight",
+            "history": [
+              "kim-goodnight"
+            ]
+          }
+        ],
+        "ThoughtCabinet": [
+          {
+            "playerId": "p1",
+            "thoughtId": "volumetric-shit-compressor",
+            "state": "discovered",
+            "doneAt": null
+          },
+          {
+            "playerId": "p1",
+            "thoughtId": "hobocop",
+            "state": "discovered",
+            "doneAt": null
+          },
+          {
+            "playerId": "p1",
+            "thoughtId": "actual-art-degree",
+            "state": "internalised",
+            "doneAt": 20
+          },
+          {
+            "playerId": "p1",
+            "thoughtId": "cop-of-the-apocalypse",
+            "state": "internalised",
+            "doneAt": 30
+          }
+        ],
+        "ThoughtDefs": [
+          {
+            "thoughtId": "volumetric-shit-compressor",
+            "researchHours": 3,
+            "researchEffect": "vsc-research",
+            "completeEffect": "vsc-done"
+          },
+          {
+            "thoughtId": "hobocop",
+            "researchHours": 6,
+            "researchEffect": "hobocop-research",
+            "completeEffect": "hobocop-done"
+          },
+          {
+            "thoughtId": "actual-art-degree",
+            "researchHours": 4,
+            "completeEffect": "art-degree-done"
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "kim-goodnight",
+            "speaker": "kim",
+            "line": "Get some sleep, detective.",
+            "priority": 1,
+            "minutes": 2,
+            "choices": [
+              {
+                "choiceId": "good-night",
+                "minutes": 2
+              }
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "vsc-research",
+            "duration": "forever",
+            "attribute": "logic",
+            "attributeChange": "subtract",
+            "amount": 1,
+            "reverts": true
+          },
+          {
+            "effectId": "vsc-done",
+            "duration": "forever",
+            "attribute": "conceptualization",
+            "attributeChange": "add",
+            "amount": 1,
+            "reverts": true
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "logic",
+            "min": 0,
+            "max": 20,
+            "default": 1,
+            "atZero": "none"
+          },
+          {
+            "attribute": "conceptualization",
+            "min": 0,
+            "max": 20,
+            "default": 1,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "harry",
+            "attribute": "logic",
+            "base": 4,
+            "current": 4
+          },
+          {
+            "entityId": "harry",
+            "attribute": "conceptualization",
+            "base": 5,
+            "current": 5
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "InternaliseThought",
+          "fields": {
+            "playerId": "p1",
+            "thoughtId": "volumetric-shit-compressor"
+          }
+        },
+        {
+          "send": "InternaliseThought",
+          "fields": {
+            "playerId": "p1",
+            "thoughtId": "hobocop"
+          }
+        },
+        {
+          "send": "PickResponse",
+          "fields": {
+            "playerId": "p1",
+            "choice": "good-night"
+          }
+        },
+        {
+          "send": "RequestSleep",
+          "fields": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "ForgetThought",
+          "fields": {
+            "playerId": "p1",
+            "thoughtId": "volumetric-shit-compressor"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "InternaliseThought",
+          "fields": {
+            "thoughtId": "volumetric-shit-compressor"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "vsc-research",
+            "target": "harry"
+          }
+        },
+        {
+          "send": "InternaliseThought",
+          "fields": {
+            "thoughtId": "hobocop"
+          },
+          "refused": true
+        },
+        {
+          "send": "ChooseLine",
+          "fields": {
+            "choice": "good-night"
+          }
+        },
+        {
+          "send": "AdvanceTime",
+          "fields": {
+            "minutes": 2,
+            "reason": "dialogue"
+          }
+        },
+        {
+          "send": "RequestSleep"
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "day"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "day",
+            "id": "day 2"
+          }
+        },
+        {
+          "send": "SkipTo",
+          "fields": {
+            "day": 2,
+            "timeOfDay": 6
+          }
+        },
+        {
+          "send": "CompleteThought",
+          "fields": {
+            "playerId": "p1",
+            "thoughtId": "volumetric-shit-compressor"
+          }
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "vsc-research",
+            "target": "harry"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "vsc-done",
+            "target": "harry"
+          }
+        },
+        {
+          "send": "ForgetThought"
+        },
+        {
+          "send": "RemoveEffect",
+          "fields": {
+            "effectId": "vsc-done",
+            "target": "harry"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ThoughtResearchStarted",
+          "payload": {
+            "playerId": "p1",
+            "thoughtId": "volumetric-shit-compressor",
+            "doneAt": 49
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "attribute": "logic",
+            "from": 4,
+            "to": 3
+          }
+        },
+        {
+          "id": "TimeAdvanced",
+          "payload": {
+            "minutes": 2,
+            "day": 1,
+            "reason": "dialogue"
+          }
+        },
+        {
+          "id": "DayEnded",
+          "payload": {
+            "day": 1
+          }
+        },
+        {
+          "id": "DayStarted",
+          "payload": {
+            "day": 2
+          }
+        },
+        {
+          "id": "ThoughtInternalised",
+          "payload": {
+            "playerId": "p1",
+            "thoughtId": "volumetric-shit-compressor"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "attribute": "logic",
+            "from": 3,
+            "to": 4
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "attribute": "conceptualization",
+            "from": 5,
+            "to": 6
+          }
+        },
+        {
+          "id": "ThoughtForgotten",
+          "payload": {
+            "thoughtId": "volumetric-shit-compressor",
+            "was": "internalised"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "attribute": "conceptualization",
+            "from": 6,
+            "to": 5
+          }
+        }
+      ],
+      "expectState": [
+        "ThoughtCabinet['p1']['volumetric-shit-compressor'].state == 'forgotten'",
+        "ThoughtCabinet['p1']['hobocop'].state == 'discovered'",
+        "AttributeState['harry']['logic'].current == 4 and AttributeState['harry']['conceptualization'].current == 5",
+        "count(ActiveEffects) == 0",
+        "Calendar.day == 2 and Calendar.timeOfDay == 6"
+      ]
+    },
+    {
+      "name": "The case moves on through saved world flags: the autopsy line's sends set the world flags clue:shot-before-hanged and task:examine-body; WorldFlagChanged reveals the clue (mystery) and completes the task, whose 30 XP take Harry from 80 to 110 and over a level, offering a skill point as a pick of all 24 skills; picking Logic raises it by one (offers.grant-effect). Paying Garte's 130 reál tab with 20 is refused. A wrong accusation is judged wrong and ends nothing; naming the deserter wins.",
+      "random": 0.5,
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Harry",
+            "entityId": "harry"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "harry",
+            "defId": "harry",
+            "owner": "p1",
+            "location": "whirling"
+          }
+        ],
+        "GameRules": [
+          {
+            "roundSeconds": 0,
+            "seed": 1971,
+            "tuning": {
+              "thoughtSlots": 3,
+              "xpPerLevel": 100
+            }
+          }
+        ],
+        "Calendar": [
+          {
+            "day": 3,
+            "season": "",
+            "timeOfDay": 15,
+            "asleep": false,
+            "sleepers": []
+          }
+        ],
+        "DialogueDefs": [
+          {
+            "nodeId": "body-autopsy",
+            "speaker": "kim",
+            "line": "A gunshot wound. He was dead before he was hanged.",
+            "priority": 1,
+            "sends": [
+              {
+                "send": "SetWorldFlag",
+                "set": {
+                  "flag": "clue:shot-before-hanged",
+                  "value": true
+                },
+                "copy": false
+              },
+              {
+                "send": "SetWorldFlag",
+                "set": {
+                  "flag": "task:examine-body",
+                  "value": true
+                },
+                "copy": false
+              }
+            ],
+            "minutes": 2
+          },
+          {
+            "nodeId": "garte-tab",
+            "speaker": "garte",
+            "line": "You owe me for the room. And the damages.",
+            "priority": 1,
+            "sends": [
+              {
+                "send": "SpendCurrency",
+                "map": {
+                  "playerId": "holder"
+                },
+                "set": {
+                  "currency": "real",
+                  "amount": 130
+                },
+                "copy": false
+              }
+            ],
+            "minutes": 2
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "examine-body",
+            "counts": {
+              "event": "WorldFlagChanged",
+              "target": "task:examine-body"
+            },
+            "required": true,
+            "perPlayer": false,
+            "reward": 30
+          },
+          {
+            "objectiveId": "pay-the-tab",
+            "counts": {
+              "event": "WorldFlagChanged",
+              "target": "task:pay-the-tab"
+            },
+            "required": false,
+            "perPlayer": false,
+            "reward": 20
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "examine-body",
+            "count": 0,
+            "done": false
+          }
+        ],
+        "Secret": [
+          {
+            "answer": "deserter",
+            "clues": [
+              "clue:shot-before-hanged",
+              "clue:bullet-from-the-sea",
+              "clue:hidden-bunker"
+            ],
+            "revealed": []
+          }
+        ],
+        "Tallies": [
+          {
+            "for": "p1",
+            "name": "xp",
+            "key": null,
+            "value": 80,
+            "previous": 70
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "raise-skill",
+            "entries": [
+              {
+                "reward": "raise-logic",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-encyclopedia",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-rhetoric",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-drama",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-conceptualization",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-visual-calculus",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-volition",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-inland-empire",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-empathy",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-authority",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-esprit-de-corps",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-suggestion",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-endurance",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-pain-threshold",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-physical-instrument",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-electrochemistry",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-shivers",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-half-light",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-hand-eye-coordination",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-perception",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-reaction-speed",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-savoir-faire",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-interfacing",
+                "kind": "effect",
+                "weight": 1
+              },
+              {
+                "reward": "raise-composure",
+                "kind": "effect",
+                "weight": 1
+              }
+            ],
+            "count": 24,
+            "from": "pool",
+            "unique": true
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "raise-logic",
+            "duration": "instant",
+            "attribute": "logic",
+            "attributeChange": "add",
+            "amount": 1
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "logic",
+            "min": 0,
+            "max": 20,
+            "default": 1,
+            "atZero": "none"
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "harry",
+            "attribute": "logic",
+            "base": 4,
+            "current": 4
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "real",
+            "amount": 20
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "body-autopsy"
+          }
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "raise-skill#1",
+            "choice": "raise-logic"
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "playerId": "p1",
+            "nodeId": "garte-tab"
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "cuno"
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "playerId": "p1",
+            "answerId": "deserter"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "nodeId": "body-autopsy"
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "clue:shot-before-hanged",
+            "value": true
+          }
+        },
+        {
+          "send": "SetWorldFlag",
+          "fields": {
+            "flag": "task:examine-body",
+            "value": true
+          }
+        },
+        {
+          "send": "RevealClue",
+          "fields": {
+            "clueId": "clue:shot-before-hanged"
+          }
+        },
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "objectiveId": "examine-body",
+            "playerId": "p1"
+          }
+        },
+        {
+          "send": "AddTally",
+          "fields": {
+            "for": "p1",
+            "name": "xp",
+            "amount": 30
+          }
+        },
+        {
+          "send": "MakeOffer",
+          "fields": {
+            "playerId": "p1",
+            "poolId": "raise-skill",
+            "count": 24
+          }
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "choice": "raise-logic"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "raise-logic",
+            "target": "harry"
+          }
+        },
+        {
+          "send": "StartDialogue",
+          "fields": {
+            "nodeId": "garte-tab"
+          }
+        },
+        {
+          "send": "SpendCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "real",
+            "amount": 130
+          },
+          "refused": true
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "answerId": "cuno"
+          }
+        },
+        {
+          "send": "SubmitGuess",
+          "fields": {
+            "answerId": "deserter"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "harry",
+            "reason": "the case is solved"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "ClueRevealed",
+          "payload": {
+            "clueId": "clue:shot-before-hanged"
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "examine-body",
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "TallyChanged",
+          "payload": {
+            "for": "p1",
+            "name": "xp",
+            "value": 110,
+            "previous": 80
+          }
+        },
+        {
+          "id": "OfferMade",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "raise-skill#1"
+          }
+        },
+        {
+          "id": "OfferPicked",
+          "payload": {
+            "reward": "raise-logic",
+            "kind": "effect"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "harry",
+            "attribute": "logic",
+            "from": 4,
+            "to": 5
+          }
+        },
+        {
+          "id": "GuessJudged",
+          "payload": {
+            "playerId": "p1",
+            "right": false
+          }
+        },
+        {
+          "id": "GuessJudged",
+          "payload": {
+            "playerId": "p1",
+            "right": true
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "harry",
+            "reason": "the case is solved"
+          }
+        }
+      ],
+      "expectState": [
+        "has(Secret.revealed, 'clue:shot-before-hanged')",
+        "ObjectiveState['p1'].done == true",
+        "Tallies['p1']['xp'].value == 110",
+        "count(Offers['raise-skill#1'].choices) == 24 and Offers['raise-skill#1'].picked == 'raise-logic'",
+        "AttributeState['harry']['logic'].current == 5",
+        "Wallets['p1']['real'].amount == 20",
+        "Outcome.winner == 'harry'",
+        "WorldFlags['task:examine-body'].value == true"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode continuous; one scope in use, day (closed by the calendar's next-day reaction when Harry sleeps); everything that matters is saved, so the day reset clears nothing but day-scoped timers"
+    },
+    {
+      "table": "GameRules",
+      "rows": "tuning: thoughtSlots (cabinet slots open), xpPerLevel (XP for each skill point). Minutes now sit on each dialogue choice (narrative time)."
+    },
+    {
+      "table": "DialogueDefs",
+      "rows": "Every node of every conversation (tens of thousands of lines in the real game): speaker (an NPC, an object such as the necktie, or one of the 24 skills as an inner voice), line, minutes, choices as [{ choiceId, next, checkId, requires: [world flags], unless: [world flags], setsFlag, minutes }] (once-only responses set a flag and list it in unless), and sends run when the line shows (DiscoverThought, AddItem, AdjustAffinity for Kim, SetWorldFlag for clues and tasks, SpendCurrency for Garte's tab)"
+    },
+    {
+      "table": "CheckDefs",
+      "rows": "Every white, red and passive check (the model's table): skill, difficulty on the game's ladder (Trivial 6, Easy 8, Medium 10, Challenging 12, Formidable 13, Legendary 14, Heroic 15, Godly 16, Impossible 18), kind, dice 2 and sides 6 with critOn { pass: 12, fail: 2 } for active checks, dice 0 for passive checks (the passive-checks link adds 6)"
+    },
+    {
+      "table": "CheckBranches",
+      "rows": "What each check leads to (extension): the pass and fail lines, the fail effect (Health or Morale damage), the line where a passive check fires, and situational modifiers [{ flag, amount }] that nothing can apply yet"
+    },
+    {
+      "table": "ThoughtDefs",
+      "rows": "The Thought Cabinet's thoughts (Volumetric Shit Compressor, Hobocop, Actual Art Degree...): research hours of calendar time, the reverting effect while researching and the reverting effect once internalised"
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "Health and Morale (atZero kill: either one reaching 0 ends the game), the four attributes (Intellect, Psyche, Physique, Motorics) and the 24 skills, 0-20"
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "Instant changes: check damage (fall-hurts, cuno-shame, heartbreak), drugs and pills (pep-buzz, health and morale pills) and raise-<skill> for each of the 24 skills (a spent skill point). Reverting effects (duration forever, reverts true): worn clothes (gloves, necktie), thought research penalties and completed-thought bonuses, undone by RemoveEffect"
+    },
+    {
+      "table": "ItemDefs",
+      "rows": "Clothes (worn by moving them into Harry's own container; their triggers ApplyEffect the reverting garment effect, and RemoveEffect it when taken off), consumables (useEffect, consumedOnUse) and junk (empty bottles sold for small change)"
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Harry (start attributes for all 30 attributes; maxAttributes caps each skill at its learning cap and Health and Morale at their pools), Kim, Cuno, Garte"
+    },
+    {
+      "table": "MovementDefs",
+      "rows": "walk (click to move; run as a named action)"
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "Tasks in the journal, each counted by one task world flag (counts { event: WorldFlagChanged, target: 'task:...' }) and giving XP (reward)"
+    },
+    {
+      "table": "MysteryDefs",
+      "rows": "The case: the answer (the deserter) and the clue world flags that build it"
+    },
+    {
+      "table": "RewardPools",
+      "rows": "raise-skill: one effect entry per skill; a level-up offers all 24 and the pick raises that skill by one"
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "real (reál), kept for the whole game"
+    },
+    {
+      "table": "RelationshipDefs",
+      "rows": "Kim's hidden approval"
+    },
+    {
+      "table": "InteractionDefs",
+      "rows": "People and objects that open a conversation when clicked (no hold)"
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "Frittte's pills and drugs, priced in reál"
+    },
+    {
+      "table": "AiDefs",
+      "rows": "Kim's schedule (with Harry by day, in his room at night)"
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Branching dialogue graph",
+      "to": "DialogueDefs + Conversations, ChooseLine and LineChosen (dialogue); PickResponse and ResponseAllowed (extension choiceGate)",
+      "how": "StartDialogue shows a line (DialogueLine). The player's click is PickResponse: the gate refuses a choice that is not on the line, whose requires world flags are not set, that an unless flag blocks, or whose check is locked; otherwise allowed-chooses sends the model's ChooseLine, which moves to the choice's next line and announces LineChosen with its flag, check and minutes"
+    },
+    {
+      "concept": "Hundreds of facts remembered for the whole game",
+      "to": "WorldFlags and SetWorldFlag (dialogue, saved)",
+      "how": "Choices set flags through dialogue's own set-flag reaction (setsFlag, value), lines through DialogueDefs.sends SetWorldFlag, checks through check-pass-flag ('check:<id>'); the gate reads them for requires and unless; clue and task flags are relayed to the mystery and objectives by links on WorldFlagChanged"
+    },
+    {
+      "concept": "Active skill checks: 2d6 + skill against a difficulty, white and red",
+      "to": "CheckDefs, RollCheck, CheckRolled, CheckState (checks); CheckBranches (extension data)",
+      "how": "A choice's checkId is rolled by checks.line-check: dice(2, 6) + the skill, critOn 12 and 2; CheckState keeps attempts, passed and the skill at the last try, so RollCheck refuses a red check after one try and a white check until the skill rises. check-branches opens CheckBranches.onPass or onFail, check-fail-hurts applies Health or Morale damage. Situational modifiers cannot be added (no bonus from the reaction)"
+    },
+    {
+      "concept": "Passive checks: skills that speak up unasked",
+      "to": "RollCheck with bonus 6 on CheckDefs kind passive, dice 0 (checks); passive-checks link over CheckBranches.atNode",
+      "how": "When a line shows, the link rolls every passive check placed at it that has not passed yet: skill + 6 against the difficulty; a pass sets 'check:<id>', which unlocks responses. The skill's interjection line itself has nowhere to go: a conversation holds one node"
+    },
+    {
+      "concept": "24 skills under 4 attributes",
+      "to": "AttributeState and AttributeDefs (attributes), EntityDefs.startAttributes and maxAttributes",
+      "how": "Each skill and attribute is an attribute of Harry's character; skill caps are his maxAttributes. Nothing derives a skill's base from its attribute: the start values are written out"
+    },
+    {
+      "concept": "Health and Morale, and dying of either",
+      "to": "AttributeDefs.atZero kill, attributes.zero-health, vitals Kill, win-conditions lose",
+      "how": "Fail effects subtract Health or Morale; at 0 the reaction kills Harry and the lose condition declares the outcome. Pills restore them through UseItem and inventory.use-effect"
+    },
+    {
+      "concept": "Clothes that change skills",
+      "to": "Inventories (Harry's own container is what he wears), TransferItems, ItemDefs.triggers, EffectDefs.reverts",
+      "how": "Moving a garment into Harry's container fires ApplyEffect of a reverting effect (ActiveEffects.applied records the clamped change); moving it back fires RemoveEffect, which undoes exactly that. No body slots"
+    },
+    {
+      "concept": "Thought Cabinet",
+      "to": "ThoughtCabinet, ThoughtDefs, DiscoverThought, InternaliseThought, CompleteThought, ForgetThought (extension thoughtCabinet), reverting effects (attributes)",
+      "how": "A line discovers a thought; InternaliseThought refuses without a free slot and stamps doneAt in calendar hours; the thoughts-finish links (on TimeAdvanced and on DayStarted) complete it; links put the research penalty on, take it off (RemoveEffect) and put the bonus on; forgetting removes whichever is on"
+    },
+    {
+      "concept": "Time that moves with dialogue, not the clock",
+      "to": "AdvanceTime and TimeAdvanced (calendar), choices.minutes (dialogue.line-time), RequestSleep and the next-day reaction",
+      "how": "settings.time is narrative: each choice's minutes move the calendar through dialogue's line-time reaction; sleeping ends the day and SkipTo starts the next at 06:00. A line's own DialogueDefs.minutes is applied by nothing"
+    },
+    {
+      "concept": "Tasks, XP and skill points",
+      "to": "ObjectiveDefs and ObjectiveState (objectives), Tallies xp (tallies), MakeOffer and PickOffer (offers)",
+      "how": "A task world flag completes its task (task-flag-completes), the reward goes to the xp tally, crossing each 100 offers raise-skill (all 24 skills); the pick raises that skill (offers.grant-effect)"
+    },
+    {
+      "concept": "The case",
+      "to": "Secret, RevealClue, SubmitGuess (mystery), win-conditions",
+      "how": "Clue world flags reveal clues; naming the killer is SubmitGuess and the win condition is a guess equal to Secret.answer. The mystery still cannot be saved"
+    },
+    {
+      "concept": "Kim's approval",
+      "to": "Affinity (relationships)",
+      "how": "Nodes send AdjustAffinity p1 to kim; a choice could test it only through the gate, which reads world flags, not affinity"
+    },
+    {
+      "concept": "Money and the room tab",
+      "to": "Wallets (economy), SpendCurrency from DialogueDefs.sends, ShopDefs (shop)",
+      "how": "Garte's node sends SpendCurrency 130 reál, refused without the money; Frittte sells pills"
+    },
+    {
+      "concept": "Talking to someone",
+      "to": "Interact and InteractionCompleted (interaction), talk-opens-dialogue link",
+      "how": "Clicking a person completes an interaction at once; the link opens '<defId>-hub'. StartDialogue takes a node, so which greeting to use (by time, flags, approval) cannot be chosen by the model"
+    },
+    {
+      "concept": "Walking the district",
+      "to": "Motion (motion), FindPath (pathfinding), zones, AiDefs.schedule (ai)",
+      "how": "Click-to-move on a navmesh; zones for areas (the Whirling, the harbour); Kim follows by schedule"
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "system",
+      "id": "choiceGate",
+      "name": "Choice gate",
+      "layer": "systems",
+      "pattern": "Choice validator",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [],
+      "reads": [
+        "DialogueDefs",
+        "Conversations",
+        "WorldFlags",
+        "CheckDefs",
+        "CheckState",
+        "AttributeState",
+        "Players"
+      ],
+      "handles": [
+        "PickResponse"
+      ],
+      "listens": [],
+      "sends": [],
+      "emits": [
+        "ResponseAllowed"
+      ],
+      "uses": [],
+      "implements": [],
+      "purpose": "The player's click on a response. Refuses a choice that is not on the current line, one whose requires world flags are not all set, one blocked by an unless flag (once-only responses set a flag and list it in unless), and one whose check is locked (passed, a red check already tried, or a white check whose skill has not risen). Otherwise announces ResponseAllowed, and the allowed-chooses link sends the model's ChooseLine.",
+      "why": "v1.2's ChooseLine refuses only a choice that is not offered: DialogueDefs.choices.if is declared as an expression but nothing evaluates it, there is no once-only rule, and a locked check can still be picked (ChooseLine moves on, then RollCheck is refused and the conversation is left on no line). One handler per command means ChooseLine cannot be given a refuse from a game file, so the gate is a command in front of it."
+    },
+    {
+      "kind": "command",
+      "id": "PickResponse",
+      "payload": [
+        "playerId",
+        "choice"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "not exists(Conversations[cmd.playerId]) or count(where(default(DialogueDefs[Conversations[cmd.playerId].nodeId].choices, []), 'choiceId', cmd.choice)) == 0 or not hasAll(where(WorldFlags, 'value', true).flag, default(first(where(default(DialogueDefs[Conversations[cmd.playerId].nodeId].choices, []), 'choiceId', cmd.choice)).requires, [])) or count(whereIn(where(WorldFlags, 'value', true), 'flag', default(first(where(default(DialogueDefs[Conversations[cmd.playerId].nodeId].choices, []), 'choiceId', cmd.choice)).unless, []))) > 0 or (default(first(where(default(DialogueDefs[Conversations[cmd.playerId].nodeId].choices, []), 'choiceId', cmd.choice)).checkId, '') != '' and (default(CheckState[cmd.playerId][first(where(default(DialogueDefs[Conversations[cmd.playerId].nodeId].choices, []), 'choiceId', cmd.choice)).checkId].passed, false) or (default(CheckDefs[first(where(default(DialogueDefs[Conversations[cmd.playerId].nodeId].choices, []), 'choiceId', cmd.choice)).checkId].kind, 'white') == 'red' and default(CheckState[cmd.playerId][first(where(default(DialogueDefs[Conversations[cmd.playerId].nodeId].choices, []), 'choiceId', cmd.choice)).checkId].attempts, 0) > 0) or (default(CheckDefs[first(where(default(DialogueDefs[Conversations[cmd.playerId].nodeId].choices, []), 'choiceId', cmd.choice)).checkId].kind, 'white') == 'white' and default(CheckState[cmd.playerId][first(where(default(DialogueDefs[Conversations[cmd.playerId].nodeId].choices, []), 'choiceId', cmd.choice)).checkId].attempts, 0) > 0 and default(AttributeState[Players[cmd.playerId].entityId][CheckDefs[first(where(default(DialogueDefs[Conversations[cmd.playerId].nodeId].choices, []), 'choiceId', cmd.choice)).checkId].skill].current, 0) <= default(CheckState[cmd.playerId][first(where(default(DialogueDefs[Conversations[cmd.playerId].nodeId].choices, []), 'choiceId', cmd.choice)).checkId].skillAtLastTry, 0))))",
+      "effect": [
+        {
+          "op": "none",
+          "emits": [
+            {
+              "event": "ResponseAllowed",
+              "map": {
+                "playerId": "cmd.playerId",
+                "choice": "cmd.choice"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "The click, checked before ChooseLine (see choiceGate)."
+    },
+    {
+      "kind": "data",
+      "id": "CheckBranches",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "checkId",
+        "onPass (the line a passed check opens)",
+        "onFail (the line a failed check opens)",
+        "failEffect (EffectDefs row: Health or Morale damage)",
+        "atNode (a passive check: the line that rolls it)",
+        "modifiers ([{ flag, amount }]: situational bonuses; nothing can apply them, see gaps)"
+      ],
+      "why": "What a check leads to. v1.2 CheckDefs holds only the roll (skill, difficulty, kind, dice, critOn), CheckRolled names no next line, and the checker refuses extra fields on a model table, so branches, fail damage and where a passive check fires live in this table, read by links."
+    },
+    {
+      "kind": "event",
+      "id": "ResponseAllowed",
+      "payload": [
+        "playerId",
+        "choice"
+      ],
+      "tags": [
+        "menu"
+      ],
+      "why": "A response passed the gate; the allowed-chooses link sends ChooseLine."
+    },
+    {
+      "kind": "system",
+      "id": "thoughtCabinet",
+      "name": "Thought Cabinet",
+      "layer": "systems",
+      "pattern": "Slots researching over narrative time",
+      "instance": "game",
+      "role": "rules-authority",
+      "phase": "rules",
+      "owns": [
+        "ThoughtCabinet"
+      ],
+      "reads": [
+        "ThoughtDefs",
+        "Calendar",
+        "GameRules"
+      ],
+      "handles": [
+        "DiscoverThought",
+        "InternaliseThought",
+        "CompleteThought",
+        "ForgetThought"
+      ],
+      "listens": [],
+      "sends": [],
+      "emits": [
+        "ThoughtResearchStarted",
+        "ThoughtInternalised",
+        "ThoughtForgotten"
+      ],
+      "uses": [],
+      "implements": [
+        "serializable"
+      ],
+      "purpose": "Thoughts are discovered in dialogue, internalised into a free slot (GameRules.tuning.thoughtSlots) and research for a number of in-game hours of the narrative calendar, side by side, then stay in their slot until forgotten. Links apply the research penalty and the bonus as reverting effects and remove them again.",
+      "why": "queues is the nearest module, but a queue advances only its head (DE researches every slot at once), pops a finished item (an internalised thought keeps its slot), and is advanced by amounts, while sleep moves the calendar with SkipTo, which announces no TimeAdvanced. Timers still run on game or real seconds, never on the calendar."
+    },
+    {
+      "kind": "data",
+      "id": "ThoughtCabinet",
+      "lifetime": "saved",
+      "authority": "replicated",
+      "keyedBy": "player",
+      "key": [
+        "playerId",
+        "thoughtId"
+      ],
+      "holder": "playerId",
+      "fields": [
+        "playerId",
+        "thoughtId",
+        "state (discovered | researching | internalised | forgotten)",
+        "doneAt (calendar hour: day * 24 + timeOfDay)"
+      ],
+      "tags": [
+        "menu",
+        "hud"
+      ],
+      "why": "The cabinet itself."
+    },
+    {
+      "kind": "data",
+      "id": "ThoughtDefs",
+      "lifetime": "content",
+      "authority": "replicated",
+      "keyedBy": "game",
+      "fields": [
+        "thoughtId",
+        "researchHours",
+        "researchEffect (a reverting EffectDefs row, on while researching)",
+        "completeEffect (a reverting EffectDefs row, on once internalised)"
+      ],
+      "why": "The thought table. v1.2: reverting effects replace the v1.1 undo and forget effects."
+    },
+    {
+      "kind": "command",
+      "id": "DiscoverThought",
+      "payload": [
+        "playerId",
+        "thoughtId"
+      ],
+      "tags": [
+        "dialogue"
+      ],
+      "refuse": "exists(ThoughtCabinet[cmd.playerId][cmd.thoughtId])",
+      "effect": [
+        {
+          "data": "ThoughtCabinet",
+          "op": "upsert",
+          "match": {
+            "playerId": "cmd.playerId",
+            "thoughtId": "cmd.thoughtId"
+          },
+          "set": {
+            "state": "'discovered'",
+            "doneAt": "null"
+          }
+        }
+      ],
+      "why": "A dialogue line unlocks a thought (DialogueDefs.sends)."
+    },
+    {
+      "kind": "command",
+      "id": "InternaliseThought",
+      "payload": [
+        "playerId",
+        "thoughtId"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "default(ThoughtCabinet[cmd.playerId][cmd.thoughtId].state, '') != 'discovered' or count(where(where(ThoughtCabinet, 'playerId', cmd.playerId), 'state', 'researching')) + count(where(where(ThoughtCabinet, 'playerId', cmd.playerId), 'state', 'internalised')) >= default(GameRules.tuning.thoughtSlots, 3)",
+      "effect": [
+        {
+          "data": "ThoughtCabinet",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId",
+            "thoughtId": "cmd.thoughtId"
+          },
+          "set": {
+            "state": "'researching'",
+            "doneAt": "Calendar.day * 24 + Calendar.timeOfDay + default(ThoughtDefs[cmd.thoughtId].researchHours, 0)"
+          },
+          "emits": [
+            {
+              "event": "ThoughtResearchStarted",
+              "map": {
+                "playerId": "cmd.playerId",
+                "thoughtId": "cmd.thoughtId",
+                "doneAt": "row.doneAt"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Put a thought in a slot."
+    },
+    {
+      "kind": "command",
+      "id": "CompleteThought",
+      "payload": [
+        "playerId",
+        "thoughtId"
+      ],
+      "refuse": "default(ThoughtCabinet[cmd.playerId][cmd.thoughtId].state, '') != 'researching'",
+      "effect": [
+        {
+          "data": "ThoughtCabinet",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId",
+            "thoughtId": "cmd.thoughtId"
+          },
+          "set": {
+            "state": "'internalised'"
+          },
+          "emits": [
+            {
+              "event": "ThoughtInternalised",
+              "map": {
+                "playerId": "cmd.playerId",
+                "thoughtId": "cmd.thoughtId"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Sent by the thoughts-finish links when the calendar passes doneAt."
+    },
+    {
+      "kind": "command",
+      "id": "ForgetThought",
+      "payload": [
+        "playerId",
+        "thoughtId"
+      ],
+      "tags": [
+        "choice"
+      ],
+      "refuse": "not (default(ThoughtCabinet[cmd.playerId][cmd.thoughtId].state, '') in ['researching', 'internalised'])",
+      "effect": [
+        {
+          "data": "ThoughtCabinet",
+          "op": "update",
+          "match": {
+            "playerId": "cmd.playerId",
+            "thoughtId": "cmd.thoughtId"
+          },
+          "set": {
+            "state": "'forgotten'"
+          },
+          "emits": [
+            {
+              "event": "ThoughtForgotten",
+              "map": {
+                "playerId": "cmd.playerId",
+                "thoughtId": "cmd.thoughtId",
+                "was": "old.state"
+              }
+            }
+          ]
+        }
+      ],
+      "why": "Forget a thought (the game charges a skill point; not modelled here)."
+    },
+    {
+      "kind": "event",
+      "id": "ThoughtResearchStarted",
+      "payload": [
+        "playerId",
+        "thoughtId",
+        "doneAt"
+      ],
+      "tags": [
+        "menu"
+      ],
+      "why": "Research penalty link."
+    },
+    {
+      "kind": "event",
+      "id": "ThoughtInternalised",
+      "payload": [
+        "playerId",
+        "thoughtId"
+      ],
+      "tags": [
+        "menu",
+        "cue",
+        "progress"
+      ],
+      "why": "Penalty off, bonus on."
+    },
+    {
+      "kind": "event",
+      "id": "ThoughtForgotten",
+      "payload": [
+        "playerId",
+        "thoughtId",
+        "was"
+      ],
+      "tags": [
+        "menu"
+      ],
+      "why": "Removes whichever effect the thought had on."
+    }
+  ],
+  "engineLayout": [
+    {
+      "thing": "Dialogue graph (DialogueDefs, CheckDefs, CheckBranches)",
+      "home": "Imported from a writing tool (the real game used articy:draft) into Godot Resources: one DialogueNode .tres per node with an Array of choice Dictionaries, CheckDef Resources holding the roll and its branches; a Dialogue autoload runs Conversations and the choice gate and drives a RichTextLabel log UI"
+    },
+    {
+      "thing": "WorldFlags, CheckState",
+      "home": "A WorldState autoload holding Dictionaries keyed by flag or check id, serialized whole into the save JSON. With hundreds of flags, requires and unless are Dictionary lookups, not the where(WorldFlags...) scans the expressions imply"
+    },
+    {
+      "thing": "checks system",
+      "home": "A SkillChecks autoload using a seeded RandomNumberGenerator; emits a check_rolled signal the log UI and audio listen to (the white or red tooltip shows the odds before clicking, from the same formula)"
+    },
+    {
+      "thing": "AttributeState and ActiveEffects for Harry (24 skills, 4 attributes, Health, Morale)",
+      "home": "A CharacterSheet Resource on the Harry node with an effects Array; Godot has no attribute or effect system, so the adapter supplies ApplyEffect, RemoveEffect, the clamping and the revert record"
+    },
+    {
+      "thing": "Thought Cabinet",
+      "home": "A ThoughtCabinet autoload with ThoughtDef Resources and a slot grid UI; it connects to the Calendar autoload's time_advanced and day_started signals"
+    },
+    {
+      "thing": "Calendar (narrative clock)",
+      "home": "A Calendar autoload with no _process tick: only AdvanceTime and SkipTo move it (settings.time narrative); the clock widget reads it"
+    },
+    {
+      "thing": "Harry, Kim, NPCs",
+      "home": "CharacterBody3D scenes on painted 2D backdrops with NavigationAgent3D for click-to-move; Kim's schedule in an AI node reading the Calendar"
+    },
+    {
+      "thing": "Inventory and worn clothes",
+      "home": "Inventory Resources for the bag (p1) and the worn set (harry); a character-sheet UI moves items between them with TransferItems"
+    },
+    {
+      "thing": "Save",
+      "home": "One JSON save file via FileAccess: WorldFlags, CheckState, AttributeState, ActiveEffects, Inventories, Wallets, Calendar, ObjectiveState, Tallies, Conversations, the ThoughtCabinet and (by hand) the Secret, Guesses and open Offers, which the model refuses to save"
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 72,
+    "verdict": "fits with extensions",
+    "extensions": 14,
+    "summary": "v1.2 takes two of the genre's three pillars into the model: the skill check is the checks module (CheckDefs, RollCheck with dice and critOn, CheckState with the white and red retry rules in its refuse), and the dialogue choice is ChooseLine, whose LineChosen carries the flag, the check and the minutes, so dialogue, checks and the narrative calendar react with no game link. WorldFlags replace the round blackboard forced to saved, and reverting effects make clothes and thought penalties real buffs. What is left is glue the model still lacks: a gate in front of ChooseLine (choices.if is never evaluated, there is no once-only, a locked check can be picked), a side table for what a check leads to (CheckDefs has no branches, fail damage or placement, and the checker refuses extra fields), a link that fires passive checks, no way to add situational modifiers, and the Thought Cabinet, which queues do not fit.",
+    "fixed": [
+      "Skill checks are the model's: CheckDefs, RollCheck (dice(2, 6) + skill, critOn), CheckRolled and saved CheckState replace the v1.1 RollCheck, CheckLog and SkillChecks extensions; red checks refuse after one try and white checks until the skill rises (scenarios White check and Red check).",
+      "ChooseLine has an effect: it moves the conversation to the choice's next line and announces LineChosen with setsFlag, checkId and minutes; dialogue.set-flag, dialogue.line-time and checks.line-check react to it, so a response sets a flag, rolls a check and moves time with no game link (White check, Talking to Kim).",
+      "WorldFlags and SetWorldFlag: saved story facts, no lifetime override of the round blackboard (Talking to Kim, The case).",
+      "Narrative time: AdvanceTime moves the calendar by minutes and announces TimeAdvanced; the v1.1 link that sent SkipTo on every line is gone and thought research is checked on TimeAdvanced (Thought Cabinet).",
+      "Reverting effects: ApplyEffect records the clamped change and RemoveEffect undoes it, so gloves and the necktie are one effect each, and thoughts need no undo or forget effects (White check: gloves off returns Savoir Faire to 1; Thought Cabinet: penalty off, bonus on, bonus off on forget). The v1.1 clamp problem (a +1 on a capped skill lost, then a real point taken off) is gone.",
+      "settings: view, platform, session, save, world, time (narrative) and players all have a place."
+    ],
+    "strengths": [
+      "One click becomes a whole chain with no game logic: PickResponse, ChooseLine, LineChosen, AdvanceTime, RollCheck, CheckRolled, StartDialogue of the branch, ApplyEffect of the damage, SetWorldFlag of the pass (White check).",
+      "CheckState holds exactly what DE's retry rules need (attempts, passed, skillAtLastTry, lastTotal), and the same expressions grey out a locked option in the gate before the click (White check, Red check).",
+      "Morale as a second way to die needs only AttributeDefs.atZero kill: attributes.zero-health, Kill and the win-conditions lose rule end the game in order, after the fail line is shown (Losing heart kills).",
+      "Reverting effects plus item triggers give worn clothes and Thought Cabinet effects with one EffectDefs row each, undone exactly (White check, Thought Cabinet).",
+      "Passive checks fall out of the model's RollCheck with dice 0 and a bonus: no special case in the roll (Talking to Kim).",
+      "Offers with kind effect turn a level-up into a choice of all 24 skills; objectives, tallies and the mystery carry the case once world flags are relayed (The case)."
+    ],
+    "scenariosProve": [
+      "White check (starts with PickResponse): the gate passes, ChooseLine rolls through checks.line-check, the fail opens its line and costs Health; the gate refuses the locked retry; gloves (a reverting effect) unlock it; the pass opens its line, sets the world flag and gives the necktie; a third roll is refused; gloves off undo the bonus; two choices move the clock 4 minutes.",
+      "Red check (starts with PickResponse): the fail costs Morale; pills raise Authority past the difficulty, but the gate and RollCheck refuse a second try; the set flag knows-cuno-dad adds nothing (total 6), the modifier gap.",
+      "Losing heart kills (starts with PickResponse): a failed red check shows its line, Morale 0 kills Harry and the lose condition decides the game.",
+      "Talking to Kim (starts with Interact): the hub discovers a thought, the passive-checks link rolls two passive checks (one passes, one fails); a response gated by the failed passive is refused, the unlocked one plays and Kim approves; a once-only question is refused the second time; only choice minutes move time.",
+      "Thought Cabinet (starts with InternaliseThought): a full cabinet refuses a fourth thought; a choice moves the clock but research is not done; sleeping to day 2 completes it, RemoveEffect undoes the penalty, the bonus goes on, and forgetting removes it.",
+      "The case (starts with StartDialogue): clue and task world flags reveal a clue and complete a task, XP crosses a level, the skill offer raises Logic, Garte's tab is refused without the money, a wrong accusation ends nothing and the right one wins."
+    ],
+    "gaps": [
+      "ChooseLine refuses only a choice that is not offered: DialogueDefs.choices.if is declared as an expression but nothing evaluates it, there is no once-only rule, and a choice whose check is locked is accepted, after which RollCheck is refused and the conversation is left on no line. The choiceGate extension (PickResponse, ResponseAllowed) stands in front of ChooseLine and repeats RollCheck's lock test (Talking to Kim: ask-kims-feelings and the second ask-case refused; White check: the first try-again refused).",
+      "A check cannot branch: CheckDefs has no pass or fail line, no fail effect and no placement, CheckRolled names no next line, and the checker refuses extra fields on a model table, so the CheckBranches extension table and the check-branches and check-fail-hurts links carry them. A check choice has no next of its own, so ChooseLine announces DialogueEnded before the result line opens (White check, Losing heart kills).",
+      "Situational modifiers cannot be applied: checks.line-check sends RollCheck with no bonus and CheckDefs has no modifiers, so a known flag's +2 is lost (Red check: total 6 with knows-cuno-dad set). A game link could send its own RollCheck with a bonus, but the module's reaction would roll the same check as well.",
+      "Passive checks have no trigger: the module says they 'fire on their own', but nothing rolls them, and RollCheck is tagged choice, so DialogueDefs.sends cannot send it. The passive-checks link (CheckBranches.atNode, bonus 6, dice 0) does it, and the passed skill's interjection line still has nowhere to go: a conversation is one node (Talking to Kim).",
+      "DialogueDefs.minutes ('how much the clock moves when this line is shown') is applied by nothing: only choice minutes reach AdvanceTime, and StartDialogue moves no time (Talking to Kim: the clock moves 4 minutes, not 10). Sleep moves the calendar through SkipTo, which announces no TimeAdvanced, so thought research needs a second link on DayStarted (Thought Cabinet).",
+      "The Thought Cabinet still has no home: queues advance only their head and pop a finished item, while DE researches every slot at once and keeps an internalised thought in its slot; timers cannot run on the calendar (Thought Cabinet uses the thoughtCabinet extension, 10 of the 14 extensions).",
+      "The dry run cannot prove critical rolls: dice() draws every die from the one scenario random, offset by a fixed step, so no random gives two ones or two sixes and CheckDefs.critOn { pass: 12, fail: 2 } is never exercised (Losing heart kills is a plain fail).",
+      "Saved data the model refuses: mystery (Secret, Guesses) and offers are not serializable, though a several-day detective story must keep its case and an unspent skill point across sessions (The case keeps them round-scoped; the engine layout saves them by hand).",
+      "Dialogue cannot send RevealClue or CompleteObjective (not tagged dialogue) and objectives still do not count ObjectiveDefs.counts themselves, so clue and task flags are relayed by links on WorldFlagChanged (The case).",
+      "StartDialogue takes a node, not a speaker: DialogueDefs.conditions and priority ('the highest-priority line whose conditions hold') are never used, so the talk-opens-dialogue link can only open '<defId>-hub', and a greeting that depends on the hour, a flag or Kim's approval needs a hand-written link (Talking to Kim).",
+      "PickOffer cannot refuse a pick that would do nothing: raising a skill at its cap spends the point and the clamp swallows it (The case); nothing ties a skill's cap or base to its governing attribute."
+    ],
+    "recommendations": [
+      "dialogue: evaluate DialogueDefs.choices.if in ChooseLine's refuse (the checker already parses expressions), add once (refused after it was taken, kept in Conversations), and refuse a choice whose checkId RollCheck would refuse, so no gate is needed.",
+      "checks: add onPass, onFail and failEffect to CheckDefs (or pass and fail on the dialogue choice), put the next line on CheckRolled, and let dialogue open it, so a check branches without a side table or links.",
+      "checks: add CheckDefs.modifiers [{ if (expression), amount }] summed into the roll by RollCheck itself, so line-check needs no bonus.",
+      "checks: fire passive checks from dialogue: DialogueDefs.passives [checkIds] rolled on DialogueLine by a checks reaction (passive base as a CheckDefs field, default 6), and tag RollCheck dialogue as well as choice; give a passed passive an interjection line (a line queue in Conversations).",
+      "dialogue and calendar: a reaction that sends AdvanceTime for DialogueDefs.minutes on DialogueLine; make SkipTo announce TimeAdvanced (minutes skipped) so anything timed on the calendar sees sleep too.",
+      "queues or a new slots module: parallel slots that each progress on TimeAdvanced and keep a finished item (state done) until removed, with a reverting effect while in progress and another once done; that is the Thought Cabinet, and also crafting stations and research labs.",
+      "Dry run: let a scenario give a list of randoms (one per draw) or a dice list, so critOn and doubles can be proved.",
+      "save: let mystery (Secret, Guesses) and offers implement serializable; tag RevealClue and CompleteObjective dialogue; let objectives count ObjectiveDefs.counts from the events they name.",
+      "dialogue: StartDialogue with a speaker picks the highest-priority node whose conditions hold."
+    ],
+    "genrePattern": {
+      "genre": "Narrative RPG (dialogue-driven, no combat)",
+      "signatureMechanics": [
+        "A branching dialogue graph whose lines and responses depend on hundreds of remembered flags",
+        "Skill checks on responses: visible dice plus a skill against a difficulty, with white (retry later) and red (once) checks",
+        "Passive checks: skills that notice things and speak as inner voices",
+        "A Thought Cabinet: ideas that research over in-game time and then change the character",
+        "Time that moves with dialogue and sleep, not a running clock",
+        "Health and Morale as two ways to lose, with clothes and drugs that shift skills"
+      ],
+      "modulesThatMatter": [
+        "dialogue",
+        "checks",
+        "attributes",
+        "vitals",
+        "inventory",
+        "triggers",
+        "calendar",
+        "objectives",
+        "mystery",
+        "offers",
+        "tallies",
+        "relationships",
+        "win-conditions",
+        "settings.time narrative",
+        "extensions: choiceGate, CheckBranches, thoughtCabinet"
+      ],
+      "questionsThatWouldPickThis": [
+        "Is most of the game spent in conversation, choosing what your character says?",
+        "Do your character's skills decide whether something you try works, with a roll you can see?",
+        "If an attempt fails, can you try again, and what has to change first?",
+        "Does time pass on its own, or only when you talk, act or sleep?",
+        "Does the game remember your choices for the whole story and change what people say because of them?",
+        "Can you lose without fighting, for example by losing heart?",
+        "Do clothes, items or ideas you hold change your character's numbers while you have them?",
+        "Is there a mystery to solve, and how does the player give the answer?"
+      ],
+      "missingSettings": [
+        "Passive base (6) as a game setting: today it is a link's bonus with dice 0 per passive check",
+        "Check difficulty ladder (named tiers and their numbers); CheckDefs takes a plain number",
+        "Dice formula as one game setting rather than dice, sides and critOn on every CheckDefs row",
+        "Minutes per dialogue line as a default (DialogueDefs.minutes exists but nothing applies it)",
+        "Thought slots, research time in calendar hours, and the cost to forget",
+        "Skill caps and bases derived from attributes",
+        "Equipment slots for clothing",
+        "A dialogue condition language that is actually evaluated (choices.if and conditions are declared, never run)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "continuous",
+        "scopes": [
+          "day"
+        ],
+        "settleOrder": {
+          "day": [
+            "save"
+          ]
+        },
+        "phases": [
+          "play"
+        ],
+        "eventOrder": {}
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "seed": 1971,
+        "tuning": {
+          "thoughtSlots": 3,
+          "xpPerLevel": 100
+        }
+      }
+    ],
+    "DialogueDefs": [
+      {
+        "nodeId": "fan-hub",
+        "speaker": "necktie",
+        "line": "The necktie hangs from the ceiling fan, turning slowly.",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "grab-tie",
+            "checkId": "fan-tie",
+            "minutes": 2
+          },
+          {
+            "choiceId": "leave-tie",
+            "next": "room-hub",
+            "minutes": 2
+          }
+        ],
+        "minutes": 2
+      },
+      {
+        "nodeId": "fan-fail",
+        "speaker": "savoir-faire",
+        "line": "You jump, miss and land on the floor with a crack.",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "try-again",
+            "checkId": "fan-tie",
+            "minutes": 2
+          },
+          {
+            "choiceId": "give-up",
+            "next": "room-hub",
+            "minutes": 2
+          }
+        ],
+        "minutes": 2
+      },
+      {
+        "nodeId": "fan-got-tie",
+        "speaker": "necktie",
+        "line": "Got it. The tie wraps itself around your hand like an old friend.",
+        "priority": 1,
+        "sends": [
+          {
+            "send": "AddItem",
+            "map": {
+              "containerId": "holder"
+            },
+            "set": {
+              "itemId": "horrific-necktie",
+              "count": 1
+            },
+            "copy": false
+          }
+        ],
+        "minutes": 2
+      },
+      {
+        "nodeId": "room-hub",
+        "speaker": "narrator",
+        "line": "The room. Your room, apparently.",
+        "priority": 1,
+        "minutes": 2
+      },
+      {
+        "nodeId": "cuno-hub",
+        "speaker": "cuno",
+        "line": "Cuno doesn't care about pigs.",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "shut-up-cuno",
+            "checkId": "cuno-authority",
+            "minutes": 2
+          },
+          {
+            "choiceId": "walk-away",
+            "next": "yard-hub",
+            "minutes": 2
+          }
+        ],
+        "minutes": 2
+      },
+      {
+        "nodeId": "cuno-cowed",
+        "speaker": "cuno",
+        "line": "...fine.",
+        "priority": 1,
+        "sends": [
+          {
+            "send": "AdjustAffinity",
+            "map": {
+              "a": "holder"
+            },
+            "set": {
+              "b": "kim",
+              "amount": 1,
+              "reason": "cuno"
+            },
+            "copy": false
+          }
+        ],
+        "minutes": 2
+      },
+      {
+        "nodeId": "cuno-laughs",
+        "speaker": "cuno",
+        "line": "Cuno laughs at you. Cunoesse laughs too.",
+        "priority": 1,
+        "minutes": 2,
+        "choices": [
+          {
+            "choiceId": "try-cuno-again",
+            "checkId": "cuno-authority",
+            "minutes": 2
+          },
+          {
+            "choiceId": "walk-away",
+            "next": "yard-hub",
+            "minutes": 2
+          }
+        ]
+      },
+      {
+        "nodeId": "yard-hub",
+        "speaker": "narrator",
+        "line": "The yard. A body hangs from the tree.",
+        "priority": 1,
+        "minutes": 2
+      },
+      {
+        "nodeId": "mirror-hub",
+        "speaker": "volition",
+        "line": "Look at yourself. Who is the woman you keep almost remembering?",
+        "priority": 1,
+        "choices": [
+          {
+            "choiceId": "face-it",
+            "checkId": "face-memory",
+            "minutes": 2
+          },
+          {
+            "choiceId": "look-away",
+            "next": "room-hub",
+            "minutes": 2
+          }
+        ],
+        "minutes": 2
+      },
+      {
+        "nodeId": "mirror-broken",
+        "speaker": "inland-empire",
+        "line": "It is too much. Everything goes dark.",
+        "priority": 1,
+        "minutes": 2
+      },
+      {
+        "nodeId": "mirror-ok",
+        "speaker": "volition",
+        "line": "You hold it together. Barely.",
+        "priority": 1,
+        "minutes": 2
+      },
+      {
+        "nodeId": "kim-hub",
+        "speaker": "kim",
+        "line": "Detective. Shall we begin?",
+        "priority": 1,
+        "sends": [
+          {
+            "send": "DiscoverThought",
+            "map": {
+              "playerId": "holder"
+            },
+            "set": {
+              "thoughtId": "hobocop"
+            },
+            "copy": false
+          }
+        ],
+        "choices": [
+          {
+            "choiceId": "ask-kineema",
+            "next": "kim-kineema",
+            "requires": [
+              "check:ency-kineema"
+            ],
+            "minutes": 2
+          },
+          {
+            "choiceId": "ask-kims-feelings",
+            "next": "kim-feelings",
+            "requires": [
+              "check:empathy-kim"
+            ],
+            "minutes": 2
+          },
+          {
+            "choiceId": "ask-case",
+            "next": "kim-case",
+            "setsFlag": "asked:ask-case",
+            "unless": [
+              "asked:ask-case"
+            ],
+            "minutes": 2
+          }
+        ],
+        "minutes": 2
+      },
+      {
+        "nodeId": "kim-kineema",
+        "speaker": "kim",
+        "line": "It is a Kineema. Coupris Kineema. You know cars?",
+        "priority": 1,
+        "sends": [
+          {
+            "send": "AdjustAffinity",
+            "map": {
+              "a": "holder"
+            },
+            "set": {
+              "b": "kim",
+              "amount": 1,
+              "reason": "knows the car"
+            },
+            "copy": false
+          }
+        ],
+        "minutes": 2,
+        "choices": [
+          {
+            "choiceId": "ask-case",
+            "next": "kim-case",
+            "setsFlag": "asked:ask-case",
+            "unless": [
+              "asked:ask-case"
+            ],
+            "minutes": 2
+          }
+        ]
+      },
+      {
+        "nodeId": "kim-feelings",
+        "speaker": "kim",
+        "line": "I am fine, detective. Let us focus on the case.",
+        "priority": 1,
+        "minutes": 2
+      },
+      {
+        "nodeId": "kim-case",
+        "speaker": "kim",
+        "line": "The body has been hanging for a week.",
+        "priority": 1,
+        "minutes": 2,
+        "choices": [
+          {
+            "choiceId": "ask-case",
+            "next": "kim-case",
+            "setsFlag": "asked:ask-case",
+            "unless": [
+              "asked:ask-case"
+            ],
+            "minutes": 2
+          }
+        ]
+      },
+      {
+        "nodeId": "kim-goodnight",
+        "speaker": "kim",
+        "line": "Get some sleep, detective.",
+        "priority": 1,
+        "minutes": 2,
+        "choices": [
+          {
+            "choiceId": "good-night",
+            "minutes": 2
+          }
+        ]
+      },
+      {
+        "nodeId": "body-autopsy",
+        "speaker": "kim",
+        "line": "A gunshot wound. He was dead before he was hanged.",
+        "priority": 1,
+        "sends": [
+          {
+            "send": "SetWorldFlag",
+            "set": {
+              "flag": "clue:shot-before-hanged",
+              "value": true
+            },
+            "copy": false
+          },
+          {
+            "send": "SetWorldFlag",
+            "set": {
+              "flag": "task:examine-body",
+              "value": true
+            },
+            "copy": false
+          }
+        ],
+        "minutes": 2
+      },
+      {
+        "nodeId": "garte-tab",
+        "speaker": "garte",
+        "line": "You owe me for the room. And the damages.",
+        "priority": 1,
+        "sends": [
+          {
+            "send": "SpendCurrency",
+            "map": {
+              "playerId": "holder"
+            },
+            "set": {
+              "currency": "real",
+              "amount": 130
+            },
+            "copy": false
+          }
+        ],
+        "minutes": 2
+      }
+    ],
+    "CheckDefs": [
+      {
+        "checkId": "fan-tie",
+        "skill": "savoir-faire",
+        "difficulty": 8,
+        "kind": "white",
+        "dice": 2,
+        "sides": 6,
+        "critOn": {
+          "pass": 12,
+          "fail": 2
+        }
+      },
+      {
+        "checkId": "cuno-authority",
+        "skill": "authority",
+        "difficulty": 12,
+        "kind": "red",
+        "dice": 2,
+        "sides": 6,
+        "critOn": {
+          "pass": 12,
+          "fail": 2
+        }
+      },
+      {
+        "checkId": "face-memory",
+        "skill": "volition",
+        "difficulty": 10,
+        "kind": "red",
+        "dice": 2,
+        "sides": 6,
+        "critOn": {
+          "pass": 12,
+          "fail": 2
+        }
+      },
+      {
+        "checkId": "ency-kineema",
+        "skill": "encyclopedia",
+        "difficulty": 10,
+        "kind": "passive",
+        "dice": 0,
+        "sides": 6
+      },
+      {
+        "checkId": "empathy-kim",
+        "skill": "empathy",
+        "difficulty": 12,
+        "kind": "passive",
+        "dice": 0,
+        "sides": 6
+      },
+      {
+        "checkId": "endurance-hangover",
+        "skill": "endurance",
+        "difficulty": 8,
+        "kind": "white",
+        "dice": 2,
+        "sides": 6,
+        "critOn": {
+          "pass": 12,
+          "fail": 2
+        }
+      },
+      {
+        "checkId": "logic-alibi",
+        "skill": "logic",
+        "difficulty": 13,
+        "kind": "white",
+        "dice": 2,
+        "sides": 6,
+        "critOn": {
+          "pass": 12,
+          "fail": 2
+        }
+      },
+      {
+        "checkId": "half-light-hardie",
+        "skill": "half-light",
+        "difficulty": 14,
+        "kind": "red",
+        "dice": 2,
+        "sides": 6,
+        "critOn": {
+          "pass": 12,
+          "fail": 2
+        }
+      },
+      {
+        "checkId": "shivers-city",
+        "skill": "shivers",
+        "difficulty": 16,
+        "kind": "passive",
+        "dice": 0,
+        "sides": 6
+      },
+      {
+        "checkId": "inland-empire-tie",
+        "skill": "inland-empire",
+        "difficulty": 6,
+        "kind": "passive",
+        "dice": 0,
+        "sides": 6
+      }
+    ],
+    "CheckBranches": [
+      {
+        "checkId": "fan-tie",
+        "onPass": "fan-got-tie",
+        "onFail": "fan-fail",
+        "failEffect": "fall-hurts"
+      },
+      {
+        "checkId": "cuno-authority",
+        "onPass": "cuno-cowed",
+        "onFail": "cuno-laughs",
+        "failEffect": "cuno-shame",
+        "modifiers": [
+          {
+            "flag": "knows-cuno-dad",
+            "amount": 2
+          },
+          {
+            "flag": "kim-backs-you",
+            "amount": 1
+          }
+        ]
+      },
+      {
+        "checkId": "face-memory",
+        "onPass": "mirror-ok",
+        "onFail": "mirror-broken",
+        "failEffect": "heartbreak"
+      },
+      {
+        "checkId": "ency-kineema",
+        "atNode": "kim-hub"
+      },
+      {
+        "checkId": "empathy-kim",
+        "atNode": "kim-hub"
+      },
+      {
+        "checkId": "endurance-hangover",
+        "onPass": "room-hub",
+        "onFail": "room-hub",
+        "failEffect": "fall-hurts"
+      },
+      {
+        "checkId": "logic-alibi",
+        "onPass": "kim-case",
+        "onFail": "kim-case",
+        "modifiers": [
+          {
+            "flag": "clue:shot-before-hanged",
+            "amount": 1
+          }
+        ]
+      },
+      {
+        "checkId": "half-light-hardie",
+        "onPass": "yard-hub",
+        "onFail": "yard-hub",
+        "failEffect": "cuno-shame"
+      },
+      {
+        "checkId": "shivers-city",
+        "atNode": "yard-hub"
+      },
+      {
+        "checkId": "inland-empire-tie",
+        "atNode": "fan-hub"
+      }
+    ],
+    "ThoughtDefs": [
+      {
+        "thoughtId": "volumetric-shit-compressor",
+        "researchHours": 3,
+        "researchEffect": "vsc-research",
+        "completeEffect": "vsc-done"
+      },
+      {
+        "thoughtId": "hobocop",
+        "researchHours": 6,
+        "researchEffect": "hobocop-research",
+        "completeEffect": "hobocop-done"
+      },
+      {
+        "thoughtId": "actual-art-degree",
+        "researchHours": 4,
+        "completeEffect": "art-degree-done"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 20,
+        "default": 3,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "morale",
+        "min": 0,
+        "max": 20,
+        "default": 4,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "intellect",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "psyche",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "physique",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "motorics",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "logic",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "encyclopedia",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "rhetoric",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "drama",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "conceptualization",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "visual-calculus",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "volition",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "inland-empire",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "empathy",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "authority",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "esprit-de-corps",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "suggestion",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "endurance",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "pain-threshold",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "physical-instrument",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "electrochemistry",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "shivers",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "half-light",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "hand-eye-coordination",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "perception",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "reaction-speed",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "savoir-faire",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "interfacing",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      },
+      {
+        "attribute": "composure",
+        "min": 0,
+        "max": 20,
+        "default": 1,
+        "atZero": "none"
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "fall-hurts",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "cue": "health-loss"
+      },
+      {
+        "effectId": "cuno-shame",
+        "duration": "instant",
+        "attribute": "morale",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "cue": "morale-loss"
+      },
+      {
+        "effectId": "heartbreak",
+        "duration": "instant",
+        "attribute": "morale",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "cue": "morale-loss"
+      },
+      {
+        "effectId": "gloves",
+        "duration": "forever",
+        "attribute": "savoir-faire",
+        "attributeChange": "add",
+        "amount": 1,
+        "reverts": true
+      },
+      {
+        "effectId": "necktie",
+        "duration": "forever",
+        "attribute": "electrochemistry",
+        "attributeChange": "add",
+        "amount": 1,
+        "reverts": true
+      },
+      {
+        "effectId": "pep-buzz",
+        "duration": "instant",
+        "attribute": "authority",
+        "attributeChange": "add",
+        "amount": 2
+      },
+      {
+        "effectId": "health-pills",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "add",
+        "amount": 2
+      },
+      {
+        "effectId": "morale-pills",
+        "duration": "instant",
+        "attribute": "morale",
+        "attributeChange": "add",
+        "amount": 2
+      },
+      {
+        "effectId": "vsc-research",
+        "duration": "forever",
+        "attribute": "logic",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "reverts": true
+      },
+      {
+        "effectId": "vsc-done",
+        "duration": "forever",
+        "attribute": "conceptualization",
+        "attributeChange": "add",
+        "amount": 1,
+        "reverts": true
+      },
+      {
+        "effectId": "hobocop-research",
+        "duration": "forever",
+        "attribute": "composure",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "reverts": true
+      },
+      {
+        "effectId": "hobocop-done",
+        "duration": "forever",
+        "attribute": "shivers",
+        "attributeChange": "add",
+        "amount": 1,
+        "reverts": true
+      },
+      {
+        "effectId": "art-degree-done",
+        "duration": "forever",
+        "attribute": "conceptualization",
+        "attributeChange": "add",
+        "amount": 1,
+        "reverts": true
+      },
+      {
+        "effectId": "raise-logic",
+        "duration": "instant",
+        "attribute": "logic",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-encyclopedia",
+        "duration": "instant",
+        "attribute": "encyclopedia",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-rhetoric",
+        "duration": "instant",
+        "attribute": "rhetoric",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-drama",
+        "duration": "instant",
+        "attribute": "drama",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-conceptualization",
+        "duration": "instant",
+        "attribute": "conceptualization",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-visual-calculus",
+        "duration": "instant",
+        "attribute": "visual-calculus",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-volition",
+        "duration": "instant",
+        "attribute": "volition",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-inland-empire",
+        "duration": "instant",
+        "attribute": "inland-empire",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-empathy",
+        "duration": "instant",
+        "attribute": "empathy",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-authority",
+        "duration": "instant",
+        "attribute": "authority",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-esprit-de-corps",
+        "duration": "instant",
+        "attribute": "esprit-de-corps",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-suggestion",
+        "duration": "instant",
+        "attribute": "suggestion",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-endurance",
+        "duration": "instant",
+        "attribute": "endurance",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-pain-threshold",
+        "duration": "instant",
+        "attribute": "pain-threshold",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-physical-instrument",
+        "duration": "instant",
+        "attribute": "physical-instrument",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-electrochemistry",
+        "duration": "instant",
+        "attribute": "electrochemistry",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-shivers",
+        "duration": "instant",
+        "attribute": "shivers",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-half-light",
+        "duration": "instant",
+        "attribute": "half-light",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-hand-eye-coordination",
+        "duration": "instant",
+        "attribute": "hand-eye-coordination",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-perception",
+        "duration": "instant",
+        "attribute": "perception",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-reaction-speed",
+        "duration": "instant",
+        "attribute": "reaction-speed",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-savoir-faire",
+        "duration": "instant",
+        "attribute": "savoir-faire",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-interfacing",
+        "duration": "instant",
+        "attribute": "interfacing",
+        "attributeChange": "add",
+        "amount": 1
+      },
+      {
+        "effectId": "raise-composure",
+        "duration": "instant",
+        "attribute": "composure",
+        "attributeChange": "add",
+        "amount": 1
+      }
+    ],
+    "ItemDefs": [
+      {
+        "itemId": "gloves",
+        "stack": 1,
+        "price": 0,
+        "sellPrice": 5,
+        "triggers": [
+          {
+            "on": "ItemsTransferred",
+            "match": "event.itemId == def.itemId and event.to == holder and has(Players.entityId, holder)",
+            "send": "ApplyEffect",
+            "map": {
+              "target": "holder"
+            },
+            "set": {
+              "effectId": "gloves",
+              "source": "gloves"
+            }
+          },
+          {
+            "on": "ItemsTransferred",
+            "match": "event.itemId == def.itemId and event.to == holder and has(Players.playerId, holder) and has(Players.entityId, event.from)",
+            "send": "RemoveEffect",
+            "map": {
+              "target": "Players[holder].entityId"
+            },
+            "set": {
+              "effectId": "gloves"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "horrific-necktie",
+        "stack": 1,
+        "price": 0,
+        "sellPrice": 0,
+        "triggers": [
+          {
+            "on": "ItemsTransferred",
+            "match": "event.itemId == def.itemId and event.to == holder and has(Players.entityId, holder)",
+            "send": "ApplyEffect",
+            "map": {
+              "target": "holder"
+            },
+            "set": {
+              "effectId": "necktie",
+              "source": "horrific-necktie"
+            }
+          },
+          {
+            "on": "ItemsTransferred",
+            "match": "event.itemId == def.itemId and event.to == holder and has(Players.playerId, holder) and has(Players.entityId, event.from)",
+            "send": "RemoveEffect",
+            "map": {
+              "target": "Players[holder].entityId"
+            },
+            "set": {
+              "effectId": "necktie"
+            }
+          }
+        ]
+      },
+      {
+        "itemId": "pep-pills",
+        "stack": 10,
+        "useEffect": "pep-buzz",
+        "consumedOnUse": true,
+        "price": 8,
+        "sellPrice": 2
+      },
+      {
+        "itemId": "health-pills",
+        "stack": 10,
+        "useEffect": "health-pills",
+        "consumedOnUse": true,
+        "price": 10,
+        "sellPrice": 3
+      },
+      {
+        "itemId": "morale-pills",
+        "stack": 10,
+        "useEffect": "morale-pills",
+        "consumedOnUse": true,
+        "price": 10,
+        "sellPrice": 3
+      },
+      {
+        "itemId": "empty-bottle",
+        "stack": 99,
+        "price": 0,
+        "sellPrice": 0.1
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "harry",
+        "prefab": "harry.tscn",
+        "startAttributes": {
+          "health": 3,
+          "morale": 4,
+          "intellect": 4,
+          "psyche": 3,
+          "physique": 2,
+          "motorics": 3,
+          "logic": 4,
+          "encyclopedia": 4,
+          "rhetoric": 4,
+          "drama": 4,
+          "conceptualization": 4,
+          "visual-calculus": 4,
+          "volition": 3,
+          "inland-empire": 3,
+          "empathy": 3,
+          "authority": 3,
+          "esprit-de-corps": 3,
+          "suggestion": 3,
+          "endurance": 2,
+          "pain-threshold": 2,
+          "physical-instrument": 2,
+          "electrochemistry": 2,
+          "shivers": 2,
+          "half-light": 2,
+          "hand-eye-coordination": 3,
+          "perception": 3,
+          "reaction-speed": 3,
+          "savoir-faire": 3,
+          "interfacing": 3,
+          "composure": 3
+        },
+        "maxAttributes": {
+          "health": 6,
+          "morale": 7,
+          "logic": 10,
+          "encyclopedia": 10,
+          "rhetoric": 10,
+          "drama": 10,
+          "conceptualization": 10,
+          "visual-calculus": 10,
+          "volition": 10,
+          "inland-empire": 10,
+          "empathy": 10,
+          "authority": 10,
+          "esprit-de-corps": 10,
+          "suggestion": 10,
+          "endurance": 10,
+          "pain-threshold": 10,
+          "physical-instrument": 10,
+          "electrochemistry": 10,
+          "shivers": 10,
+          "half-light": 10,
+          "hand-eye-coordination": 10,
+          "perception": 10,
+          "reaction-speed": 10,
+          "savoir-faire": 10,
+          "interfacing": 10,
+          "composure": 10
+        },
+        "movementProfile": "walk",
+        "startLoadout": {
+          "items": [
+            "gloves"
+          ]
+        },
+        "dataLifetime": "saved"
+      },
+      {
+        "defId": "kim",
+        "prefab": "kim.tscn",
+        "startAttributes": {
+          "health": 6,
+          "morale": 6
+        },
+        "movementProfile": "walk",
+        "dataLifetime": "saved"
+      },
+      {
+        "defId": "cuno",
+        "prefab": "cuno.tscn",
+        "startAttributes": {
+          "health": 2,
+          "morale": 3
+        },
+        "movementProfile": "walk"
+      },
+      {
+        "defId": "garte",
+        "prefab": "garte.tscn",
+        "startAttributes": {
+          "health": 3,
+          "morale": 4
+        },
+        "movementProfile": "walk"
+      }
+    ],
+    "MovementDefs": [
+      {
+        "profileId": "walk",
+        "rule": "move-character",
+        "speed": 2.2,
+        "accel": 10,
+        "jump": 0,
+        "actions": {
+          "run": {
+            "resource": ""
+          }
+        },
+        "tuning": {
+          "runSpeed": 4.5
+        }
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "examine-body",
+        "counts": {
+          "event": "WorldFlagChanged",
+          "target": "task:examine-body"
+        },
+        "required": true,
+        "perPlayer": false,
+        "reward": 30
+      },
+      {
+        "objectiveId": "pay-the-tab",
+        "counts": {
+          "event": "WorldFlagChanged",
+          "target": "task:pay-the-tab"
+        },
+        "required": false,
+        "perPlayer": false,
+        "reward": 20
+      }
+    ],
+    "MysteryDefs": [
+      {
+        "answerId": "deserter",
+        "clues": [
+          "clue:shot-before-hanged",
+          "clue:bullet-from-the-sea",
+          "clue:hidden-bunker"
+        ],
+        "behaviour": "revealed by clue flags set in dialogue; named at the end"
+      }
+    ],
+    "RewardPools": [
+      {
+        "poolId": "raise-skill",
+        "entries": [
+          {
+            "reward": "raise-logic",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-encyclopedia",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-rhetoric",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-drama",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-conceptualization",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-visual-calculus",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-volition",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-inland-empire",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-empathy",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-authority",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-esprit-de-corps",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-suggestion",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-endurance",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-pain-threshold",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-physical-instrument",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-electrochemistry",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-shivers",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-half-light",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-hand-eye-coordination",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-perception",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-reaction-speed",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-savoir-faire",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-interfacing",
+            "kind": "effect",
+            "weight": 1
+          },
+          {
+            "reward": "raise-composure",
+            "kind": "effect",
+            "weight": 1
+          }
+        ],
+        "count": 24,
+        "from": "pool",
+        "unique": true
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "real",
+        "start": 0,
+        "max": 99999,
+        "keptAcross": "saved"
+      }
+    ],
+    "RelationshipDefs": [
+      {
+        "with": "kim",
+        "levels": [
+          -10,
+          0,
+          10
+        ],
+        "dailyLimit": 0,
+        "weeklyLimit": 0,
+        "decay": 0
+      }
+    ],
+    "InteractionDefs": [
+      {
+        "defId": "kim",
+        "holdSeconds": 0,
+        "range": 2
+      },
+      {
+        "defId": "cuno",
+        "holdSeconds": 0,
+        "range": 2
+      },
+      {
+        "defId": "garte",
+        "holdSeconds": 0,
+        "range": 2
+      },
+      {
+        "defId": "hanged-man",
+        "holdSeconds": 0,
+        "range": 1.5
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "frittte-health-pills",
+        "sells": "health-pills",
+        "price": 10,
+        "stock": 5,
+        "restocks": "never",
+        "currency": "real",
+        "kind": "item"
+      },
+      {
+        "offerId": "frittte-morale-pills",
+        "sells": "morale-pills",
+        "price": 10,
+        "stock": 5,
+        "restocks": "never",
+        "currency": "real",
+        "kind": "item"
+      },
+      {
+        "offerId": "frittte-pep-pills",
+        "sells": "pep-pills",
+        "price": 8,
+        "stock": 3,
+        "restocks": "never",
+        "currency": "real",
+        "kind": "item"
+      }
+    ],
+    "AiDefs": [
+      {
+        "aiId": "kim",
+        "behaviour": "follows Harry; waits by the Kineema at night",
+        "senses": [],
+        "abilities": [],
+        "schedule": [
+          {
+            "from": 6,
+            "to": 23,
+            "at": "with-harry"
+          },
+          {
+            "from": 23,
+            "to": 6,
+            "at": "whirling-room-kim"
+          }
+        ]
+      }
+    ]
+  },
+  "tuningNote": "Real game structure: 4 attributes and 24 skills, 2d6 + skill checks where 12 always passes and 2 always fails (CheckDefs.critOn), passive checks at skill + 6 (dice 0, bonus 6), and the difficulty ladder Trivial 6 to Impossible 18 as commonly documented. Every other number (Harry's starting build, check difficulties, damage of 1 per failed check, item and clothing bonuses, thought research hours and effects, prices in reál, 2 in-game minutes per dialogue choice, 100 XP per skill point, 3 open thought slots) is designed to fit, not the published value. Units: attributes in points, calendar hours (day * 24 + timeOfDay), minutes per choice, movement in metres per second, prices in reál.",
+  "tuningGaps": [
+    "The passive base (6) is a link's bonus, and the dice formula and crits are repeated on every CheckDefs row rather than set once",
+    "Which attribute governs each skill and the skill's learning cap derived from it (written out per skill in startAttributes and maxAttributes)",
+    "Health and Morale pools derived from Endurance and Volition",
+    "Minutes a particular line takes: DialogueDefs.minutes is written but nothing applies it; only choice minutes count",
+    "Clothing body slot (hat, jacket, shoes); each garment changes one attribute per effect",
+    "Kim's approval thresholds and what they unlock",
+    "The cost of forgetting a thought and of buying more cabinet slots (skill points)",
+    "The time of day a location opens or a character leaves (no calendar timers)",
+    "Situational check modifiers are written in CheckBranches.modifiers but nothing applies them"
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ProfileLoaded (from Save).",
+        "ids": [
+          "save",
+          "ProfileLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to SeasonChanged (from Calendar).",
+        "ids": [
+          "calendar",
+          "SeasonChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Manifested (from AI).",
+        "ids": [
+          "ai",
+          "Manifested"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AiGoalChanged (from AI).",
+        "ids": [
+          "ai",
+          "AiGoalChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemRemoved (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemRemoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to DeviceReading (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "DeviceReading"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ItemStateChanged (from Inventory and containers).",
+        "ids": [
+          "inventory",
+          "ItemStateChanged"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Teleported (from Movement).",
+        "ids": [
+          "motion",
+          "Teleported"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityMoved (from Movement).",
+        "ids": [
+          "motion",
+          "EntityMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PathEnded (from Pathfinding).",
+        "ids": [
+          "pathfinding",
+          "PathEnded"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Godot has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      }
+    ],
+    "modules": [
+      "relationships",
+      "dialogue",
+      "space",
+      "interaction",
+      "zones",
+      "calendar",
+      "motion",
+      "attributes",
+      "vitals",
+      "ai",
+      "pathfinding",
+      "inventory",
+      "economy",
+      "shop",
+      "offers",
+      "triggers",
+      "objectives",
+      "mystery",
+      "tallies",
+      "win",
+      "checks"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "dialogue",
+      "space",
+      "interaction",
+      "calendar",
+      "attributes",
+      "vitals",
+      "ai",
+      "inventory",
+      "economy",
+      "shop",
+      "objectives",
+      "win",
+      "motion",
+      "offers",
+      "pathfinding",
+      "zones",
+      "mystery",
+      "triggers",
+      "relationships",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "checks",
+      "choiceGate",
+      "thoughtCabinet"
+    ],
+    "capabilities": [
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "navmesh",
+        "name": "Pathfinding for AI",
+        "by": "Pathfinding",
+        "support": "yes"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      }
+    ],
+    "usedSystems": 34,
+    "totalSystems": 81,
+    "usedPercent": 42,
+    "usedModules": 21,
+    "totalModules": 68,
+    "extensionCount": 14,
+    "extensionSystems": 2,
+    "scenarios": [
+      {
+        "name": "White check through the model's checks: PickResponse grab-tie passes the gate and ChooseLine announces LineChosen with checkId fan-tie and 2 minutes; checks.line-check rolls 2d6 (4+2) + Savoir Faire 1 = 7 against Easy 8 and fails; the check choice has no next, so the conversation ends (DialogueEnded) before check-branches opens fan-fail, and the fall costs 1 Health. The gate refuses try-again while the skill is unchanged; wearing the gloves (a reverting effect from the item trigger) raises Savoir Faire to 2, the retry passes (8), opens fan-got-tie, sets the world flag check:fan-tie and the node gives the necktie; a direct third roll is refused (passed); taking the gloves off removes the effect and Savoir Faire goes back to 1. Two choices move the narrative clock 4 minutes.",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PickResponse",
+            "fields": {
+              "playerId": "p1",
+              "choice": "grab-tie"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "allowed-chooses",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "grab-tie"
+            },
+            "on": "ResponseAllowed"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 2,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "checks.line-check",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "fan-tie"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "check-branches",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "fan-fail"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "check-fail-hurts",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "fall-hurts",
+              "target": "harry",
+              "source": "fan-tie"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "scenario",
+            "send": "PickResponse",
+            "fields": {
+              "playerId": "p1",
+              "choice": "try-again"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "TransferItems",
+            "fields": {
+              "moves": [
+                {
+                  "from": "p1",
+                  "to": "harry",
+                  "itemId": "gloves",
+                  "count": 1
+                }
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:ItemDefs.gloves#1",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "gloves",
+              "source": "gloves",
+              "target": "harry"
+            },
+            "on": "ItemsTransferred"
+          },
+          {
+            "link": "scenario",
+            "send": "PickResponse",
+            "fields": {
+              "playerId": "p1",
+              "choice": "try-again"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "allowed-chooses",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "try-again"
+            },
+            "on": "ResponseAllowed"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 2,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "checks.line-check",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "fan-tie"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "check-branches",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "fan-got-tie"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "check-pass-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "value": true,
+              "flag": "check:fan-tie"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "trigger:DialogueDefs.fan-got-tie",
+            "send": "AddItem",
+            "fields": {
+              "itemId": "horrific-necktie",
+              "count": 1,
+              "containerId": "p1"
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "scenario",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "fan-tie"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "TransferItems",
+            "fields": {
+              "moves": [
+                {
+                  "from": "harry",
+                  "to": "p1",
+                  "itemId": "gloves",
+                  "count": 1
+                }
+              ]
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:ItemDefs.gloves#2",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "gloves",
+              "target": "harry"
+            },
+            "on": "ItemsTransferred"
+          }
+        ],
+        "events": [
+          "ResponseAllowed",
+          "LineChosen",
+          "DialogueEnded",
+          "TimeAdvanced",
+          "CheckRolled",
+          "DialogueLine",
+          "AttributeChanged",
+          "EffectApplied",
+          "ItemsTransferred",
+          "AttributeChanged",
+          "EffectApplied",
+          "ResponseAllowed",
+          "LineChosen",
+          "DialogueEnded",
+          "TimeAdvanced",
+          "CheckRolled",
+          "DialogueLine",
+          "WorldFlagChanged",
+          "ItemAdded",
+          "ItemsTransferred",
+          "AttributeChanged",
+          "EffectRemoved"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Red check, locked for good, and the situational modifier the model drops: PickResponse shut-up-cuno sends ChooseLine with checkId cuno-authority; checks.line-check rolls 2d6 (3+1) + Authority 2 = 6 against Challenging 12. The world flag knows-cuno-dad is set and CheckDefs.modifiers would add 2, but the module's reaction sends no bonus, so the total stays 6 (a gap). The fail opens cuno-laughs and Morale drops 4 to 3; pep pills raise Authority to 4, but the gate refuses try-cuno-again and a direct RollCheck is refused: a red check is tried once, whatever the skill.",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PickResponse",
+            "fields": {
+              "playerId": "p1",
+              "choice": "shut-up-cuno"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "allowed-chooses",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "shut-up-cuno"
+            },
+            "on": "ResponseAllowed"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 2,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "checks.line-check",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "cuno-authority"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "check-branches",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "cuno-laughs"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "check-fail-hurts",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "cuno-shame",
+              "target": "harry",
+              "source": "cuno-authority"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "scenario",
+            "send": "UseItem",
+            "fields": {
+              "containerId": "p1",
+              "itemId": "pep-pills"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "inventory.use-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "pep-buzz",
+              "target": "harry",
+              "source": "pep-pills"
+            },
+            "on": "ItemUsed"
+          },
+          {
+            "link": "scenario",
+            "send": "PickResponse",
+            "fields": {
+              "playerId": "p1",
+              "choice": "try-cuno-again"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "cuno-authority"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "ResponseAllowed",
+          "LineChosen",
+          "DialogueEnded",
+          "TimeAdvanced",
+          "CheckRolled",
+          "DialogueLine",
+          "AttributeChanged",
+          "EffectApplied",
+          "ItemUsed",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Losing heart kills: a Medium 10 red Volition check with Volition 1 rolls 2d6 (3+1) = 5 and fails; check-branches shows mirror-broken first, then the fail effect takes Morale from 1 to 0, attributes.zero-health kills Harry (AttributeDefs.morale.atZero = kill) and the win-conditions lose rule ends the game. CheckDefs.critOn { pass: 12, fail: 2 } is written but the dry run cannot prove it: dice() draws every die from the one scenario random, and no random gives two ones or two sixes (a gap in the dry run).",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PickResponse",
+            "fields": {
+              "playerId": "p1",
+              "choice": "face-it"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "allowed-chooses",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "face-it"
+            },
+            "on": "ResponseAllowed"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 2,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "checks.line-check",
+            "send": "RollCheck",
+            "fields": {
+              "playerId": "p1",
+              "checkId": "face-memory"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "check-branches",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "mirror-broken"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "check-fail-hurts",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "heartbreak",
+              "target": "harry",
+              "source": "face-memory"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "harry",
+              "cause": "morale",
+              "by": "face-memory"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "",
+              "loser": "harry",
+              "reason": "Harry dies"
+            },
+            "on": "ResponseAllowed"
+          }
+        ],
+        "events": [
+          "ResponseAllowed",
+          "LineChosen",
+          "DialogueEnded",
+          "TimeAdvanced",
+          "CheckRolled",
+          "DialogueLine",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Talking to Kim: Interact completes at once, the talk link opens kim-hub; its sends discover the Hobocop thought and the passive-checks link rolls the two passive checks placed at kim-hub (CheckDefs.atNode, dice 0, bonus 6): Encyclopedia 4 + 6 meets 10 and sets the world flag check:ency-kineema, Empathy 3 + 6 misses 12. The gate refuses ask-kims-feelings (needs check:empathy-kim); ask-kineema plays and Kim approves (+1); the once-only ask-case plays once and is refused after (setsFlag plus unless). Only the two choices' minutes move the clock (4 minutes): the lines' own DialogueDefs.minutes are applied by nothing.",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "Interact",
+            "fields": {
+              "playerId": "p1",
+              "entityId": "kim-1",
+              "phase": "pressed"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "talk-opens-dialogue",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "kim-hub"
+            },
+            "on": "InteractionCompleted"
+          },
+          {
+            "link": "passive-checks",
+            "send": "RollCheck",
+            "fields": {
+              "bonus": 6,
+              "playerId": "p1",
+              "checkId": "ency-kineema"
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "passive-checks",
+            "send": "RollCheck",
+            "fields": {
+              "bonus": 6,
+              "playerId": "p1",
+              "checkId": "empathy-kim"
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "trigger:DialogueDefs.kim-hub",
+            "send": "DiscoverThought",
+            "fields": {
+              "thoughtId": "hobocop",
+              "playerId": "p1"
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "check-pass-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "value": true,
+              "flag": "check:ency-kineema"
+            },
+            "on": "CheckRolled"
+          },
+          {
+            "link": "scenario",
+            "send": "PickResponse",
+            "fields": {
+              "playerId": "p1",
+              "choice": "ask-kims-feelings"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PickResponse",
+            "fields": {
+              "playerId": "p1",
+              "choice": "ask-kineema"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "allowed-chooses",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "ask-kineema"
+            },
+            "on": "ResponseAllowed"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 2,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "trigger:DialogueDefs.kim-kineema",
+            "send": "AdjustAffinity",
+            "fields": {
+              "b": "kim",
+              "amount": 1,
+              "reason": "knows the car",
+              "a": "p1"
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "scenario",
+            "send": "PickResponse",
+            "fields": {
+              "playerId": "p1",
+              "choice": "ask-case"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "allowed-chooses",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "ask-case"
+            },
+            "on": "ResponseAllowed"
+          },
+          {
+            "link": "dialogue.set-flag",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "asked:ask-case",
+              "value": true
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 2,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "scenario",
+            "send": "PickResponse",
+            "fields": {
+              "playerId": "p1",
+              "choice": "ask-case"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "Interacted",
+          "InteractionCompleted",
+          "DialogueLine",
+          "CheckRolled",
+          "CheckRolled",
+          "WorldFlagChanged",
+          "ResponseAllowed",
+          "LineChosen",
+          "DialogueLine",
+          "TimeAdvanced",
+          "AffinityChanged",
+          "ResponseAllowed",
+          "LineChosen",
+          "DialogueLine",
+          "WorldFlagChanged",
+          "TimeAdvanced"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Thought Cabinet on narrative time with reverting effects: internalising the Volumetric Shit Compressor fills the third slot (done at hour 49 of the calendar) and puts on vsc-research (Logic -1, reverts); a fourth thought is refused. The good-night choice moves the clock 2 minutes (AdvanceTime, TimeAdvanced) but research is not done; going to bed ends the day, the calendar's next-day reaction starts day 2 at 06:00 (hour 54) and thoughts-finish-on-day completes the thought: RemoveEffect undoes the penalty (Logic back to 4) and vsc-done adds Conceptualization +1. Forgetting the thought removes vsc-done and Conceptualization goes back to 5, with no undo effects written by hand.",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "InternaliseThought",
+            "fields": {
+              "playerId": "p1",
+              "thoughtId": "volumetric-shit-compressor"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "thought-research-penalty",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "vsc-research",
+              "target": "harry",
+              "source": "volumetric-shit-compressor"
+            },
+            "on": "ThoughtResearchStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "InternaliseThought",
+            "fields": {
+              "playerId": "p1",
+              "thoughtId": "hobocop"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PickResponse",
+            "fields": {
+              "playerId": "p1",
+              "choice": "good-night"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "allowed-chooses",
+            "send": "ChooseLine",
+            "fields": {
+              "playerId": "p1",
+              "choice": "good-night"
+            },
+            "on": "ResponseAllowed"
+          },
+          {
+            "link": "dialogue.line-time",
+            "send": "AdvanceTime",
+            "fields": {
+              "minutes": 2,
+              "reason": "dialogue"
+            },
+            "on": "LineChosen"
+          },
+          {
+            "link": "scenario",
+            "send": "RequestSleep",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "EndScope",
+            "fields": {
+              "scope": "day",
+              "reason": "slept"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "StartScope",
+            "fields": {
+              "scope": "day",
+              "id": "day 2"
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "calendar.next-day",
+            "send": "SkipTo",
+            "fields": {
+              "timeOfDay": 6,
+              "day": 2
+            },
+            "on": "DayEnded"
+          },
+          {
+            "link": "thoughts-finish-on-day",
+            "send": "CompleteThought",
+            "fields": {
+              "playerId": "p1",
+              "thoughtId": "volumetric-shit-compressor"
+            },
+            "on": "DayStarted"
+          },
+          {
+            "link": "thought-penalty-off",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "vsc-research",
+              "target": "harry"
+            },
+            "on": "ThoughtInternalised"
+          },
+          {
+            "link": "thought-bonus",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "vsc-done",
+              "target": "harry",
+              "source": "volumetric-shit-compressor"
+            },
+            "on": "ThoughtInternalised"
+          },
+          {
+            "link": "scenario",
+            "send": "ForgetThought",
+            "fields": {
+              "playerId": "p1",
+              "thoughtId": "volumetric-shit-compressor"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "forget-removes",
+            "send": "RemoveEffect",
+            "fields": {
+              "effectId": "vsc-done",
+              "target": "harry"
+            },
+            "on": "ThoughtForgotten"
+          }
+        ],
+        "events": [
+          "ThoughtResearchStarted",
+          "AttributeChanged",
+          "EffectApplied",
+          "ResponseAllowed",
+          "LineChosen",
+          "DialogueEnded",
+          "TimeAdvanced",
+          "DayEnded",
+          "ScopeEnded",
+          "ScopeStarted",
+          "DayStarted",
+          "ThoughtInternalised",
+          "AttributeChanged",
+          "EffectRemoved",
+          "AttributeChanged",
+          "EffectApplied",
+          "ThoughtForgotten",
+          "AttributeChanged",
+          "EffectRemoved"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "The case moves on through saved world flags: the autopsy line's sends set the world flags clue:shot-before-hanged and task:examine-body; WorldFlagChanged reveals the clue (mystery) and completes the task, whose 30 XP take Harry from 80 to 110 and over a level, offering a skill point as a pick of all 24 skills; picking Logic raises it by one (offers.grant-effect). Paying Garte's 130 reál tab with 20 is refused. A wrong accusation is judged wrong and ends nothing; naming the deserter wins.",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "body-autopsy"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:DialogueDefs.body-autopsy#1",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "clue:shot-before-hanged",
+              "value": true
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "trigger:DialogueDefs.body-autopsy#2",
+            "send": "SetWorldFlag",
+            "fields": {
+              "flag": "task:examine-body",
+              "value": true
+            },
+            "on": "DialogueLine"
+          },
+          {
+            "link": "clue-flag-reveals",
+            "send": "RevealClue",
+            "fields": {
+              "by": "dialogue",
+              "clueId": "clue:shot-before-hanged"
+            },
+            "on": "WorldFlagChanged"
+          },
+          {
+            "link": "task-flag-completes",
+            "send": "CompleteObjective",
+            "fields": {
+              "objectiveId": "examine-body",
+              "playerId": "p1"
+            },
+            "on": "WorldFlagChanged"
+          },
+          {
+            "link": "task-gives-xp",
+            "send": "AddTally",
+            "fields": {
+              "name": "xp",
+              "for": "p1",
+              "amount": 30
+            },
+            "on": "ObjectiveCompleted"
+          },
+          {
+            "link": "level-up-offers-skill",
+            "send": "MakeOffer",
+            "fields": {
+              "poolId": "raise-skill",
+              "count": 24,
+              "playerId": "p1"
+            },
+            "on": "TallyChanged"
+          },
+          {
+            "link": "scenario",
+            "send": "PickOffer",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "raise-skill#1",
+              "choice": "raise-logic"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "offers.grant-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "raise-logic",
+              "target": "harry",
+              "source": "offer"
+            },
+            "on": "OfferPicked"
+          },
+          {
+            "link": "scenario",
+            "send": "StartDialogue",
+            "fields": {
+              "playerId": "p1",
+              "nodeId": "garte-tab"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "trigger:DialogueDefs.garte-tab",
+            "send": "SpendCurrency",
+            "fields": {
+              "currency": "real",
+              "amount": 130,
+              "playerId": "p1"
+            },
+            "on": "DialogueLine",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "cuno"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "SubmitGuess",
+            "fields": {
+              "playerId": "p1",
+              "answerId": "deserter"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "harry",
+              "loser": "",
+              "reason": "the case is solved"
+            },
+            "on": "GuessJudged"
+          }
+        ],
+        "events": [
+          "DialogueLine",
+          "WorldFlagChanged",
+          "WorldFlagChanged",
+          "ClueRevealed",
+          "ObjectiveCompleted",
+          "TallyChanged",
+          "OfferMade",
+          "OfferPicked",
+          "AttributeChanged",
+          "EffectApplied",
+          "DialogueLine",
+          "GuessJudged",
+          "GuessJudged",
+          "OutcomeReached"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  },
+  "previous": {
+    "modelVersion": "1.1.0-draft",
+    "score": 5,
+    "fitPercent": 50,
+    "verdict": "strains",
+    "extensions": 20
+  },
+  "settings": {
+    "view": "isometric",
+    "camera": "follow",
+    "platform": [
+      "pc",
+      "console"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "gamepad"
+    ],
+    "session": "open",
+    "save": "anytime",
+    "world": "save",
+    "time": "narrative",
+    "players": "solo"
+  }
+}

@@ -1,0 +1,4878 @@
+{
+  "id": "hearthstone",
+  "name": "Hearthstone",
+  "type": "Collectible card game: online 1v1 turn-based hero and minion combat",
+  "preset": "card_board",
+  "engine": "unity",
+  "players": "2",
+  "round": "wave-1",
+  "laidOutBy": {
+    "model": "gemini-4-hydrogen",
+    "via": "GenMedia (Hodor); Claude relay merged parts and ran the checker"
+  },
+  "summary": "Online 1v1 collectible card game where two players alternate turns with a 75-second rope timer, ramping mana crystals up to 10 to play minions, spells, weapons and hero powers, triggering Battlecries and Discover offers while attacking enemy minions and the opposing hero until one hero's health hits zero.",
+  "settings": {
+    "view": "fixed-screen",
+    "camera": "fixed",
+    "platform": [
+      "pc",
+      "mobile"
+    ],
+    "input": [
+      "mouse-keyboard",
+      "touch"
+    ],
+    "session": "match",
+    "save": "server",
+    "world": "match",
+    "time": "turns",
+    "players": "online-small"
+  },
+  "modules": [
+    "online",
+    "turns",
+    "cards",
+    "attributes",
+    "abilities",
+    "vitals",
+    "combat",
+    "triggers",
+    "offers",
+    "economy",
+    "shop",
+    "objectives",
+    "progression",
+    "resets",
+    "tallies",
+    "win"
+  ],
+  "strategies": [
+    "net-authoritative",
+    "turns-alternate",
+    "calc-add-multiply",
+    "win-conditions",
+    "payout-formula"
+  ],
+  "ruleSettings": {
+    "win-conditions": {
+      "conditions": [
+        {
+          "side": "draw",
+          "result": "win",
+          "reason": "both heroes destroyed",
+          "reads": [
+            "LifeState",
+            "Players"
+          ],
+          "when": "exists(LifeState[Players['p1'].entityId]) and not LifeState[Players['p1'].entityId].alive and exists(LifeState[Players['p2'].entityId]) and not LifeState[Players['p2'].entityId].alive"
+        },
+        {
+          "side": "p2",
+          "result": "win",
+          "reason": "opponent hero destroyed",
+          "reads": [
+            "LifeState",
+            "Players"
+          ],
+          "when": "exists(LifeState[Players['p1'].entityId]) and not LifeState[Players['p1'].entityId].alive"
+        },
+        {
+          "side": "p1",
+          "result": "win",
+          "reason": "opponent hero destroyed",
+          "reads": [
+            "LifeState",
+            "Players"
+          ],
+          "when": "exists(LifeState[Players['p2'].entityId]) and not LifeState[Players['p2'].entityId].alive"
+        }
+      ]
+    },
+    "payout-formula": {
+      "reads": [
+        "Players"
+      ],
+      "currency": "gold",
+      "let": {},
+      "amount": "if(row.playerId == event.winner, 10, 0)"
+    }
+  },
+  "lifetimes": {
+    "Decks": "round",
+    "DeckList": "saved",
+    "Wallets": "saved",
+    "ObjectiveState": "saved",
+    "Outcome": "round",
+    "Scores": "round"
+  },
+  "needs": [
+    "two-d",
+    "world-pointer"
+  ],
+  "tags": {
+    "commands": {
+      "EndTurn": [
+        "choice"
+      ],
+      "PlayCard": [
+        "choice"
+      ],
+      "ActivateAbility": [
+        "input"
+      ],
+      "PickOffer": [
+        "choice"
+      ],
+      "Purchase": [
+        "choice"
+      ]
+    },
+    "events": {
+      "CardPlayed": [
+        "trigger"
+      ],
+      "CardDrawn": [
+        "trigger"
+      ],
+      "TurnStarted": [
+        "hud"
+      ],
+      "TurnEnded": [
+        "hud"
+      ],
+      "Died": [
+        "cue"
+      ]
+    },
+    "data": {
+      "Decks": [
+        "hud",
+        "menu"
+      ],
+      "TurnState": [
+        "hud"
+      ],
+      "AttributeState": [
+        "hud"
+      ],
+      "Wallets": [
+        "hud",
+        "menu"
+      ]
+    }
+  },
+  "links": [
+    {
+      "id": "start-turns",
+      "on": "RoundStarted",
+      "order": 1,
+      "send": "StartTurns",
+      "set": {
+        "mode": "alternate"
+      },
+      "copy": false,
+      "line": "Starts alternating turns when the match round begins."
+    },
+    {
+      "id": "turn-gain-max-mana",
+      "on": "TurnStarted",
+      "order": 1,
+      "reads": [
+        "Players"
+      ],
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "exists(Players[event.playerId].entityId)"
+      },
+      "send": "ChangeAttribute",
+      "set": {
+        "attribute": "maxMana",
+        "by": 1,
+        "source": "turn"
+      },
+      "map": {
+        "entityId": "Players[event.playerId].entityId"
+      },
+      "copy": false,
+      "line": "Grants one permanent mana crystal at the start of the player's turn, clamped at 10 by AttributeDefs."
+    },
+    {
+      "id": "turn-refill-mana",
+      "on": "TurnStarted",
+      "order": 2,
+      "reads": [
+        "Players",
+        "AttributeState"
+      ],
+      "if": {
+        "reads": [
+          "Players"
+        ],
+        "test": "exists(Players[event.playerId].entityId)"
+      },
+      "send": "ChangeAttribute",
+      "set": {
+        "attribute": "mana",
+        "source": "turn"
+      },
+      "map": {
+        "entityId": "Players[event.playerId].entityId",
+        "to": "default(AttributeState[Players[event.playerId].entityId]['maxMana'].current, 1)"
+      },
+      "copy": false,
+      "line": "Refills the active player's mana to their current maxMana."
+    },
+    {
+      "id": "turn-draw-card",
+      "on": "TurnStarted",
+      "order": 3,
+      "reads": [
+        "Decks"
+      ],
+      "if": {
+        "reads": [
+          "Decks"
+        ],
+        "test": "exists(Decks[event.playerId]) and (count(Decks[event.playerId].draw) > 0 or count(Decks[event.playerId].discard) > 0)"
+      },
+      "send": "DrawCards",
+      "set": {
+        "count": 1
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "copy": false,
+      "line": "Draws one card at the start of the turn when the draw pile is non-empty."
+    },
+    {
+      "id": "turn-fatigue",
+      "on": "TurnStarted",
+      "order": 3,
+      "reads": [
+        "Decks",
+        "Players",
+        "AttributeState"
+      ],
+      "if": {
+        "reads": [
+          "Decks",
+          "Players"
+        ],
+        "test": "exists(Decks[event.playerId]) and count(Decks[event.playerId].draw) == 0 and count(Decks[event.playerId].discard) == 0 and exists(Players[event.playerId].entityId)"
+      },
+      "sends": [
+        {
+          "send": "ChangeAttribute",
+          "set": {
+            "attribute": "fatigue",
+            "by": 1,
+            "source": "fatigue"
+          },
+          "map": {
+            "entityId": "Players[event.playerId].entityId"
+          },
+          "copy": false
+        },
+        {
+          "send": "ApplyEffect",
+          "set": {
+            "effectId": "fatigueDamage",
+            "source": "fatigue"
+          },
+          "map": {
+            "target": "Players[event.playerId].entityId",
+            "magnitude": "default(AttributeState[Players[event.playerId].entityId]['fatigue'].current, 0) + 1"
+          },
+          "copy": false
+        }
+      ],
+      "line": "Empty deck deals escalating fatigue damage to the player's hero."
+    },
+    {
+      "id": "turn-refresh-minions",
+      "on": "TurnStarted",
+      "order": 4,
+      "forEach": "EntityRegistry",
+      "reads": [
+        "EntityRegistry",
+        "Tags"
+      ],
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "row.owner == event.playerId and hasTag(row.entityId, 'Exhausted')"
+      },
+      "send": "RemoveTag",
+      "set": {
+        "tag": "Exhausted"
+      },
+      "map": {
+        "entityId": "row.entityId"
+      },
+      "copy": false,
+      "line": "Clears summoning sickness / Exhausted from the active player's minions at turn start."
+    },
+    {
+      "id": "turn-refresh-hero-power",
+      "on": "TurnStarted",
+      "order": 4,
+      "reads": [
+        "Players",
+        "Tags"
+      ],
+      "if": {
+        "reads": [
+          "Players",
+          "Tags"
+        ],
+        "test": "exists(Players[event.playerId].entityId) and hasTag(Players[event.playerId].entityId, 'UsedHeroPower')"
+      },
+      "send": "RemoveTag",
+      "set": {
+        "tag": "UsedHeroPower"
+      },
+      "map": {
+        "entityId": "Players[event.playerId].entityId"
+      },
+      "copy": false,
+      "line": "Refreshes the active player's Hero Power for the new turn."
+    },
+    {
+      "id": "turn-timer-start",
+      "on": "TurnStarted",
+      "order": 5,
+      "reads": [
+        "GameRules"
+      ],
+      "send": "StartTimer",
+      "set": {
+        "name": "turn"
+      },
+      "map": {
+        "for": "event.playerId",
+        "seconds": "default(GameRules.tuning.turnSeconds, 75)"
+      },
+      "copy": false,
+      "line": "Starts the 75-second turn rope timer for the active player."
+    },
+    {
+      "id": "turn-timer-cancel",
+      "on": "TurnEnded",
+      "order": 1,
+      "send": "CancelTimer",
+      "set": {
+        "name": "turn"
+      },
+      "map": {
+        "for": "event.playerId"
+      },
+      "copy": false,
+      "line": "Cancels the turn timer when the player ends their turn."
+    },
+    {
+      "id": "turn-rope-end",
+      "on": "TimerExpired",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.name == 'turn'"
+      },
+      "send": "EndTurn",
+      "map": {
+        "playerId": "event.for"
+      },
+      "copy": false,
+      "line": "Forces EndTurn when the turn rope timer expires."
+    },
+    {
+      "id": "card-spend-mana",
+      "on": "CardPlayed",
+      "order": 1,
+      "reads": [
+        "CardDefs",
+        "Players"
+      ],
+      "if": {
+        "reads": [
+          "CardDefs",
+          "Players"
+        ],
+        "test": "default(CardDefs[event.cardId].cost, 0) > 0 and exists(Players[event.playerId].entityId)"
+      },
+      "send": "ChangeAttribute",
+      "set": {
+        "attribute": "mana"
+      },
+      "map": {
+        "entityId": "Players[event.playerId].entityId",
+        "by": "0 - CardDefs[event.cardId].cost",
+        "source": "event.cardId"
+      },
+      "copy": false,
+      "line": "Spends the card's mana cost from the player's hero mana attribute."
+    },
+    {
+      "id": "card-summon-minion",
+      "on": "CardPlayed",
+      "order": 2,
+      "reads": [
+        "CardDefs"
+      ],
+      "if": {
+        "reads": [
+          "CardDefs"
+        ],
+        "test": "CardDefs[event.cardId].type == 'minion'"
+      },
+      "send": "SpawnEntity",
+      "map": {
+        "defId": "event.cardId",
+        "owner": "event.playerId"
+      },
+      "copy": false,
+      "line": "Spawns a minion entity on the board when a minion card is played."
+    },
+    {
+      "id": "card-spell-effect",
+      "on": "CardPlayed",
+      "order": 2,
+      "forEach": "default(CardDefs[event.cardId].effects, [])",
+      "reads": [
+        "CardDefs",
+        "Players"
+      ],
+      "if": {
+        "reads": [
+          "CardDefs",
+          "Players"
+        ],
+        "test": "CardDefs[event.cardId].type == 'spell' and count(default(CardDefs[event.cardId].effects, [])) > 0"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "item",
+        "target": "if(default(event.target, '') != '', event.target, Players[event.playerId].entityId)",
+        "source": "event.cardId"
+      },
+      "copy": false,
+      "line": "Applies each effect of a spell card to its chosen target (or the caster's hero if untargeted)."
+    },
+    {
+      "id": "hero-power-mark-used",
+      "on": "AbilityActivated",
+      "order": 1,
+      "reads": [
+        "AbilityDefs"
+      ],
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "has(default(AbilityDefs[event.abilityId].tags, []), 'heroPower')"
+      },
+      "send": "AddTag",
+      "set": {
+        "tag": "UsedHeroPower"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "line": "Marks the hero as having used their Hero Power this turn."
+    },
+    {
+      "id": "hero-power-effect",
+      "on": "AbilityActivated",
+      "order": 2,
+      "forEach": "default(AbilityDefs[event.abilityId].effects, [])",
+      "reads": [
+        "AbilityDefs"
+      ],
+      "if": {
+        "reads": [
+          "AbilityDefs"
+        ],
+        "test": "has(default(AbilityDefs[event.abilityId].tags, []), 'heroPower') and count(default(AbilityDefs[event.abilityId].effects, [])) > 0"
+      },
+      "send": "ApplyEffect",
+      "map": {
+        "effectId": "item",
+        "target": "if(default(event.target, '') != '', event.target, event.entityId)",
+        "source": "event.entityId"
+      },
+      "copy": false,
+      "line": "Applies the Hero Power's effect to its target or the hero."
+    },
+    {
+      "id": "minion-attack-exhaust",
+      "on": "AbilityActivated",
+      "order": 1,
+      "if": {
+        "reads": [],
+        "test": "event.abilityId == 'attack'"
+      },
+      "send": "AddTag",
+      "set": {
+        "tag": "Exhausted"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "line": "Marks the attacking minion or hero as Exhausted for the rest of the turn."
+    },
+    {
+      "id": "minion-attack-strike",
+      "on": "AbilityActivated",
+      "order": 2,
+      "reads": [
+        "AttributeState",
+        "Tags"
+      ],
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.abilityId == 'attack' and default(event.target, '') != '' and not hasTag(event.target, 'DivineShield')"
+      },
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "combatDamage"
+      },
+      "map": {
+        "target": "event.target",
+        "source": "event.entityId",
+        "magnitude": "default(AttributeState[event.entityId]['attack'].current, 0)"
+      },
+      "copy": false,
+      "line": "Deals the attacker's attack damage to the target."
+    },
+    {
+      "id": "minion-attack-pop-shield",
+      "on": "AbilityActivated",
+      "order": 2,
+      "reads": [
+        "Tags"
+      ],
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "event.abilityId == 'attack' and default(event.target, '') != '' and hasTag(event.target, 'DivineShield')"
+      },
+      "send": "RemoveTag",
+      "set": {
+        "tag": "DivineShield"
+      },
+      "map": {
+        "entityId": "event.target"
+      },
+      "copy": false,
+      "line": "Absorbs the first hit against a Divine Shield target and removes the shield."
+    },
+    {
+      "id": "minion-attack-retaliate",
+      "on": "AbilityActivated",
+      "order": 3,
+      "reads": [
+        "AttributeState",
+        "Tags"
+      ],
+      "if": {
+        "reads": [
+          "AttributeState",
+          "Tags"
+        ],
+        "test": "event.abilityId == 'attack' and default(event.target, '') != '' and default(AttributeState[event.target]['attack'].current, 0) > 0 and not hasTag(event.entityId, 'DivineShield')"
+      },
+      "send": "ApplyEffect",
+      "set": {
+        "effectId": "combatDamage"
+      },
+      "map": {
+        "target": "event.entityId",
+        "source": "event.target",
+        "magnitude": "AttributeState[event.target]['attack'].current"
+      },
+      "copy": false,
+      "line": "Defender deals its attack damage back to the attacker."
+    },
+    {
+      "id": "minion-attack-pop-own-shield",
+      "on": "AbilityActivated",
+      "order": 3,
+      "reads": [
+        "AttributeState",
+        "Tags"
+      ],
+      "if": {
+        "reads": [
+          "AttributeState",
+          "Tags"
+        ],
+        "test": "event.abilityId == 'attack' and default(event.target, '') != '' and default(AttributeState[event.target]['attack'].current, 0) > 0 and hasTag(event.entityId, 'DivineShield')"
+      },
+      "send": "RemoveTag",
+      "set": {
+        "tag": "DivineShield"
+      },
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "line": "Absorbs counter-damage if the attacker has Divine Shield."
+    },
+    {
+      "id": "despawn-dead-minion",
+      "on": "Died",
+      "order": 5,
+      "reads": [
+        "Tags"
+      ],
+      "if": {
+        "reads": [
+          "Tags"
+        ],
+        "test": "hasTag(event.entityId, 'minion')"
+      },
+      "send": "DespawnEntity",
+      "map": {
+        "entityId": "event.entityId"
+      },
+      "copy": false,
+      "line": "Removes dead minions from the board; heroes remain in LifeState for win-conditions."
+    },
+    {
+      "use": "progression.payout-xp",
+      "forEach": "player",
+      "if": {
+        "reads": [],
+        "test": "event.winner == row.playerId"
+      },
+      "set": {
+        "amount": 50,
+        "reason": "match win"
+      },
+      "map": {
+        "playerId": "row.playerId"
+      },
+      "copy": false
+    },
+    {
+      "id": "quest-win-progress",
+      "on": "OutcomeReached",
+      "reads": [
+        "ObjectiveState"
+      ],
+      "if": {
+        "reads": [
+          "ObjectiveState"
+        ],
+        "test": "exists(ObjectiveState[event.winner]['win-3-games']) and not ObjectiveState[event.winner]['win-3-games'].done"
+      },
+      "send": "AdvanceObjective",
+      "set": {
+        "objectiveId": "win-3-games",
+        "amount": 1
+      },
+      "map": {
+        "playerId": "event.winner"
+      },
+      "copy": false,
+      "line": "Advances the Win 3 Games quest when a player wins a match."
+    },
+    {
+      "id": "quest-complete",
+      "on": "ObjectiveUpdated",
+      "reads": [
+        "ObjectiveDefs",
+        "ObjectiveState"
+      ],
+      "if": {
+        "reads": [
+          "ObjectiveDefs",
+          "ObjectiveState"
+        ],
+        "test": "ObjectiveState[event.playerId][event.objectiveId].count >= ObjectiveDefs[event.objectiveId].required and not ObjectiveState[event.playerId][event.objectiveId].done"
+      },
+      "send": "CompleteObjective",
+      "map": {
+        "playerId": "event.playerId",
+        "objectiveId": "event.objectiveId"
+      },
+      "copy": false,
+      "line": "Completes a quest once its required count is reached."
+    },
+    {
+      "id": "quest-reward",
+      "on": "ObjectiveCompleted",
+      "reads": [
+        "ObjectiveDefs"
+      ],
+      "if": {
+        "reads": [
+          "ObjectiveDefs"
+        ],
+        "test": "exists(ObjectiveDefs[event.objectiveId].reward)"
+      },
+      "send": "GrantCurrency",
+      "map": {
+        "playerId": "event.playerId",
+        "currency": "ObjectiveDefs[event.objectiveId].reward.currency",
+        "amount": "ObjectiveDefs[event.objectiveId].reward.amount"
+      },
+      "copy": false,
+      "line": "Pays the quest's gold reward when completed."
+    },
+    {
+      "id": "card-discover-taunt",
+      "on": "CardPlayed",
+      "order": 3,
+      "if": {
+        "reads": [],
+        "test": "event.cardId == 'stonehillDefender'"
+      },
+      "send": "MakeOffer",
+      "set": {
+        "poolId": "discover-taunt",
+        "count": 3
+      },
+      "map": {
+        "playerId": "event.playerId"
+      },
+      "copy": false,
+      "line": "Triggers Stonehill Defender's Discover Battlecry by opening a 3-card Taunt offer."
+    },
+    {
+      "id": "discover-add-to-hand",
+      "on": "OfferPicked",
+      "if": {
+        "reads": [],
+        "test": "event.kind == 'card'"
+      },
+      "send": "AddCard",
+      "set": {
+        "pile": "hand"
+      },
+      "map": {
+        "playerId": "event.playerId",
+        "cardId": "event.reward"
+      },
+      "copy": false,
+      "line": "Adds a Discovered card directly to the player's hand instead of the run deck."
+    }
+  ],
+  "reactionsOff": [
+    "offers.grant-card"
+  ],
+  "scenarios": [
+    {
+      "name": "Turn cycle, mana ramp, card draw, and 75s rope timer: RoundStarted opens p1's turn (maxMana 1, mana 1, draws theCoin, starts 75s timer); p2's out-of-turn EndTurn is refused; waiting 75s expires the rope timer and forces EndTurn to p2 (maxMana 1, mana 1, draws shieldBlock); p2's EndTurn cancels the timer, settles round 1, and starts round 2 for p1 (maxMana 2, mana 2, draws fireball)",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Jaina",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "hero1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Garrosh",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "hero2"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 30,
+            "default": 30
+          },
+          {
+            "attribute": "mana",
+            "min": 0,
+            "max": 10,
+            "default": 0
+          },
+          {
+            "attribute": "maxMana",
+            "min": 0,
+            "max": 10,
+            "default": 0
+          },
+          {
+            "attribute": "fatigue",
+            "min": 0,
+            "max": 100,
+            "default": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "hero1",
+            "attribute": "health",
+            "base": 30,
+            "current": 30,
+            "max": 30
+          },
+          {
+            "entityId": "hero1",
+            "attribute": "mana",
+            "base": 0,
+            "current": 0,
+            "max": 10
+          },
+          {
+            "entityId": "hero1",
+            "attribute": "maxMana",
+            "base": 0,
+            "current": 0,
+            "max": 10
+          },
+          {
+            "entityId": "hero2",
+            "attribute": "health",
+            "base": 30,
+            "current": 30,
+            "max": 30
+          },
+          {
+            "entityId": "hero2",
+            "attribute": "mana",
+            "base": 0,
+            "current": 0,
+            "max": 10
+          },
+          {
+            "entityId": "hero2",
+            "attribute": "maxMana",
+            "base": 0,
+            "current": 0,
+            "max": 10
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [
+              "theCoin",
+              "fireball"
+            ],
+            "hand": [],
+            "discard": []
+          },
+          {
+            "playerId": "p2",
+            "draw": [
+              "shieldBlock",
+              "fieryWarAxe"
+            ],
+            "hand": [],
+            "discard": []
+          }
+        ],
+        "GameRules": {
+          "roundSeconds": 0,
+          "scoreToWin": 0,
+          "lives": 1,
+          "teamCount": 2,
+          "seed": 0,
+          "cardCost": "mana",
+          "tuning": {
+            "turnSeconds": 75
+          }
+        },
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "id": "RoundStarted",
+          "payload": {
+            "round": 1,
+            "epoch": 0
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p2"
+          }
+        },
+        {
+          "wait": 75
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p2"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "StartTurns",
+          "fields": {
+            "mode": "alternate"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "hero1",
+            "attribute": "maxMana",
+            "by": 1
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "hero1",
+            "attribute": "mana",
+            "to": 1
+          }
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 1
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "turn",
+            "for": "p1",
+            "seconds": 75
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p2"
+          },
+          "refused": true
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p1"
+          },
+          "refused": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "hero2",
+            "attribute": "maxMana",
+            "by": 1
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "hero2",
+            "attribute": "mana",
+            "to": 1
+          }
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p2",
+            "count": 1
+          }
+        },
+        {
+          "send": "StartTimer",
+          "fields": {
+            "name": "turn",
+            "for": "p2",
+            "seconds": 75
+          }
+        },
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p2"
+          },
+          "refused": false
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "turn",
+            "for": "p2"
+          }
+        },
+        {
+          "send": "StartNextRound",
+          "fields": {}
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "hero1",
+            "attribute": "maxMana",
+            "by": 1
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "hero1",
+            "attribute": "mana",
+            "to": 2
+          }
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 1
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "RoundStarted"
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "CardDrawn",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "theCoin"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "turn",
+            "for": "p1"
+          }
+        },
+        {
+          "id": "TurnEnded",
+          "payload": {
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p2",
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "CardDrawn",
+          "payload": {
+            "playerId": "p2",
+            "cardId": "shieldBlock"
+          }
+        },
+        {
+          "id": "TurnEnded",
+          "payload": {
+            "playerId": "p2"
+          }
+        },
+        {
+          "id": "RoundSettling",
+          "payload": {
+            "turnNumber": 1
+          }
+        },
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 2
+          }
+        },
+        {
+          "id": "CardDrawn",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "fireball"
+          }
+        }
+      ],
+      "expectState": [
+        "TurnState.turnNumber == 2",
+        "TurnState.current == 'p1'",
+        "AttributeState['hero1']['maxMana'].current == 2",
+        "AttributeState['hero1']['mana'].current == 2",
+        "AttributeState['hero2']['maxMana'].current == 1",
+        "hasAll(Decks['p1'].hand, ['theCoin', 'fireball'])",
+        "hasAll(Decks['p2'].hand, ['shieldBlock'])",
+        "ClockState.now == 75",
+        "Timers['turn']['p1'].endsAt == 150"
+      ]
+    },
+    {
+      "name": "Minion summoning, mana refusal, Battlecry draw trigger, and Discover offer: Novice Engineer spends 2 mana, spawns with Exhausted, and its CardDefs trigger draws Fireball; Stonehill Defender spends 3 mana, spawns with Taunt, and opens a 3-card Discover offer; Chillwind Yeti at 0 mana is refused; PickOffer adds Sen'jin Shieldmasta to hand and a second pick is refused",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Jaina",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "hero1"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 30,
+            "default": 30
+          },
+          {
+            "attribute": "mana",
+            "min": 0,
+            "max": 10,
+            "default": 0
+          },
+          {
+            "attribute": "attack",
+            "min": 0,
+            "max": 100,
+            "default": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "hero1",
+            "attribute": "health",
+            "base": 30,
+            "current": 30,
+            "max": 30
+          },
+          {
+            "entityId": "hero1",
+            "attribute": "mana",
+            "base": 5,
+            "current": 5,
+            "max": 10
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [
+              "fireball"
+            ],
+            "hand": [
+              "noviceEngineer",
+              "stonehillDefender",
+              "chillwindYeti"
+            ],
+            "discard": []
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "noviceEngineer",
+            "cost": 2,
+            "effects": [],
+            "type": "minion",
+            "target": "none",
+            "triggers": [
+              {
+                "on": "CardPlayed",
+                "send": "DrawCards",
+                "set": {
+                  "count": 1
+                },
+                "map": {
+                  "playerId": "holder"
+                }
+              }
+            ]
+          },
+          {
+            "cardId": "stonehillDefender",
+            "cost": 3,
+            "effects": [],
+            "type": "minion",
+            "target": "none"
+          },
+          {
+            "cardId": "chillwindYeti",
+            "cost": 4,
+            "effects": [],
+            "type": "minion",
+            "target": "none"
+          }
+        ],
+        "EntityDefs": [
+          {
+            "defId": "noviceEngineer",
+            "startTags": [
+              "minion",
+              "Exhausted"
+            ],
+            "startAttributes": {
+              "health": 1,
+              "attack": 1
+            },
+            "startAbilities": [
+              "attack"
+            ]
+          },
+          {
+            "defId": "stonehillDefender",
+            "startTags": [
+              "minion",
+              "Exhausted",
+              "Taunt"
+            ],
+            "startAttributes": {
+              "health": 4,
+              "attack": 1
+            },
+            "startAbilities": [
+              "attack"
+            ]
+          }
+        ],
+        "RewardPools": [
+          {
+            "poolId": "discover-taunt",
+            "entries": [
+              {
+                "reward": "senjinShieldmasta",
+                "kind": "card",
+                "weight": 10
+              },
+              {
+                "reward": "stonehillDefender",
+                "kind": "card",
+                "weight": 5
+              },
+              {
+                "reward": "tirionFordring",
+                "kind": "card",
+                "weight": 3
+              }
+            ],
+            "from": "pool",
+            "count": 3,
+            "unique": true
+          }
+        ],
+        "GameRules": {
+          "cardCost": "mana"
+        }
+      },
+      "events": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "noviceEngineer"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "stonehillDefender"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "chillwindYeti"
+          }
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "discover-taunt#1",
+            "choice": "senjinShieldmasta"
+          }
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "discover-taunt#1",
+            "choice": "tirionFordring"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "noviceEngineer"
+          },
+          "refused": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "hero1",
+            "attribute": "mana",
+            "by": -2
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "noviceEngineer",
+            "owner": "p1"
+          }
+        },
+        {
+          "send": "DrawCards",
+          "fields": {
+            "playerId": "p1",
+            "count": 1
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "stonehillDefender"
+          },
+          "refused": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "hero1",
+            "attribute": "mana",
+            "by": -3
+          }
+        },
+        {
+          "send": "SpawnEntity",
+          "fields": {
+            "defId": "stonehillDefender",
+            "owner": "p1"
+          }
+        },
+        {
+          "send": "MakeOffer",
+          "fields": {
+            "playerId": "p1",
+            "poolId": "discover-taunt",
+            "count": 3
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "chillwindYeti"
+          },
+          "refused": true
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "discover-taunt#1",
+            "choice": "senjinShieldmasta"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "senjinShieldmasta",
+            "pile": "hand"
+          }
+        },
+        {
+          "send": "PickOffer",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "discover-taunt#1",
+            "choice": "tirionFordring"
+          },
+          "refused": true
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "CardPlayed",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "noviceEngineer"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "noviceEngineer",
+            "owner": "p1"
+          }
+        },
+        {
+          "id": "CardDrawn",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "fireball"
+          }
+        },
+        {
+          "id": "CardPlayed",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "stonehillDefender"
+          }
+        },
+        {
+          "id": "EntitySpawned",
+          "payload": {
+            "defId": "stonehillDefender",
+            "owner": "p1"
+          }
+        },
+        {
+          "id": "OfferMade",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "discover-taunt#1"
+          }
+        },
+        {
+          "id": "OfferPicked",
+          "payload": {
+            "offerId": "discover-taunt#1",
+            "reward": "senjinShieldmasta",
+            "kind": "card"
+          }
+        },
+        {
+          "id": "CardMoved",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "senjinShieldmasta",
+            "to": "hand"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['hero1']['mana'].current == 0",
+        "exists(EntityRegistry['noviceEngineer#1'])",
+        "hasTag('noviceEngineer#1', 'Exhausted')",
+        "exists(EntityRegistry['stonehillDefender#1'])",
+        "hasTag('stonehillDefender#1', 'Taunt')",
+        "Offers['discover-taunt#1'].picked == 'senjinShieldmasta'",
+        "count(Decks['p1'].hand) == 3",
+        "hasAll(Decks['p1'].hand, ['chillwindYeti', 'fireball', 'senjinShieldmasta'])"
+      ],
+      "random": 0.2
+    },
+    {
+      "name": "Minion combat, summoning sickness refusal, Divine Shield, retaliation, and minion death: Exhausted Argent Squire is refused; Bloodfen Raptor attacks enemy Argent Squire, popping Divine Shield and taking 1 retaliation damage; Chillwind Yeti kills enemy Bloodfen Raptor, despawning it while taking 3 retaliation damage",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Jaina",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "hero1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Garrosh",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "hero2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "argentSquire#1",
+            "defId": "argentSquire",
+            "owner": "p1"
+          },
+          {
+            "entityId": "bloodfenRaptor#1",
+            "defId": "bloodfenRaptor",
+            "owner": "p1"
+          },
+          {
+            "entityId": "chillwindYeti#1",
+            "defId": "chillwindYeti",
+            "owner": "p1"
+          },
+          {
+            "entityId": "argentSquire#2",
+            "defId": "argentSquire",
+            "owner": "p2"
+          },
+          {
+            "entityId": "bloodfenRaptor#2",
+            "defId": "bloodfenRaptor",
+            "owner": "p2"
+          }
+        ],
+        "Tags": [
+          {
+            "entityId": "argentSquire#1",
+            "tags": [
+              "minion",
+              "Exhausted",
+              "DivineShield"
+            ]
+          },
+          {
+            "entityId": "bloodfenRaptor#1",
+            "tags": [
+              "minion"
+            ]
+          },
+          {
+            "entityId": "chillwindYeti#1",
+            "tags": [
+              "minion"
+            ]
+          },
+          {
+            "entityId": "argentSquire#2",
+            "tags": [
+              "minion",
+              "DivineShield"
+            ]
+          },
+          {
+            "entityId": "bloodfenRaptor#2",
+            "tags": [
+              "minion"
+            ]
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "argentSquire#1",
+            "abilityId": "attack",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "bloodfenRaptor#1",
+            "abilityId": "attack",
+            "cooldownEndsAt": 0,
+            "level": 1
+          },
+          {
+            "entityId": "chillwindYeti#1",
+            "abilityId": "attack",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "attack",
+            "cost": 0,
+            "cooldown": 0,
+            "blockedBy": [
+              "Exhausted",
+              "Frozen"
+            ],
+            "effects": [],
+            "tags": []
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "combatDamage",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1,
+            "damageType": "physical",
+            "absorbedBy": "armour"
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 100,
+            "default": 0,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "armour",
+            "min": 0,
+            "max": 100,
+            "default": 0
+          },
+          {
+            "attribute": "attack",
+            "min": 0,
+            "max": 100,
+            "default": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "bloodfenRaptor#1",
+            "attribute": "health",
+            "base": 2,
+            "current": 2,
+            "max": 2
+          },
+          {
+            "entityId": "bloodfenRaptor#1",
+            "attribute": "attack",
+            "base": 3,
+            "current": 3,
+            "max": 100
+          },
+          {
+            "entityId": "chillwindYeti#1",
+            "attribute": "health",
+            "base": 5,
+            "current": 5,
+            "max": 5
+          },
+          {
+            "entityId": "chillwindYeti#1",
+            "attribute": "attack",
+            "base": 4,
+            "current": 4,
+            "max": 100
+          },
+          {
+            "entityId": "argentSquire#2",
+            "attribute": "health",
+            "base": 1,
+            "current": 1,
+            "max": 1
+          },
+          {
+            "entityId": "argentSquire#2",
+            "attribute": "attack",
+            "base": 1,
+            "current": 1,
+            "max": 100
+          },
+          {
+            "entityId": "bloodfenRaptor#2",
+            "attribute": "health",
+            "base": 2,
+            "current": 2,
+            "max": 2
+          },
+          {
+            "entityId": "bloodfenRaptor#2",
+            "attribute": "attack",
+            "base": 3,
+            "current": 3,
+            "max": 100
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "bloodfenRaptor#1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "chillwindYeti#1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "argentSquire#2",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "bloodfenRaptor#2",
+            "alive": true,
+            "downed": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "argentSquire#1",
+            "abilityId": "attack",
+            "target": "argentSquire#2"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "bloodfenRaptor#1",
+            "abilityId": "attack",
+            "target": "argentSquire#2"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "chillwindYeti#1",
+            "abilityId": "attack",
+            "target": "bloodfenRaptor#2"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "argentSquire#1",
+            "abilityId": "attack"
+          },
+          "refused": true
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "bloodfenRaptor#1",
+            "abilityId": "attack"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "bloodfenRaptor#1",
+            "tag": "Exhausted"
+          }
+        },
+        {
+          "send": "RemoveTag",
+          "fields": {
+            "entityId": "argentSquire#2",
+            "tag": "DivineShield"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "combatDamage",
+            "target": "bloodfenRaptor#1",
+            "source": "argentSquire#2",
+            "magnitude": 1
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "chillwindYeti#1",
+            "abilityId": "attack"
+          },
+          "refused": false
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "combatDamage",
+            "target": "bloodfenRaptor#2",
+            "source": "chillwindYeti#1",
+            "magnitude": 4
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "combatDamage",
+            "target": "chillwindYeti#1",
+            "source": "bloodfenRaptor#2",
+            "magnitude": 3
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "bloodfenRaptor#2",
+            "cause": "health",
+            "by": "chillwindYeti#1"
+          }
+        },
+        {
+          "send": "DespawnEntity",
+          "fields": {
+            "entityId": "bloodfenRaptor#2"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "bloodfenRaptor#1",
+            "abilityId": "attack"
+          }
+        },
+        {
+          "id": "TagChanged",
+          "payload": {
+            "entityId": "argentSquire#2",
+            "tag": "DivineShield",
+            "added": false
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "bloodfenRaptor#1",
+            "attribute": "health",
+            "from": 2,
+            "to": 1
+          }
+        },
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "chillwindYeti#1",
+            "abilityId": "attack"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "bloodfenRaptor#2",
+            "attribute": "health",
+            "from": 2,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "bloodfenRaptor#2",
+            "by": "chillwindYeti#1"
+          }
+        },
+        {
+          "id": "EntityDespawned",
+          "payload": {
+            "entityId": "bloodfenRaptor#2"
+          }
+        }
+      ],
+      "expectState": [
+        "hasTag('bloodfenRaptor#1', 'Exhausted')",
+        "not hasTag('argentSquire#2', 'DivineShield')",
+        "AttributeState['argentSquire#2']['health'].current == 1",
+        "AttributeState['bloodfenRaptor#1']['health'].current == 1",
+        "AttributeState['chillwindYeti#1']['health'].current == 2",
+        "not exists(EntityRegistry['bloodfenRaptor#2'])"
+      ]
+    },
+    {
+      "name": "Hero Power, armor soak, lethal spell, win condition, payout, and quest completion: Mage Hero Power deals 1 to Warrior's armor (3 -> 2) and marks UsedHeroPower (second activation refused); Fireball spends 4 mana, breaks remaining 2 armor and deals 4 lethal damage to hero2; win-conditions declares p1 winner, payout-formula grants 10 gold, progression grants 50 XP, and win-3-games quest completes for +100 gold",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Jaina",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "hero1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Garrosh",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "hero2"
+          }
+        ],
+        "EntityRegistry": [
+          {
+            "entityId": "hero1",
+            "defId": "mage",
+            "owner": "p1"
+          },
+          {
+            "entityId": "hero2",
+            "defId": "warrior",
+            "owner": "p2"
+          }
+        ],
+        "LifeState": [
+          {
+            "entityId": "hero1",
+            "alive": true,
+            "downed": false
+          },
+          {
+            "entityId": "hero2",
+            "alive": true,
+            "downed": false
+          }
+        ],
+        "GrantedAbilities": [
+          {
+            "entityId": "hero1",
+            "abilityId": "fireblast",
+            "cooldownEndsAt": 0,
+            "level": 1
+          }
+        ],
+        "AbilityDefs": [
+          {
+            "abilityId": "fireblast",
+            "cost": 2,
+            "costAttribute": "mana",
+            "cooldown": 0,
+            "blockedBy": [
+              "UsedHeroPower"
+            ],
+            "effects": [
+              "fireblastDamage"
+            ],
+            "tags": [
+              "heroPower"
+            ]
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "fireblastDamage",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1,
+            "damageType": "magic",
+            "absorbedBy": "armour"
+          },
+          {
+            "effectId": "fireballDamage",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 6,
+            "damageType": "magic",
+            "absorbedBy": "armour"
+          }
+        ],
+        "CardDefs": [
+          {
+            "cardId": "fireball",
+            "cost": 4,
+            "effects": [
+              "fireballDamage"
+            ],
+            "type": "spell",
+            "target": "enemy"
+          }
+        ],
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [],
+            "hand": [
+              "fireball"
+            ],
+            "discard": []
+          }
+        ],
+        "GameRules": {
+          "cardCost": "mana"
+        },
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 30,
+            "default": 30,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "armour",
+            "min": 0,
+            "max": 100,
+            "default": 0
+          },
+          {
+            "attribute": "mana",
+            "min": 0,
+            "max": 10,
+            "default": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "hero1",
+            "attribute": "health",
+            "base": 30,
+            "current": 30,
+            "max": 30
+          },
+          {
+            "entityId": "hero1",
+            "attribute": "mana",
+            "base": 6,
+            "current": 6,
+            "max": 10
+          },
+          {
+            "entityId": "hero2",
+            "attribute": "health",
+            "base": 4,
+            "current": 4,
+            "max": 30
+          },
+          {
+            "entityId": "hero2",
+            "attribute": "armour",
+            "base": 3,
+            "current": 3,
+            "max": 100
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 100
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 0,
+            "unlocks": [],
+            "stats": {}
+          }
+        ],
+        "ObjectiveDefs": [
+          {
+            "objectiveId": "win-3-games",
+            "counts": {
+              "event": "OutcomeReached",
+              "target": "win"
+            },
+            "required": 3,
+            "perPlayer": true,
+            "reward": {
+              "currency": "gold",
+              "amount": 100
+            }
+          }
+        ],
+        "ObjectiveState": [
+          {
+            "playerId": "p1",
+            "objectiveId": "win-3-games",
+            "count": 2,
+            "done": false
+          }
+        ]
+      },
+      "events": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "hero1",
+            "abilityId": "fireblast",
+            "target": "hero2"
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "hero1",
+            "abilityId": "fireblast",
+            "target": "hero2"
+          }
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "fireball",
+            "target": "hero2"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "hero1",
+            "abilityId": "fireblast"
+          },
+          "refused": false
+        },
+        {
+          "send": "AddTag",
+          "fields": {
+            "entityId": "hero1",
+            "tag": "UsedHeroPower"
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "fireblastDamage",
+            "target": "hero2"
+          }
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "hero1",
+            "attribute": "mana",
+            "by": -2
+          }
+        },
+        {
+          "send": "ActivateAbility",
+          "fields": {
+            "entityId": "hero1",
+            "abilityId": "fireblast"
+          },
+          "refused": true
+        },
+        {
+          "send": "PlayCard",
+          "fields": {
+            "playerId": "p1",
+            "cardId": "fireball",
+            "target": "hero2"
+          },
+          "refused": false
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "hero1",
+            "attribute": "mana",
+            "by": -4
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "fireballDamage",
+            "target": "hero2"
+          }
+        },
+        {
+          "send": "Kill",
+          "fields": {
+            "entityId": "hero2",
+            "cause": "health"
+          }
+        },
+        {
+          "send": "DeclareOutcome",
+          "fields": {
+            "winner": "p1",
+            "reason": "opponent hero destroyed"
+          }
+        },
+        {
+          "send": "GrantXP",
+          "fields": {
+            "playerId": "p1",
+            "amount": 50
+          }
+        },
+        {
+          "send": "AdvanceObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "win-3-games",
+            "amount": 1
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 10
+          }
+        },
+        {
+          "send": "CompleteObjective",
+          "fields": {
+            "playerId": "p1",
+            "objectiveId": "win-3-games"
+          }
+        },
+        {
+          "send": "GrantCurrency",
+          "fields": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 100
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "AbilityActivated",
+          "payload": {
+            "entityId": "hero1",
+            "abilityId": "fireblast"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "hero2",
+            "attribute": "armour",
+            "from": 3,
+            "to": 2
+          }
+        },
+        {
+          "id": "CardPlayed",
+          "payload": {
+            "playerId": "p1",
+            "cardId": "fireball"
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "hero2",
+            "attribute": "armour",
+            "from": 2,
+            "to": 0
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "hero2",
+            "attribute": "health",
+            "from": 4,
+            "to": 0
+          }
+        },
+        {
+          "id": "Died",
+          "payload": {
+            "entityId": "hero2",
+            "cause": "health"
+          }
+        },
+        {
+          "id": "OutcomeReached",
+          "payload": {
+            "winner": "p1",
+            "reason": "opponent hero destroyed"
+          }
+        },
+        {
+          "id": "ObjectiveCompleted",
+          "payload": {
+            "objectiveId": "win-3-games",
+            "playerId": "p1"
+          }
+        },
+        {
+          "id": "CurrencyChanged",
+          "payload": {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 210
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['hero1']['mana'].current == 0",
+        "hasTag('hero1', 'UsedHeroPower')",
+        "LifeState['hero2'].alive == false",
+        "Outcome.winner == 'p1'",
+        "Profile['p1'].xp == 50",
+        "ObjectiveState['p1']['win-3-games'].done == true",
+        "Wallets['p1']['gold'].amount == 210"
+      ]
+    },
+    {
+      "name": "Fatigue damage, shop pack purchase, and daily quest reset: EndTurn wraps to p1 with an empty deck, escalating fatigue from 1 to 2 (absorbed by p1's 2 armor); p1 buys a 100-gold card pack (unlocks standard-pack-grant) and a second purchase at 20 gold is refused; StartResets + 86400s wait triggers the daily reset scope",
+      "state": {
+        "Players": [
+          {
+            "playerId": "p1",
+            "name": "Jaina",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "hero1"
+          },
+          {
+            "playerId": "p2",
+            "name": "Garrosh",
+            "ready": true,
+            "connected": true,
+            "location": "main",
+            "entityId": "hero2"
+          }
+        ],
+        "TurnState": {
+          "participants": [
+            "p1",
+            "p2"
+          ],
+          "order": [
+            "p1",
+            "p2"
+          ],
+          "current": "p2",
+          "turnNumber": 10,
+          "mode": "alternate",
+          "ended": []
+        },
+        "Decks": [
+          {
+            "playerId": "p1",
+            "draw": [],
+            "hand": [],
+            "discard": []
+          }
+        ],
+        "AttributeDefs": [
+          {
+            "attribute": "health",
+            "min": 0,
+            "max": 30,
+            "default": 30,
+            "atZero": "kill"
+          },
+          {
+            "attribute": "armour",
+            "min": 0,
+            "max": 100,
+            "default": 0
+          },
+          {
+            "attribute": "mana",
+            "min": 0,
+            "max": 10,
+            "default": 0
+          },
+          {
+            "attribute": "maxMana",
+            "min": 0,
+            "max": 10,
+            "default": 0
+          },
+          {
+            "attribute": "fatigue",
+            "min": 0,
+            "max": 100,
+            "default": 0
+          }
+        ],
+        "AttributeState": [
+          {
+            "entityId": "hero1",
+            "attribute": "health",
+            "base": 5,
+            "current": 5,
+            "max": 30
+          },
+          {
+            "entityId": "hero1",
+            "attribute": "armour",
+            "base": 2,
+            "current": 2,
+            "max": 100
+          },
+          {
+            "entityId": "hero1",
+            "attribute": "mana",
+            "base": 10,
+            "current": 10,
+            "max": 10
+          },
+          {
+            "entityId": "hero1",
+            "attribute": "maxMana",
+            "base": 10,
+            "current": 10,
+            "max": 10
+          },
+          {
+            "entityId": "hero1",
+            "attribute": "fatigue",
+            "base": 1,
+            "current": 1,
+            "max": 100
+          }
+        ],
+        "EffectDefs": [
+          {
+            "effectId": "fatigueDamage",
+            "duration": "instant",
+            "attribute": "health",
+            "attributeChange": "subtract",
+            "amount": 1,
+            "damageType": "fatigue",
+            "absorbedBy": "armour"
+          }
+        ],
+        "Wallets": [
+          {
+            "playerId": "p1",
+            "currency": "gold",
+            "amount": 120
+          }
+        ],
+        "ShopDefs": [
+          {
+            "offerId": "card-pack",
+            "sells": "standard-pack-grant",
+            "price": 100,
+            "currency": "gold",
+            "kind": "unlock",
+            "stock": 1,
+            "restocks": "never"
+          }
+        ],
+        "Profile": [
+          {
+            "playerId": "p1",
+            "xp": 0,
+            "unlocks": [],
+            "stats": {}
+          }
+        ],
+        "ResetDefs": [
+          {
+            "resetId": "daily-quest-reset",
+            "scope": "daily",
+            "everySeconds": 86400
+          }
+        ],
+        "ClockState": {
+          "scales": {},
+          "paused": false,
+          "now": 0,
+          "realNow": 0
+        }
+      },
+      "events": [
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p2"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "card-pack"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "card-pack"
+          }
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "turn",
+            "for": "p1"
+          }
+        },
+        {
+          "send": "StartResets",
+          "fields": {}
+        },
+        {
+          "wait": 86400
+        }
+      ],
+      "expect": [
+        {
+          "send": "EndTurn",
+          "fields": {
+            "playerId": "p2"
+          },
+          "refused": false
+        },
+        {
+          "send": "StartNextRound",
+          "fields": {}
+        },
+        {
+          "send": "ChangeAttribute",
+          "fields": {
+            "entityId": "hero1",
+            "attribute": "fatigue",
+            "by": 1
+          }
+        },
+        {
+          "send": "ApplyEffect",
+          "fields": {
+            "effectId": "fatigueDamage",
+            "target": "hero1",
+            "magnitude": 2
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "card-pack"
+          },
+          "refused": false
+        },
+        {
+          "send": "GrantUnlock",
+          "fields": {
+            "playerId": "p1",
+            "unlockId": "standard-pack-grant"
+          }
+        },
+        {
+          "send": "Purchase",
+          "fields": {
+            "playerId": "p1",
+            "offerId": "card-pack"
+          },
+          "refused": true
+        },
+        {
+          "send": "CancelTimer",
+          "fields": {
+            "name": "turn",
+            "for": "p1"
+          }
+        },
+        {
+          "send": "StartResets",
+          "fields": {}
+        },
+        {
+          "send": "EndScope",
+          "fields": {
+            "scope": "daily",
+            "reason": "reset"
+          }
+        },
+        {
+          "send": "StartScope",
+          "fields": {
+            "scope": "daily"
+          }
+        }
+      ],
+      "expectEvents": [
+        {
+          "id": "TurnStarted",
+          "payload": {
+            "playerId": "p1",
+            "turnNumber": 11
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "hero1",
+            "attribute": "fatigue",
+            "from": 1,
+            "to": 2
+          }
+        },
+        {
+          "id": "AttributeChanged",
+          "payload": {
+            "entityId": "hero1",
+            "attribute": "armour",
+            "from": 2,
+            "to": 0
+          }
+        },
+        {
+          "id": "Purchased",
+          "payload": {
+            "playerId": "p1",
+            "offerId": "card-pack"
+          }
+        },
+        {
+          "id": "Unlocked",
+          "payload": {
+            "playerId": "p1",
+            "unlockId": "standard-pack-grant"
+          }
+        },
+        {
+          "id": "TimerExpired",
+          "payload": {
+            "name": "reset:daily-quest-reset",
+            "data": "daily"
+          }
+        },
+        {
+          "id": "ScopeEnded",
+          "payload": {
+            "scope": "daily",
+            "reason": "reset"
+          }
+        },
+        {
+          "id": "ScopeStarted",
+          "payload": {
+            "scope": "daily"
+          }
+        }
+      ],
+      "expectState": [
+        "AttributeState['hero1']['fatigue'].current == 2",
+        "AttributeState['hero1']['armour'].current == 0",
+        "AttributeState['hero1']['health'].current == 5",
+        "Wallets['p1']['gold'].amount == 20",
+        "has(Profile['p1'].unlocks, 'standard-pack-grant')",
+        "ClockState.realNow == 86400",
+        "Timers['reset:daily-quest-reset'].endsAt == 172800"
+      ]
+    }
+  ],
+  "content": [
+    {
+      "table": "FlowDef",
+      "rows": "mode: turns; scopes: round. One match = one round; phases: lobby, mulligan, playing, results."
+    },
+    {
+      "table": "GameRules",
+      "rows": "cardCost: mana; tuning: turnSeconds 75, startingHealth 30, maxBoardMinions 7, maxHandSize 10, maxManaCap 10, deckSize 30."
+    },
+    {
+      "table": "CurrencyDefs",
+      "rows": "gold (earned from wins and quests, buys packs) and dust (crafts cards), both keptAcross saved."
+    },
+    {
+      "table": "AttributeDefs",
+      "rows": "health (atZero kill, max 30 for heroes), armour (0+), mana (0..10), maxMana (0..10), attack (0+), fatigue (0+)."
+    },
+    {
+      "table": "EntityDefs",
+      "rows": "Hero classes (Mage, Warrior, Hunter, Priest) with 30 health, maxMana 0, mana 0, armour 0, startAbilities [attack, heroPower]; collectible minions (Bloodfen Raptor, Chillwind Yeti, Sen'jin Shieldmasta, Argent Squire, Novice Engineer, Azure Drake, Leeroy Jenkins, Tirion Fordring) with startTags [minion, Exhausted] (unless Charge) and startAbilities [attack]."
+    },
+    {
+      "table": "AbilityDefs",
+      "rows": "attack (cost 0, blockedBy [Exhausted, Frozen]), fireblast (1 damage, cost 2 mana, blockedBy [UsedHeroPower]), armorUp (+2 armour, cost 2 mana, blockedBy [UsedHeroPower]), steadyShot (2 damage to enemy hero)."
+    },
+    {
+      "table": "EffectDefs",
+      "rows": "combatDamage (instant health subtract, absorbedBy armour), fatigueDamage (instant health subtract, absorbedBy armour), fireballDamage (6 damage), armorUpEffect (+2 armour), fireblastDamage (1 damage), frostboltFreeze (3 damage + grantsTags [Frozen])."
+    },
+    {
+      "table": "TagDefs",
+      "rows": "hero, minion, Exhausted (summoning sickness or already attacked), UsedHeroPower, Taunt, DivineShield, Frozen, Charge, Rush, Stealth."
+    },
+    {
+      "table": "CardDefs",
+      "rows": "Minions (Argent Squire 1 mana 1/1 DivineShield, Bloodfen Raptor 2 mana 3/2, Novice Engineer 2 mana 1/1 Battlecry draw 1, Sen'jin Shieldmasta 4 mana 3/5 Taunt, Chillwind Yeti 4 mana 4/5, Stonehill Defender 3 mana 1/4 Taunt Battlecry Discover a Taunt), Spells (The Coin 0 mana +1 mana, Fireball 4 mana 6 damage, Shield Block 3 mana +5 armour + draw 1, Flamestrike 7 mana), Weapons (Fiery War Axe 3 mana 3/2)."
+    },
+    {
+      "table": "RewardPools",
+      "rows": "discover-taunt (weighted pool of Taunt minions for Stonehill Defender), discover-spell (weighted pool of class spells)."
+    },
+    {
+      "table": "ShopDefs",
+      "rows": "card-pack (100 gold, kind unlock/offer), arena-ticket (150 gold)."
+    },
+    {
+      "table": "ObjectiveDefs",
+      "rows": "win-3-games (3 wins -> 100 gold), play-30-cards (30 cards -> 60 gold)."
+    },
+    {
+      "table": "ResetDefs",
+      "rows": "daily-quest-reset (86400 s, daily), weekly-quest-reset (604800 s, weekly)."
+    },
+    {
+      "table": "UnlockDefs",
+      "rows": "standard-pack-grant, ranked-card-back."
+    }
+  ],
+  "mapping": [
+    {
+      "concept": "Alternating turns & 75s rope",
+      "to": "turns (turns-alternate) + clock Timers (turn)",
+      "how": "StartTurns alternates p1 and p2; TurnStarted starts a 75s game timer; TimerExpired sends EndTurn; EndTurn cancels the timer."
+    },
+    {
+      "concept": "Mana crystals & refill",
+      "to": "AttributeState (maxMana, mana) + TurnStarted links",
+      "how": "TurnStarted increments maxMana by 1 (clamped at 10) then sets mana = maxMana; CardPlayed spends CardDefs.cost via ChangeAttribute; PlayCard refuses when mana < cost."
+    },
+    {
+      "concept": "Deck, hand & fatigue",
+      "to": "cards (Decks, DrawCards, PlayCard) + turn-fatigue link",
+      "how": "Decks holds draw/hand/discard per player for the round; TurnStarted draws 1 card or increments fatigue and applies escalating fatigueDamage."
+    },
+    {
+      "concept": "Playing minions & spells",
+      "to": "PlayCard -> CardPlayed -> links (card-summon-minion, card-spell-effect)",
+      "how": "Minion cards SpawnEntity with startTags [minion, Exhausted] and startAbilities [attack]; spell cards ApplyEffect to target."
+    },
+    {
+      "concept": "Battlecry & card-draw triggers",
+      "to": "triggers (CardDefs.triggers on CardPlayed / CardDrawn)",
+      "how": "Novice Engineer's CardDefs.triggers runs DrawCards on CardPlayed; Stonehill Defender runs MakeOffer for Discover."
+    },
+    {
+      "concept": "Discover (pick 1 of 3)",
+      "to": "offers (MakeOffer, PickOffer, RewardPools)",
+      "how": "MakeOffer draws 3 weighted cards into Offers; PickOffer triggers offers.grant-card -> AddCard into hand."
+    },
+    {
+      "concept": "Hero Power & Weapons",
+      "to": "abilities (ActivateAbility, GrantedAbilities) + combat (EquipWeapon, Loadouts)",
+      "how": "Hero Power is an AbilityDefs row with costAttribute mana and blockedBy [UsedHeroPower]; EquipWeapon sets Loadouts.equipped."
+    },
+    {
+      "concept": "Minion combat, Armor & Divine Shield",
+      "to": "ActivateAbility(attack) -> AbilityActivated links + ApplyEffect(absorbedBy armour)",
+      "how": "Attacking adds Exhausted, pops DivineShield if present or applies combatDamage (armor soaks first), and defender retaliates."
+    },
+    {
+      "concept": "Hero death & win condition",
+      "to": "vitals (Kill, Died) + win-conditions",
+      "how": "Health <= 0 sends Kill; minions despawn on Died while dead heroes stay in LifeState so win-conditions declares the winner."
+    },
+    {
+      "concept": "Quests, packs, gold & dust",
+      "to": "objectives + resets + economy + shop + progression",
+      "how": "OutcomeReached advances win-3-games, ObjectiveCompleted grants gold, ShopDefs sells packs, ResetDefs schedules daily/weekly resets."
+    }
+  ],
+  "extensions": [],
+  "engineLayout": [
+    {
+      "thing": "Match authority, turns, links, win",
+      "home": "Server-side GameManager (NetworkBehaviour) running turn state, link evaluation, and win-conditions; authoritative so clients cannot spoof draws or mana."
+    },
+    {
+      "thing": "Players, Decks, Offers, Wallets",
+      "home": "Player NetworkObject + NetworkVariable/owner-only RPC sync for hand and deck counts; server-only dictionary for draw pile order so hidden-info is never leaked."
+    },
+    {
+      "thing": "Heroes & Minions (EntityRegistry, AttributeState, Tags, LifeState)",
+      "home": "GameObject prefabs on the board with custom stats MonoBehaviour (no built-in GAS in Unity) and custom tag set; destroyed on DespawnEntity."
+    },
+    {
+      "thing": "Content tables (CardDefs, EntityDefs, AbilityDefs, EffectDefs, RewardPools, ShopDefs)",
+      "home": "ScriptableObject assets loaded via Addressables."
+    },
+    {
+      "thing": "Board view, Hand UI, Discover modal, Shop",
+      "home": "UI Toolkit / uGUI Canvas with custom board layout renderer; world-pointer raycasts / drag-and-drop send PlayCard, ActivateAbility, PickOffer, EndTurn."
+    },
+    {
+      "thing": "Audio & VFX cues",
+      "home": "AudioSource + Audio Mixer and VFX Graph / Particle System listeners on CardPlayed, AbilityActivated, AttributeChanged, and Died."
+    },
+    {
+      "thing": "Saved data (Profile, DeckList, Wallets, ObjectiveState)",
+      "home": "Cloud Save / persistent backend database keyed by player account (Unity cloud-saves is partial, requiring backend adapter)."
+    }
+  ],
+  "review": {
+    "score": 7,
+    "fitPercent": 75,
+    "verdict": "fits",
+    "summary": "Hearthstone's core turn-based CCG loop—alternating turns with a 75s rope timer, mana ramp and cost refusal, Battlecry triggers, Discover offers, minion combat with Divine Shield and armor soak, win/payout/quest chains, and daily resets—runs end-to-end on v1.2 with 0 extensions. However, CCG-specific board rules (7-minion cap, positional adjacency, Taunt target enforcement), weapon durability, mulligan, and 5-card pack opening require workarounds or remain unmodelled.",
+    "strengths": [
+      "turns (turns-alternate) + clock Timers cleanly model Hearthstone's turn cycle, 75-second rope expiration, EndTurn refusal out of turn, and RoundSettling/StartNextRound.",
+      "cards (Decks, DrawCards, PlayCard) combined with GameRules.cardCost ('mana') and CardDefs.triggers handle mana-gated card play and Battlecry draw triggers without extensions.",
+      "attributes (AttributeDefs.atZero 'kill', EffectDefs.absorbedBy 'armour', ChangeAttribute) and tags (Exhausted, Frozen, UsedHeroPower, DivineShield) express hero/minion stats, armor soak, summoning sickness, and Hero Power once-per-turn gating.",
+      "offers, objectives, economy, shop, progression, and resets cover Discover, daily quests, gold payouts, pack purchases, and 24-hour real-clock quest resets."
+    ],
+    "scenariosProve": [
+      "Scenario 1 proves alternating turns, maxMana ramping (1 to 2), mana refill, start-of-turn card draw, out-of-turn EndTurn refusal, 75s timer expiration forcing EndTurn, and manual EndTurn cancelling the timer and settling the round.",
+      "Scenario 2 proves PlayCard mana spending and refusal at 0 mana, minion spawning with Exhausted/Taunt tags, CardDefs Battlecry draw trigger, Discover MakeOffer/PickOffer adding to Decks.hand via discover-add-to-hand, and second-pick refusal.",
+      "Scenario 3 proves summoning sickness refusal via AbilityDefs.blockedBy, Divine Shield absorption and removal, simultaneous minion combat retaliation, and dead minion despawning.",
+      "Scenario 4 proves Hero Power mana cost and UsedHeroPower refusal, armor soak before lethal Fireball damage, win-conditions declaring p1 winner, payout-formula (10 gold), progression (50 XP), and Win 3 Games quest completion (+100 gold).",
+      "Scenario 5 proves escalating fatigue damage absorbed by armor on empty deck, 100-gold shop purchase and 20-gold refusal, and StartResets + 86400s wait triggering the daily reset scope."
+    ],
+    "gaps": [
+      "offers.grant-card hardcodes adding picked cards to DeckList instead of Decks.hand: Hearthstone's Discover (Scenario 2) had to disable offers.grant-card via reactionsOff and add a custom discover-add-to-hand link because OfferPicked/RewardPools has no pile field.",
+      "AbilityDefs.targets is not enforced by ActivateAbility's refuse expression: the Taunt tag (Scenario 2/3) cannot block attacks on non-Taunt minions or heroes natively in the dry run.",
+      "No board-slot index, summon order, or 7-minion cap on EntityRegistry/CardDefs: PlayCard and SpawnEntity cannot refuse playing a minion onto a full 7-slot board or evaluate positional adjacency (e.g., Flametongue Totem).",
+      "CardDefs lacks minion attack/health fields and WeaponDefs lacks attack/durability fields: minion stats must be duplicated in EntityDefs.startAttributes, and EquipWeapon only sets Loadouts.equipped without granting hero attack or decrementing weapon durability per swing.",
+      "Decks lacks a maxHandSize (10-card) burn rule and a mulligan swap command, leaving PhaseDefs' mulligan phase without a mechanical card-replacement step.",
+      "ShopDefs and RewardPools cannot express multi-item pack opening (5 cards per pack with guaranteed >=1 Rare pity timer), forcing Scenario 5's card-pack offer to grant a single UnlockDefs placeholder.",
+      "Game-time match timers continue firing during real-time waits in dry-run scenarios: Scenario 5 required explicitly calling CancelTimer on the 75s turn rope before waiting 86400s for the daily reset.",
+      "Unity engine-mapping limits: Unity has partial cloud-saves (warning on settings.save: 'server') and no built-in ability-system or persistent-backend; additionally, roles.board suggests Tilemap whereas a CCG board and hand fan require UI Toolkit/uGUI, and owner-authority NetworkVariables must not replicate Decks.draw order to clients."
+    ],
+    "recommendations": [
+      "Add an optional target pile (e.g., pile: 'hand' | 'deck' | 'discard') to RewardPools entries or offers.grant-card so Discover/draft mechanics do not require reactionsOff.",
+      "Add optional board-slot / max-entities-per-owner constraints and target-filter enforcement (e.g., mustTargetTagIfPresent: 'Taunt') to AbilityDefs and CardDefs.",
+      "Extend WeaponDefs with attack and durability fields and add a combat reaction or command to decrement durability on hero attacks and unequip at 0.",
+      "Add maxHandSize overflow handling (burn/discard) and a MulliganCards command to the cards module.",
+      "Support multi-roll bundle/pack delivery in ShopDefs and RewardPools with per-slot rarity guarantees and pity-timer tracking.",
+      "Scope match timers cleanly or allow scenarios to suspend game-clock match timers when testing account-level real-time resets."
+    ],
+    "extensions": 0,
+    "genrePattern": {
+      "genre": "Online 1v1 collectible card game",
+      "signatureMechanics": [
+        "Alternating turns with a turn timer (rope) and ramping mana resource",
+        "Deck, hand, and discard pile management with draw triggers and fatigue",
+        "Playing minion, spell, and weapon cards onto a board with Battlecry triggers and Discover offers",
+        "Minion and hero combat with summoning sickness, Divine Shield, Taunt, and armor soak",
+        "Persistent collection, gold/dust economy, pack shop, and daily/weekly quests"
+      ],
+      "modulesThatMatter": [
+        "online (net-authoritative)",
+        "turns (turns-alternate)",
+        "cards",
+        "attributes (calc-add-multiply)",
+        "abilities",
+        "vitals",
+        "combat",
+        "triggers",
+        "offers",
+        "economy",
+        "shop",
+        "objectives",
+        "progression",
+        "resets",
+        "win (win-conditions, payout-formula)"
+      ],
+      "questionsThatWouldPickThis": [
+        "Do two players take turns playing cards from a hand using a resource like mana that refills and grows each turn?",
+        "Does each turn have a countdown timer (rope) that automatically ends the turn when it runs out?",
+        "Do cards summon creatures onto a board to attack each other and the opposing hero, with keywords like Taunt or Divine Shield?",
+        "Can cards trigger effects when played (Battlecry) or let the player pick 1 of 3 random cards (Discover)?",
+        "Do players earn currency from matches and daily/weekly quests to buy card packs in a shop?",
+        "Is the match run on an authoritative server so neither player can see the opponent's hand or draw pile?"
+      ],
+      "missingSettings": [
+        "Deck-building & format rules (deck size, copy limits, class restrictions, Standard/Wild rotation)",
+        "Board layout & slot cap (max minions per side, positional adjacency)",
+        "Monetization / pack-opening economy (crafting dust, pack pity timers)"
+      ]
+    }
+  },
+  "tuning": {
+    "FlowDef": [
+      {
+        "mode": "turns",
+        "scopes": [
+          "round"
+        ],
+        "settleOrder": {
+          "round": [
+            "turns"
+          ]
+        },
+        "phases": [
+          "lobby",
+          "mulligan",
+          "playing",
+          "results"
+        ],
+        "roundsToPlay": 1,
+        "eventOrder": {}
+      }
+    ],
+    "GameRules": [
+      {
+        "roundSeconds": 0,
+        "scoreToWin": 0,
+        "lives": 1,
+        "teamCount": 2,
+        "seed": 0,
+        "cardCost": "mana",
+        "tuning": {
+          "turnSeconds": 75,
+          "startingHealth": 30,
+          "maxBoardMinions": 7,
+          "maxHandSize": 10,
+          "maxManaCap": 10,
+          "deckSize": 30
+        }
+      }
+    ],
+    "CurrencyDefs": [
+      {
+        "currency": "gold",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": "saved"
+      },
+      {
+        "currency": "dust",
+        "start": 0,
+        "max": 999999,
+        "keptAcross": "saved"
+      }
+    ],
+    "AttributeDefs": [
+      {
+        "attribute": "health",
+        "min": 0,
+        "max": 30,
+        "default": 30,
+        "atZero": "kill"
+      },
+      {
+        "attribute": "armour",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "mana",
+        "min": 0,
+        "max": 10,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "maxMana",
+        "min": 0,
+        "max": 10,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "attack",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      },
+      {
+        "attribute": "fatigue",
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "atZero": "none"
+      }
+    ],
+    "EntityDefs": [
+      {
+        "defId": "mage",
+        "startTags": [
+          "hero"
+        ],
+        "startAttributes": {
+          "health": 30,
+          "maxMana": 0,
+          "mana": 0,
+          "armour": 0,
+          "attack": 0,
+          "fatigue": 0
+        },
+        "maxAttributes": {
+          "health": 30,
+          "maxMana": 10,
+          "mana": 10
+        },
+        "startAbilities": [
+          "attack",
+          "fireblast"
+        ]
+      },
+      {
+        "defId": "warrior",
+        "startTags": [
+          "hero"
+        ],
+        "startAttributes": {
+          "health": 30,
+          "maxMana": 0,
+          "mana": 0,
+          "armour": 0,
+          "attack": 0,
+          "fatigue": 0
+        },
+        "maxAttributes": {
+          "health": 30,
+          "maxMana": 10,
+          "mana": 10
+        },
+        "startAbilities": [
+          "attack",
+          "armorUp"
+        ]
+      },
+      {
+        "defId": "hunter",
+        "startTags": [
+          "hero"
+        ],
+        "startAttributes": {
+          "health": 30,
+          "maxMana": 0,
+          "mana": 0,
+          "armour": 0,
+          "attack": 0,
+          "fatigue": 0
+        },
+        "maxAttributes": {
+          "health": 30,
+          "maxMana": 10,
+          "mana": 10
+        },
+        "startAbilities": [
+          "attack",
+          "steadyShot"
+        ]
+      },
+      {
+        "defId": "priest",
+        "startTags": [
+          "hero"
+        ],
+        "startAttributes": {
+          "health": 30,
+          "maxMana": 0,
+          "mana": 0,
+          "armour": 0,
+          "attack": 0,
+          "fatigue": 0
+        },
+        "maxAttributes": {
+          "health": 30,
+          "maxMana": 10,
+          "mana": 10
+        },
+        "startAbilities": [
+          "attack",
+          "lesserHeal"
+        ]
+      },
+      {
+        "defId": "argentSquire",
+        "startTags": [
+          "minion",
+          "Exhausted",
+          "DivineShield"
+        ],
+        "startAttributes": {
+          "health": 1,
+          "attack": 1
+        },
+        "maxAttributes": {
+          "health": 1
+        },
+        "startAbilities": [
+          "attack"
+        ]
+      },
+      {
+        "defId": "bloodfenRaptor",
+        "startTags": [
+          "minion",
+          "Exhausted"
+        ],
+        "startAttributes": {
+          "health": 2,
+          "attack": 3
+        },
+        "maxAttributes": {
+          "health": 2
+        },
+        "startAbilities": [
+          "attack"
+        ]
+      },
+      {
+        "defId": "noviceEngineer",
+        "startTags": [
+          "minion",
+          "Exhausted"
+        ],
+        "startAttributes": {
+          "health": 1,
+          "attack": 1
+        },
+        "maxAttributes": {
+          "health": 1
+        },
+        "startAbilities": [
+          "attack"
+        ]
+      },
+      {
+        "defId": "stonehillDefender",
+        "startTags": [
+          "minion",
+          "Exhausted",
+          "Taunt"
+        ],
+        "startAttributes": {
+          "health": 4,
+          "attack": 1
+        },
+        "maxAttributes": {
+          "health": 4
+        },
+        "startAbilities": [
+          "attack"
+        ]
+      },
+      {
+        "defId": "senjinShieldmasta",
+        "startTags": [
+          "minion",
+          "Exhausted",
+          "Taunt"
+        ],
+        "startAttributes": {
+          "health": 5,
+          "attack": 3
+        },
+        "maxAttributes": {
+          "health": 5
+        },
+        "startAbilities": [
+          "attack"
+        ]
+      },
+      {
+        "defId": "chillwindYeti",
+        "startTags": [
+          "minion",
+          "Exhausted"
+        ],
+        "startAttributes": {
+          "health": 5,
+          "attack": 4
+        },
+        "maxAttributes": {
+          "health": 5
+        },
+        "startAbilities": [
+          "attack"
+        ]
+      },
+      {
+        "defId": "azureDrake",
+        "startTags": [
+          "minion",
+          "Exhausted"
+        ],
+        "startAttributes": {
+          "health": 4,
+          "attack": 4
+        },
+        "maxAttributes": {
+          "health": 4
+        },
+        "startAbilities": [
+          "attack"
+        ]
+      },
+      {
+        "defId": "leeroyJenkins",
+        "startTags": [
+          "minion",
+          "Charge"
+        ],
+        "startAttributes": {
+          "health": 2,
+          "attack": 6
+        },
+        "maxAttributes": {
+          "health": 2
+        },
+        "startAbilities": [
+          "attack"
+        ]
+      },
+      {
+        "defId": "tirionFordring",
+        "startTags": [
+          "minion",
+          "Exhausted",
+          "Taunt",
+          "DivineShield"
+        ],
+        "startAttributes": {
+          "health": 6,
+          "attack": 6
+        },
+        "maxAttributes": {
+          "health": 6
+        },
+        "startAbilities": [
+          "attack"
+        ]
+      }
+    ],
+    "AbilityDefs": [
+      {
+        "abilityId": "attack",
+        "cost": 0,
+        "cooldown": 0,
+        "blockedBy": [
+          "Exhausted",
+          "Frozen"
+        ],
+        "effects": [],
+        "tags": []
+      },
+      {
+        "abilityId": "fireblast",
+        "cost": 2,
+        "costAttribute": "mana",
+        "cooldown": 0,
+        "blockedBy": [
+          "UsedHeroPower"
+        ],
+        "effects": [
+          "fireblastDamage"
+        ],
+        "tags": [
+          "heroPower"
+        ]
+      },
+      {
+        "abilityId": "armorUp",
+        "cost": 2,
+        "costAttribute": "mana",
+        "cooldown": 0,
+        "blockedBy": [
+          "UsedHeroPower"
+        ],
+        "effects": [
+          "armorUpEffect"
+        ],
+        "tags": [
+          "heroPower"
+        ]
+      },
+      {
+        "abilityId": "steadyShot",
+        "cost": 2,
+        "costAttribute": "mana",
+        "cooldown": 0,
+        "blockedBy": [
+          "UsedHeroPower"
+        ],
+        "effects": [
+          "steadyShotDamage"
+        ],
+        "tags": [
+          "heroPower"
+        ]
+      },
+      {
+        "abilityId": "lesserHeal",
+        "cost": 2,
+        "costAttribute": "mana",
+        "cooldown": 0,
+        "blockedBy": [
+          "UsedHeroPower"
+        ],
+        "effects": [],
+        "tags": [
+          "heroPower"
+        ]
+      }
+    ],
+    "EffectDefs": [
+      {
+        "effectId": "combatDamage",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "damageType": "physical",
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "fatigueDamage",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "damageType": "fatigue",
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "fireballDamage",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 6,
+        "damageType": "magic",
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "fireblastDamage",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 1,
+        "damageType": "magic",
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "armorUpEffect",
+        "duration": "instant",
+        "attribute": "armour",
+        "attributeChange": "add",
+        "amount": 2
+      },
+      {
+        "effectId": "shieldBlockArmor",
+        "duration": "instant",
+        "attribute": "armour",
+        "attributeChange": "add",
+        "amount": 5
+      },
+      {
+        "effectId": "frostboltFreeze",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 3,
+        "damageType": "magic",
+        "absorbedBy": "armour",
+        "grantsTags": [
+          "Frozen"
+        ]
+      },
+      {
+        "effectId": "flamestrikeDamage",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 4,
+        "damageType": "magic",
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "steadyShotDamage",
+        "duration": "instant",
+        "attribute": "health",
+        "attributeChange": "subtract",
+        "amount": 2,
+        "damageType": "magic",
+        "absorbedBy": "armour"
+      },
+      {
+        "effectId": "theCoinMana",
+        "duration": "instant",
+        "attribute": "mana",
+        "attributeChange": "add",
+        "amount": 1
+      }
+    ],
+    "TagDefs": [
+      {
+        "tag": "hero",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "minion",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Exhausted",
+        "parent": "",
+        "blocks": [
+          "attack"
+        ]
+      },
+      {
+        "tag": "UsedHeroPower",
+        "parent": "",
+        "blocks": [
+          "heroPower"
+        ]
+      },
+      {
+        "tag": "Taunt",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "DivineShield",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Frozen",
+        "parent": "",
+        "blocks": [
+          "attack"
+        ]
+      },
+      {
+        "tag": "Charge",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Rush",
+        "parent": "",
+        "blocks": []
+      },
+      {
+        "tag": "Stealth",
+        "parent": "",
+        "blocks": []
+      }
+    ],
+    "CardDefs": [
+      {
+        "cardId": "theCoin",
+        "cost": 0,
+        "effects": [
+          "theCoinMana"
+        ],
+        "rarity": "common",
+        "type": "spell",
+        "target": "self"
+      },
+      {
+        "cardId": "argentSquire",
+        "cost": 1,
+        "effects": [],
+        "rarity": "common",
+        "type": "minion",
+        "target": "none"
+      },
+      {
+        "cardId": "bloodfenRaptor",
+        "cost": 2,
+        "effects": [],
+        "rarity": "basic",
+        "type": "minion",
+        "target": "none"
+      },
+      {
+        "cardId": "noviceEngineer",
+        "cost": 2,
+        "effects": [],
+        "rarity": "basic",
+        "type": "minion",
+        "target": "none",
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "DrawCards",
+            "set": {
+              "count": 1
+            },
+            "map": {
+              "playerId": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "stonehillDefender",
+        "cost": 3,
+        "effects": [],
+        "rarity": "rare",
+        "type": "minion",
+        "target": "none"
+      },
+      {
+        "cardId": "senjinShieldmasta",
+        "cost": 4,
+        "effects": [],
+        "rarity": "basic",
+        "type": "minion",
+        "target": "none"
+      },
+      {
+        "cardId": "chillwindYeti",
+        "cost": 4,
+        "effects": [],
+        "rarity": "basic",
+        "type": "minion",
+        "target": "none"
+      },
+      {
+        "cardId": "azureDrake",
+        "cost": 5,
+        "effects": [],
+        "rarity": "rare",
+        "type": "minion",
+        "target": "none"
+      },
+      {
+        "cardId": "leeroyJenkins",
+        "cost": 5,
+        "effects": [],
+        "rarity": "legendary",
+        "type": "minion",
+        "target": "none"
+      },
+      {
+        "cardId": "tirionFordring",
+        "cost": 8,
+        "effects": [],
+        "rarity": "legendary",
+        "type": "minion",
+        "target": "none"
+      },
+      {
+        "cardId": "fireball",
+        "cost": 4,
+        "effects": [
+          "fireballDamage"
+        ],
+        "rarity": "basic",
+        "type": "spell",
+        "target": "enemy"
+      },
+      {
+        "cardId": "frostbolt",
+        "cost": 2,
+        "effects": [
+          "frostboltFreeze"
+        ],
+        "rarity": "basic",
+        "type": "spell",
+        "target": "enemy"
+      },
+      {
+        "cardId": "shieldBlock",
+        "cost": 3,
+        "effects": [
+          "shieldBlockArmor"
+        ],
+        "rarity": "basic",
+        "type": "spell",
+        "target": "self",
+        "triggers": [
+          {
+            "on": "CardPlayed",
+            "send": "DrawCards",
+            "set": {
+              "count": 1
+            },
+            "map": {
+              "playerId": "holder"
+            }
+          }
+        ]
+      },
+      {
+        "cardId": "flamestrike",
+        "cost": 7,
+        "effects": [
+          "flamestrikeDamage"
+        ],
+        "rarity": "basic",
+        "type": "spell",
+        "target": "all-enemies"
+      },
+      {
+        "cardId": "fieryWarAxe",
+        "cost": 3,
+        "effects": [],
+        "rarity": "basic",
+        "type": "weapon",
+        "target": "self"
+      }
+    ],
+    "RewardPools": [
+      {
+        "poolId": "discover-taunt",
+        "entries": [
+          {
+            "reward": "senjinShieldmasta",
+            "kind": "card",
+            "weight": 10
+          },
+          {
+            "reward": "stonehillDefender",
+            "kind": "card",
+            "weight": 5
+          },
+          {
+            "reward": "tirionFordring",
+            "kind": "card",
+            "weight": 3
+          }
+        ],
+        "from": "pool",
+        "count": 3,
+        "unique": true
+      },
+      {
+        "poolId": "discover-spell",
+        "entries": [
+          {
+            "reward": "frostbolt",
+            "kind": "card",
+            "weight": 10
+          },
+          {
+            "reward": "fireball",
+            "kind": "card",
+            "weight": 8
+          },
+          {
+            "reward": "flamestrike",
+            "kind": "card",
+            "weight": 4
+          }
+        ],
+        "from": "pool",
+        "count": 3,
+        "unique": true
+      }
+    ],
+    "ShopDefs": [
+      {
+        "offerId": "card-pack",
+        "sells": "standard-pack-grant",
+        "price": 100,
+        "currency": "gold",
+        "kind": "unlock",
+        "stock": 1,
+        "restocks": "never"
+      },
+      {
+        "offerId": "arena-ticket",
+        "sells": "arena-entry",
+        "price": 150,
+        "currency": "gold",
+        "kind": "unlock",
+        "stock": 1,
+        "restocks": "never"
+      }
+    ],
+    "ObjectiveDefs": [
+      {
+        "objectiveId": "win-3-games",
+        "counts": {
+          "event": "OutcomeReached",
+          "target": "win"
+        },
+        "required": 3,
+        "perPlayer": true,
+        "reward": {
+          "currency": "gold",
+          "amount": 100
+        },
+        "lists": [
+          "daily"
+        ],
+        "total": false
+      },
+      {
+        "objectiveId": "play-30-cards",
+        "counts": {
+          "event": "CardPlayed",
+          "target": "any"
+        },
+        "required": 30,
+        "perPlayer": true,
+        "reward": {
+          "currency": "gold",
+          "amount": 60
+        },
+        "lists": [
+          "daily"
+        ],
+        "total": false
+      }
+    ],
+    "ResetDefs": [
+      {
+        "resetId": "daily-quest-reset",
+        "scope": "daily",
+        "everySeconds": 86400
+      },
+      {
+        "resetId": "weekly-quest-reset",
+        "scope": "weekly",
+        "everySeconds": 604800
+      }
+    ],
+    "UnlockDefs": [
+      {
+        "unlockId": "standard-pack-grant",
+        "requires": [],
+        "grants": [
+          "5 random cards"
+        ]
+      },
+      {
+        "unlockId": "ranked-card-back",
+        "requires": [
+          "win-5-ranked"
+        ],
+        "grants": [
+          "cosmetic-card-back"
+        ]
+      },
+      {
+        "unlockId": "arena-entry",
+        "requires": [],
+        "grants": [
+          "arena-run-ticket"
+        ]
+      }
+    ]
+  },
+  "tuningNote": "Real Hearthstone values for classic heroes (30 health, 2-mana hero powers, 10 max mana, 75-second turn rope, 100-gold packs, 150-gold Arena entry) and iconic classic cards/minions; quest and pack-unlock placeholders designed to fit the model. Units: seconds for timers, mana crystals for card/ability costs, and gold for shop/quest economy.",
+  "tuningGaps": [
+    "CardDefs has no native attack, health, or durability fields for minions and weapons; minion stats live separately in EntityDefs.startAttributes and weapon durability has no dedicated field.",
+    "EntityDefs has no board-slot index or summon-order field to enforce the 7-minion board cap and positional adjacency (e.g. Flametongue Totem).",
+    "CardDefs has no class restriction or collectible-set/crafting-dust-cost fields for deck-building validation and disenchant/craft economy.",
+    "RewardPools and ShopDefs have no multi-item pack-opening distribution (5 cards per pack with guaranteed >=1 Rare pity timer)."
+  ],
+  "checker": {
+    "modelVersion": "1.2.0-draft",
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "ports",
+        "text": "Unity can only partly do saves kept online across devices (needed by the saving setting (On the server, all the time)). Check the limits before building.",
+        "ids": [
+          "cloud-saves"
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to RoundEnded (from Game flow).",
+        "ids": [
+          "flow",
+          "RoundEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to TimeScaled (from Clock and timers).",
+        "ids": [
+          "clock",
+          "TimeScaled"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to PlayerJoined (from Players).",
+        "ids": [
+          "players",
+          "PlayerJoined"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to ControlSwitched (from Players).",
+        "ids": [
+          "players",
+          "ControlSwitched"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to EntityDespawned (from Entities).",
+        "ids": [
+          "entities",
+          "EntityDespawned"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to Saved (from Save).",
+        "ids": [
+          "save",
+          "Saved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WorldLoaded (from Save).",
+        "ids": [
+          "save",
+          "WorldLoaded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityEnded (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityEnded"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityRanked (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityRanked"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to AbilityGranted (from Abilities).",
+        "ids": [
+          "abilities",
+          "AbilityGranted"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to WeaponEquipped (from Weapons and attacks).",
+        "ids": [
+          "combat",
+          "WeaponEquipped"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to CardMoved (from Cards).",
+        "ids": [
+          "cards",
+          "CardMoved"
+        ]
+      },
+      {
+        "rule": "messages",
+        "text": "In this game nothing reacts to OfflineTimePassed (from Resets).",
+        "ids": [
+          "resets",
+          "OfflineTimePassed"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in attributes, effects and abilities; Forge's adapter has to provide it (needed by Stats and effects).",
+        "ids": [
+          "ability-system"
+        ]
+      },
+      {
+        "rule": "ports",
+        "text": "Unity has no built-in persistent server world and database; Forge's adapter has to provide it (needed by Real-world resets).",
+        "ids": [
+          "persistent-backend"
+        ]
+      },
+      {
+        "rule": "linked",
+        "text": "2 links wait for OutcomeReached and not all have an order, so they run in file order.",
+        "ids": [
+          "OutcomeReached"
+        ]
+      }
+    ],
+    "modules": [
+      "online",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "economy",
+      "shop",
+      "cards",
+      "offers",
+      "triggers",
+      "objectives",
+      "tallies",
+      "win",
+      "turns",
+      "progression",
+      "resets"
+    ],
+    "systems": [
+      "director",
+      "bus",
+      "flow",
+      "clock",
+      "rules",
+      "random",
+      "players",
+      "entities",
+      "tags",
+      "blackboard",
+      "links",
+      "save",
+      "content",
+      "sync",
+      "attributes",
+      "abilities",
+      "vitals",
+      "combat",
+      "economy",
+      "shop",
+      "cards",
+      "objectives",
+      "win",
+      "turns",
+      "progression",
+      "offers",
+      "triggers",
+      "tallies",
+      "controller",
+      "hud",
+      "menus",
+      "camera",
+      "audio",
+      "feedback",
+      "resets"
+    ],
+    "capabilities": [
+      {
+        "id": "replication",
+        "name": "Replicated multiplayer",
+        "by": "Online play",
+        "support": "yes"
+      },
+      {
+        "id": "ability-system",
+        "name": "Attributes, effects and abilities",
+        "by": "Stats and effects",
+        "support": "build"
+      },
+      {
+        "id": "custom-ui",
+        "name": "Fully custom screens",
+        "by": "Shop",
+        "support": "yes"
+      },
+      {
+        "id": "saved-per-player",
+        "name": "Saved data per player (local save file)",
+        "by": "Progression",
+        "support": "yes"
+      },
+      {
+        "id": "persistent-backend",
+        "name": "Persistent server world and database",
+        "by": "Real-world resets",
+        "support": "build"
+      },
+      {
+        "id": "two-d",
+        "name": "A true 2D game",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "world-pointer",
+        "name": "Pointing at places in the world (mouse or touch)",
+        "by": "this game",
+        "support": "yes"
+      },
+      {
+        "id": "touch-input",
+        "name": "Touch screen input",
+        "by": "the platform setting (Phone or tablet)",
+        "support": "yes"
+      },
+      {
+        "id": "cloud-saves",
+        "name": "Saves kept online across devices",
+        "by": "the saving setting (On the server, all the time)",
+        "support": "partial"
+      }
+    ],
+    "usedSystems": 29,
+    "totalSystems": 81,
+    "usedPercent": 36,
+    "usedModules": 16,
+    "totalModules": 68,
+    "extensionCount": 0,
+    "extensionSystems": 0,
+    "scenarios": [
+      {
+        "name": "Turn cycle, mana ramp, card draw, and 75s rope timer: RoundStarted opens p1's turn (maxMana 1, mana 1, draws theCoin, starts 75s timer); p2's out-of-turn EndTurn is refused; waiting 75s expires the rope timer and forces EndTurn to p2 (maxMana 1, mana 1, draws shieldBlock); p2's EndTurn cancels the timer, settles round 1, and starts round 2 for p1 (maxMana 2, mana 2, draws fireball)",
+        "sent": [
+          {
+            "link": "start-turns",
+            "send": "StartTurns",
+            "fields": {
+              "mode": "alternate"
+            },
+            "on": "RoundStarted"
+          },
+          {
+            "link": "turn-gain-max-mana",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "maxMana",
+              "by": 1,
+              "source": "turn",
+              "entityId": "hero1"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-refill-mana",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "mana",
+              "source": "turn",
+              "entityId": "hero1",
+              "to": 1
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-draw-card",
+            "send": "DrawCards",
+            "fields": {
+              "count": 1,
+              "playerId": "p1"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-timer-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "turn",
+              "for": "p1",
+              "seconds": 75
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p2"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "turn-rope-end",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p1"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "turn-timer-cancel",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "turn",
+              "for": "p1"
+            },
+            "on": "TurnEnded"
+          },
+          {
+            "link": "turn-gain-max-mana",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "maxMana",
+              "by": 1,
+              "source": "turn",
+              "entityId": "hero2"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-refill-mana",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "mana",
+              "source": "turn",
+              "entityId": "hero2",
+              "to": 1
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-draw-card",
+            "send": "DrawCards",
+            "fields": {
+              "count": 1,
+              "playerId": "p2"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-timer-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "turn",
+              "for": "p2",
+              "seconds": 75
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "turn-timer-cancel",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "turn",
+              "for": "p2"
+            },
+            "on": "TurnEnded"
+          },
+          {
+            "link": "turns.next-round",
+            "send": "StartNextRound",
+            "fields": {},
+            "on": "RoundSettling"
+          },
+          {
+            "link": "turn-gain-max-mana",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "maxMana",
+              "by": 1,
+              "source": "turn",
+              "entityId": "hero1"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-refill-mana",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "mana",
+              "source": "turn",
+              "entityId": "hero1",
+              "to": 2
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-draw-card",
+            "send": "DrawCards",
+            "fields": {
+              "count": 1,
+              "playerId": "p1"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-fatigue",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "fatigue",
+              "by": 1,
+              "source": "fatigue",
+              "entityId": "hero1"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-fatigue",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "fatigueDamage",
+              "source": "fatigue",
+              "target": "hero1",
+              "magnitude": 1
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-timer-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "turn",
+              "for": "p1",
+              "seconds": 75
+            },
+            "on": "TurnStarted"
+          }
+        ],
+        "events": [
+          "RoundStarted",
+          "TurnStarted",
+          "AttributeChanged",
+          "AttributeChanged",
+          "CardDrawn",
+          "TimerExpired",
+          "TurnEnded",
+          "TurnStarted",
+          "AttributeChanged",
+          "AttributeChanged",
+          "CardDrawn",
+          "TurnEnded",
+          "RoundSettling",
+          "TurnStarted",
+          "AttributeChanged",
+          "AttributeChanged",
+          "CardDrawn",
+          "AttributeChanged",
+          "EffectApplied"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Minion summoning, mana refusal, Battlecry draw trigger, and Discover offer: Novice Engineer spends 2 mana, spawns with Exhausted, and its CardDefs trigger draws Fireball; Stonehill Defender spends 3 mana, spawns with Taunt, and opens a 3-card Discover offer; Chillwind Yeti at 0 mana is refused; PickOffer adds Sen'jin Shieldmasta to hand and a second pick is refused",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "noviceEngineer"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "card-spend-mana",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "mana",
+              "entityId": "hero1",
+              "by": -2,
+              "source": "noviceEngineer"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "card-summon-minion",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "noviceEngineer",
+              "owner": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "trigger:CardDefs.noviceEngineer",
+            "send": "DrawCards",
+            "fields": {
+              "count": 1,
+              "playerId": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "stonehillDefender"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "card-spend-mana",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "mana",
+              "entityId": "hero1",
+              "by": -3,
+              "source": "stonehillDefender"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "card-summon-minion",
+            "send": "SpawnEntity",
+            "fields": {
+              "defId": "stonehillDefender",
+              "owner": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "card-discover-taunt",
+            "send": "MakeOffer",
+            "fields": {
+              "poolId": "discover-taunt",
+              "count": 3,
+              "playerId": "p1"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "chillwindYeti"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PickOffer",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "discover-taunt#1",
+              "choice": "senjinShieldmasta"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "discover-add-to-hand",
+            "send": "AddCard",
+            "fields": {
+              "pile": "hand",
+              "playerId": "p1",
+              "cardId": "senjinShieldmasta"
+            },
+            "on": "OfferPicked"
+          },
+          {
+            "link": "scenario",
+            "send": "PickOffer",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "discover-taunt#1",
+              "choice": "tirionFordring"
+            },
+            "on": "(scenario)",
+            "refused": true
+          }
+        ],
+        "events": [
+          "CardPlayed",
+          "AttributeChanged",
+          "EntitySpawned",
+          "CardDrawn",
+          "CardPlayed",
+          "AttributeChanged",
+          "EntitySpawned",
+          "OfferMade",
+          "OfferPicked",
+          "CardMoved"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Minion combat, summoning sickness refusal, Divine Shield, retaliation, and minion death: Exhausted Argent Squire is refused; Bloodfen Raptor attacks enemy Argent Squire, popping Divine Shield and taking 1 retaliation damage; Chillwind Yeti kills enemy Bloodfen Raptor, despawning it while taking 3 retaliation damage",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "argentSquire#1",
+              "abilityId": "attack",
+              "target": "argentSquire#2"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "bloodfenRaptor#1",
+              "abilityId": "attack",
+              "target": "argentSquire#2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "minion-attack-exhaust",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Exhausted",
+              "entityId": "bloodfenRaptor#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "minion-attack-pop-shield",
+            "send": "RemoveTag",
+            "fields": {
+              "tag": "DivineShield",
+              "entityId": "argentSquire#2"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "minion-attack-retaliate",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "combatDamage",
+              "target": "bloodfenRaptor#1",
+              "source": "argentSquire#2",
+              "magnitude": 1
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "chillwindYeti#1",
+              "abilityId": "attack",
+              "target": "bloodfenRaptor#2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "minion-attack-exhaust",
+            "send": "AddTag",
+            "fields": {
+              "tag": "Exhausted",
+              "entityId": "chillwindYeti#1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "minion-attack-strike",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "combatDamage",
+              "target": "bloodfenRaptor#2",
+              "source": "chillwindYeti#1",
+              "magnitude": 4
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "minion-attack-retaliate",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "combatDamage",
+              "target": "chillwindYeti#1",
+              "source": "bloodfenRaptor#2",
+              "magnitude": 3
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "bloodfenRaptor#2",
+              "cause": "health",
+              "by": "chillwindYeti#1"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "despawn-dead-minion",
+            "send": "DespawnEntity",
+            "fields": {
+              "entityId": "bloodfenRaptor#2"
+            },
+            "on": "Died"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "TagChanged",
+          "TagChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "AbilityActivated",
+          "TagChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "EntityDespawned"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Hero Power, armor soak, lethal spell, win condition, payout, and quest completion: Mage Hero Power deals 1 to Warrior's armor (3 -> 2) and marks UsedHeroPower (second activation refused); Fireball spends 4 mana, breaks remaining 2 armor and deals 4 lethal damage to hero2; win-conditions declares p1 winner, payout-formula grants 10 gold, progression grants 50 XP, and win-3-games quest completes for +100 gold",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "hero1",
+              "abilityId": "fireblast",
+              "target": "hero2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "hero-power-mark-used",
+            "send": "AddTag",
+            "fields": {
+              "tag": "UsedHeroPower",
+              "entityId": "hero1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "hero-power-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "fireblastDamage",
+              "target": "hero2",
+              "source": "hero1"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "attributes.ability-cost",
+            "send": "ChangeAttribute",
+            "fields": {
+              "entityId": "hero1",
+              "attribute": "mana",
+              "by": -2,
+              "source": "fireblast"
+            },
+            "on": "AbilityActivated"
+          },
+          {
+            "link": "scenario",
+            "send": "ActivateAbility",
+            "fields": {
+              "entityId": "hero1",
+              "abilityId": "fireblast",
+              "target": "hero2"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "PlayCard",
+            "fields": {
+              "playerId": "p1",
+              "cardId": "fireball",
+              "target": "hero2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "card-spend-mana",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "mana",
+              "entityId": "hero1",
+              "by": -4,
+              "source": "fireball"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "card-spell-effect",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "fireballDamage",
+              "target": "hero2",
+              "source": "fireball"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "attributes.zero-health",
+            "send": "Kill",
+            "fields": {
+              "entityId": "hero2",
+              "cause": "health",
+              "by": "fireball"
+            },
+            "on": "AttributeChanged"
+          },
+          {
+            "link": "rule:win-conditions",
+            "send": "DeclareOutcome",
+            "fields": {
+              "winner": "p1",
+              "loser": "",
+              "reason": "opponent hero destroyed"
+            },
+            "on": "CardPlayed"
+          },
+          {
+            "link": "progression.payout-xp",
+            "send": "GrantXP",
+            "fields": {
+              "amount": 50,
+              "reason": "match win",
+              "playerId": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "quest-win-progress",
+            "send": "AdvanceObjective",
+            "fields": {
+              "objectiveId": "win-3-games",
+              "amount": 1,
+              "playerId": "p1"
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p1",
+              "amount": 10
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "rule:payout-formula",
+            "send": "GrantCurrency",
+            "fields": {
+              "currency": "gold",
+              "playerId": "p2",
+              "amount": 0
+            },
+            "on": "OutcomeReached"
+          },
+          {
+            "link": "quest-complete",
+            "send": "CompleteObjective",
+            "fields": {
+              "playerId": "p1",
+              "objectiveId": "win-3-games"
+            },
+            "on": "ObjectiveUpdated"
+          },
+          {
+            "link": "quest-reward",
+            "send": "GrantCurrency",
+            "fields": {
+              "playerId": "p1",
+              "currency": "gold",
+              "amount": 100
+            },
+            "on": "ObjectiveCompleted"
+          }
+        ],
+        "events": [
+          "AbilityActivated",
+          "TagChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "AttributeChanged",
+          "CardPlayed",
+          "AttributeChanged",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "Died",
+          "OutcomeReached",
+          "ObjectiveUpdated",
+          "CurrencyChanged",
+          "CurrencyChanged",
+          "ObjectiveCompleted",
+          "CurrencyChanged"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      },
+      {
+        "name": "Fatigue damage, shop pack purchase, and daily quest reset: EndTurn wraps to p1 with an empty deck, escalating fatigue from 1 to 2 (absorbed by p1's 2 armor); p1 buys a 100-gold card pack (unlocks standard-pack-grant) and a second purchase at 20 gold is refused; StartResets + 86400s wait triggers the daily reset scope",
+        "sent": [
+          {
+            "link": "scenario",
+            "send": "EndTurn",
+            "fields": {
+              "playerId": "p2"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "turn-timer-cancel",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "turn",
+              "for": "p2"
+            },
+            "on": "TurnEnded"
+          },
+          {
+            "link": "turns.next-round",
+            "send": "StartNextRound",
+            "fields": {},
+            "on": "RoundSettling"
+          },
+          {
+            "link": "turn-gain-max-mana",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "maxMana",
+              "by": 1,
+              "source": "turn",
+              "entityId": "hero1"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-refill-mana",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "mana",
+              "source": "turn",
+              "entityId": "hero1",
+              "to": 10
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-fatigue",
+            "send": "ChangeAttribute",
+            "fields": {
+              "attribute": "fatigue",
+              "by": 1,
+              "source": "fatigue",
+              "entityId": "hero1"
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-fatigue",
+            "send": "ApplyEffect",
+            "fields": {
+              "effectId": "fatigueDamage",
+              "source": "fatigue",
+              "target": "hero1",
+              "magnitude": 2
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "turn-timer-start",
+            "send": "StartTimer",
+            "fields": {
+              "name": "turn",
+              "for": "p1",
+              "seconds": 75
+            },
+            "on": "TurnStarted"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "card-pack"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "shop.deliver-unlock",
+            "send": "GrantUnlock",
+            "fields": {
+              "playerId": "p1",
+              "unlockId": "standard-pack-grant"
+            },
+            "on": "Purchased"
+          },
+          {
+            "link": "scenario",
+            "send": "Purchase",
+            "fields": {
+              "playerId": "p1",
+              "offerId": "card-pack"
+            },
+            "on": "(scenario)",
+            "refused": true
+          },
+          {
+            "link": "scenario",
+            "send": "CancelTimer",
+            "fields": {
+              "name": "turn",
+              "for": "p1"
+            },
+            "on": "(scenario)"
+          },
+          {
+            "link": "scenario",
+            "send": "StartResets",
+            "fields": {},
+            "on": "(scenario)"
+          },
+          {
+            "link": "resets.reset",
+            "send": "EndScope",
+            "fields": {
+              "scope": "daily",
+              "reason": "reset"
+            },
+            "on": "TimerExpired"
+          },
+          {
+            "link": "resets.reset",
+            "send": "StartScope",
+            "fields": {
+              "scope": "daily",
+              "id": "reset:daily-quest-reset@86400"
+            },
+            "on": "TimerExpired"
+          }
+        ],
+        "events": [
+          "TurnEnded",
+          "RoundSettling",
+          "TurnStarted",
+          "AttributeChanged",
+          "AttributeChanged",
+          "EffectApplied",
+          "CurrencyChanged",
+          "Purchased",
+          "Unlocked",
+          "TimerExpired",
+          "ScopeEnded",
+          "ScopeStarted"
+        ],
+        "opaque": [],
+        "chain": true,
+        "passed": true
+      }
+    ]
+  }
+}
