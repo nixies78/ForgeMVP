@@ -14,9 +14,18 @@ import { button, buttonRow, eyebrow, lead, pageTitle } from '../render/ui.js';
 import { VALUE_LABELS } from '../../design-record.js';
 import { scopeIcon } from '../choice-icon.js';
 import { PURPOSES, TIMELINES, DEPTHS, TEAM_CHOICES, depthOf, depthFor, purposeOf } from '../../project-scope.js';
+import { archOf, DEPTH_TIER, GUIDE_SKIP, tierOf } from '../../route/v2-route.js';
+
+/** How many of the design questions a depth can ask (before the kind of game adds its own few). Null without the data. */
+function questionCount(data, depthId) {
+  const arch = archOf(data);
+  if (!arch) return null;
+  const tier = DEPTH_TIER[depthId] ?? DEPTH_TIER.standard;
+  return arch.qdata.questions.filter((q) => !GUIDE_SKIP.has(q.id) && tierOf(q) <= tier).length;
+}
 
 export function renderScope(ctx) {
-  const { state, actions } = ctx;
+  const { state, actions, data } = ctx;
   const d = state.design;
   const c = d.confirmed || {};
   const p = purposeOf(d.purpose);
@@ -75,6 +84,9 @@ export function renderScope(ctx) {
         h('p', { class: 'g-scope-depth-kicker' }, c.depth ? 'You chose' : 'From your answers, this will be'),
         h('p', { class: 'g-scope-depth-name' }, `${depth.label}: ${depth.short.toLowerCase()}`),
         h('p', { class: 'g-scope-depth-line' }, depth.line),
+        questionCount(data, depthId) !== null
+          ? h('p', { class: 'g-scope-depth-line' }, `How it plays: ${questionCount(data, depthId)} questions about the game, plus the player count, the kind of game and the closest Fortnite setup${depthId === 'sketch' ? '' : ', and a few that the kind of game adds'}. Anything not asked is a best guess you can change later.`)
+          : null,
         h(
           'div',
           { class: 'g-scope-pills', role: 'group', 'aria-label': 'How deep the design goes' },
@@ -87,8 +99,8 @@ export function renderScope(ctx) {
 
   return frag(
     eyebrow('Before you start'),
-    pageTitle('Why are you making this game?', { className: 'is-oneline' }),
-    lead('It sets how deep the questions and the design document go. A game jam gets a short brief and a few questions; a studio production gets the full plan.'),
+    pageTitle('How big is this project?', { className: 'is-oneline' }),
+    lead('Start with what it is for. It sets how many questions follow and how deep the design document goes: a game jam gets a handful of quick questions and a short brief; a studio production gets every question and the full plan.'),
     purposeCards,
     p ? pills('How long do you have?', 'timeline', TIMELINES.map((t) => [t.id, t.label]), c.timeline) : null,
     p ? pills('Who is making it?', 'team', TEAM_CHOICES.map((id) => [id, VALUE_LABELS.team[id]]), c.team && !c.teamFromPurpose) : null,

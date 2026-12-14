@@ -19,31 +19,39 @@ import { routeSteps, routeStepOf } from '../state.js';
 import { answerIcon, gameTypeIcon, routeIcon } from '../choice-icon.js';
 import { RATINGS, CATEGORIES, RATING_GUESS, ratingOf } from '../../age-rating.js';
 import { MAX_WORDS, cleanWords } from '../described.js';
+import { archOf, settleRoute, isGuessed, unguess, choosePack, chooseSetup, keyOf, packChoices, setupChoices, setupOf, stepDone, v2Of, v2Question, PACK_SETUPS } from '../../route/v2-route.js';
+import { depthOf, depthFor } from '../../project-scope.js';
 
-/** The route's answers, created on first use. */
-function ensure(state) {
+/** The route's answers, created on first use (with the design questions v2 answers when the guide loaded them). */
+function ensure(state, data) {
   if (!state.design.route || typeof state.design.route !== 'object') state.design.route = E.newState();
   else state.design.route = Object.assign(E.newState(), state.design.route);
+  if (archOf(data)) v2Of(state.design.route);
   return state.design.route;
 }
 
 export function renderRoute(ctx) {
   const { data, state, actions } = ctx;
   connectRoute(data);
-  const a = ensure(state);
+  const a = ensure(state, data);
   E.normalize(a);
+  settleRoute(archOf(data), a);
   const step = routeStepOf(data, state);
   const steps = routeSteps(data, state);
-  const draw = STEPS[step] || STEPS.verb;
-  const body = draw({ a, actions, data, state });
+  const arch = archOf(data);
+  const key = keyOf(step);
+  const draw = key && arch ? (ctx2) => askV2(ctx2, key) : STEPS[step] || (arch ? STEPS.describe : STEPS.verb);
+  const body = draw({ a, actions, data, state, arch });
   const at = steps.indexOf(step);
   const last = at === steps.length - 1;
-  const complete = E.stepComplete(a, step);
-  const missing = complete ? [] : E.missing(a, step);
-  const needsButton = step === 'describe' ? false : !AUTO_ADVANCE.has(step) || complete;
+  const complete = arch ? stepDone(arch, a, step) : E.stepComplete(a, step);
+  const missing = complete ? [] : key || step === 'pack' ? [] : E.missing(a, step);
+  const single = key && arch ? !(v2Question(arch, a, key) || {}).multi : AUTO_ADVANCE.has(step);
+  const needsButton = step === 'describe' ? false : !single || complete;
+  const depth = depthOf(depthFor(state.design));
 
   return frag(
-    eyebrow(`Part 1 · How it plays · Question ${at + 1}`),
+    eyebrow(`Part 1 · How it plays · Question ${at + 1}${depth ? ` · ${depth.label} depth` : ''}`),
     pageTitle(body.title, { className: 'is-oneline' }),
     body.help ? lead(body.help) : null,
     ...body.nodes,
@@ -68,7 +76,7 @@ export function renderRoute(ctx) {
 }
 
 /** Steps whose single choice moves on by itself; the others have a list, two questions, or a pick that can be left alone. */
-const AUTO_ADVANCE = new Set(['verb', 'describe', 'players', 'type', 'structure', 'phases']);
+const AUTO_ADVANCE = new Set(['verb', 'describe', 'players', 'type', 'structure', 'phases', 'pack']);
 
 /** What has been picked so far, each part a link back to its page. */
 function pathLine(a, actions) {
@@ -140,6 +148,63 @@ function cards({ name, options, multi = false, dense = false, advance = false })
 
 const note = (text) => (text ? h('p', { class: 'g-meta-line' }, text) : null);
 const link = (label, onClick) => h('button', { type: 'button', class: 'g-link-button', on: { click: onClick } }, label);
+
+/* ------------------------------- the design questions v2 ------------------------------- */
+
+/**
+ * One design question v2 (route/v2-route.js): a card per answer, with the games it is like. One answer moves on by itself;
+ * a list waits for Next. The usual answer (the one most games like this use) is marked, and "Use the usual answer" takes it.
+ */
+function askV2({ a, actions, arch }, key) {
+  const q = v2Question(arch, a, key);
+  if (!q) return { title: 'This question is no longer asked', help: 'An earlier answer changed it. Go on to the next one.', nodes: [] };
+  const v = v2Of(a);
+  const got = v.answers[key];
+  const cur = Array.isArray(got) ? got : got === undefined ? [] : [got];
+  const usual = q.default || null;
+  const atMax = q.multi && q.max && cur.length >= q.max;
+  const guessed = isGuessed(a, key) && cur.length > 0;
+  const set = (r, value) => {
+    unguess(r, key);
+    const vv = v2Of(r);
+    if (value === undefined || (Array.isArray(value) && !value.length)) delete vv.answers[key];
+    else vv.answers[key] = value;
+  };
+  const nodes = [
+    cards({
+      name: q.prompt,
+      multi: Boolean(q.multi),
+      dense: q.answers.length > 6,
+      advance: !q.multi,
+      options: q.answers.map((o) => ({
+        value: o.id,
+        label: o.label,
+        note: o.help || '',
+        like: (o.like || []).join(', '),
+        tags: guessed && cur.includes(o.id) ? ['From your description'] : o.id === usual && !guessed ? ['Usual'] : [],
+        checked: cur.includes(o.id),
+        off: Boolean(atMax && !cur.includes(o.id)),
+        onPick: (on, go) =>
+          actions.routeChange(
+            (r) => {
+              if (!q.multi) return set(r, o.id);
+              const next = new Set(cur);
+              if (on) next.add(o.id);
+              else next.delete(o.id);
+              set(r, [...next]);
+            },
+            { advance: Boolean(go) }
+          )
+      }))
+    })
+  ];
+  if (usual && !cur.length) {
+    const label = (q.answers.find((o) => o.id === usual) || {}).label;
+    nodes.push(h('p', { class: 'g-meta-line' }, 'Not sure? ', link(`Use the usual answer: ${label}`, () => actions.routeChange((r) => set(r, q.multi ? [usual] : usual), { advance: true }))));
+  }
+  const help = [guessed ? 'Picked from your description: change it if it is wrong.' : '', q.help, q.multi ? (q.max ? `Pick up to ${q.max}.` : 'Pick all that apply.') : ''].filter(Boolean).join(' ');
+  return { title: q.prompt, help, nodes };
+}
 
 /* ----------------------------------- the steps ----------------------------------- */
 
@@ -243,13 +308,13 @@ const STEPS = {
     const v = E.verbObj(a);
     return {
       title: 'How many players take part at once?',
-      help: `This trims the setups, tick-list and questions that follow. You picked: ${v.label}.${a.bandGuess ? ' The one ticked is a guess from your description: change it if it is wrong.' : ''}`,
+      help: `This trims the setups and questions that follow.${v ? ` You picked: ${v.label}.` : ''}${a.bandGuess ? ' The one ticked is a guess from your description: change it if it is wrong.' : ''}`,
       nodes: [
         cards({
           name: 'How many players',
           advance: true,
           options: D.BANDS.filter((b) => !b.hidden || D.FEATURES.notSure).map((b) => {
-            const n = b.id === 'any' ? null : E.countFor(a.verb, b.id);
+            const n = b.id === 'any' || !a.verb ? null : E.countFor(a.verb, b.id);
             return {
               value: b.id,
               label: b.label,
@@ -329,55 +394,47 @@ const STEPS = {
     };
   },
 
-  type({ a, actions }) {
-    const v = E.verbObj(a);
-    const b = E.bandObj(a);
-    const ageText = (ratingOf(a.age) || {}).pegi || 'any age rating';
-    const fit = E.fitting(a).length;
-    const total = D.TYPES[a.verb].filter((t) => !t.basics).length;
-    const filtered = !a.showAll && a.band !== 'any';
-    const bar = [];
-    if (a.band === 'any') bar.push(`${total} setups (all of them).`);
-    else if (filtered) {
-      bar.push(`${fit} ${fit === 1 ? 'setup fits' : 'setups fit'} (${b.short.toLowerCase()}, out of ${total} for this activity). `);
-      if (fit === 0) bar.push('Nothing fits this combination, so everything for this activity is shown below. ');
-      else if (fit < 3) bar.push('Only a few fit this combination. ');
-      if (fit > 0 && fit < 3) bar.push(link('Show everything instead', () => actions.routeChange((r) => (r.showAll = true))));
-    } else bar.push(`${total} setups shown, including ones that do not fit ${b.short.toLowerCase()}. `, link('Only show the ones that fit', () => actions.routeChange((r) => (r.showAll = false))));
-    const list = E.typeOptions(a).filter((t) => !t.basics);
-    const noneFit = fit === 0;
-    const nodes = [h('p', { class: 'g-meta-line' }, ...bar)];
-    let group = null;
-    let bucket = [];
-    const flush = () => {
-      if (!bucket.length) return;
-      if (group) nodes.push(h('h2', { class: 'g-section is-small' }, group));
-      nodes.push(cards({ name: `Setups${group ? ` ${group}` : ''}`, dense: true, advance: true, options: bucket }));
-      bucket = [];
-    };
-    for (const t of list) {
-      if ((t.g || '') !== (group || '')) {
-        flush();
-        group = t.g || '';
-      }
-      const fits = noneFit || E.typeBandOk(t, a.band);
-      bucket.push({
-        value: t.id,
-        label: t.label,
-        note: t.setup,
-        like: t.like,
-        tags: [...(t.n ? ['New'] : []), ...(fits ? [] : ['Does not fit'])],
-        icon: gameTypeIcon(t.maps[0]),
-        checked: a.type === t.id,
-        onPick: (_c, go) => actions.routeChange((r) => E.selectType(r, r.verb, t.id), { advance: go })
-      });
+  /* The kind of game (2026-12-14): the three genre packs closest to the answers so far, then the rest, then "a mix". */
+  pack({ a, actions, arch }) {
+    const { top, rest } = packChoices(arch, a);
+    const chosen = (a.v2 || {}).pack;
+    const option = (p, tags = []) => ({
+      value: p.id,
+      label: p.name,
+      note: p.line,
+      like: (PACK_SETUPS[p.id] || []).slice(0, 3).map((id) => (setupOf(id) || { t: {} }).t.label).filter(Boolean).join(', '),
+      tags,
+      checked: chosen === p.id,
+      onPick: (_c, go) => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, p.id); }, { advance: go })
+    });
+    const showRest = Boolean(a.showPacks) || (chosen && chosen !== 'none' && !top.some((p) => p.id === chosen));
+    const restTags = (p) => (fromWords && p.id === chosen ? ['From your description'] : []);
+    const fromWords = isGuessed(a, 'pack') && chosen && chosen !== 'none';
+    const nodes = [
+      cards({ name: 'Closest kinds of game', advance: true, options: top.map((p, i) => option(p, fromWords && p.id === chosen ? ['From your description'] : i === 0 && !fromWords ? ['Closest'] : [])) })
+    ];
+    if (showRest) {
+      nodes.push(sectionHeading('Every other kind', { small: true }), cards({ name: 'Other kinds of game', dense: true, advance: true, options: rest.map((p) => option(p, restTags(p))) }));
+    } else {
+      nodes.push(h('p', { class: 'g-meta-line' }, link('Show every kind of game', () => actions.routeChange((r) => (r.showPacks = true)))));
     }
-    flush();
+    nodes.push(
+      cards({
+        name: 'None of these',
+        advance: true,
+        options: [{ value: 'none', label: 'None of these: it is a mix', note: 'Pick from every Fortnite setup next. The questions that belong to one kind of game are left out.', checked: chosen === 'none', onPick: (_c, go) => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, 'none'); }, { advance: go }) }]
+      })
+    );
     return {
-      title: 'Which fits closest?',
-      help: `You picked: ${v.label}, ${b.short.toLowerCase()}, ${ageText}. Pick the nearest setup.`,
+      title: 'Which kind of game is it closest to?',
+      help: top.length ? 'These fit your answers best. The kind you pick adds its own few questions and its usual starting numbers.' : 'Pick the closest, or a mix.',
       nodes
     };
+  },
+
+  type(ctx) {
+    if (ctx.arch && ctx.a.v2 && ctx.a.v2.pack) return packSetups(ctx);
+    return verbSetups(ctx);
   },
 
   also({ a, actions }) {
@@ -636,6 +693,97 @@ const STEPS = {
     };
   }
 };
+
+/**
+ * The closest Fortnite setup for the kind of game picked (2026-12-14, v2-route.js PACK_SETUPS): the pack's own setups that
+ * fit the player count, nearest first; or, for a mix or when asked, every setup grouped by what players mostly do.
+ */
+function packSetups({ a, actions, arch }) {
+  const { list, all, ownCount, fitCount } = setupChoices(a);
+  const packId = a.v2.pack;
+  const pack = packId !== 'none' ? arch.qdata.packs.find((p) => p.id === packId) : null;
+  const b = E.bandObj(a);
+  const option = (s, i) => ({
+    value: s.t.id,
+    label: s.t.label,
+    note: s.t.setup,
+    like: s.t.like,
+    tags: [...(!all && i === 0 ? ['Closest'] : []), ...(b && !E.typeBandOk(s.t, a.band) ? ['Does not fit'] : [])],
+    icon: gameTypeIcon(s.t.maps[0]),
+    checked: a.type === s.t.id,
+    onPick: (_c, go) => actions.routeChange((r) => chooseSetup(r, s.t.id), { advance: go })
+  });
+  const nodes = [];
+  if (!all) {
+    nodes.push(cards({ name: 'Closest setups', dense: true, advance: true, options: list.map(option) }));
+    nodes.push(h('p', { class: 'g-meta-line' }, link('Show every setup instead', () => actions.routeChange((r) => (r.showAll = true)))));
+  } else {
+    if (pack && !fitCount) nodes.push(note(ownCount ? `None of the setups for ${pack.name.toLowerCase()} fit ${b ? b.short.toLowerCase() : 'this player count'}, so every setup is shown.` : 'Every setup is shown.'));
+    else if (pack) nodes.push(h('p', { class: 'g-meta-line' }, link(`Only show the setups for ${pack.name.toLowerCase()}`, () => actions.routeChange((r) => (r.showAll = false)))));
+    for (const verb of D.VERBS) {
+      const group = list.filter((s) => s.verb === verb.id);
+      if (!group.length) continue;
+      nodes.push(h('h2', { class: 'g-section is-small' }, verb.label), cards({ name: `Setups ${verb.label}`, dense: true, advance: true, options: group.map(option) }));
+    }
+  }
+  return {
+    title: 'Which Fortnite setup fits closest?',
+    help: `${pack ? `${pack.name}, ` : ''}${b ? b.short.toLowerCase() : ''}. This picks the island type the build starts from: the devices, the rules page and the document follow it.`,
+    nodes
+  };
+}
+
+/** The setups for one activity: the route before the design questions v2 (the architecture data was not loaded). */
+function verbSetups({ a, actions }) {
+  const v = E.verbObj(a);
+  const b = E.bandObj(a);
+  const ageText = (ratingOf(a.age) || {}).pegi || 'any age rating';
+  const fit = E.fitting(a).length;
+  const total = D.TYPES[a.verb].filter((t) => !t.basics).length;
+  const filtered = !a.showAll && a.band !== 'any';
+  const bar = [];
+  if (a.band === 'any') bar.push(`${total} setups (all of them).`);
+  else if (filtered) {
+    bar.push(`${fit} ${fit === 1 ? 'setup fits' : 'setups fit'} (${b.short.toLowerCase()}, out of ${total} for this activity). `);
+    if (fit === 0) bar.push('Nothing fits this combination, so everything for this activity is shown below. ');
+    else if (fit < 3) bar.push('Only a few fit this combination. ');
+    if (fit > 0 && fit < 3) bar.push(link('Show everything instead', () => actions.routeChange((r) => (r.showAll = true))));
+  } else bar.push(`${total} setups shown, including ones that do not fit ${b.short.toLowerCase()}. `, link('Only show the ones that fit', () => actions.routeChange((r) => (r.showAll = false))));
+  const list = E.typeOptions(a).filter((t) => !t.basics);
+  const noneFit = fit === 0;
+  const nodes = [h('p', { class: 'g-meta-line' }, ...bar)];
+  let group = null;
+  let bucket = [];
+  const flush = () => {
+    if (!bucket.length) return;
+    if (group) nodes.push(h('h2', { class: 'g-section is-small' }, group));
+    nodes.push(cards({ name: `Setups${group ? ` ${group}` : ''}`, dense: true, advance: true, options: bucket }));
+    bucket = [];
+  };
+  for (const t of list) {
+    if ((t.g || '') !== (group || '')) {
+      flush();
+      group = t.g || '';
+    }
+    const fits = noneFit || E.typeBandOk(t, a.band);
+    bucket.push({
+      value: t.id,
+      label: t.label,
+      note: t.setup,
+      like: t.like,
+      tags: [...(t.n ? ['New'] : []), ...(fits ? [] : ['Does not fit'])],
+      icon: gameTypeIcon(t.maps[0]),
+      checked: a.type === t.id,
+      onPick: (_c, go) => actions.routeChange((r) => E.selectType(r, r.verb, t.id), { advance: go })
+    });
+  }
+  flush();
+  return {
+    title: 'Which fits closest?',
+    help: `You picked: ${v.label}, ${b.short.toLowerCase()}, ${ageText}. Pick the nearest setup.`,
+    nodes
+  };
+}
 
 /** The picture for one answer on the rules page: the route's own sets, a folded setup's arrangement, or the type's own answer picture. */
 function ruleIcon(q, option, a) {

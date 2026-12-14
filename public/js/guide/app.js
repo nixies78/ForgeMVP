@@ -15,6 +15,7 @@ import { loadData } from './data.js';
 import { browserStorage, createStore } from './store.js';
 import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, syncWinAnswer, trailFor, walkthroughSteps, routeAnswers, routeSteps, routeStepOf } from './state.js';
 import { RouteEngine, applyRouteToState } from '../route/apply.js';
+import { archOf, architectureOf, applyGuesses, knownGame, settleRoute, v2Of } from '../route/v2-route.js';
 import { LOOK_FIELDS, familyOfStyle, hudList, hudString, lookEntry, stylesIn } from '../design-looks.js';
 import { loadLibrary } from '../gdd-library.js';
 import { applyDefaults, applyProfileDefaults, isRealBrand, offeredIds, readyToSign, recordFromQuery, settingGroupOf, SHAPE_FIELDS, PLAY_FIELDS, fitControls, typeDefaults } from '../design-record.js';
@@ -101,8 +102,8 @@ const SCREENS = {
 
 const SCREEN_TITLES = {
   home: 'Design a game',
-  scope: 'Why you are making it',
-  route: 'What players do',
+  scope: 'How big is this project',
+  route: 'How it plays',
   category: 'Game category',
   gametype: 'Game type',
   question: 'Questions',
@@ -183,6 +184,19 @@ async function boot() {
   } catch (error) {
     showBootError(error);
     return;
+  }
+  /* The design questions v2 and the architecture model they resolve against (2026-12-14, route/v2-route.js). Without them
+   * the route asks its own questions, as it did before. */
+  try {
+    const [qdata, core, sheets] = await Promise.all(['questions', 'core', 'question-answers'].map(async (name) => {
+      const res = await fetch(`data/architecture/${name}.json`, { cache: 'no-cache' });
+      if (!res.ok) throw new Error(`${name}.json: HTTP ${res.status}`);
+      return res.json();
+    }));
+    /* question-answers.json: the 61 games laid out by hand, so a description that names one gets its answers without AI. */
+    data.arch = { qdata, core, sheets };
+  } catch {
+    data.arch = null;
   }
   /* The name ideas (public/data/library/name-banks.json, read by name-banks.js): the "Name your game" screen
    * and the design document's "Try X instead". Without them the game is simply named by hand. */
@@ -612,9 +626,11 @@ function createActions(ctx) {
      */
     routeChange(mutate, { advance = false, go = null } = {}) {
       const a = routeAnswers(data, state) || (state.design.route = Object.assign(RouteEngine.newState(), state.design.route || {}));
+      if (archOf(data)) v2Of(a);
       const hadFocus = document.activeElement && document.activeElement.id;
       mutate(a);
       RouteEngine.normalize(a);
+      settleRoute(archOf(data), a);
       invalidateSignoff(ctx);
       if (go) {
         navigate(ctx, { screen: 'route', step: go });
@@ -666,6 +682,13 @@ function createActions(ctx) {
         state.design.desc = words;
         invalidateSignoff(ctx);
         let ai = null;
+        /* The design questions v2 (2026-12-14, Edward): the description also picks their answers, as guesses the creator
+         * sees ticked on each page. An AI call answers what the words say; a game it names from the 61 laid out by hand
+         * (Slay the Spire, Hades...) gives its own answers, which win. */
+        const arch = archOf(data);
+        const answersCall = arch
+          ? Promise.race([postJson('/api/describe-answers', { text: words }), new Promise((resolve) => setTimeout(() => resolve(null), 30000))]).catch(() => null)
+          : Promise.resolve(null);
         try {
           const result = await Promise.race([
             postJson('/api/design-chat', {
@@ -679,6 +702,15 @@ function createActions(ctx) {
           ai = null;
         }
         applyDescribedGuesses(state.design, ai, a);
+        if (arch) {
+          const fromAi = await answersCall;
+          const live = routeAnswers(data, state) || a;
+          if (fromAi && fromAi.ok) applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null });
+          const known = knownGame(arch, words);
+          if (known) applyGuesses(arch, live, known);
+          RouteEngine.normalize(live);
+          settleRoute(arch, live);
+        }
       }
       actions.routeNext();
     },
@@ -1105,6 +1137,9 @@ function createActions(ctx) {
     /** The design record (every answer) as a JSON file. */
     downloadRecord() {
       const record = recordFromState(state);
+      /* What the design questions v2 make of it (route/v2-route.js): the pack, settings, systems and design rules a build needs. */
+      const architecture = architectureOf(archOf(data), state.design.route);
+      if (architecture) record.architecture = architecture;
       const name = String(state.gameName || 'game').normalize('NFKD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'game';
       saveBlob(new Blob([JSON.stringify(record, null, 2)], { type: 'application/json' }), `${name}-design-record.json`);
     },
@@ -1531,7 +1566,8 @@ function createActions(ctx) {
      */
     scopeContinue() {
       if (!state.design.purpose) return;
-      navigate(ctx, { screen: 'route', step: 'verb' });
+      if (archOf(data) && state.design.route) v2Of(state.design.route);
+      navigate(ctx, { screen: 'route', step: routeSteps(data, state)[0] });
     },
 
     chooseExperience(levelId) {

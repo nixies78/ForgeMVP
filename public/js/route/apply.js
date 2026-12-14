@@ -15,6 +15,7 @@
 import E from './engine.js';
 import D from './route-data.js';
 import { winsFor } from '../design-record.js';
+import { archOf, settleRoute, v2Sections } from './v2-route.js';
 
 export { E as RouteEngine, D as RouteData };
 
@@ -36,9 +37,14 @@ export function routeOf(design, dataset) {
   return design.route;
 }
 
-/** Plain-object check for a route that arrives from a link or a saved game. */
+/**
+ * Plain-object check for a route that arrives from a link or a saved game: one with an activity (the route before
+ * 2026-12-14, or a setup picked since), or one with the design questions v2 answers (route.v2, v2-route.js).
+ */
 export function looksLikeRoute(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value) && typeof value.verb === 'string' && D.VERBS.some((v) => v.id === value.verb);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (typeof value.verb === 'string' && D.VERBS.some((v) => v.id === value.verb)) return true;
+  return Boolean(value.v2) && typeof value.v2 === 'object' && !Array.isArray(value.v2) && (value.verb === null || value.verb === undefined);
 }
 
 /* ------------------------------------------------------------------------------------------------ */
@@ -133,6 +139,7 @@ export function applyRouteToState(state, dataset, lib = null) {
   const a = d && d.route;
   if (!a) return { ok: false, reason: 'no-route' };
   E.normalize(a);
+  settleRoute(archOf(dataset), a);
   const maps = E.effMaps(a);
   const key = maps.find((id) => dataset.gameTypes[id]);
   if (!key) return { ok: false, reason: 'no-type' };
@@ -167,6 +174,15 @@ export function routeSummary(route, dataset) {
   connectRoute(dataset);
   const a = Object.assign(E.newState(), route);
   E.normalize(a);
+  settleRoute(archOf(dataset), a);
   if (!E.typeObj(a)) return { sections: [], text: '' };
-  return E.summary(a);
+  const sum = E.summary(a);
+  /* The design questions v2 answers (2026-12-14): the kind of game, the basics, the shape, the systems, the feel, the
+   * design rules the build must follow and the modules it is built from. Only when the guide loaded the architecture. */
+  const extra = v2Sections(archOf(dataset), a);
+  if (!extra.length) return sum;
+  const sections = [...sum.sections, ...extra];
+  const text = ['GAME DESIGN SUMMARY', ''].concat(...sections.map((x) => [x.title.toUpperCase(), ...x.lines.map((l) => '- ' + l), ''])).join('\n').trim() + '\n';
+  const md = ['# Game design summary', ''].concat(...sections.map((x) => ['## ' + x.title, '', ...x.lines.map((l) => '- ' + l), ''])).join('\n').trim() + '\n';
+  return { ...sum, sections, text, md };
 }

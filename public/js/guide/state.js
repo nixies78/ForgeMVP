@@ -17,9 +17,10 @@ import { DESIGN_MODES, WALKTHROUGH_STEPS } from './content.js';
 import { emptyRecord, nextStep as recordNextStep, isRealBrand, migrateAiUse, controlsFor, camerasFor, winsFor, derivedAnswers, winFromAnswers } from '../design-record.js';
 import { familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS } from '../design-looks.js';
 import { ratingId } from '../age-rating.js';
-import { skipsScreen, isLight } from '../project-scope.js';
+import { skipsScreen, isLight, depthFor } from '../project-scope.js';
 import { RATING_GUESS } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
+import { archOf, guideSteps, settleRoute, stepDone, stepTitle } from '../route/v2-route.js';
 
 export const SCREENS = [
   'home',
@@ -514,6 +515,7 @@ export function routeAnswers(dataset, state) {
   /* A light purpose (a jam, learning, for fun, a portfolio, a pitch) is not asked the age rating: the best guess stands. */
   if (isLight(d) && !d.route.age) d.route.age = RATING_GUESS;
   RE.normalize(d.route);
+  settleRoute(archOf(dataset), d.route);
   return d.route;
 }
 
@@ -522,7 +524,23 @@ export function routeSteps(dataset, state) {
   connectRoute(dataset);
   const a = routeAnswers(dataset, state) || RE.newState();
   const light = isLight(state.design);
+  /* The design questions v2 (2026-12-14, route/v2-route.js): as many as the project's depth asks. Without the architecture
+   * data (it could not be loaded) the route asks its own questions, as it did before. */
+  const arch = archOf(dataset);
+  if (arch) return guideSteps(arch, a, { depth: depthFor(state.design), light });
   return RE.stepsFor(a).filter((s) => s !== 'summary' && !(light && s === 'age'));
+}
+
+/** Is one route step answered? */
+export function routeStepDone(dataset, state, step) {
+  return doneOn(dataset, routeAnswers(dataset, state) || RE.newState(), step);
+}
+const doneOn = (dataset, a, step) => (archOf(dataset) ? stepDone(archOf(dataset), a, step) : RE.stepComplete(a, step));
+
+/** A route step's short title, for the trail. */
+export function routeStepTitle(dataset, state, step) {
+  const a = routeAnswers(dataset, state) || RE.newState();
+  return stepTitle(archOf(dataset), a, step);
 }
 
 /** The step on screen: the one named in the address, else the first step not yet complete (or the last one). */
@@ -530,7 +548,7 @@ export function routeStepOf(dataset, state) {
   const steps = routeSteps(dataset, state);
   if (state.routeStep && steps.includes(state.routeStep)) return state.routeStep;
   const a = routeAnswers(dataset, state) || RE.newState();
-  return steps.find((s) => !RE.stepComplete(a, s)) || steps[steps.length - 1];
+  return steps.find((s) => !doneOn(dataset, a, s)) || steps[steps.length - 1];
 }
 
 /** True when the game type came through the route (then Back and the trail lead into it, not the type lists). */
@@ -608,10 +626,10 @@ function baseTrail(dataset, state) {
 
   switch (state.screen) {
     case 'scope':
-      return [home, { label: 'Why you are making it' }];
+      return [home, { label: 'Project scope' }];
     case 'route': {
       const step = routeStepOf(dataset, state);
-      return [home, backTo('Why', '#/scope'), { label: RE.STEP_TITLE[step] || 'What players do' }];
+      return [home, backTo('Scope', '#/scope'), { label: routeStepTitle(dataset, state, step) }];
     }
     case 'category':
       return [home, { label: 'Category' }];
