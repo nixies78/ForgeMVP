@@ -172,7 +172,8 @@ test('wrong codes are slowed down; games and changes can be registered; the kit 
 test('nothing secret or host-specific is in the build loop source', () => {
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'node_modules' ? [] : walk(path.join(d, e.name))) : [path.join(d, e.name)]));
   for (const f of walk(path.join(here, '..')).filter((x) => /\.(mjs|js|html|md|sql|json)$/.test(x) && !x.endsWith('buildloop.test.mjs'))) {
-    const body = fs.readFileSync(f, 'utf8');
+    /* Public documentation links (the UEFN pack's sources) are not host-specific: only they are let through. */
+    const body = fs.readFileSync(f, 'utf8').replace(/https:\/\/dev\.epicgames\.com\/documentation\/[\w/.-]+/g, '');
     assert.doesNotMatch(body, /myhomepage|run\.app|epicgames|postgres:\/\/[^:\s]+:[^@\s]+@/i, f);
   }
 });

@@ -27,6 +27,7 @@ export const RATING_LABELS = { ready: 'Ready in UEFN', custom: 'Needs custom wor
 
 import { paletteGuess, rolesFor, sixFromRoles, parseOwn, ownToRoles, ROLES8, ROLE_INFO, DEFAULT_LIFE } from './style/palette-logic.js';
 import { uiKitGuess, minimapGuess, kitIdOf } from './style/style.js';
+import { lookHints, styleGuide } from './look-direction.js';
 
 const isRealBrand = (brandKey) => Boolean(brandKey && brandKey !== 'original');
 
@@ -100,9 +101,12 @@ export function lookGuess(lib, record) {
   const nudge = looks.toneNudges[record.tone] || {};
   const g = { style: base.style, light: null, fog: null, finish: null, characters: base.characters, worldBuild: base.worldBuild, menus: base.menus, hudAmount: base.hudAmount, outfit: base.outfit };
   if (nudge.style) g.style = nudge.style;
+  /* The creator's own words (the description, references, their own look) point at a style, colours and light: those come first. */
+  const hints = lookHints(record);
+  if (hints.artStyle && looks.styles[hints.artStyle]) g.style = hints.artStyle;
   g.style = fitStyle(lib, g.style, base.style, record.camera);
   const style = lookEntry(lib, 'artStyle', g.style) || {};
-  g.light = nudge.light || style.light || 'bright-midday';
+  g.light = (hints.light && looks.lights[hints.light] ? hints.light : null) || nudge.light || style.light || 'bright-midday';
   g.fog = nudge.fog || style.fog || 'none';
   g.finish = nudge.finish || style.finish || 'clean';
   /* A style that is the palette (black and white, neon) sets the finish and light itself. */
@@ -113,7 +117,7 @@ export function lookGuess(lib, record) {
   g.artStyle = g.style;
   delete g.style;
   /* The Style merge: the colours, the UI kit and the minimap follow the setting, the tone and the art style. */
-  g.palette = paletteGuess(lib, { ...record, artStyle: g.artStyle });
+  g.palette = !style.palette && hints.palette && looks.palettes[hints.palette] && hints.palette !== 'own' ? hints.palette : paletteGuess(lib, { ...record, artStyle: g.artStyle });
   g.menus = uiKitGuess(lib, { ...record, artStyle: g.artStyle });
   g.minimap = minimapGuess(lib, record);
   /* No player character: nobody else to dress, and nothing to follow. */
@@ -175,11 +179,12 @@ export function applyLookDefaults(record, lib) {
   const g2 = lookGuess(lib, { ...record, tone: record.tone });
   const guessFor = { ...g2 };
   if (!brand && style.id) {
-    guessFor.light = (looksOf(lib).toneNudges[record.tone] || {}).light || style.light || g2.light;
+    const hint = lookHints(record);
+    guessFor.light = (hint.light && looksOf(lib).lights[hint.light] ? hint.light : null) || (looksOf(lib).toneNudges[record.tone] || {}).light || style.light || g2.light;
     guessFor.finish = (looksOf(lib).toneNudges[record.tone] || {}).finish || style.finish || g2.finish;
     guessFor.fog = (looksOf(lib).toneNudges[record.tone] || {}).fog || style.fog || g2.fog;
     if (style.palette) { guessFor.light = style.light; guessFor.finish = style.finish; }
-    guessFor.palette = paletteGuess(lib, record);
+    guessFor.palette = !style.palette && hint.palette && looksOf(lib).palettes[hint.palette] && hint.palette !== 'own' ? hint.palette : paletteGuess(lib, record);
     guessFor.menus = uiKitGuess(lib, record);
   }
   /* An older menus pick (six plain choices) is now the nearest of the ten UI kits. */
@@ -354,5 +359,14 @@ export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) 
     'no text, no logos'
   ].filter(Boolean);
   const prompt = `${pieces.join(', ')}.`;
-  return { rows, colours: paletteSwatches(lib, record, place.colours || []), doable, build, prompt };
+  /* The style guide (2026-12-14, the design council): the creator's feeling, references, keep and never, with the look
+   * choices, and the fixed block every image prompt starts from. */
+  const guide = styleGuide(record, {
+    style, family, light, fog, finish, world, outfit, characters,
+    colours: paletteColours(lib, record, place.colours || []),
+    placePhrase: place.phrase || '',
+    tone: (lib.tone || {})[record.tone] || null,
+    view: VIEW_WORDS[record.camera] || 'Wide view'
+  });
+  return { rows, colours: paletteSwatches(lib, record, place.colours || []), doable, build, prompt, guide };
 }

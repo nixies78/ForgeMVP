@@ -15,6 +15,8 @@ import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, pageTitle } from '../render/ui.js';
 import { offeredIds, typeDefaults } from '../../design-record.js';
 import { toneIcon, toneFamilyIcon } from '../choice-icon.js';
+import { descTag } from '../../look-direction.js';
+import { wordsBox, fromTag } from './direction.js';
 
 export function renderTone(ctx) {
   const { data, state, actions, lib } = ctx;
@@ -25,6 +27,7 @@ export function renderTone(ctx) {
   const guessWord = defaults.inferred ? 'Best guess' : 'Usual';
   const typeName = ((lib.gameType || {})[state.gameTypeKey] || {}).label || (data.gameTypes[state.gameTypeKey] || {}).label || 'this game type';
   const chosen = state.design.confirmed.tone ? state.design.tone : null;
+  const toneTag = !chosen && state.design.tone && lib.tone[state.design.tone] ? descTag(state.design, 'tone') : null;
 
   const families = (lib.toneFamilies || []).length
     ? lib.toneFamilies.map((f) => ({ ...f, tones: f.tones.filter((id) => choices.has(id)) })).filter((f) => f.tones.length)
@@ -74,6 +77,19 @@ export function renderTone(ctx) {
   return frag(
     eyebrow('Tone'),
     pageTitle('How should it feel to play?', { className: 'is-oneline' }),
+    /* The feeling in the creator's own words first (2026-12-14, the design council): kept as written, beside the tone. */
+    wordsBox({
+      id: 'g-feel',
+      label: 'In your own words (optional)',
+      hint: 'How should a player feel? For example: cosy, until the lights go out.',
+      value: state.design.feelText,
+      tag: descTag(state.design, 'feelText'),
+      rows: 2,
+      onInput: (v) => actions.setDirectionText('feelText', v)
+    }),
+    toneTag
+      ? h('p', { class: 'g-words-hint' }, fromTag(toneTag), ` Your description reads as “${lib.tone[state.design.tone].label}”. Pick it, or another.`)
+      : null,
     usual
       ? h(
           'div',

@@ -114,7 +114,7 @@ test('Back walks the whole chain from the document to the tone', () => {
     screen = predecessor(dataset, state).screen;
     chain.push(screen);
   }
-  assert.deepEqual(chain, ['assets', 'logic', 'team', 'experience', 'name', 'tone']);
+  assert.deepEqual(chain, ['assets', 'logic', 'team', 'experience', 'name', 'setting', 'tone'], 'the place comes after the feeling since 2026-12-14');
 });
 
 test('the progress bar and the screen list follow the new order', () => {

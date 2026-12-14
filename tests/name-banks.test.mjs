@@ -223,7 +223,7 @@ test('the name screen comes after the tone and before About you, once; Back goes
   early.design.nameAsked = true;
   assert.equal(nextDesignStep(dataset, early).screen, 'experience');
   state.screen = 'name';
-  assert.deepEqual(predecessor(dataset, state), { screen: 'tone' });
+  assert.deepEqual(predecessor(dataset, state), { screen: 'setting' }, 'Back from the name is the last look page (the place, with no look data; 2026-12-14 the feeling comes first)');
   state.screen = 'experience';
   assert.deepEqual(predecessor(dataset, state), { screen: 'name' }, 'Back from About you is the name');
   state.screen = 'name';

@@ -53,7 +53,7 @@ export const DEPTHS = [
   {
     id: 'sketch', label: 'Sketch', short: 'A short brief',
     line: 'A short brief: the idea, how it plays and how it looks. The fewest questions; everything else is a best guess.',
-    skip: ['camera', 'controls', 'artfamily', 'artstyle', 'colours', 'look', 'logic', 'assets'],
+    skip: ['camera', 'controls', 'artfamily', 'artstyle', 'colours', 'keepnever', 'look', 'styleguide', 'logic', 'assets'],
     drop: ['screens', 'business', 'tech']
   },
   {

@@ -72,6 +72,18 @@ export function emptyRecord() {
     paletteOwn: null,
     paletteMade: null,
     finish: null,
+    /** The creator's own direction for the look (look-direction.js, 2026-12-14, the design council): the feeling in their
+     *  words, references (anything, each with what to borrow and what to leave), what makes it theirs, their own look in
+     *  words, what it must keep and must never be. `fromDesc` says which answers came from "Describe your game" ('said' or
+     *  'guess'); `lookHints` the style, colours and light the description pointed at. */
+    feelText: '',
+    refs: [],
+    signature: '',
+    lookText: '',
+    keep: '',
+    never: '',
+    fromDesc: {},
+    lookHints: {},
     name: '',
     experienceLevel: null,
     /** The project scope, asked first (2026-12-10, project-scope.js): why it is being made, how long there is, and the
@@ -92,7 +104,9 @@ export function emptyRecord() {
       /* The look pages the creator has been through or picked on: artFamily, artStyle, palette (the colours page) and look
        * (the How it looks page), then each field picked on its own page. */
       artFamily: false, artStyle: false, palette: false, look: false, light: false, fog: false, outfit: false, characters: false,
-      worldBuild: false, menus: false, hudAmount: false, hudContents: false, minimap: false, finish: false
+      worldBuild: false, menus: false, hudAmount: false, hudContents: false, minimap: false, finish: false,
+      /* The look direction pages (2026-12-14): what we pictured, references, the three looks, keep and never, the style guide. */
+      pictured: false, refs: false, lookPick: false, keepNever: false, styleGuide: false
     },
     /** Which tool started the record: guided, randomiser or chat. */
     source: 'guided',
@@ -532,21 +546,39 @@ export function missingSteps(record, dataset, lib = null) {
   if (!c.shape || SHAPE_FIELDS.some((f) => !record[f])) out.push({ field: 'shape', screen: 'shape' });
   if (!record.brandKey) out.push({ field: 'brandKey', screen: 'brand' });
   if (isRealBrand(record.brandKey) && !record.brandRulesAccepted) out.push({ field: 'brandRulesAccepted', screen: 'restriction' });
-  if (!isRealBrand(record.brandKey) && !record.setting) out.push({ field: 'setting', screen: 'setting' });
-  if (!record.tone || !record.confirmed.tone) out.push({ field: 'tone', screen: 'tone' });
-  /* Part 2, How it looks: the art style (a family, then a style in it) and the colours, unless a brand sets them, then
-   * the How it looks page with its cards. Each page is skipped when only one choice is left. */
-  if (looksOf(lib)) {
-    if (!isRealBrand(record.brandKey)) {
-      if (!c.artFamily && asks('artfamily') && familiesFor(lib, record.camera).length > 1) out.push({ field: 'artFamily', screen: 'artfamily' });
-      if (!c.artStyle && asks('artstyle') && stylesIn(lib, record.artFamily, record.camera).length > 1) out.push({ field: 'artStyle', screen: 'artstyle' });
-      const fixed = (lookEntry(lib, 'artStyle', record.artStyle) || {}).palette;
-      if (!c.palette && asks('colours') && !fixed) out.push({ field: 'palette', screen: 'colours' });
-    }
-    if (!c.look && asks('look')) out.push({ field: 'look', screen: 'look' });
-  }
+  /* Part 2, How it looks (2026-12-14, the design council's route): what we pictured from the description, the feeling,
+   * references, the place, three looks to pick from, the colours, must keep and never, the detail cards, and the style
+   * guide. A brand sets the style and colours itself; the project's depth leaves some pages out. */
+  for (const page of lookPages(record, lib)) if (!page.done) out.push({ field: page.field, screen: page.screen });
   if (!record.experienceLevel) out.push({ field: 'experienceLevel', screen: 'experience' });
   return out;
+}
+
+/**
+ * Part 2's pages for this design, in the order they are asked: [{ screen, field, done }]. A page the design does not ask
+ * (a brand sets it, the depth leaves it out) is not in the list. The guide's Back follows the same order.
+ */
+export function lookPages(record, lib = null) {
+  const c = record.confirmed || {};
+  const asks = (screen) => !skipsScreen(record, screen);
+  const brand = isRealBrand(record.brandKey);
+  const pages = [];
+  const add = (screen, field, done) => pages.push({ screen, field, done: Boolean(done) });
+  if (record.desc && Object.keys(record.fromDesc || {}).length && asks('pictured')) add('pictured', 'pictured', c.pictured);
+  add('tone', 'tone', record.tone && c.tone);
+  if (looksOf(lib) && !brand && asks('refs')) add('refs', 'refs', c.refs);
+  if (!brand) add('setting', 'setting', record.setting);
+  if (looksOf(lib)) {
+    if (!brand) {
+      if (asks('lookpick')) add('lookpick', 'lookPick', c.lookPick || c.artStyle);
+      const fixed = (lookEntry(lib, 'artStyle', record.artStyle) || {}).palette;
+      if (asks('colours') && !fixed) add('colours', 'palette', c.palette);
+    }
+    if (asks('keepnever')) add('keepnever', 'keepNever', c.keepNever);
+    if (asks('look')) add('look', 'look', c.look);
+    if (asks('styleguide')) add('styleguide', 'styleGuide', c.styleGuide);
+  }
+  return pages;
 }
 
 /** The screen that fills the first missing field, or the sign-off page when nothing is missing. */
@@ -564,7 +596,7 @@ export function readyToSign(record, dataset, lib = null) {
 /* Handing a record from one tool to another                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
-const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'name', 'reelType', 'source'];
+const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'feelText', 'signature', 'lookText', 'keep', 'never', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'name', 'reelType', 'source'];
 
 /**
  * The record as URL query parameters, so the randomiser and chat pages can hand over to the guide with a
@@ -618,6 +650,11 @@ export function recordFromQuery(search, { dataset, lib }) {
     paletteOwn: (v) => Boolean(parseOwn(v)),
     paletteMade: (v) => Boolean(parseMade(v)),
     desc: (v) => v.length <= 1500,
+    feelText: (v) => v.length <= 400,
+    signature: (v) => v.length <= 400,
+    lookText: (v) => v.length <= 400,
+    keep: (v) => v.length <= 400,
+    never: (v) => v.length <= 400,
     ageBand: (v) => Boolean(ratingId(v)),
     purpose: (v) => Object.hasOwn(VALUE_LABELS.purpose, v),
     timeline: (v) => Boolean(timelineOf(v)),

@@ -196,6 +196,11 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
   if (direction) {
     add('art', 'Art direction', null, [
       para(s.art.lead, 'artLead'),
+      /* The creator's own direction (2026-12-14, the design council): their feeling, references, what makes it theirs,
+       * what it must keep and never be. Only what they gave; nothing is made up for an empty field. */
+      direction.guide && direction.guide.sections.some((x) => ['feel', 'refs', 'signature', 'keep', 'never'].includes(x.id))
+        ? { type: 'titled', title: 'Your direction', items: direction.guide.sections.filter((x) => ['feel', 'refs', 'signature', 'keep', 'never'].includes(x.id)).map((x) => ({ title: x.title, line: x.text })) }
+        : null,
       { type: 'titled', title: 'The look, one choice at a time', items: direction.rows },
       { type: 'swatches', items: direction.colours },
       s.typeAndColour ? para(s.typeAndColour.colourRule, 'colourRule') : null,
@@ -203,6 +208,8 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
       { type: 'titled', title: 'Inspirations', items: s.art.inspirations },
       { type: 'table', title: 'Moving away from the default look', head: ['Default Fortnite', 'This game'], rows: s.art.awayFromDefault.map((r) => [r.fortnite, r.ours]) },
       { type: 'para', title: 'Image prompt', text: direction.prompt },
+      direction.guide && direction.guide.block ? { type: 'para', title: 'Style block (starts every image prompt)', text: `${direction.guide.block}. Avoid: ${direction.guide.negatives}.` } : null,
+      direction.guide ? { type: 'titled', title: 'Image prompts for the cast', items: [{ title: 'Common enemy', line: direction.guide.prompts.enemy }, { title: 'A character you add', line: direction.guide.prompts.character }] } : null,
       brand ? { type: 'list', title: `${brand.label} usage rules`, items: brandRules(brand) } : null
     ]);
   } else {

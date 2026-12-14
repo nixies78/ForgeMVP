@@ -30,6 +30,7 @@ import {
   offeredIds,
   recordToQuery
 } from './design-record.js';
+import { tidyRefs } from './look-direction.js';
 import { settingName } from './gdd-library.js';
 import { LOOK_FIELDS, familiesFor, stylesIn } from './design-looks.js';
 import { panelModel, optionsFor, editValue, applyEdit } from './design-fields.js';
@@ -77,7 +78,9 @@ export function normaliseRecord(raw) {
     const value = raw[key];
     if (value === undefined) continue;
     if (key === 'brandRulesAccepted') record[key] = value === true;
-    else if (key === 'name' || key === 'settingText' || key === 'desc') record[key] = typeof value === 'string' ? value : '';
+    else if (['name', 'settingText', 'desc', 'feelText', 'signature', 'lookText', 'keep', 'never'].includes(key)) record[key] = typeof value === 'string' ? value : '';
+    else if (key === 'refs') record[key] = tidyRefs(value);
+    else if (key === 'fromDesc' || key === 'lookHints') record[key] = isPlainObject(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v === 'string')) : {};
     else if (key === 'sure') record[key] = isPlainObject(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => v === true)) : {};
     else if (key === 'business') record[key] = isPlainObject(value) ? value : null;
     else if (key === 'route') record[key] = isPlainObject(value) ? value : null;

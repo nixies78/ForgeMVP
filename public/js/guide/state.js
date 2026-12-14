@@ -14,7 +14,8 @@
  */
 
 import { DESIGN_MODES, WALKTHROUGH_STEPS } from './content.js';
-import { emptyRecord, nextStep as recordNextStep, isRealBrand, migrateAiUse, controlsFor, camerasFor, winsFor, derivedAnswers, winFromAnswers } from '../design-record.js';
+import { emptyRecord, nextStep as recordNextStep, isRealBrand, migrateAiUse, controlsFor, camerasFor, winsFor, derivedAnswers, winFromAnswers, lookPages } from '../design-record.js';
+import { DIRECTION_FIELDS, tidyRefs } from '../look-direction.js';
 import { familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS } from '../design-looks.js';
 import { ratingId } from '../age-rating.js';
 import { skipsScreen, isLight, depthFor } from '../project-scope.js';
@@ -39,6 +40,13 @@ export const SCREENS = [
   'restriction',
   'setting',
   'tone',
+  /* The look direction pages (2026-12-14, the design council): what we pictured, references, three looks, keep and never,
+   * and the style guide (screens/direction.js). */
+  'pictured',
+  'refs',
+  'lookpick',
+  'keepnever',
+  'styleguide',
   'artfamily',
   'artstyle',
   'colours',
@@ -82,12 +90,17 @@ export const PROGRESS = {
   shape: 41,
   brand: 42,
   restriction: 43,
-  setting: 44,
-  tone: 45,
-  artfamily: 47,
+  pictured: 43,
+  tone: 44,
+  refs: 45,
+  setting: 46,
+  lookpick: 48,
+  artfamily: 48,
   artstyle: 49,
-  colours: 51,
+  colours: 50,
+  keepnever: 51,
   look: 53,
+  styleguide: 54,
   /* The detail pages opened from a How it looks card sit at the same place as the page they came from. */
   lookDetail: 53,
   summary: 55,
@@ -170,6 +183,9 @@ export function createDesign() {
     setting: r.setting,
     settingText: r.settingText,
     tone: r.tone,
+    /* The creator's own direction for the look (look-direction.js). */
+    ...Object.fromEntries(DIRECTION_FIELDS.map((f) => [f, r[f]])),
+    lookHints: {},
     team: r.team,
     timeAvailable: r.timeAvailable,
     logicBy: r.logicBy,
@@ -247,6 +263,14 @@ export function recordFromState(state) {
     setting: isRealBrand(state.brandKey) ? null : d.setting,
     settingText: isRealBrand(state.brandKey) ? '' : d.settingText || '',
     tone: d.tone,
+    feelText: d.feelText || '',
+    refs: tidyRefs(d.refs),
+    signature: d.signature || '',
+    lookText: d.lookText || '',
+    keep: d.keep || '',
+    never: d.never || '',
+    fromDesc: { ...(d.fromDesc || {}) },
+    lookHints: { ...(d.lookHints || {}) },
     name: state.gameName || '',
     experienceLevel: state.experienceChosen ? state.experienceLevel : null,
     purpose: d.purpose || null,
@@ -297,6 +321,9 @@ export function applyRecordToState(state, record, dataset) {
     if (record[field]) d[field] = record[field];
   }
   if (record.business && typeof record.business === 'object') d.business = record.business;
+  for (const field of ['feelText', 'signature', 'lookText', 'keep', 'never']) if (record[field]) d[field] = String(record[field]);
+  if (Array.isArray(record.refs) && record.refs.length) d.refs = tidyRefs(record.refs);
+  for (const field of ['fromDesc', 'lookHints']) if (record[field] && typeof record[field] === 'object') d[field] = { ...record[field] };
   if (record.sure && typeof record.sure === 'object') d.sure = { ...(d.sure || {}), ...record.sure };
   d.brandRulesAccepted = Boolean(record.brandRulesAccepted);
   d.confirmed = { ...d.confirmed, ...(record.confirmed || {}) };
@@ -459,7 +486,12 @@ export function progressFor(dataset, state, options = {}) {
     case 'setting':
       return PROGRESS.setting;
     case 'tone':
-      return PROGRESS.tone;
+    case 'pictured':
+    case 'refs':
+    case 'lookpick':
+    case 'keepnever':
+    case 'styleguide':
+      return PROGRESS[state.screen];
     case 'artfamily':
       return PROGRESS.artfamily;
     case 'artstyle':
@@ -590,7 +622,8 @@ export const PART_OF = {
   scope: 'Before you start',
   route: 'Part 1 · How it plays', question: 'Part 1 · How it plays', camera: 'Part 1 · How it plays', controls: 'Part 1 · How it plays', win: 'Part 1 · How it plays', shape: 'Part 1 · How it plays',
   brand: 'Brand', restriction: 'Brand',
-  setting: 'Part 2 · How it looks', tone: 'Part 2 · How it looks', artfamily: 'Part 2 · How it looks', artstyle: 'Part 2 · How it looks', colours: 'Part 2 · How it looks',
+  setting: 'Part 2 · How it looks', tone: 'Part 2 · How it looks', artfamily: 'Part 2 · How it looks',
+  pictured: 'Part 2 · How it looks', refs: 'Part 2 · How it looks', lookpick: 'Part 2 · How it looks', keepnever: 'Part 2 · How it looks', styleguide: 'Part 2 · How it looks', artstyle: 'Part 2 · How it looks', colours: 'Part 2 · How it looks',
   look: 'Part 2 · How it looks', light: 'Part 2 · How it looks', characters: 'Part 2 · How it looks', buildworld: 'Part 2 · How it looks', menus: 'Part 2 · How it looks', minimap: 'Part 2 · How it looks',
   hud: 'Part 2 · How it looks', hudcontents: 'Part 2 · How it looks', finish: 'Part 2 · How it looks',
   name: 'Part 3 · Finish', experience: 'Part 3 · Finish', team: 'Part 3 · Finish', logic: 'Part 3 · Finish', assets: 'Part 3 · Finish', business: 'Part 3 · Finish', signoff: 'Part 3 · Finish', downloads: 'Part 3 · Finish'
@@ -660,15 +693,25 @@ function baseTrail(dataset, state) {
     case 'shape':
       return [home, backTo(catLabel, '#/category'), backTo(typeLabel, '#/gametype'), { label: 'How it plays' }];
 
-    /* Part 2, How it looks (2026-12-06). */
+    /* Part 2, How it looks (2026-12-06; the look direction pages 2026-12-14). */
+    case 'pictured':
+      return [home, backTo(typeLabel, '#/gametype'), { label: 'What we pictured' }];
+    case 'refs':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Feeling', '#/tone'), { label: 'References' }];
+    case 'lookpick':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('References', '#/refs'), { label: 'Your look' }];
+    case 'keepnever':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Your look', '#/lookpick'), { label: 'Keep and never' }];
+    case 'styleguide':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('How it looks', '#/look'), { label: 'Style guide' }];
     case 'artfamily':
-      return [home, backTo(typeLabel, '#/gametype'), backTo('Tone', '#/tone'), { label: 'Art style' }];
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Your look', '#/lookpick'), { label: 'Art style' }];
     case 'artstyle':
       return [home, backTo(typeLabel, '#/gametype'), backTo('Art style', '#/artfamily'), { label: 'Which style' }];
     case 'colours':
-      return [home, backTo(typeLabel, '#/gametype'), backTo('Art style', '#/artfamily'), { label: 'Colours' }];
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Your look', '#/lookpick'), { label: 'Colours' }];
     case 'look':
-      return [home, backTo(typeLabel, '#/gametype'), backTo('Tone', '#/tone'), { label: 'How it looks' }];
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Your look', '#/lookpick'), { label: 'How it looks' }];
     case 'light':
     case 'characters':
     case 'buildworld':
@@ -799,23 +842,30 @@ export function predecessor(dataset, state, lib = null) {
       return { screen: 'shape' };
     case 'restriction':
       return { screen: 'brand' };
-    case 'setting':
-      return { screen: 'brand' };
-    case 'tone':
-      return { screen: state.brandKey && state.brandKey !== 'original' ? 'restriction' : 'setting' };
     case 'summary':
       return { screen: 'signoff' };
-    /* Part 2: tone, then the art style (a family, then a style in it), the colours, and How it looks. Each is left out when
-     * it is not asked (a brand sets the style; one choice left). */
-    case 'artfamily':
-      return { screen: 'tone' };
-    case 'artstyle':
+    /* Part 2 (2026-12-14): what we pictured, the feeling, references, the place, the look, the colours, keep and never,
+     * How it looks and the style guide, each left out when it is not asked (lookChain). Back goes to the page before. */
+    case 'pictured':
+    case 'tone':
+    case 'refs':
+    case 'setting':
+    case 'lookpick':
     case 'colours':
-    case 'look': {
+    case 'keepnever':
+    case 'look':
+    case 'styleguide': {
       const chain = lookChain(state, lib);
       const at = chain.indexOf(state.screen);
-      return { screen: at > 0 ? chain[at - 1] : 'tone' };
+      if (at > 0) return { screen: chain[at - 1] };
+      if (at < 0 && state.screen === 'colours') return { screen: 'lookpick' };
+      return { screen: state.brandKey && state.brandKey !== 'original' ? 'restriction' : 'brand' };
     }
+    /* The full style lists, opened from "Browse every style" on the look page. */
+    case 'artfamily':
+      return { screen: 'lookpick' };
+    case 'artstyle':
+      return { screen: 'artfamily' };
     case 'light':
     case 'characters':
     case 'buildworld':
@@ -826,8 +876,10 @@ export function predecessor(dataset, state, lib = null) {
       return { screen: 'look' };
     case 'minimap':
       return { screen: 'hudcontents' };
-    case 'name':
-      return { screen: looksOf(lib) ? 'look' : 'tone' };
+    case 'name': {
+      const chain = lookChain(state, lib);
+      return { screen: chain.length ? chain[chain.length - 1] : 'tone' };
+    }
     case 'experience':
       return { screen: 'name' };
     case 'team':
@@ -851,20 +903,12 @@ export function predecessor(dataset, state, lib = null) {
 }
 
 /**
- * The Part 2 quick-route pages that exist for this design, in order: the art style family, the style, the colours and
- * How it looks. A real brand has no style or colour pages; a family or style page with one choice left is skipped.
+ * The Part 2 pages that exist for this design, in order (design-record.js lookPages): what we pictured, the feeling,
+ * references, the place, the look, the colours, keep and never, How it looks and the style guide. A real brand has no
+ * style or colour pages; the project's depth leaves some out.
  */
 export function lookChain(state, lib) {
-  const d = state.design || {};
-  const out = [];
-  const brand = isRealBrand(state.brandKey);
-  if (!brand && looksOf(lib)) {
-    if (familiesFor(lib, d.camera).length > 1) out.push('artfamily');
-    if (stylesIn(lib, d.artFamily, d.camera).length > 1) out.push('artstyle');
-    if (!(lookEntry(lib, 'artStyle', d.artStyle) || {}).palette) out.push('colours');
-  }
-  out.push('look');
-  return out;
+  return lookPages(recordFromState(state), lib).map((p) => p.screen);
 }
 
 /** Load a saved game back into a session. Per v1, a saved game jumps straight to the summary. */

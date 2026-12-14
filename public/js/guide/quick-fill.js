@@ -74,7 +74,13 @@ export function settleAsGuesses(record) {
     team: true,
     ...Object.fromEntries(LOOK_FIELDS.map((f) => [f, true])),
     palette: true,
-    look: true
+    look: true,
+    /* The creator's own direction pages (2026-12-14): skipped too, nothing made up for them. */
+    pictured: true,
+    refs: true,
+    lookPick: true,
+    keepNever: true,
+    styleGuide: true
   };
   /* The two the creator is about to answer stay open. */
   record.confirmed.logicBy = false;

@@ -48,6 +48,9 @@ import { renderPlaceholder } from './screens/placeholder.js';
 import { renderShape } from './screens/shape.js';
 import { renderSetting } from './screens/setting.js';
 import { renderTone } from './screens/tone.js';
+import { renderPictured, renderRefs, renderLookPick, renderKeepNever, renderStyleGuide, setFound } from './screens/direction.js';
+import { applyLookGuesses, readLookWords, markTheirs, newRef, tidyRefs, traitsFor, guessKind, MAX_REFS, MAX_TEXT } from '../look-direction.js';
+import { searchPictures, shrinkPicture } from '../style/ref-search.js';
 import { renderSignoff } from './screens/signoff.js';
 import { renderDocument } from './screens/document.js';
 import { renderDownloads } from './screens/downloads.js';
@@ -74,6 +77,11 @@ const SCREENS = {
   restriction: renderRestriction,
   setting: renderSetting,
   tone: renderTone,
+  pictured: renderPictured,
+  refs: renderRefs,
+  lookpick: renderLookPick,
+  keepnever: renderKeepNever,
+  styleguide: renderStyleGuide,
   artfamily: renderArtFamily,
   artstyle: renderArtStyle,
   colours: renderColours,
@@ -115,6 +123,11 @@ const SCREEN_TITLES = {
   restriction: 'Usage rules',
   setting: 'Setting',
   tone: 'Tone',
+  pictured: 'What we pictured',
+  refs: 'References',
+  lookpick: 'Three looks',
+  keepnever: 'Keep and never',
+  styleguide: 'Style guide',
   artfamily: 'Art style',
   artstyle: 'Art style',
   colours: 'Colours',
@@ -320,7 +333,7 @@ async function boot() {
       /* The document needs every screen's choice. Whatever the chat did not settle takes the guide's best guess, and the
        * document says which are guesses; the creator can still change any of it from the sign-off page. */
       const guess = completeRecord(recordFromState(state), { lib, dataset: data, nameBanks });
-      guess.confirmed = { ...guess.confirmed, shape: true, camera: true, controls: true, win: true, tone: true, team: true, logicBy: true, assetsBy: true, artFamily: true, artStyle: true, palette: true, look: true };
+      guess.confirmed = { ...guess.confirmed, shape: true, camera: true, controls: true, win: true, tone: true, team: true, logicBy: true, assetsBy: true, artFamily: true, artStyle: true, palette: true, look: true, pictured: true, refs: true, lookPick: true, keepNever: true, styleGuide: true };
       applyRecordToState(state, guess, data);
       state.design.nameAsked = true;
       state.design.business = cleanBusiness(state.design.business, lib);
@@ -701,7 +714,12 @@ function createActions(ctx) {
         } catch {
           ai = null;
         }
+        const toneBefore = state.design.tone;
         applyDescribedGuesses(state.design, ai, a);
+        /* The look too (2026-12-14, the design council): the feeling, references, style, colours, light, keep and never
+         * the words name, each a guess tagged on its page ("From your description"), never over a choice. */
+        if (state.design.tone && state.design.tone !== toneBefore && !state.design.confirmed.tone) state.design.fromDesc = { ...(state.design.fromDesc || {}), tone: 'guess' };
+        applyLookGuesses(state.design, readLookWords(words), ctx.lib);
         if (arch) {
           const fromAi = await answersCall;
           const live = routeAnswers(data, state) || a;
@@ -1008,7 +1026,194 @@ function createActions(ctx) {
 
     chooseTone(id) {
       state.design.tone = id;
-      state.design.confirmed.tone = true;
+      markTheirs(state.design, 'tone');
+      if (state.design.feelText) markTheirs(state.design, 'feelText');
+      invalidateSignoff(ctx);
+      goNext(ctx);
+    },
+
+    /* ---------- the creator's own direction for the look (screens/direction.js, look-direction.js) ---------- */
+
+    /** Typing in one of the look's own-words boxes: kept as typed, without a redraw, so the caret stays put. */
+    setDirectionText(field, text) {
+      if (!['feelText', 'signature', 'lookText', 'keep', 'never'].includes(field)) return;
+      state.design[field] = String(text || '').slice(0, MAX_TEXT);
+      if (state.design.fromDesc) delete state.design.fromDesc[field];
+      invalidateSignoff(ctx);
+      saveSession(sessionStore(), state);
+    },
+
+    /** "Keep these and go on" on What we pictured. */
+    confirmPictured() {
+      state.design.confirmed = { ...state.design.confirmed, pictured: true };
+      goNext(ctx);
+    },
+
+    /** "Start the look from scratch": every look answer the description gave is taken back. */
+    clearPictured() {
+      const d = state.design;
+      const from = d.fromDesc || {};
+      if (from.tone && !d.confirmed.tone) d.tone = null;
+      for (const field of ['feelText', 'keep', 'never']) if (from[field]) d[field] = '';
+      if (from.refs) d.refs = tidyRefs(d.refs).filter((r) => r.from !== 'description');
+      d.lookHints = {};
+      d.fromDesc = {};
+      d.confirmed = { ...d.confirmed, pictured: true };
+      fillDefaults(ctx);
+      invalidateSignoff(ctx);
+      goNext(ctx);
+    },
+
+    /** Add a reference from typed words or a pasted link. */
+    addRef(text) {
+      const d = state.design;
+      const refs = tidyRefs(d.refs);
+      if (refs.length >= MAX_REFS) return;
+      const t = String(text || '').trim();
+      if (!t) return;
+      let ref;
+      if (/^https?:\/\//i.test(t)) {
+        const isPicture = /^https:\/\/.+\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(t);
+        let host = '';
+        try { host = new URL(t).hostname.replace(/^www\./, ''); } catch { host = ''; }
+        ref = newRef({ name: isPicture ? '' : host, link: t, image: isPicture ? t : '' });
+        if (!ref.name && !ref.image) return;
+      } else ref = newRef({ name: t });
+      d.refs = [...refs, ref];
+      markTheirs(d, 'refs');
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+      const box = document.querySelector('.g-ref-add');
+      if (box) box.focus({ preventScroll: true });
+    },
+
+    /** A picture dropped, pasted or chosen: a new reference with it, named by the creator after. */
+    async addRefPicture(file) {
+      const image = await shrinkPicture(file);
+      if (!image) {
+        state.notice = { tone: 'warn', text: 'That file is not a picture Forge can read. Try a PNG, JPEG or WebP.' };
+        renderScreen(ctx);
+        return;
+      }
+      const d = state.design;
+      const refs = tidyRefs(d.refs);
+      if (refs.length >= MAX_REFS) return;
+      d.refs = [...refs, newRef({ name: '', image, kind: 'other' })];
+      markTheirs(d, 'refs');
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+      const names = document.querySelectorAll('.g-ref-name');
+      if (names.length) names[names.length - 1].focus();
+    },
+
+    /** A picture for an existing reference. */
+    async refPicture(id, file) {
+      const image = await shrinkPicture(file);
+      if (image) actions.updateRef(id, { image, credit: null });
+    },
+
+    /** Change one reference. `renamed` re-reads its kind and traits from the new name; `quiet` keeps the page as it is. */
+    updateRef(id, patch, { renamed = false, quiet = false } = {}) {
+      const d = state.design;
+      d.refs = tidyRefs(d.refs).map((r) => {
+        if (r.id !== id) return r;
+        const next = { ...r, ...patch, from: 'you' };
+        if (renamed) {
+          const name = String(patch.name || '').trim().slice(0, 80);
+          next.name = name;
+          next.kind = guessKind(name);
+          next.traits = traitsFor(name);
+          next.keepTraits = next.traits.slice();
+          setFound(id, null);
+        }
+        if (patch.link !== undefined && patch.link && !/^https?:\/\//i.test(patch.link)) next.link = '';
+        return next;
+      });
+      markTheirs(d, 'refs');
+      invalidateSignoff(ctx);
+      if (quiet) saveSession(sessionStore(), state);
+      else renderScreen(ctx);
+    },
+
+    removeRef(id) {
+      const d = state.design;
+      d.refs = tidyRefs(d.refs).filter((r) => r.id !== id);
+      setFound(id, null);
+      markTheirs(d, 'refs');
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    /** "Find pictures": free, openly licensed pictures for the reference's name (Openverse, Wikimedia Commons). */
+    async findPictures(id) {
+      const ref = tidyRefs(state.design.refs).find((r) => r.id === id);
+      if (!ref || !ref.name) return;
+      setFound(id, 'busy');
+      renderScreen(ctx);
+      const hits = await searchPictures(ref.name);
+      setFound(id, hits);
+      if (state.screen === 'refs') renderScreen(ctx);
+    },
+
+    pickFound(id, picture) {
+      setFound(id, null);
+      actions.updateRef(id, { image: picture.thumb, credit: { title: picture.title, creator: picture.creator, license: picture.license, source: picture.source, url: picture.url } });
+    },
+
+    confirmRefs() {
+      const d = state.design;
+      d.refs = tidyRefs(d.refs);
+      d.confirmed = { ...d.confirmed, refs: true };
+      if (d.signature) markTheirs(d, 'signature');
+      fillDefaults(ctx);
+      invalidateSignoff(ctx);
+      goNext(ctx);
+    },
+
+    /** One of the three looks: its style is the creator's. */
+    chooseLookPick(id) {
+      const d = state.design;
+      d.artStyle = id;
+      d.artFamily = familyOfStyle(ctx.lib, id) || d.artFamily;
+      d.confirmed = { ...d.confirmed, artStyle: true, artFamily: true, lookPick: true };
+      if ((lookEntry(ctx.lib, 'artStyle', id) || {}).palette) d.confirmed.palette = false;
+      if (d.lookText) markTheirs(d, 'lookText');
+      fillDefaults(ctx);
+      invalidateSignoff(ctx);
+      afterLookPage(ctx);
+    },
+
+    /** "Use my words": the creator's own look, kept as written; the closest style follows it as a best guess. */
+    useLookText() {
+      const d = state.design;
+      if (!String(d.lookText || '').trim()) {
+        state.notice = { tone: 'warn', text: 'Write a few words about the look first, or pick one of the three.' };
+        renderScreen(ctx);
+        return;
+      }
+      markTheirs(d, 'lookText');
+      d.confirmed = { ...d.confirmed, lookPick: true, artStyle: false };
+      fillDefaults(ctx);
+      invalidateSignoff(ctx);
+      afterLookPage(ctx);
+    },
+
+    /** "See every style": the family and style pages, as before. */
+    browseStyles() {
+      navigate(ctx, { screen: 'artfamily' });
+    },
+
+    saveKeepNever() {
+      const d = state.design;
+      if (d.keep) markTheirs(d, 'keep');
+      if (d.never) markTheirs(d, 'never');
+      d.confirmed = { ...d.confirmed, keepNever: true };
+      invalidateSignoff(ctx);
+      afterLookPage(ctx);
+    },
+
+    confirmStyleGuide() {
+      state.design.confirmed = { ...state.design.confirmed, styleGuide: true };
       invalidateSignoff(ctx);
       goNext(ctx);
     },
