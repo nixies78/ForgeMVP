@@ -1,11 +1,14 @@
 /**
- * service.mjs - what the six reporting tools, the feedback page and the builds list do, on any store (memory-store.mjs or
- * pg-store.mjs). No HTTP and no MCP in here. The server stamps every time itself (`now`), so an agent never has to get one right.
+ * service.mjs - what the reporting tools (six, plus the two asset library tools since 1.1.0 and the upgrades and review tools
+ * since 1.2.0, see upgrades.mjs), the feedback page and the builds list do, on any store (memory-store.mjs or pg-store.mjs). No HTTP and no MCP in here. The server stamps every time itself
+ * (`now`), so an agent never has to get one right. The asset library's own rules are in library.mjs.
  */
 import crypto from 'node:crypto';
+import { createLibrary } from './library.mjs';
+import { createUpgrades } from './upgrades.mjs';
 
-export const TOOLS_VERSION = '1.0.0';
-export const KIT_VERSION = '1.0.0';
+export const TOOLS_VERSION = '1.2.0';
+export const KIT_VERSION = '1.2.0';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 /** An id with a readable prefix and 8 random characters (about 40 bits: not guessable, easy to read out). */
@@ -27,6 +30,10 @@ const ENGINES = ['uefn', 'unreal', 'unity', 'godot', 'other'];
 
 export function createService(store, { now = () => new Date() } = {}) {
   const stamp = () => iso(now());
+  const library = createLibrary(store, { stamp });
+  const upgrades = createUpgrades(store, { stamp });
+  /** The library answers bad input with { error }: turn it into an error the agent can read. */
+  const libOut = (r) => { if (r && r.error) throw new ToolError(r.error); return r; };
 
   async function ensureBuild(code) {
     const b = await store.get('builds', need(code, 'build_code', 40));
@@ -86,17 +93,47 @@ export function createService(store, { now = () => new Date() } = {}) {
         await store.update('stages', open.id, { status, ended_at: t, note: text(a.note, 1000) || open.note });
         return { stage: name, status, minutes: minutes(open.started_at, t) };
       }
-      await store.insert('stages', { id: newId(), build_code: b.build_code, name, status, started_at: t, ended_at: t, note: text(a.note, 1000) });
-      return { stage: name, status, minutes: 0 };
+      /* Ended without a start: it ran from the end of the stage before it (or the start of the build), so its time still
+         counts. Bellreach logged "audio done" and "polish done" with no start, which showed as 0 minutes each. */
+      const ends = (await store.list('stages', { build_code: b.build_code })).map((s) => s.ended_at || s.started_at).filter(Boolean).map((x) => new Date(x).getTime());
+      const from = iso(Math.max(new Date(b.started_at).getTime(), ...ends));
+      await store.insert('stages', { id: newId(), build_code: b.build_code, name, status, started_at: from, ended_at: t, note: text(a.note, 1000) || 'No start was logged: timed from the end of the stage before.' });
+      return { stage: name, status, minutes: minutes(from, t), note: 'No start was logged for this stage: call log_stage with start when a stage begins.' };
     },
 
     async report_problem(a) {
       const b = await ensureBuild(a.build_code);
+      const id = newId();
       await store.insert('problems', {
-        id: newId(), build_code: b.build_code, stage: text(a.stage, 80), error: need(a.error, 'error', 4000),
+        id, build_code: b.build_code, stage: text(a.stage, 80), error: need(a.error, 'error', 4000),
         cause: text(a.cause, 2000), fix: text(a.fix, 2000), minutes_lost: num(a.minutes), created_at: stamp()
       });
+      /* A problem can point at the upgrade that would have prevented it: an existing one, or a new suggestion. */
+      if (text(a.upgrade_id, 40) || text(a.suggested_upgrade, 200)) {
+        const r = await upgrades.add({ upgrade_id: a.upgrade_id, title: a.suggested_upgrade, area: a.upgrade_area || 'other', problem: a.error, solution: a.suggested_solution, note: `Problem in ${text(a.stage, 80) || 'the build'}: ${text(a.error, 300)}` }, { by: 'agent', build: b, problemId: id });
+        if (r.error) return { recorded: true, upgrade_error: r.error };
+        return { recorded: true, upgrade_id: r.upgrade_id, upgrade_merged: r.merged };
+      }
       return { recorded: true };
+    },
+
+    /** Propose an upgrade to the pipeline (or back an existing one with this build as evidence). */
+    async suggest_upgrade(a) {
+      const b = await ensureBuild(a.build_code);
+      return libOut(await upgrades.add(a, { by: 'agent', build: b }));
+    },
+
+    /** The upgrades log, short form: read it at the start of a build for what is accepted or done. */
+    async list_upgrades(a) {
+      const status = text(a.status, 20) ? String(a.status).toLowerCase() : null;
+      const area = text(a.area, 40) ? String(a.area).toLowerCase() : null;
+      return upgrades.list({ status, area, brief: true });
+    },
+
+    /** How the finished run rates: quality-gate lines ticked, benchmark scores, an overall mark. */
+    async record_review(a) {
+      const b = await ensureBuild(a.build_code);
+      return libOut(await upgrades.review(a, b));
     },
 
     async request_asset(a) {
@@ -117,7 +154,14 @@ export function createService(store, { now = () => new Date() } = {}) {
       return { asset_id: asset.asset_id, status: asset.status, merged, url: asset.storage_uri || null };
     },
 
+    /**
+     * The shared asset library first (paths a build can place, ranked; entries not yet checked on the build's engine version
+     * are marked stale), then approved assets from earlier requests. One list, best first, at most 20.
+     */
     async find_asset(a) {
+      const build = text(a.build_code, 40) ? await store.get('builds', text(a.build_code, 40)) : null;
+      const engine = (build && build.engine) || (text(a.engine, 20) ? String(a.engine).toLowerCase() : 'uefn');
+      const lib = (await library.find(a, { engine, engineVersion: (build && build.engine_version) || text(a.engine_version, 40) })).map((x) => ({ from: 'library', ...x }));
       const want = list(a.tags);
       const kind = text(a.kind, 40) ? String(a.kind).toLowerCase() : null;
       const q = text(a.query, 200) ? String(a.query).toLowerCase() : null;
@@ -128,7 +172,21 @@ export function createService(store, { now = () => new Date() } = {}) {
         .filter((r) => (want.length || q ? r.hits > 0 : true))
         .sort((p, r) => r.hits - p.hits)
         .slice(0, 20);
-      return out.map(({ x }) => ({ asset_id: x.asset_id, kind: x.kind, title: x.title, tags: x.tags, url: x.storage_uri }));
+      /* Requested assets carry no zone, genre, theme, size or source: a search on those is a library search only. */
+      const requested = a.zone || a.genre || a.theme || a.size || a.source ? [] : out.map(({ x }) => ({ from: 'requests', asset_id: x.asset_id, kind: x.kind, title: x.title, tags: x.tags, url: x.storage_uri }));
+      return [...lib, ...requested].slice(0, 20);
+    },
+
+    /** A build adds an asset it found in the editor (or made) to the shared library. Known paths are merged. */
+    async add_library_asset(a) {
+      const b = await ensureBuild(a.build_code);
+      return libOut(await library.add(a, b));
+    },
+
+    /** A build reports on a library asset: used, works, missing, broken, wrong-info, too-heavy or looks. */
+    async report_library_asset(a) {
+      const b = await ensureBuild(a.build_code);
+      return libOut(await library.report(a, b));
     },
 
     async finish_run(a, ctx = {}) {
@@ -170,19 +228,24 @@ export function createService(store, { now = () => new Date() } = {}) {
   /** The plain builds list: one row per build with stage times, problem count and rating. */
   async function listBuilds({ limit = 200 } = {}) {
     const builds = await store.list('builds', {}, { orderBy: 'started_at', desc: true, limit });
+    const upgradeOf = new Map();
+    for (const u of await store.list('upgrades', {}, { limit: 5000 })) for (const pid of u.problem_ids || []) upgradeOf.set(pid, [...(upgradeOf.get(pid) || []), u.upgrade_id]);
     const out = [];
     for (const b of builds) {
       const g = await store.get('games', b.game_id);
       const stages = (await store.list('stages', { build_code: b.build_code })).sort((x, y) => new Date(x.started_at) - new Date(y.started_at));
       const problems = await store.list('problems', { build_code: b.build_code }, { orderBy: 'created_at' });
       const fb = await store.get('feedback', b.build_code);
+      const reviews = (await store.list('reviews', { build_code: b.build_code }, { orderBy: 'created_at' })).map((r) => ({ kind: r.kind, reviewer: r.reviewer, gate_passed: r.gate_passed, gate_total: r.gate_total, gate_skipped: r.gate_skipped, scores: r.scores || {}, overall: r.overall === null ? null : Number(r.overall), note: r.note, created_at: iso(r.created_at) }));
+      const libEvents = await store.list('library_events', { build_code: b.build_code }, { limit: 5000 });
       out.push({
         build_code: b.build_code, game_id: b.game_id, game: (g && g.name) || null, revision_no: b.revision_no, revision_of: b.revision_of, change_reason: b.change_reason,
         harness: b.harness, model: b.model, engine: b.engine, engine_version: b.engine_version, started_at: iso(b.started_at), ended_at: b.ended_at ? iso(b.ended_at) : null,
         minutes: minutes(b.started_at, b.ended_at), status: b.status, outcome: b.outcome, versions: b.versions,
         stages: stages.map((s) => ({ name: s.name, status: s.status, minutes: minutes(s.started_at, s.ended_at) })),
-        problems: problems.map((p) => ({ stage: p.stage, error: p.error, cause: p.cause, fix: p.fix, minutes_lost: p.minutes_lost === null ? null : Number(p.minutes_lost) })),
-        rating: fb ? fb.rating : null, keep_going: fb ? fb.keep_going : null
+        problems: problems.map((p) => ({ id: p.id, stage: p.stage, error: p.error, cause: p.cause, fix: p.fix, minutes_lost: p.minutes_lost === null ? null : Number(p.minutes_lost), upgrades: upgradeOf.get(p.id) || [] })),
+        rating: fb ? fb.rating : null, keep_going: fb ? fb.keep_going : null, went_wrong: fb ? fb.went_wrong : null,
+        reviews, library_assets: new Set(libEvents.filter((e) => ['added', 'imported', 'used', 'works'].includes(e.event)).map((e) => e.lib_id)).size
       });
     }
     return out;
@@ -193,5 +256,5 @@ export function createService(store, { now = () => new Date() } = {}) {
     return { recorded: true };
   }
 
-  return { tools, saveGame, feedbackInfo, saveFeedback, listBuilds, logChange };
+  return { tools, library, upgrades, saveGame, feedbackInfo, saveFeedback, listBuilds, logChange };
 }

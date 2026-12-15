@@ -1,4 +1,4 @@
-# fg_pickup_component - a thing players collect for points, then it comes back (uefn-pack 0.1.0).
+# fg_pickup_component - a thing players collect for points, then it comes back (uefn-pack 0.2.0).
 # Put it on a prefab with a mesh_component (for example fg_coin_prefab). It asks the game manager for the points
 # (a command that can be refused: outside a round, or by a player who is out).
 #
@@ -57,15 +57,19 @@ fg_pickup_component<public> := class<final_super>(component):
                 var Taker:?player = false
                 for (P : M.GetPlayers(), not Taker?, Offset := fg_OffsetFrom[P, Entity], fg_Length(Offset) <= PickupRadius):
                     set Taker = option{P}
-                if (P := Taker?, M.AddScore(P, Points)?):
-                    Collected()
+                if (P := Taker?):
+                    Scored := M.AddScore(P, Points)
+                    if (Scored?):
+                        Collected()
 
     WatchOverlap(M:fg_game_manager_component)<suspends>:void =
         if (Mesh := Entity.GetComponent[mesh_component]):
             loop:
                 Hit := Mesh.EntityEnteredEvent.Await()
-                if (Available?, M.IsRunning[], P := player[Hit], M.AddScore(P, Points)?):
-                    Collected()
+                if (Available?, M.IsRunning[], P := player[Hit]):
+                    Scored := M.AddScore(P, Points)
+                    if (Scored?):
+                        Collected()
         else:
             Print("fg_pickup_component: no mesh_component on this entity, so no overlap events. Using distance.")
             WatchDistance(M)

@@ -1,4 +1,4 @@
-# fg_hud - one line of text per player, top centre (uefn-pack 0.1.0).
+# fg_hud - one line of text per player, top centre (uefn-pack 0.2.0).
 # UI needs the OLD SpatialMath module (vector2), so this file imports it and nothing here imports /Verse.org/SpatialMath.
 # Presentation only: the game manager decides what each player sees.
 

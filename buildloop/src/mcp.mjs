@@ -4,10 +4,24 @@
  * never typed by the agent. Tools are listed here and run by service.mjs.
  */
 import crypto from 'node:crypto';
-import { ToolError } from './service.mjs';
+import { ToolError, TOOLS_VERSION } from './service.mjs';
+import { ZONE_WORDS, GENRE_WORDS, OUTCOMES, SOURCES } from './library.mjs';
+import { AREAS, STATUSES, REVIEW_KINDS } from './upgrades.mjs';
 
 const str = (description) => ({ type: 'string', description });
 const arr = (description) => ({ type: 'array', items: { type: 'string' }, description });
+const LIB_DETAILS = {
+  kind: str('playset, playset-prop, static-mesh, material, niagara, sound, ...'),
+  title: str('One line on what it looks like (the editor search caption is ideal).'),
+  theme: str('One theme, for example jungle-temple, pirate, medieval-village, industrial, sky, nature, props, effects.'),
+  tags: arr('A few lowercase tags, for example ["stairs","stone","mossy"].'),
+  zones: arr(`Where in a level it fits: ${ZONE_WORDS.join(', ')}.`),
+  genres: arr(`Kinds of game it suits: ${GENRE_WORDS.join(', ')}.`),
+  size: { type: 'string', enum: ['xs', 's', 'm', 'l', 'xl'], description: 'Rough size: xs hand-held, s crate, m doorway to small hut, l house or ship part, xl whole building, ship, cliff.' },
+  size_m: { type: 'object', description: 'Measured bounds in metres, {"x":12,"y":8,"z":20}, if you measured them.' },
+  memory_kb: { type: 'number', description: 'Memory cost once placed, from the editor memory tools, if you measured it.' },
+  notes: str('How to use it well, for example "hide its purple underglow".')
+};
 
 export const TOOL_DEFS = [
   {
@@ -36,8 +50,10 @@ export const TOOL_DEFS = [
   },
   {
     name: 'report_problem',
-    description: 'Report every error or blocker you hit, with its cause and the fix that worked, even when you fixed it quickly.',
-    inputSchema: { type: 'object', required: ['build_code', 'error'], properties: { build_code: str('From start_run.'), stage: str('The stage it happened in.'), error: str('The error or what went wrong.'), cause: str('What caused it.'), fix: str('What fixed it.'), minutes: { type: 'number', description: 'About how many minutes it cost.' } } }
+    description: 'Report every error or blocker you hit, with its cause and the fix that worked, even when you fixed it quickly. If a change to the pipeline (the pack, templates, kit, tools or process) would have prevented it, add suggested_upgrade (or upgrade_id from list_upgrades): that links the problem to the upgrades log.',
+    inputSchema: { type: 'object', required: ['build_code', 'error'], properties: { build_code: str('From start_run.'), stage: str('The stage it happened in.'), error: str('The error or what went wrong.'), cause: str('What caused it.'), fix: str('What fixed it.'), minutes: { type: 'number', description: 'About how many minutes it cost.' },
+      suggested_upgrade: str('Optional: one line naming the pipeline upgrade that would have prevented this, e.g. "Analytic jump-reach check before any play test".'), suggested_solution: str('Optional: how that upgrade would work.'),
+      upgrade_area: { type: 'string', enum: AREAS, description: 'Area of the suggested upgrade.' }, upgrade_id: str('Optional: an existing upgrade (from list_upgrades) this problem is more evidence for.') } }
   },
   {
     name: 'request_asset',
@@ -46,8 +62,82 @@ export const TOOL_DEFS = [
   },
   {
     name: 'find_asset',
-    description: 'Look for approved assets in the shared library before requesting one.',
-    inputSchema: { type: 'object', properties: { tags: arr('Tags to match.'), kind: str('Optional kind.'), query: str('Optional words.') } }
+    description: 'Search the shared asset library (checked asset paths you can place, for example Fortnite library playsets) and approved requested assets. Call it before searching the editor or requesting an asset. Library results have a path to place, a status (verified, unverified, flagged) and checked_on, the engine version it was last seen working on; stale: true means it is not yet checked on your engine version, so after placing it call report_library_asset with works.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        build_code: str('From start_run: lets the library mark entries not yet checked on your engine version.'),
+        tags: arr('Tags to match.'), query: str('Words to match in the caption, path and tags.'), kind: str('Optional kind.'),
+        theme: str('Optional theme.'), zone: str(`Optional: ${ZONE_WORDS.join(', ')}.`), genre: str(`Optional: ${GENRE_WORDS.join(', ')}.`),
+        size: { type: 'string', enum: ['xs', 's', 'm', 'l', 'xl'] }, source: { type: 'string', enum: SOURCES },
+        include: { type: 'string', enum: ['working', 'verified', 'all'], description: 'working (default) hides broken and retired entries; verified shows only verified ones.' }
+      }
+    }
+  },
+  {
+    name: 'add_library_asset',
+    description: 'Add an asset you found in the editor (or made) to the shared asset library, so later builds can use it without searching. Call it for every library asset you place that find_asset did not return. Set placed: true once it has loaded and placed in your level. An asset already in the library is merged, not duplicated.',
+    inputSchema: {
+      type: 'object',
+      required: ['build_code', 'path', 'kind'],
+      properties: {
+        build_code: str('From start_run.'),
+        path: str('The full content path the editor places it from, for example /CR_Legacy/Playsets/PID_CP_Pirates_XL_Ship_a.'),
+        ...LIB_DETAILS,
+        source: { type: 'string', enum: SOURCES, description: 'Where it comes from (default fortnite-library). Never add paid assets.' },
+        licence: str('For Fab or team assets: the licence or listing link.'),
+        placed: { type: 'boolean', description: 'true when it loaded and placed in your level.' },
+        engine_version: str('Optional: taken from start_run when left out.')
+      }
+    }
+  },
+  {
+    name: 'report_library_asset',
+    description: 'Tell the shared asset library how an asset went: used (placed it in the game), works (checked it still loads), missing (the path no longer exists), broken (loads wrong), wrong-info (the library\'s tags, size or caption are wrong; send the right ones in details), too-heavy (memory cost too high), looks (score 1-5 for how it looked in the finished game). This is what keeps the library right across engine versions.',
+    inputSchema: {
+      type: 'object',
+      required: ['build_code', 'path', 'outcome'],
+      properties: {
+        build_code: str('From start_run.'), path: str('The asset path, as find_asset gave it.'), outcome: { type: 'string', enum: OUTCOMES },
+        score: { type: 'number', description: 'For looks: 1 to 5.' }, note: str('What happened, in a sentence.'),
+        details: { type: 'object', description: 'Corrections or measurements to merge in: tags, zones, genres, size, size_m, memory_kb, theme, title, notes.', properties: LIB_DETAILS },
+        engine_version: str('Optional: taken from start_run when left out.')
+      }
+    }
+  },
+  {
+    name: 'list_upgrades',
+    description: 'Read the upgrades log: pipeline problems and their agreed fixes. Call it once at the start of a build: accepted and done upgrades are lessons to follow, and you can back an existing upgrade instead of proposing a duplicate.',
+    inputSchema: { type: 'object', properties: { status: { type: 'string', enum: STATUSES }, area: { type: 'string', enum: AREAS } } }
+  },
+  {
+    name: 'suggest_upgrade',
+    description: 'Propose an upgrade to the build pipeline (pack, templates, kit, tools, process) when something cost time or quality and a change would stop it happening again; or back an existing one (upgrade_id) with this build as evidence. A same-title proposal is merged. Propose as you go, not only at the end.',
+    inputSchema: {
+      type: 'object',
+      required: ['build_code'],
+      properties: {
+        build_code: str('From start_run.'), upgrade_id: str('An existing upgrade to back (from list_upgrades). Leave out to propose a new one.'),
+        title: str('One line: the upgrade itself, e.g. "Pre-measured jump modules for sky-climb layouts".'),
+        area: { type: 'string', enum: AREAS }, problem: str('What went wrong in this build, with numbers (minutes, attempts) where you have them.'),
+        solution: str('What to build or change, concretely.'), expected_gain: str('What it would save or improve, e.g. "testing 90 min -> 10 min".'),
+        effort: { type: 'string', enum: ['s', 'm', 'l'] }, note: str('Optional note for the log.')
+      }
+    }
+  },
+  {
+    name: 'record_review',
+    description: 'Record how the run rates, so runs can be compared side by side: the quality-gate lines ticked out of the total (and how many were skipped), benchmark scores from the judge-against review (0 to 10 each), and an overall mark. Call it after the self-review; a fresh-session or person review is recorded the same way with its kind.',
+    inputSchema: {
+      type: 'object',
+      required: ['build_code'],
+      properties: {
+        build_code: str('From start_run.'), kind: { type: 'string', enum: REVIEW_KINDS, description: 'self (you, default), fresh (a new session or another model), person, gate (quality-gate count only).' },
+        reviewer: str('Model or person who reviewed.'), gate_passed: { type: 'number', description: 'Quality-gate lines ticked with proof.' }, gate_total: { type: 'number', description: 'Quality-gate lines in all.' },
+        gate_skipped: { type: 'number', description: 'Lines skipped or not reached.' }, scores: { type: 'object', description: 'Benchmark scores 0-10 by name, e.g. {"movement":7,"level":5,"look":6,"ui":7,"audio":4,"fun":5}.' },
+        overall: { type: 'number', description: '0 to 10.' }, note: str('Two or three sentences: the biggest gaps.')
+      }
+    }
   },
   {
     name: 'finish_run',
@@ -62,7 +152,7 @@ const PROTOCOL = '2025-03-26';
  * Handle one JSON-RPC message. Returns { status, headers, body } (body null for notifications).
  * `ctx` = { sessionId, baseUrl }. `sessions` is the Map of session id to { harness }.
  */
-export function createMcp({ service, sessions = new Map(), serverInfo = { name: 'forge-build-reporter', version: '1.0.0' } }) {
+export function createMcp({ service, sessions = new Map(), serverInfo = { name: 'forge-build-reporter', version: TOOLS_VERSION } }) {
   const ok = (id, result, headers = {}) => ({ status: 200, headers, body: { jsonrpc: '2.0', id, result } });
   const fail = (id, code, message) => ({ status: 200, headers: {}, body: { jsonrpc: '2.0', id, error: { code, message } } });
 
@@ -75,7 +165,7 @@ export function createMcp({ service, sessions = new Map(), serverInfo = { name: 
         const sid = crypto.randomUUID();
         if (sessions.size > 2000) sessions.delete(sessions.keys().next().value);
         sessions.set(sid, { harness: String((params.clientInfo && params.clientInfo.name) || '').slice(0, 80) || null });
-        return ok(id, { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo, instructions: 'Report your build with start_run, log_stage, report_problem, request_asset, find_asset and finish_run.' }, { 'Mcp-Session-Id': sid });
+        return ok(id, { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo, instructions: 'Report your build with start_run, log_stage, report_problem, request_asset, find_asset and finish_run. Use the shared asset library: find_asset before searching the editor, add_library_asset for each new asset you place, report_library_asset when one is used, missing or wrong. Read list_upgrades at the start; propose pipeline upgrades with suggest_upgrade as you go; record the self-review with record_review before finish_run.' }, { 'Mcp-Session-Id': sid });
       }
       case 'ping': return ok(id, {});
       case 'tools/list': return ok(id, { tools: TOOL_DEFS });

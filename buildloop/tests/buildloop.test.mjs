@@ -17,10 +17,10 @@ import { TABLES } from '../src/schema.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CODE = 'test-team-code-123';
 
-async function start({ codes = [CODE] } = {}) {
+async function start({ codes = [CODE], views = [] } = {}) {
   let t = Date.parse('2026-12-11T10:00:00Z');
   const store = createMemoryStore();
-  const app = createApp({ store, teamCodes: codes, now: () => new Date((t += 60000)) });
+  const app = createApp({ store, teamCodes: codes, viewCodes: views, now: () => new Date((t += 60000)) });
   const server = http.createServer((req, res) => app.handle(req, res));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -47,8 +47,9 @@ async function mcpSession(s, clientName = 'claude-code') {
   return { sid, tool, init };
 }
 
-test('the migration and the code agree: every table and column in schema.mjs is in 001_init.sql', () => {
-  const sql = fs.readFileSync(path.join(here, '..', 'migrations', '001_init.sql'), 'utf8');
+test('the migrations and the code agree: every table and column in schema.mjs is in a migration', () => {
+  const dir = path.join(here, '..', 'migrations');
+  const sql = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
   for (const [name, spec] of Object.entries(TABLES)) {
     const block = sql.match(new RegExp(`CREATE TABLE ${name} \\(([\\s\\S]*?)\\n\\);`));
     assert.ok(block, `${name} has a CREATE TABLE`);
@@ -57,12 +58,12 @@ test('the migration and the code agree: every table and column in schema.mjs is 
   assert.doesNotMatch(sql, /CREATE EXTENSION|gen_random_uuid|SERIAL/i, 'plain portable Postgres');
 });
 
-test('the six tools list with schemas, and the harness comes from the client name', async () => {
+test('the eleven tools list with schemas, and the harness comes from the client name', async () => {
   const s = await start();
   const m = await mcpSession(s, 'cursor');
   assert.equal(m.init.json.result.serverInfo.name, 'forge-build-reporter');
   const list = await s.call('/mcp', { method: 'POST', headers: { 'Mcp-Session-Id': m.sid }, body: { jsonrpc: '2.0', id: 9, method: 'tools/list' } });
-  assert.deepEqual(list.json.result.tools.map((t) => t.name), ['start_run', 'log_stage', 'report_problem', 'request_asset', 'find_asset', 'finish_run']);
+  assert.deepEqual(list.json.result.tools.map((t) => t.name), ['start_run', 'log_stage', 'report_problem', 'request_asset', 'find_asset', 'add_library_asset', 'report_library_asset', 'list_upgrades', 'suggest_upgrade', 'record_review', 'finish_run']);
   assert.ok(list.json.result.tools.every((t) => t.inputSchema.type === 'object' && t.description));
   const run = await m.tool('start_run', { engine: 'uefn', engine_version: '44.00', model: 'claude-x', game_name: 'Hide Out', versions: { template: '1.2', core: '1.1' } });
   assert.equal(run.data.harness, 'cursor');
@@ -102,7 +103,7 @@ test('a whole build: stages timed by the server, problems, assets merged, finish
   assert.equal(first.problems.length, 1);
   assert.equal(first.stages.find((x) => x.name === 'ui').status, 'unclosed');
   assert.equal(builds.find((b) => b.build_code === next.build_code).revision_of, code);
-  assert.deepEqual(first.versions, { tools: '1.0.0' }, 'every build is stamped with the tool version');
+  assert.deepEqual(first.versions, { tools: '1.2.0' }, 'every build is stamped with the tool version');
   await s.close();
 });
 
@@ -161,7 +162,8 @@ test('wrong codes are slowed down; games and changes can be registered; the kit 
   const kit = await t.call(`/kit/AGENTS.md?game=${g.json.game_id}&engine=uefn`, { code: null });
   assert.equal(kit.status, 200);
   assert.ok(kit.text.includes(`${t.base}/mcp`) && kit.text.includes(g.json.game_id) && !kit.text.includes('{{'), 'placeholders filled');
-  for (const tool of ['start_run', 'log_stage', 'report_problem', 'request_asset', 'find_asset', 'finish_run']) assert.ok(kit.text.includes(tool), tool);
+  for (const tool of ['start_run', 'log_stage', 'report_problem', 'request_asset', 'find_asset', 'add_library_asset', 'report_library_asset', 'list_upgrades', 'suggest_upgrade', 'record_review', 'finish_run']) assert.ok(kit.text.includes(tool), tool);
+  assert.equal((await t.call('/library.html', { code: null })).status, 200);
   assert.equal((await t.call('/feedback.html', { code: null })).status, 200);
   assert.equal((await t.call('/', { code: null })).status, 200);
   assert.equal((await t.call('/kit/..%2Fpackage.json', { code: null })).status, 404);

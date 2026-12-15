@@ -4,6 +4,8 @@
  *   BUILDLOOP_STORE           pg (default when DATABASE_URL is set) or memory (nothing kept; for trying it out)
  *   DATABASE_URL              a PostgreSQL connection string
  *   BUILDLOOP_TEAM_CODES      one or more team codes, comma separated, at least 8 characters each
+ *   BUILDLOOP_VIEW_CODES      optional short shared codes, comma separated, for the pages (read builds, library, upgrades;
+ *                             add to and update the upgrades log). Never in the repo: set on the service.
  *   PGHOST, PGUSER, PGPASSWORD, PGDATABASE   the usual libpq variables, used instead of DATABASE_URL (Cloud Run: PGHOST is the /cloudsql/ socket)
  *   BUILDLOOP_AUTO_MIGRATE    1 = apply any new migrations when the service starts (safe to repeat)
  *   BUILDLOOP_PUBLIC_URL      the address people reach it at (for the feedback link and the kit); else taken from the request
@@ -29,6 +31,7 @@ if (useMemory) {
 const app = createApp({
   store,
   teamCodes: String(process.env.BUILDLOOP_TEAM_CODES || '').split(',').map((s) => s.trim()).filter(Boolean),
+  viewCodes: String(process.env.BUILDLOOP_VIEW_CODES || '').split(',').map((s) => s.trim()).filter(Boolean),
   publicUrl: process.env.BUILDLOOP_PUBLIC_URL || ''
 });
 const port = Number(process.env.PORT) || 8811;

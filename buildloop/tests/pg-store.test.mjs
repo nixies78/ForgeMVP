@@ -66,11 +66,31 @@ async function session(s) {
 
 test('migrations apply once and are recorded', { skip: !PGlite && 'pglite not installed' }, async () => {
   const store = await createPgStore({ pool: poolOf(new PGlite()) });
-  assert.deepEqual(await migrate(store), ['001_init.sql']);
+  assert.deepEqual(await migrate(store), ['001_init.sql', '002_asset_library.sql', '003_upgrades_and_reviews.sql']);
   assert.deepEqual(await migrate(store), [], 'a second run applies nothing');
   const tables = (await store.pool.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")).rows.map((r) => r.table_name);
-  for (const t of ['games', 'builds', 'stages', 'problems', 'assets', 'asset_requests', 'feedback', 'change_log', 'schema_migrations']) assert.ok(tables.includes(t), t);
+  for (const t of ['games', 'builds', 'stages', 'problems', 'assets', 'asset_requests', 'feedback', 'change_log', 'library_assets', 'library_events', 'upgrades', 'reviews', 'schema_migrations']) assert.ok(tables.includes(t), t);
   await store.close();
+});
+
+test('upgrades and reviews on Postgres: json lists, history and the builds list', { skip: !PGlite && 'pglite not installed' }, async () => {
+  const store = await fresh();
+  const s = await serve(store);
+  try {
+    const tool = await session(s);
+    const code = (await tool('start_run', { engine: 'uefn', game_name: 'Bellreach' })).data.build_code;
+    const p = (await tool('report_problem', { build_code: code, error: 'spiral not climbable', suggested_upgrade: 'Reach check', upgrade_area: 'testing' })).data;
+    assert.match(p.upgrade_id, /^U-/);
+    assert.equal((await tool('suggest_upgrade', { build_code: code, upgrade_id: p.upgrade_id, note: 'again' })).data.merged, true);
+    assert.equal((await tool('record_review', { build_code: code, gate_passed: 3, gate_total: 4, scores: { look: 6 } })).data.gate_pct, 75);
+    const up = (await s.call('/api/upgrades')).json.upgrades[0];
+    assert.equal(up.history.length, 2);
+    assert.equal(up.problems[0].error, 'spiral not climbable');
+    assert.equal((await s.call(`/api/upgrades/${p.upgrade_id}`, { method: 'POST', body: { status: 'done' } })).json.status, 'done');
+    const b = (await s.call('/api/builds')).json.builds[0];
+    assert.deepEqual(b.reviews[0].scores, { look: 6 });
+    assert.deepEqual(b.problems[0].upgrades, [p.upgrade_id]);
+  } finally { await s.close(); await store.close(); }
 });
 
 test('a whole build on Postgres: tools, revisions, feedback, builds list', { skip: !PGlite && 'pglite not installed' }, async () => {
@@ -116,6 +136,8 @@ test('export then import moves every row to a new database', { skip: !PGlite && 
   await tool('log_stage', { build_code: run.build_code, stage: 'core', status: 'start' });
   await tool('report_problem', { build_code: run.build_code, error: 'e', cause: 'c', fix: 'f' });
   await tool('request_asset', { build_code: run.build_code, kind: 'sound', description: 'click', tags: ['ui'] });
+  await tool('add_library_asset', { build_code: run.build_code, path: '/Pack/Props/Crate_A', kind: 'static-mesh', tags: ['crate'], size_m: { x: 1, y: 1, z: 1 }, placed: true, engine_version: '4.3' });
+  await tool('report_library_asset', { build_code: run.build_code, path: '/Pack/Props/Crate_A', outcome: 'looks', score: 4 });
   await tool('finish_run', { build_code: run.build_code, outcome: 'shipped' });
   await s.close();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'buildloop-export-'));
@@ -123,7 +145,7 @@ test('export then import moves every row to a new database', { skip: !PGlite && 
     await exportAll(a, dir);
     const b = await fresh();
     await importAll(b, dir);
-    for (const t of ['games', 'builds', 'stages', 'problems', 'assets', 'asset_requests']) {
+    for (const t of ['games', 'builds', 'stages', 'problems', 'assets', 'asset_requests', 'library_assets', 'library_events']) {
       assert.deepEqual((await b.list(t, {}, { limit: 5000 })).length, (await a.list(t, {}, { limit: 5000 })).length, t);
     }
     assert.equal((await b.get('builds', run.build_code)).harness, 'claude-code');

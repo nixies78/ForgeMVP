@@ -1,10 +1,15 @@
-# UEFN engine pack (uefn-pack 0.1.0)
+# UEFN engine pack (uefn-pack 0.2.0)
 
 Instructions for an AI agent that builds a Forge game in **Unreal Editor for Fortnite (UEFN)**, written in **Verse on
 Scene Graph**, not with Fortnite's creative devices. Read this file first, then `API.md` (what the Verse API really
 offers, with how sure we are of each line), then the game's `GDD.md` and `TECH-SPEC.md`.
 
 Checked against Epic's documentation and the Fortnite 44.00 release notes (5 December 2026) on 14 December 2026.
+
+**0.2.0 (14 Dec 2026):** the first build's compile fixes are in the templates; new templates for courses (checkpoint,
+hazard, mover, gate) and the Finish win rule; production stages (level art, UI, audio and effects, self-test) with a
+quality gate; and the UEFN editor's own AI tools, which let you play-test, see and dress the game yourself (section 9).
+A production build is judged against the game's `QUALITY-GATE.md`, not against "it compiles".
 Scene Graph is still marked **Beta**, and Epic changes it every release: when this pack and the compiler disagree, the
 compiler wins. Report the disagreement with `report_problem` (stage, the error text, what you changed), because that is
 how this pack gets fixed.
@@ -85,20 +90,25 @@ defaults to the GDD's numbers.
 
 ## 5. Stages (use these names in `log_stage`)
 
+A jam build stops after `ui`/`polish`. A production build (the kit has a `QUALITY-GATE.md`) goes through all of them,
+over several sessions if needed.
+
 | Stage | Done when |
 |---|---|
-| `setup` | Project opened, Scene Graph on (Project Settings > Beta Access > Scene Graph Tools if it is not), the kit files read, `start_run` called. |
-| `blockout` | The play area exists: floor, walls, spawn pads, the `GameManager` entity, prefabs for repeated things, with greybox meshes. |
-| `gameplay` | Every rule in the GDD's core loop works in a play session with one player. Verse compiles with no errors. |
-| `ui` | The HUD shows what the GDD lists (usually score, time, round result). |
-| `polish` | GDD look and feel where cheap: colours, a sound or particle on the main action, tuning from the GDD. |
-| `test` | A session played start to finish; with two players if the game is multiplayer (the person launches it; ask them). |
-| `publish` | Only if the person asks. Usually a jam build stops at `test`. |
+| `setup` | Project opened, Scene Graph on (Project Settings > Beta Access > Scene Graph Tools if it is not), the kit files read, the editor tools listed (section 9). |
+| `blockout` | The play area exists in greybox: floors, paths, spawn pads, markers, the `GameManager` entity, prefabs for repeated things. For a course: the jump test done first (LEVEL-DESIGN.md). |
+| `gameplay` | Every rule in the GDD's core loop works in a play session you ran yourself. Verse compiles with no errors. |
+| `level-art` | Every surface a player can see is dressed with real assets (ASSETS.md); no grey left; screenshots taken. |
+| `ui` | The front end and HUD in UI-AND-LOBBY.md (or the GDD's screens for a jam) work, with screenshots. |
+| `audio-fx` | Every sound and effect in AUDIO-FX.md plays on its event. |
+| `polish` | Lighting, tuning, readability; the look checked against ART-DIRECTION.md. |
+| `self-test` | Every line of QUALITY-GATE.md you can check yourself is ticked with proof. |
+| `test` | A session with real people (the person launches it; ask them). |
+| `publish` | Only if the person asks. |
 
-The agent cannot press Play in UEFN or see the viewport by itself. When you need to see the game running, ask the
-person to **Launch Session** (or push Verse changes to the running session) and tell you what happened, and log what
-they saw. Ask for the Verse compile output when you cannot read it yourself (UEFN writes Verse build errors to the
-Message Log and the output log; the `.verse` files are plain text you can edit directly).
+You can run and see the game yourself through the UEFN editor's tools (section 9): build Verse, start a session, play
+with simulated input, read the Verse output and take screenshots and recordings. Ask the person only for what needs a
+human: a test with several people, a purchase, a sign-in, a device outside section 2, or a choice the spec leaves open.
 
 ## 6. Building from the documents
 
@@ -111,8 +121,42 @@ Message Log and the output log; the `.verse` files are plain text you can edit d
 - If something in the GDD cannot be built in UEFN (the architecture says "Not supported"), build the nearest thing and
   report it as a problem with `cause: "engine limit"`.
 
-## 7. Finishing
+## 7. Several sessions
+
+A production build takes more than one session. Keep `PROGRESS.md` in the project folder: the stage you are in, what
+is done (with proof files), what is next, what you are stuck on. Update it at the end of each stage and before you stop.
+The next session reads it after AGENTS.md and carries on; it does not start again.
+
+## 8. Finishing
 
 Call `finish_run` with the outcome and a short summary, and give the person the feedback link. Leave a
 `BUILD-NOTES.md` in the project folder: what was built, every allowed device you placed and why, what is left, and every
 API line from `API.md` you found wrong. A reviewer reads it next (see `REVIEW.md`).
+
+## 9. The UEFN editor's AI tools
+
+The UEFN editor exposes its own tools to you through the `uefn` MCP server (`mcp__uefn__list_toolsets`,
+`describe_toolsets`, `describe_tools`, `call_tool`). Verified on a 44.00 editor on 14 Dec 2026. **Before calling a
+tool the first time, read its schema with `describe_tools`** (full name `Toolset.Tool`; pass the toolset and the tool
+separately to `call_tool`): most of the first build's failed calls were wrong parameter names.
+
+| Job | Toolset (tool) |
+| --- | --- |
+| Verse source: read, edit, build | `SolarisEditor.VerseSourceEditorSubsystem` |
+| Scene Graph: entities, components, prefabs | `EntityEditor.SceneGraphEditorSubsystem` (to show a mesh, add the component class generated for that mesh asset, found with ListComponentClasses; a bare `mesh_component` has no mesh) |
+| Place assets, playsets, devices | `EditorToolset.LevelToolset` (AddToSceneFromAsset; AddToSceneFromClass is refused for some classes), `EditorToolset.ActorToolset` |
+| Find assets | First the shared asset library: `find_asset` on the forge-build-reporter server (checked paths with zones, genres and size). Then `SemanticSearchToolset.SemanticSearchToolset` (Search: an empty classFilter finds playsets; SoundWave is filtered out), `EditorToolset.AssetToolset`; add what you place with `add_library_asset` |
+| Fab | `EmporiumToolset.FabLibraryToolset` (search; install free or owned `uefn`, `glb`, `fbx`; never buy) |
+| Make meshes | `geometry_toolset.geometry_ops.GeometryTools`, `EditorToolset.StaticMeshToolset` |
+| Materials | `EditorToolset.MaterialToolset`, `EditorToolset.MaterialInstanceToolset` |
+| Effects | `NiagaraToolsets.*` |
+| Sound | `MetaSoundToolset.MetaSoundAuthoringToolset`, `EditorToolset.SoundWaveToolset` |
+| UI | `UMGEditor.WidgetBlueprintEditorSubsystem`, `VerseFieldsToolset.VerseFieldsToolset`, `MVVMToolset.MVVMToolset`, `WidgetAnimationToolset.WidgetAnimationToolset` |
+| Play-test | `ValkyrieFortniteToolset.SessionToolset` (StartSession, StartGame, PushChanges, GetVerseOutput, GetClientLogEntries, GetGameState), `InputToolset.InputToolset` (ApplyInput), `FortGameplayToolset.FortPlayerToolset` |
+| See it | `SceneCaptureToolset.SceneCaptureToolset` (CaptureGameViewport with UI, CaptureEditorViewport, RecordViewport to MP4), `SemanticSearchToolset.RenderToolset` |
+| Budgets | `ValkyrieFortniteToolset.MemoryCalculationToolset`, `ValkyrieEditor.ValkyrieProjectSize` |
+| Allowed devices' settings | `CreativeDeviceTools.CreativeDeviceSubsystem`; a Verse device's `@editable` fields are on its Script object (ObjectToolset) |
+| Anything else | `editor_toolset.toolsets.python_scripting.PythonScriptingTools` (execute_python; call_tool from Python chains calls) |
+
+Report a tool that fails in a way its schema does not explain with `report_problem` (stage, the tool name, the error,
+what worked instead): the next pack version learns from it.

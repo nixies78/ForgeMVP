@@ -1,4 +1,4 @@
-# Verse and Scene Graph API notes (uefn-pack 0.1.0)
+# Verse and Scene Graph API notes (uefn-pack 0.2.0)
 
 What the API offers for a Forge build, and how sure we are of each line:
 
@@ -183,3 +183,26 @@ damage pipeline left Experimental in 44.00 (health pools now set in Verse: `GetH
 - Release notes 44.00 (5 Dec 2026), 43.10, 43.00: https://dev.epicgames.com/documentation/fortnite/44-00-fortnite-ecosystem-updates-and-release-notes
 - SpatialMath: https://dev.epicgames.com/documentation/en-us/fortnite/verse-api/versedotorg/spatialmath
 - Playspaces: https://dev.epicgames.com/documentation/en-us/fortnite/verse-api/fortnitedotcom/playspaces
+
+## Added in 0.2.0 (14 Dec 2026)
+
+- COMPILED (first build): class methods used inside `if`/`for` conditions need an effect specifier: `GetPlayers`,
+  `ScoreOf`, `StillIn` and `fg_Length` are `<transacts>`. `Sqrt` has `reads`, so `<computes>` fails.
+- COMPILED: a `logic`-returning command with side effects (`M.AddScore(P, Points)?`) cannot sit inside an `if`
+  condition (error 3512, no_rollback). Call it first, then `if (Scored?)`.
+- COMPILED: a file that names `player` needs `using { /Verse.org/Simulation }` (fg_teleport lacked it).
+- EDITOR (tool description, 44.00): to show a mesh on an entity, add the component class Verse generates for that mesh
+  asset (named after the asset, for example `SM_FG_Coin`), not a bare `mesh_component`. CHECK that
+  `GetComponent[mesh_component]` and `GetComponents()` filtered with `mesh_component[C]` find it. Compiled on 44.00 (Bellreach build): entity has no `FindComponents`; use `for (C : Entity.GetComponents(), Mesh := mesh_component[C])`.
+- EDITOR: `AddToSceneFromClass` refuses the Player Spawner; `AddToSceneFromAsset` with
+  `/CRD_PlayerSpawn/ItemDefinitions/PID_Device_PlayerSpawnPad` works. Our Verse device places from `_Verse.Forge-<name>`
+  (the project's Verse path).
+- CHECK: `GetSimulationElapsedTime()` (in /Verse.org/Simulation) for run times (fg_game_manager.RunSeconds).
+- CHECK: persistence: a `class<final><persistable>` and a module-scope `var X:weak_map(player, t) = map{}` keep a
+  player's best time between sessions (fg_game_manager's `fg_saved_best`). Persistence only works in a published or
+  private-version session in some cases: if a launched session forgets, note it, do not fight it.
+- CHECK: `Round[]` on float is failable; `int / int` is a rational and `Floor()` of a rational is an int
+  (fg_FormatSeconds).
+- CHECK: whether a mesh moved with `SetGlobalTransform` every 33 ms carries a standing player (fg_mover_component).
+- CHECK: Scene Graph sound and particle components in 44.00 (AUDIO-FX.md); UMG widgets created from Verse with Verse
+  fields (UI-AND-LOBBY.md); a Verse API for a player's display name (results screen).

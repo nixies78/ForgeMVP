@@ -27,11 +27,27 @@ import { applyRouteToState, routeSummary, connectRoute, RouteEngine as E, RouteD
 import * as V from '../public/js/route/v2-route.js';
 import { buildProDocument } from '../public/js/gdd-pro.js';
 import { proMarkdown } from '../public/js/gdd-markdown.js';
+import { tidyRefs } from '../public/js/look-direction.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
 const PACK_DIR = path.join(root, 'buildloop', 'kit', 'packs', 'uefn');
 const KIT_FILE = path.join(root, 'buildloop', 'kit', 'AGENTS.md');
+const HOOK_FILE = path.join(root, 'buildloop', 'kit', 'hooks', 'forge-report.mjs');
+
+/** Claude Code hooks that report the build automatically (buildloop/kit/hooks/forge-report.mjs). */
+export function hookSettings() {
+  const cmd = (extra = {}) => ({ type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/forge-report.mjs"', ...extra });
+  return { hooks: {
+    SessionStart: [{ hooks: [cmd({ timeout: 20 })] }],
+    UserPromptSubmit: [{ hooks: [cmd({ async: true, timeout: 30 })] }],
+    /* The reporter's own tools, and (1.2.0) the editor and file edits, so the stage can be inferred when the agent forgets. */
+    PostToolUse: [{ matcher: 'mcp__forge-build-reporter__.*|mcp__uefn__.*|Write|Edit|MultiEdit', hooks: [cmd({ async: true, timeout: 30 })] }],
+    PostToolUseFailure: [{ hooks: [cmd({ async: true, timeout: 30 })] }],
+    Stop: [{ hooks: [cmd({ async: true, timeout: 60 })] }],
+    SessionEnd: [{ hooks: [cmd({ timeout: 5 })] }]
+  } };
+}
 
 /** Load the guide's data the way the page does. */
 export async function loadGuide() {
@@ -56,6 +72,11 @@ export function walkPilot({ dataset, arch }, pilot) {
   d.timeAvailable = pilot.timeAvailable || 'a-weekend';
   d.confirmed = { ...(d.confirmed || {}), depth: true };
   d.desc = pilot.description || '';
+  // The look pages (production depth asks them): the pilot's picks, marked as the creator's own.
+  for (const [k, v] of Object.entries(pilot.look || {})) {
+    d[k] = k === 'refs' ? tidyRefs(v) : v;
+    d.confirmed[k] = true;
+  }
   state.gameName = pilot.name;
   d.route = Object.assign(E.newState(), { v2: { answers: {}, pack: null } });
   let a = d.route;
@@ -114,6 +135,9 @@ export function walkPilot({ dataset, arch }, pilot) {
   return { state, walked, defaults };
 }
 
+/** The production documents a pilot brings (support/pilot/<id>/*.md), copied into the kit beside GDD.md. */
+const prodDocs = (pilot) => (pilot.docs && fs.existsSync(path.join(root, pilot.docs)) ? fs.readdirSync(path.join(root, pilot.docs)).filter((x) => x.endsWith('.md')).sort() : []);
+
 const mdList = (xs) => xs.map((x) => `- ${x}`).join('\n');
 const roleHome = (core, id) => (core.roles.find((r) => r.id === id) || {}).uefn || '(not mapped)';
 
@@ -133,6 +157,7 @@ export function techSpec({ arch }, pilot, record, gameId) {
   if (pack) lines.push(`- **Kind of game:** ${pack.name}. ${pack.line}`);
   lines.push(`- **Fortnite setup the guide matched:** ${record.route.type || '(none)'}`);
   if (arc.modules && arc.modules.length) lines.push(`- **Modules:** ${arc.modules.map((id) => (mods.get(id) ? mods.get(id).name : id)).join(', ')}`);
+  if (pilot.docs) lines.push(`- **Production documents (part of this spec):** ${prodDocs(pilot).map((x) => '`' + x + '`').join(', ')}. The level, assets, UI, sound and the quality gate are in those; this file is the code structure.`);
   if (t.buildModules) lines.push(`- **Build only these for now:** ${t.buildModules.join(', ')}. At jam depth most questions are not asked, and their defaults switch on modules this game does not use; leave the rest out and list them in BUILD-NOTES.md.`);
   if (arc.strategies && arc.strategies.length) lines.push(`- **Strategies:** ${arc.strategies.map((s) => (typeof s === 'string' ? s : `${s.id || s.interface}: ${s.pick || s.strategy || ''}`)).join(', ')}`);
   if (arc.guessed && arc.guessed.length) lines.push(`- **Answers that are the guide's best guess:** ${arc.guessed.join(', ')}`);
@@ -187,37 +212,42 @@ You are building **${pilot.name}** in UEFN with Verse and Scene Graph. Read, in 
 
 1. \`uefn-pack/PACK.md\`: how Forge builds in UEFN (rules, layout, stages, the few devices allowed).
 2. \`uefn-pack/API.md\`: the Verse API as far as it is known, with what still needs checking.
-3. \`GDD.md\`: what the game is. \`TECH-SPEC.md\`: how to build it (wins on structure).
-4. The reporting rules below. Pass \`versions: {"pack":"uefn-${packVersion}","core":"<from TECH-SPEC>","questions":"<from TECH-SPEC>","kit":"1.0.0"}\` to \`start_run\`.
+3. \`GDD.md\`: what the game is. \`TECH-SPEC.md\`: how to build it (wins on structure).${prodDocs(pilot).length ? `
+   Then the production documents, which are part of the spec: ${prodDocs(pilot).map((x) => '`' + x + '`').join(', ')}.
+   \`QUALITY-GATE.md\` is what "done" means: the build is not finished until every line in it has its proof.` : ''}
+4. The reporting rules below. **Hooks in this folder start the build for you**: at the start of the session you are
+   told the build code; use it and do not call \`start_run\`. Follow-ups, tool failures, pasted compile errors, new assets
+   and the session's numbers are recorded automatically; your job is the stages (\`log_stage\`), the cause and fix of
+   each problem (\`report_problem\`), asset requests, and \`finish_run\` at the end. If no build code was given, call
+   \`start_run\` yourself and pass \`versions: {"pack":"uefn-${packVersion}","core":"<from TECH-SPEC>","questions":"<from TECH-SPEC>","kit":"1.0.0"}\` to \`start_run\`.
 
 Templates to copy are in \`uefn-pack/templates/\`. Put the Verse files in this UEFN project's Verse folder (Verse
-Explorer shows it; on disk it is usually \`Plugins/<project name>/Content/\` under the project folder: in Verse Explorer,
-right-click the project and choose Show in Explorer to be sure).
+Explorer shows it; on disk it is the project's \`Content\` folder: put them in \`Content/Forge/\`).
 
 ---
 
 `;
 
 function edSteps(pilot, gameId, outDir) {
+  if (prodDocs(pilot).length) return edStepsProduction(pilot, gameId, outDir);
   return `# What Ed does for ${pilot.name}
 
 Everything the agent cannot do itself. About 15 minutes of clicks, then the agent works.
 
-## Once (any pilot)
+## Once (any pilot; already done on Ed's machine on 14 Dec 2026)
 
-1. Connect Claude Code to the build loop, in a terminal (the team code is in \`C:\\VibeCoding\\ForgeMVP\\.local\\buildloop.code\`;
-   paste it where it says, do not put it in chat):
+1. Claude Code connected to the build loop (user scope): \`claude mcp add --scope user --transport http forge-build-reporter <build loop>/mcp --header "Authorization: Bearer <TEAM_CODE>"\`.
+2. The team code copied to \`%USERPROFILE%\\.forge\\buildloop.code\` for the reporting hooks (never into the UEFN project:
+   it syncs to Epic's revision control).
 
-   \`\`\`powershell
-   claude mcp add --scope user --transport http forge-build-reporter ${'https://forge-buildloop-809636313428.us-central1.run.app'}/mcp --header "Authorization: Bearer <TEAM_CODE>"
-   \`\`\`
+Check with \`claude mcp list\` (forge-build-reporter should say connected).
 
 ## For this game
 
 1. Open UEFN (version 44.00 or newer) and make a **new blank project** called \`${pilot.uefnProject || pilot.name.replace(/[^A-Za-z0-9]/g, '')}\`
    from the **Blank** template (not a device-heavy template).
 2. Check **Project > Project Settings > Beta Access > Scene Graph Tools** is on (it usually is).
-3. Copy everything in \`${outDir}\` into the project folder (Documents\\Fortnite Projects\\<project>\\), next to the
+3. Copy everything in (including the hidden \`.claude\` and \`.forge\` folders) \`${outDir}\` into the project folder (Documents\\Fortnite Projects\\<project>\\), next to the
    \`.uefnproject\` file.
 4. Open Claude Code in that project folder (Code tab: open folder) and say:
 
@@ -235,6 +265,47 @@ Everything the agent cannot do itself. About 15 minutes of clicks, then the agen
    It writes \`REVIEW-RESULT.md\`. Send that file back to this project (drop it in the thread), or tell me the folder.
 
 Game ID: \`${gameId || '(not registered yet)'}\`. Builds show up on the build loop's builds page.
+`;
+}
+
+function edStepsProduction(pilot, gameId, outDir) {
+  return `# What Ed does for ${pilot.name} (a production build)
+
+The agent now builds, play-tests, screenshots and records the game itself through the UEFN editor's AI tools. Ed's part
+is the start, a few approvals, and the test with people at the end.
+
+## Before you start
+
+- The build loop and the reporting hooks are already set up on this machine (14 Dec 2026). \`claude mcp list\` should
+  show **forge-build-reporter** and **uefn** connected. The uefn one appears while UEFN is open.
+- Use **Opus** for the build sessions (Claude Code model picker). The first build used Sonnet for 15 minutes; this one
+  is meant to take several sessions.
+
+## Steps
+
+1. Open UEFN (44.00 or newer), sign in with your Epic account (Fab installs need it), and make a **new project** from
+   the **Blank** template called \`${pilot.uefnProject || pilot.name.replace(/[^A-Za-z0-9]/g, '')}\`.
+2. Copy everything in \`${outDir}\` (including the hidden \`.claude\` and \`.forge\` folders) into the new project
+   folder (Documents\\Fortnite Projects\\<project>\\), next to the \`.uefnproject\` file.
+3. Open Claude Code in that folder and say:
+
+   > Read AGENTS.md and build the game to its QUALITY-GATE.md, stage by stage. Play-test and screenshot it yourself
+   > with the UEFN tools. Keep PROGRESS.md up to date. Ask me only for what needs a person.
+
+4. Let it run. It will ask you for:
+   - approving tool calls (Claude Code's permission prompts), unless you allow the uefn and forge-build-reporter tools;
+   - anything outside the rules: a device that is not allowed (for example an Audio Player for music), a paid Fab pack
+     (never bought without you), a choice the spec leaves open.
+5. When a session ends before the gate is done, start a new one in the same folder and say:
+
+   > Read AGENTS.md and PROGRESS.md and carry on.
+
+6. When it says the self-test is done: open \`proof/\` and look at the screenshots and \`full-run.mp4\`. Then launch a
+   session with at least one other person, play two rounds, and fill in \`PLAYTEST.md\`.
+7. Review: a **new** Claude Code session in the folder: \`Follow uefn-pack/REVIEW.md\`. It writes \`REVIEW-RESULT.md\`.
+   Send that file back to this project (drop it in the thread).
+
+Game ID: \`${gameId || '(not registered yet)'}\`. Everything the build does shows on the live builds panel.
 `;
 }
 
@@ -290,6 +361,13 @@ ${sum.md.replace(/^# .*\n/, '')}
   fs.writeFileSync(path.join(dir, 'PLAYTEST.md'), PLAYTEST(pilot));
   fs.writeFileSync(path.join(dir, 'ED-STEPS.md'), edSteps(pilot, id, dir));
   copyDir(PACK_DIR, path.join(dir, 'uefn-pack'));
+  for (const x of prodDocs(pilot)) fs.copyFileSync(path.join(root, pilot.docs, x), path.join(dir, x));
+  fs.mkdirSync(path.join(dir, '.claude', 'hooks'), { recursive: true });
+  fs.copyFileSync(HOOK_FILE, path.join(dir, '.claude', 'hooks', 'forge-report.mjs'));
+  fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify(hookSettings(), null, 2));
+  fs.mkdirSync(path.join(dir, '.forge'), { recursive: true });
+  const arcV = V.architectureOf(guide.arch, record.route) || {};
+  fs.writeFileSync(path.join(dir, '.forge', 'config.json'), JSON.stringify({ mcp_url: mcpUrl, game_id: id, game_name: pilot.name, engine: 'uefn', versions: { pack: `uefn-${packVersion}`, core: arcV.model || '', questions: arcV.questions || '', kit: '1.1.0' } }, null, 2));
   fs.copyFileSync(path.join(PACK_DIR, 'REVIEW.md'), path.join(dir, 'REVIEW.md'));
   const game = { id: pilot.id, name: pilot.name, game_id: id, engine: 'uefn', pack: `uefn-${packVersion}`, made: new Date().toISOString(), walked, defaults, record };
   fs.writeFileSync(path.join(dir, 'game.json'), JSON.stringify(game, null, 2));

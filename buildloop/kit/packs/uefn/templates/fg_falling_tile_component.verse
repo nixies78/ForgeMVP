@@ -1,4 +1,4 @@
-# fg_falling_tile_component - a floor tile that shakes, then drops away, when a player stands on it (uefn-pack 0.1.0).
+# fg_falling_tile_component - a floor tile that shakes, then drops away, when a player stands on it (uefn-pack 0.2.0).
 # Put it on a tile prefab with a mesh_component (one 512 x 512 Fortnite floor tile by default). The tile is back at the
 # start of every round. Pairs with the game manager's LastStanding rule (falling below OutBelowHeight is out).
 

@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Runs side by side</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --good: #3c9a5f; --bad: #d9534f; --bar: #6b8fd6; --muted: #8889; }
+  body { font: 14px/1.45 system-ui, "Segoe UI", sans-serif; margin: 1.2rem; }
+  h1 { font-size: 1.3rem; margin: .4rem 0; }
+  nav a { margin-right: .8rem; }
+  .bar { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; align-items: center; margin: .5rem 0 1rem; }
+  input, select, button { font: inherit; padding: .25rem .4rem; }
+  .wrap { overflow-x: auto; }
+  table { border-collapse: collapse; }
+  th, td { padding: .3rem .6rem; border-bottom: 1px solid var(--line); text-align: right; vertical-align: top; max-width: 15rem; }
+  td.txt { font-size: 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; position: sticky; left: 0; background: Canvas; z-index: 1; min-width: 14rem; }
+  thead th { vertical-align: bottom; text-align: right; }
+  tr.sec td { text-align: left; font-weight: 600; padding-top: 1rem; border-bottom: 2px solid var(--line); }
+  td.best { color: var(--good); font-weight: 600; }
+  td.worst { color: var(--bad); }
+  td.none { color: var(--muted); }
+  .b { display: block; height: 4px; background: var(--bar); border-radius: 2px; margin-top: 2px; margin-left: auto; opacity: .75; }
+  .code { font-family: ui-monospace, monospace; font-size: 12px; }
+  .muted { color: var(--muted); }
+  .note { max-width: 60rem; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<nav><a href="builds.html">Builds</a><a href="runs.html"><b>Runs side by side</b></a><a href="upgrades.html">Upgrades log</a><a href="library.html">Asset library</a></nav>
+<h1>Runs side by side</h1>
+<p class="muted note">One column per build, newest first. Green is the best value in a row and red the worst. A dash means the run did not record it:
+scores come from <code>record_review</code> (the self-review, a fresh-session review or yours), time by activity from the reporting hooks (1.2.0 and later).</p>
+<form id="gate" hidden><label>Code <input id="code" type="password" autocomplete="off"></label> <button>Show</button></form>
+<div class="bar" id="controls" hidden>
+  <label>Game <select id="game"><option value="">All games</option></select></label>
+  <label><input type="checkbox" id="hideTests" checked> Hide test builds</label>
+  <label>Runs <select id="max"><option>6</option><option selected>10</option><option>20</option></select></label>
+</div>
+<p id="msg" role="status">Loading...</p>
+<div class="wrap"><table id="t" hidden><thead id="head"></thead><tbody id="body"></tbody></table></div>
+<script>
+const $ = (id) => document.getElementById(id);
+let BUILDS = [];
+
+async function api(p) {
+  const code = localStorage.getItem('buildloop.code') || '';
+  return fetch(p, { headers: code ? { Authorization: `Bearer ${code}` } : {}, cache: 'no-store' });
+}
+
+/** The numbers one build contributes to the table. */
+function facts(b) {
+  const mRow = b.problems.find((p) => p.stage === 'metrics');
+  let m = null; try { m = mRow ? JSON.parse(mRow.cause) : null; } catch { m = null; }
+  const real = b.problems.filter((p) => p.stage !== 'metrics');
+  const auto = (word) => real.filter((p) => (p.cause || '').startsWith(word)).length;
+  const agent = real.filter((p) => !/recorded automatically/.test(p.cause || ''));
+  const rv = [...(b.reviews || [])].reverse();
+  const gate = rv.find((r) => r.gate_total);
+  const overall = rv.find((r) => r.overall !== null && r.overall !== undefined);
+  const scores = {};
+  for (const r of b.reviews || []) Object.assign(scores, r.scores || {});
+  const stages = {};
+  for (const s of b.stages) if (s.minutes !== null) stages[s.name] = (stages[s.name] || 0) + s.minutes;
+  const act = (m && m.activity_minutes) || null;
+  const working = m && m.working_seconds !== undefined ? Math.round(m.working_seconds / 60) : null;
+  return {
+    b, m, scores, stages, act,
+    gatePct: gate ? Math.round((100 * gate.gate_passed) / gate.gate_total) : null,
+    gateText: gate ? `${gate.gate_passed}/${gate.gate_total}${gate.gate_skipped ? `, ${gate.gate_skipped} skipped` : ''}` : null,
+    overall: overall ? overall.overall : null,
+    reviewer: rv.length ? rv.map((r) => `${r.kind}${r.reviewer ? `: ${r.reviewer}` : ''}`).join('; ') : null,
+    minutes: b.minutes, working, waiting: m && m.waiting_seconds !== undefined ? Math.round(m.waiting_seconds / 60) : null,
+    testingShare: act && working ? Math.round((100 * (act.testing || 0)) / working) : null,
+    agentProblems: agent.length, minutesLost: agent.reduce((n, p) => n + (p.minutes_lost || 0), 0) || null,
+    toolFailures: auto('tool-failure'), followUps: auto('follow-up'), compileErrors: auto('compile-error'),
+    upgrades: new Set(real.flatMap((p) => p.upgrades || [])).size,
+    libAssets: Math.max(b.library_assets || 0, (m && m.library_assets_in_level) || 0) || (m ? m.assets_recorded || 0 : null),
+    actors: m ? m.actors_placed ?? null : null,
+    tokensOut: m && m.tokens ? m.tokens.output : null,
+    prompts: m ? m.prompts : null
+  };
+}
+
+function render() {
+  const game = $('game').value;
+  const hide = $('hideTests').checked;
+  const max = Number($('max').value);
+  const runs = BUILDS.filter((b) => (!game || b.game_id === game) && (!hide || !/^zz test/i.test(b.game || ''))).slice(0, max).map(facts);
+  if (!runs.length) { $('t').hidden = true; $('msg').textContent = 'No runs match.'; return; }
+  const head = document.createElement('tr');
+  head.append(Object.assign(document.createElement('th'), { textContent: '' }));
+  for (const r of runs) {
+    const th = document.createElement('th');
+    th.innerHTML = '';
+    const name = document.createElement('div'); name.textContent = `${r.b.game || r.b.game_id}${r.b.revision_no ? ` rev ${r.b.revision_no}` : ''}`;
+    const code = document.createElement('div'); code.className = 'code muted'; code.textContent = r.b.build_code;
+    const when = document.createElement('div'); when.className = 'muted'; when.textContent = r.b.started_at.slice(0, 10);
+    th.append(name, code, when); head.append(th);
+  }
+  $('head').replaceChildren(head);
+  const body = $('body'); body.replaceChildren();
+  const section = (title) => { const tr = document.createElement('tr'); tr.className = 'sec'; const td = document.createElement('td'); td.colSpan = runs.length + 1; td.textContent = title; tr.append(td); body.append(tr); };
+  /** A row: label, value per run, and which way is better ('high', 'low' or null), and whether to draw bars. */
+  const row = (label, get, { better = null, bars = false, fmt = (v) => v, hint = '', always = false } = {}) => {
+    const vals = runs.map((r) => { const v = get(r); return v === undefined || v === '' ? null : v; });
+    if (vals.every((v) => v === null) && !always) return;
+    const nums = vals.filter((v) => typeof v === 'number');
+    const hi = nums.length ? Math.max(...nums) : 0; const lo = nums.length ? Math.min(...nums) : 0;
+    const tr = document.createElement('tr');
+    const l = document.createElement('td'); l.textContent = label; if (hint) l.title = hint; tr.append(l);
+    vals.forEach((v) => {
+      const td = document.createElement('td');
+      if (v === null) { td.textContent = '—'; td.className = 'none'; td.title = 'not recorded'; }
+      else {
+        td.textContent = fmt(v);
+        if (typeof v === 'string' && v.length > 24) td.classList.add('txt');
+        if (typeof v === 'number' && better && nums.length > 1 && hi !== lo) {
+          if (v === (better === 'high' ? hi : lo)) td.classList.add('best');
+          if (v === (better === 'high' ? lo : hi)) td.classList.add('worst');
+        }
+        if (bars && typeof v === 'number' && hi > 0) { const s = document.createElement('span'); s.className = 'b'; s.style.width = `${Math.max(2, Math.round((60 * v) / hi))}px`; td.append(s); }
+      }
+      tr.append(td);
+    });
+    body.append(tr);
+  };
+
+  section('Run');
+  row('Model', (r) => (r.m && r.m.models ? Object.entries(r.m.models).sort((a, b) => b[1] - a[1])[0][0] : r.b.model));
+  row('Harness', (r) => r.b.harness);
+  row('Outcome', (r) => (r.b.status === 'running' ? 'running' : r.b.outcome));
+  row('Versions', (r) => Object.entries(r.b.versions || {}).filter(([k]) => ['pack', 'core', 'kit', 'hooks', 'tools'].includes(k)).map(([k, v]) => `${k} ${v}`).join(', '));
+
+  section('Rating');
+  row('Quality gate', (r) => r.gatePct, { better: 'high', fmt: (v) => `${v}%`, hint: 'Quality-gate lines ticked with proof, from record_review.', always: true });
+  row('  lines ticked', (r) => r.gateText);
+  const names = [...new Set(runs.flatMap((r) => Object.keys(r.scores)))].sort();
+  for (const n of names) row(`Benchmark: ${n}`, (r) => (r.scores[n] ?? null), { better: 'high', fmt: (v) => `${v}/10` });
+  row('Overall (review)', (r) => r.overall, { better: 'high', fmt: (v) => `${v}/10`, always: true });
+  row('Your rating', (r) => r.b.rating, { better: 'high', fmt: (v) => `${v}/5`, hint: 'From the feedback link.', always: true });
+  row('Reviewed by', (r) => r.reviewer);
+
+  section('Time (minutes)');
+  row('Whole run', (r) => r.minutes, { better: 'low', bars: true });
+  row('Working', (r) => r.working, { better: 'low', bars: true });
+  row('Waiting for you', (r) => r.waiting, { better: 'low', bars: true });
+  row('Testing share of working time', (r) => r.testingShare, { better: 'low', fmt: (v) => `${v}%`, always: true, hint: 'From hooks 1.2.0 on.' });
+  const acts = [...new Set(runs.flatMap((r) => Object.keys(r.act || {})))].sort((a, b) => runs.reduce((n, r) => n + ((r.act || {})[b] || 0), 0) - runs.reduce((n, r) => n + ((r.act || {})[a] || 0), 0));
+  for (const a of acts) row(`  ${a}`, (r) => (r.act ? r.act[a] ?? 0 : null), { better: 'low', bars: true, hint: 'From the transcript: time after each tool call, by what the call was for.' });
+  const stageNames = [...new Set(runs.flatMap((r) => Object.keys(r.stages)))];
+  for (const s of stageNames) row(`Stage: ${s}`, (r) => (r.stages[s] ?? null), { better: 'low', bars: true });
+
+  section('Problems');
+  row('Reported by the agent', (r) => r.agentProblems, { better: 'low' });
+  row('  minutes lost (agent estimate)', (r) => r.minutesLost, { better: 'low', bars: true });
+  row('Failed tool calls', (r) => r.toolFailures, { better: 'low' });
+  row('Follow-ups from you', (r) => r.followUps, { better: 'low' });
+  row('Compile errors pasted', (r) => r.compileErrors, { better: 'low' });
+  row('Linked to upgrades', (r) => r.upgrades);
+
+  section('Assets and size');
+  row('Library assets used', (r) => r.libAssets, { better: 'high' });
+  row('Actors placed', (r) => r.actors);
+  row('Messages from you', (r) => r.prompts, { better: 'low' });
+  row('Output tokens', (r) => r.tokensOut, { better: 'low', fmt: (v) => v.toLocaleString() });
+
+  $('t').hidden = false;
+  $('msg').textContent = `${runs.length} of ${BUILDS.length} builds.`;
+}
+
+async function load() {
+  const res = await api('api/builds');
+  if (res.status === 401 || res.status === 503) { $('gate').hidden = false; $('msg').textContent = 'Enter the team code.'; return; }
+  if (!res.ok) { $('msg').textContent = 'Could not load the builds.'; return; }
+  BUILDS = (await res.json()).builds;
+  $('gate').hidden = true; $('controls').hidden = false;
+  const games = new Map(BUILDS.map((b) => [b.game_id, b.game || b.game_id]));
+  $('game').replaceChildren(new Option('All games', ''), ...[...games].map(([id, n]) => new Option(n, id)));
+  render();
+}
+$('gate').addEventListener('submit', (e) => { e.preventDefault(); localStorage.setItem('buildloop.code', $('code').value.trim()); load(); });
+for (const id of ['game', 'hideTests', 'max']) $(id).addEventListener('change', render);
+load();
+</script>
+</body>
+</html>

@@ -32,7 +32,7 @@ const args = process.argv.slice(2);
 const files = args.filter((x) => !x.startsWith('--'));
 if (args.includes('--pack-change')) {
   const pack = JSON.parse(fs.readFileSync(path.join(root, 'buildloop', 'kit', 'packs', 'uefn', 'pack.json'), 'utf8'));
-  await post('/api/changes', { component: 'uefn-pack', version: pack.version, summary: `UEFN engine pack ${pack.version}: Verse on Scene Graph. ${pack.checkedAgainst}. Templates not yet compiled.` });
+  await post('/api/changes', { component: 'uefn-pack', version: pack.version, summary: `UEFN engine pack ${pack.version}: Verse on Scene Graph. ${pack.checkedAgainst}. ${pack.note || ""}` });
   console.log(`Recorded uefn-pack ${pack.version} in the change log.`);
 }
 for (const file of files) {

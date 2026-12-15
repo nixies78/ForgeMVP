@@ -1,4 +1,4 @@
-# fg_bootstrap_device - the one Verse device a Forge build places (uefn-pack 0.1.0).
+# fg_bootstrap_device - the one Verse device a Forge build places (uefn-pack 0.2.0).
 # It exists because a Scene Graph component has no documented way to reach the playspace (the players).
 # Place it once in the level. It finds the game manager entity and hands it the playspace; nothing else.
 

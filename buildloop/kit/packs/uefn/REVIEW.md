@@ -1,4 +1,4 @@
-# Reviewing a Forge UEFN build (uefn-pack 0.1.0)
+# Reviewing a Forge UEFN build (uefn-pack 0.2.0)
 
 Run this in a **fresh** agent session in the game's project folder, after the build session has called `finish_run`.
 Do not review your own build in the same session: a reviewer that remembers writing the code checks what it meant, not
@@ -9,9 +9,10 @@ what is there.
 1. `GDD.md` and `TECH-SPEC.md` (what was asked).
 2. `BUILD-NOTES.md` (what the builder says it did).
 3. Every `.verse` file the build wrote (in the project's Verse folder; skip `Assets.digest.verse`, it is generated).
-4. `PLAYTEST.md` if the person filled it in (what actually happened in a play session). If there is none, say the review
+4. `QUALITY-GATE.md`, `PROGRESS.md` and the `proof/` folder, if there are any (production builds).
+5. `PLAYTEST.md` if the person filled it in (what actually happened in a play session). If there is none, say the review
    is from the code only.
-5. The pack: `uefn-pack/PACK.md` and `uefn-pack/API.md`.
+6. The pack: `uefn-pack/PACK.md` and `uefn-pack/API.md`.
 
 ## What to judge
 
@@ -27,6 +28,10 @@ Score each from 0 to 10 and give the reasons in one or two lines each:
 - **Will it run.** Read for faults: failable calls outside `if`, loops with no `Sleep`, events awaited that are never
   signalled, round state not reset between rounds, players who join or leave mid-round, a win that can fire twice.
 - **Playtest** (only with `PLAYTEST.md`): did the person's session match the GDD?
+- **Production** (only when the kit has `QUALITY-GATE.md`): open every proof file it names (screenshots, recordings,
+  log extracts in `proof/`). For each line say proved, claimed without proof, or not met. Look at the screenshots
+  against `ART-DIRECTION.md` yourself: grey surfaces, unreadable traps, a missing bell, dark areas. A line ticked
+  without proof counts as not met.
 
 Then list:
 
@@ -43,9 +48,9 @@ Write `REVIEW-RESULT.md` in the project folder, ending with this block filled in
 {
   "build_code": "FB-........",
   "game_id": "G-........",
-  "pack": "uefn-0.1.0",
+  "pack": "uefn-0.2.0",
   "reviewer_model": "",
-  "scores": { "design_fit": 0, "architecture_fit": 0, "engine_approach": 0, "will_it_run": 0, "playtest": null },
+  "scores": { "design_fit": 0, "architecture_fit": 0, "engine_approach": 0, "will_it_run": 0, "playtest": null, "production": null },
   "defects": 0,
   "pack_corrections": 0,
   "gdd_gaps": 0

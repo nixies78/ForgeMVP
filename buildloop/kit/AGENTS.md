@@ -20,10 +20,18 @@ For Claude Code: `claude mcp add --transport http forge-build-reporter {{MCP_URL
 ## What you must do
 
 1. **At the start of the session** call `start_run` with the game ID above (if it says none yet, pass `game_name` with the game name above instead), the engine, the engine version, your model, and the versions of the documents you were given (`versions`: for example `{"template":"...","pack":"...","core":"..."}`). Keep the `build_code` it returns and use it in every other call. If you are carrying on an earlier build, say what you are changing and why in `change_reason`.
-2. **Before each stage** (for example setup, blockout, gameplay, ui, polish, publish) call `log_stage` with `status: "start"`, and again with `done` or `failed` when it ends.
-3. **Every time something goes wrong** call `report_problem` with the error, the cause, the fix that worked and about how many minutes it cost. Report quick fixes too; they show which instructions are unclear.
-4. **Before asking for or making an asset** call `find_asset`. If nothing fits, call `request_asset` with a kind, a description and a few lowercase tags.
-5. **At the end** call `finish_run` with `shipped`, `partial` or `abandoned`, and two or three sentences on what was built. **Give the `feedback_url` it returns to the person you built the game for.**
+2. **Read the upgrades log** once: `list_upgrades`. Accepted and done upgrades are lessons from earlier builds; follow them.
+3. **Before each stage** (setup, blockout, gameplay, ui, audio, test, polish, publish) call `log_stage` with `status: "start"`, and again with `done` or `failed` when it ends. Log the start, not only the end: stage times are how runs are compared.
+4. **Every time something goes wrong** call `report_problem` with the error, the cause, the fix that worked and about how many minutes it cost. Report quick fixes too; they show which instructions are unclear. If a change to the pack, templates, kit, tools or process would have prevented it, add `suggested_upgrade` (one line) and `suggested_solution`, or `upgrade_id` for one already in the log.
+5. **Propose upgrades as you go** with `suggest_upgrade` whenever something costs a lot of time or quality (testing, level layout, editor limits, waiting): title, area, the problem with numbers, the solution, the expected gain and the effort (s, m, l).
+6. **Assets come from the shared asset library first.** Before searching the editor, asking for or making an asset, call `find_asset` with your `build_code` and what you need (tags, a few words, and the `zone` or `genre` where it fits). Library results are asset paths you can place straight away.
+   - Placed one: call `report_library_asset` with `used` (add `size_m` or `memory_kb` in `details` if you measured them). If the result said `stale: true`, that also re-checks it for your engine version.
+   - A path no longer exists or loads wrong: `report_library_asset` with `missing` or `broken`. Wrong tags or size: `wrong-info`, with the right ones in `details`.
+   - Found something new in the editor and placed it: `add_library_asset` with its path, kind, a one-line title, tags, zones, genres, size and `placed: true`. That is how the next build finds it.
+   - When the game is done, score the assets that set the look with `report_library_asset` `looks` (1 to 5).
+   - Nothing fits anywhere: call `request_asset` with a kind, a description and a few lowercase tags.
+7. **Rate the run** before you finish: run the self-review (REVIEW.md, JUDGE-AGAINST.md where there is one) and call `record_review` with the quality-gate lines ticked (`gate_passed`), the total (`gate_total`), the ones skipped (`gate_skipped`), the benchmark scores (0 to 10 each) and an overall mark. A run with no review cannot be compared with the others.
+8. **At the end** call `finish_run` with `shipped`, `partial` or `abandoned`, and two or three sentences on what was built. **Give the `feedback_url` it returns to the person you built the game for.**
 
 ## Rules
 

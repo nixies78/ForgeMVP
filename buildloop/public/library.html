@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asset library</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.45 system-ui, "Segoe UI", sans-serif; margin: 1.5rem; }
+  h1 { font-size: 1.3rem; }
+  nav a { margin-right: 1rem; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #8884; vertical-align: top; }
+  td.path { font: 12px ui-monospace, Consolas, monospace; word-break: break-all; max-width: 28rem; }
+  .wrap { overflow-x: auto; }
+  input, select, button { font: inherit; padding: .3rem; }
+  .filters { display: flex; flex-wrap: wrap; gap: .6rem; margin: .8rem 0; align-items: end; }
+  .filters label { display: grid; font-size: 13px; }
+  .s-verified { color: #2a8a3e; } .s-flagged { color: #b57600; } .s-broken, .s-retired { color: #c0392b; } .s-unverified { color: #777; }
+  .stale { color: #b57600; font-size: 12px; }
+  details summary { cursor: pointer; }
+  .edit { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<nav><a href="builds.html">Builds</a><a href="runs.html">Runs side by side</a><a href="upgrades.html">Upgrades log</a><a href="library.html">Asset library</a></nav>
+<h1>Asset library</h1>
+<p>Assets builds can place without searching: path, tags, where they fit, and the engine version each was last seen working on.
+Builds add and report entries themselves; use this page to look, retire an entry or correct it.</p>
+<form id="gate"><label>Code <input id="code" type="password" autocomplete="off"></label> <button>Show</button></form>
+<p id="msg" role="status"></p>
+<div id="main" hidden>
+  <div class="filters">
+    <label>Search <input id="q" placeholder="words, tags or path"></label>
+    <label>Status <select id="status"><option value="">working (not broken or retired)</option><option>verified</option><option>unverified</option><option>flagged</option><option>broken</option><option>retired</option><option value="*">everything</option></select></label>
+    <label>Theme <select id="theme"><option value="">any</option></select></label>
+    <label>Not yet checked on version <input id="ver" size="8" placeholder="e.g. 45.00"></label>
+  </div>
+  <div class="wrap"><table>
+    <thead><tr><th>Status</th><th>Theme</th><th>Kind</th><th>What it is</th><th>Path</th><th>Fits</th><th>Size</th><th>Checked on</th><th>Uses</th><th>Look</th><th>Flags</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let code = '';
+  let entries = [];
+  const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = String(text); if (cls) e.className = cls; return e; };
+  const api = (p, opts = {}) => fetch(p, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${code}` } });
+
+  async function load(c) {
+    code = c;
+    $('msg').textContent = 'Loading...';
+    const ver = $('ver').value.trim();
+    const res = await api(`api/library${ver ? `?stale_for=${encodeURIComponent(ver)}` : ''}`);
+    if (!res.ok) { $('msg').textContent = res.status === 401 ? 'That code was not accepted.' : 'Could not load the library.'; return; }
+    entries = (await res.json()).entries;
+    localStorage.setItem('buildloop.code', code);
+    const themes = [...new Set(entries.map((e) => e.theme).filter(Boolean))].sort();
+    const keep = $('theme').value;
+    $('theme').replaceChildren(el('option', 'any'), ...themes.map((t) => el('option', t)));
+    $('theme').options[0].value = '';
+    $('theme').value = keep;
+    $('main').hidden = false;
+    draw();
+  }
+
+  function draw() {
+    const q = $('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const st = $('status').value;
+    const th = $('theme').value;
+    const shown = entries.filter((e) => (st === '*' ? true : st ? e.status === st : !['broken', 'retired'].includes(e.status)))
+      .filter((e) => !th || e.theme === th)
+      .filter((e) => q.every((w) => `${e.title} ${e.path} ${e.tags.join(' ')} ${e.zones.join(' ')} ${e.genres.join(' ')} ${e.kind}`.toLowerCase().includes(w)));
+    const rows = $('rows'); rows.replaceChildren();
+    for (const e of shown) {
+      const tr = document.createElement('tr');
+      tr.append(el('td', e.status, `s-${e.status}`), el('td', e.theme), el('td', e.kind));
+      const what = el('td');
+      const d = document.createElement('details');
+      d.append(el('summary', e.title || '(no caption)'));
+      d.append(el('div', `Tags: ${e.tags.join(', ') || '-'}`));
+      if (e.notes) d.append(el('div', `Notes: ${e.notes}`));
+      if (e.licence) d.append(el('div', `Licence: ${e.licence}`));
+      if (e.replaced_by) d.append(el('div', `Use instead: ${e.replaced_by}`));
+      d.append(el('div', `Source: ${e.source}${e.added_by_build ? `, added by build ${e.added_by_build}` : ''}`));
+      const hist = el('div');
+      d.append(hist);
+      d.append(editor(e));
+      d.addEventListener('toggle', async () => {
+        if (!d.open || hist.dataset.done) return;
+        const r = await api(`api/library/history?path=${encodeURIComponent(e.path)}`);
+        if (!r.ok) return;
+        hist.dataset.done = '1';
+        hist.replaceChildren(el('strong', 'History'), ...(await r.json()).events.map((h) => el('div', `${h.at.slice(0, 16).replace('T', ' ')} ${h.event}${h.engine_version ? ` on ${h.engine_version}` : ''}${h.score ? ` (${h.score}/5)` : ''}${h.build_code ? ` by ${h.build_code}` : ''}${h.note ? `: ${h.note}` : ''}`)));
+      });
+      what.append(d);
+      tr.append(what, el('td', e.path, 'path'), el('td', [...e.zones, ...e.genres].join(', ')),
+        el('td', e.size_m ? `${e.size || ''} ${e.size_m.x}x${e.size_m.y}x${e.size_m.z} m` : e.size), el('td'), el('td', e.uses), el('td', e.score), el('td', e.flags));
+      const chk = tr.children[7];
+      chk.textContent = e.checked_on || '-';
+      if (e.stale) chk.append(el('div', 'not checked on this version', 'stale'));
+      rows.append(tr);
+    }
+    $('msg').textContent = `${shown.length} of ${entries.length} entries.`;
+  }
+
+  /** A person's decision: status, replacement, notes. */
+  function editor(e) {
+    const box = el('form', null, 'edit');
+    const st = el('select');
+    for (const s of ['verified', 'unverified', 'flagged', 'broken', 'retired']) st.append(el('option', s));
+    st.value = e.status;
+    const ver = Object.assign(el('input'), { placeholder: 'checked on (version)', size: 10 });
+    const rep = Object.assign(el('input'), { placeholder: 'use instead (path)', size: 30, value: e.replaced_by || '' });
+    const note = Object.assign(el('input'), { placeholder: 'why', size: 24 });
+    const btn = el('button', 'Save');
+    box.append(st, ver, rep, note, btn);
+    box.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const body = { path: e.path, status: st.value, note: note.value.trim() || undefined, replaced_by: rep.value.trim() || null };
+      if (ver.value.trim()) body.engine_version = ver.value.trim();
+      const r = await api('api/library/review', { method: 'POST', body: JSON.stringify(body) });
+      btn.textContent = r.ok ? 'Saved' : 'Not saved';
+      if (r.ok) setTimeout(() => load(code), 400);
+    });
+    return box;
+  }
+
+  $('gate').addEventListener('submit', (e) => { e.preventDefault(); load($('code').value.trim()); });
+  for (const id of ['q', 'status', 'theme']) $(id).addEventListener('input', draw);
+  $('ver').addEventListener('change', () => load(code));
+  const saved = localStorage.getItem('buildloop.code'); if (saved) load(saved);
+</script>
+</body>
+</html>

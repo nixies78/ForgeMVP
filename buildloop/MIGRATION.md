@@ -57,6 +57,53 @@ pilot, run the migration and one full build against a real database.
 Anything that must change in the new environment is a setting, not code: the connection string, the team codes, the public
 address, and (later) the storage location.
 
+## Asset library (tools 1.1.0, 14 Dec 2026)
+
+Adds `migrations/002_asset_library.sql` (tables `library_assets`, `library_events`), two MCP tools (`add_library_asset`,
+`report_library_asset`), a wider `find_asset`, the team-gated `/api/library*` routes and the `/library.html` page. How the
+library works and how to keep it up: `support/assets/README.md`.
+
+To put it live on the pilot:
+
+1. From the repository root, on a machine with gcloud signed in to the pilot project:
+   `gcloud run deploy forge-buildloop --source buildloop/ --region us-central1` (the service keeps its settings and secrets).
+   `BUILDLOOP_AUTO_MIGRATE=1` applies 002 when the new revision starts. Cloud Run moves traffic once the new revision is
+   healthy, so a build that is reporting at the time loses nothing: the six existing tools keep their names and arguments,
+   and a session made on the old revision still works (only its harness name is not remembered).
+2. Check: `/health` shows `"tools":"1.1.0","library":"1.0.0"`.
+3. Load the seed: `node tools/asset-library.mjs import`, then `node tools/asset-library.mjs stats` (43 entries, 37 verified).
+4. Record it: `/api/changes` with component `tools`, version `1.1.0` (and `kit` `1.1.0`), so builds after it can be told apart.
+
+Moving hosts: the library tables are in the export and import order, after the build tables.
+
+## Upgrades log, run reviews and the view code (tools 1.2.0, kit 1.2.0, hooks 1.2.0, 15 Dec 2026)
+
+Adds `migrations/003_upgrades_and_reviews.sql` (tables `upgrades`, `reviews`), three MCP tools (`list_upgrades`,
+`suggest_upgrade`, `record_review`), `report_problem` arguments that link a problem to an upgrade, the `/api/upgrades*`
+routes, and two pages: `/runs.html` (runs side by side: rating, time by activity, problems, assets) and `/upgrades.html`.
+A stage logged only as `done` is now timed from the end of the stage before. The reporting hooks (1.2.0, copied into each
+game by `tools/pilot-kit.mjs`) infer stages from the editor calls, record library assets placed in the level, and add
+minutes by activity to the session metrics.
+
+**The view code.** `BUILDLOOP_VIEW_CODES` (comma separated, any length) opens the pages' data: reading builds, the
+library and the upgrades log, and adding to or updating the log. It does not open `/mcp`, imports or registrations, which
+keep the team code. It is a low-security shared code by choice (the data is not private); wrong codes are still slowed
+down. Set it on the service, never in the repository.
+
+To put it live on the pilot (with the 1.1.0 asset library, if that is not live yet: the same deploy does both):
+
+1. From the repository root, on a machine with gcloud signed in to the pilot project:
+   `gcloud run deploy forge-buildloop --source buildloop/ --region us-central1 --update-env-vars BUILDLOOP_VIEW_CODES=<the code>`
+   (`BUILDLOOP_AUTO_MIGRATE=1` applies 002 and 003 when the new revision starts; the existing tools keep their names
+   and arguments).
+2. Check: `/health` shows `"tools":"1.2.0"`.
+3. Load the starting upgrades: `node tools/upgrades.mjs import`, then `node tools/upgrades.mjs list` (26 entries).
+4. Record it: `/api/changes` with component `tools`, version `1.2.0` (and `kit` `1.2.0`).
+5. Copy `buildloop/kit/hooks/forge-report.mjs` into any game folder made before this (`.claude/hooks/`), and widen its
+   PostToolUse matcher to `mcp__forge-build-reporter__.*|mcp__uefn__.*|Write|Edit|MultiEdit`; new kits have both.
+
+Until then, `node tools/build-watch.mjs` serves both pages locally (no code asked), showing the seed in place of the log.
+
 ## What is not decided yet
 
 - Where asset files will live (the `storage_uri` interface is ready; no storage code is written).

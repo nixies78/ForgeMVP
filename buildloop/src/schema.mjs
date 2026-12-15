@@ -19,5 +19,20 @@ export const TABLES = {
   },
   asset_requests: { pk: 'id', cols: ['id', 'build_code', 'asset_id', 'raw_text', 'tags', 'created_at'], json: ['tags'] },
   feedback: { pk: 'build_code', cols: ['build_code', 'rating', 'went_wrong', 'would_change', 'keep_going', 'created_at'], json: [] },
-  change_log: { pk: 'id', cols: ['id', 'component', 'version', 'summary', 'created_at'], json: [] }
+  change_log: { pk: 'id', cols: ['id', 'component', 'version', 'summary', 'created_at'], json: [] },
+  /* 002_asset_library.sql */
+  library_assets: {
+    pk: 'lib_id',
+    cols: ['lib_id', 'engine', 'path', 'source', 'licence', 'kind', 'theme', 'title', 'tags', 'zones', 'genres', 'size', 'size_m', 'memory_kb', 'thumbnail_uri', 'notes',
+      'status', 'verified_version', 'verified_at', 'last_problem_version', 'replaced_by', 'use_count', 'flag_count', 'score_sum', 'score_n', 'added_by_build', 'created_at', 'updated_at'],
+    json: ['tags', 'zones', 'genres', 'size_m']
+  },
+  library_events: { pk: 'id', cols: ['id', 'lib_id', 'build_code', 'event', 'engine_version', 'score', 'note', 'created_at'], json: [] },
+  /* 003_upgrades_and_reviews.sql */
+  upgrades: {
+    pk: 'upgrade_id',
+    cols: ['upgrade_id', 'area', 'title', 'problem', 'solution', 'status', 'expected_gain', 'effort', 'priority', 'build_codes', 'problem_ids', 'history', 'proposed_by', 'created_at', 'updated_at'],
+    json: ['build_codes', 'problem_ids', 'history']
+  },
+  reviews: { pk: 'id', cols: ['id', 'build_code', 'kind', 'reviewer', 'gate_passed', 'gate_total', 'gate_skipped', 'scores', 'overall', 'note', 'created_at'], json: ['scores'] }
 };
