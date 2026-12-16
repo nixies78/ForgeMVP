@@ -29,6 +29,7 @@ import { coverArt } from './gdd-pro-art.js';
 import { technicalBreakdown, scaleOf, SCALE, levelCount } from './gdd-pro-tech.js';
 import { buildMockups, widgetRows } from './gdd-mockups.js';
 import { purposeOf, timelineOf, depthOf, depthFor, dropsSection } from './project-scope.js';
+import { normalizePlan, planIsAnswered, describePlan, HOW, FALLBACK_LINE, BASES, SOURCES } from './assets-plan.js';
 import { coverPiece, chooseCover, toneColours } from './gdd-covers.js';
 
 const clip = (s, n) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, n);
@@ -181,7 +182,8 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
   /* ================= 6. Team, timeline, assets ================= */
   const teamLabel = valueLabel('team', record.team) || 'Not given';
   const logicLabel = valueLabel('logicBy', record.logicBy) || 'Not given';
-  const assetsLabel = valueLabel('assetsBy', record.assetsBy) || 'Not given';
+  const assetPlan = normalizePlan({ base: record.assetBase, sources: record.assetSources });
+  const assetsLabel = (planIsAnswered(assetPlan) && describePlan(assetPlan)) || valueLabel('assetsBy', record.assetsBy) || 'Not given';
   const soloish = record.team === 'solo' || !record.team;
   const verseWho = record.logicBy === 'devices' ? 'Not needed: the game runs on devices alone' : record.logicBy === 'verse' ? 'The creator, writing Verse' : record.logicBy === 'ai' || record.logicBy === 'mix' || record.logicBy === 'mcp' ? 'An AI assistant writes it; the creator checks and tests it' : 'To be decided';
   const artWho = { fortnite: 'Fortnite and Epic library assets (no custom art)', bought: 'Bought or imported assets', 'fortnite-plus': 'Fortnite library plus a few bought assets', ai: 'AI-created assets, checked by the creator', 'mix-ai': 'AI-created assets and the Fortnite library' }[record.assetsBy] || 'To be decided';
@@ -228,6 +230,16 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     { type: 'table', title: 'Asset production plan (counts are targets)', head: ['Asset', 'How many', 'Where it comes from', 'Notes'], rows: assetRows },
     para('pro_prod_notes', 'Production notes', clip(aiText('scopeRisks') || `The plan assumes ${teamLabel.toLowerCase()} and ${sc.label}. If either changes, cut levels first and keep the core loop whole.`, 700), { ai: aiOn('scopeRisks') })
   ], tally([origin('team'), origin('timeAvailable'), origin('logicBy'), origin('assetsBy'), origin('experienceLevel'), aiOr('scopeRisks')]));
+
+  /* ================= 6b. Assets for the initial build (the creator's answer; the build kit carries the same plan) ================= */
+  if (planIsAnswered(assetPlan)) {
+    const chosen = assetPlan.base ? [BASES.find((b) => b.id === assetPlan.base)] : SOURCES.filter((x) => assetPlan.sources.includes(x.id));
+    section('assets', 'Assets for the initial build', 'What the first build uses for art and audio, and how it gets hold of each kind. The build kit given to the AI carries the same plan.', [
+      { type: 'facts', items: [{ label: 'Chosen for the initial build', value: describePlan(assetPlan) }, { label: 'If nothing fits', value: 'A placeholder, and an asset request is logged' }] },
+      { type: 'table', title: 'How each choice works', head: ['Choice', 'How the build gets its assets'], rows: chosen.map((x) => [x.label, HOW[x.id]]) },
+      { type: 'callout', text: `${FALLBACK_LINE}${assetPlan.sources.includes('library') ? ' The Forge asset library is a shared, growing catalogue: it may be nearly empty at first, so expect placeholders for now.' : ''}${assetPlan.sources.includes('blender') ? ' Blender must be installed on the computer doing the build.' : ''}` }
+    ], tally([origin('assetsBy')]));
+  }
 
   /* ================= 7. Technical breakdown ================= */
   const deviceRows = tech.devices.map((d) => [d.name, d.role.replace(/_/g, ' '), d.count, d.verified ? 'In Forge\'s UEFN device data' : 'Unverified: check in the editor']);

@@ -33,6 +33,8 @@ For Claude Code: `claude mcp add --transport http forge-build-reporter {{MCP_URL
 7. **Rate the run** before you finish: run the self-review (REVIEW.md, JUDGE-AGAINST.md where there is one) and call `record_review` with the quality-gate lines ticked (`gate_passed`), the total (`gate_total`), the ones skipped (`gate_skipped`), the benchmark scores (0 to 10 each) and an overall mark. A run with no review cannot be compared with the others.
 8. **At the end** call `finish_run` with `shipped`, `partial` or `abandoned`, and two or three sentences on what was built. **Give the `feedback_url` it returns to the person you built the game for.**
 
+{{ASSET_PLAN}}
+
 ## Rules
 
 - Never guess times. The server records them.

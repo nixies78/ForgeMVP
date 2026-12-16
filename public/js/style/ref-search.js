@@ -52,7 +52,8 @@ export const PROVIDERS = {
     label: 'Wikimedia Commons',
     async search(query, fetchImpl) {
       const url = `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrsearch=${encodeURIComponent(`filetype:bitmap ${query}`)}&gsrnamespace=6&gsrlimit=12&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=320`;
-      const j = await getJson(url, fetchImpl);
+      let j = await getJson(url, fetchImpl);
+      if (j && j.error) j = await getJson(url, fetchImpl); /* "search is too busy" is common and passes */
       const pages = Object.values((j && j.query && j.query.pages) || {});
       return pages
         .map((p) => {
@@ -72,14 +73,39 @@ export const PROVIDERS = {
   }
 };
 
-/** Pictures for a reference, from every free provider, mixed. Never throws. */
-export async function searchPictures(query, { fetchImpl = globalThis.fetch, providers = ['openverse', 'commons'] } = {}) {
+/**
+ * Simpler versions of a long name, tried in turn when the whole name finds nothing. Both providers want every word to match,
+ * so "1930s rubber hose cartoons" (2026-12-16, Edward) found nothing at all while "rubber hose animation" did. The order:
+ * the name as typed, then without years and filler words, then each pair of neighbouring words, then single words, longest first.
+ */
+export function queryVariants(query) {
   const q = plain(query, 100);
-  if (!q || typeof fetchImpl !== 'function') return [];
+  const words = q.toLowerCase().replace(/[-_/]+/g, ' ').replace(/[^\p{L}\p{N}' ]+/gu, ' ').split(/\s+/).filter(Boolean);
+  const FILLER = new Set(['the', 'a', 'an', 'of', 'and', 'in', 'style', 'styled', 'like', 'look', 'looks', 'type', 'kind']);
+  const core = words.filter((w) => !/^\d{3,4}'?s?$/.test(w) && !FILLER.has(w)).map((w) => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
+  const out = [q];
+  const add = (v) => { v = v.trim(); if (v && !out.some((o) => o.toLowerCase() === v.toLowerCase())) out.push(v); };
+  add(core.join(' '));
+  for (let i = 0; i + 1 < core.length; i += 1) add(`${core[i]} ${core[i + 1]}`);
+  [...new Set(core)].filter((w) => w.length > 3).sort((a, b) => b.length - a.length).forEach(add);
+  return out.slice(0, 8);
+}
+
+async function searchOnce(q, fetchImpl, providers) {
   const lists = await Promise.all(providers.map((id) => (PROVIDERS[id] ? PROVIDERS[id].search(q, fetchImpl).catch(() => []) : [])));
   const out = [];
   for (let i = 0; out.length < 12 && lists.some((l) => l[i]); i += 1) for (const l of lists) if (l[i] && out.length < 12) out.push(l[i]);
   return out;
+}
+
+/** Pictures for a reference, from every free provider, mixed. Tries simpler wordings until something is found. Never throws. */
+export async function searchPictures(query, { fetchImpl = globalThis.fetch, providers = ['openverse', 'commons'] } = {}) {
+  if (!plain(query, 100) || typeof fetchImpl !== 'function') return [];
+  for (const q of queryVariants(query)) {
+    const found = await searchOnce(q, fetchImpl, providers);
+    if (found.length) return found;
+  }
+  return [];
 }
 
 /**

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   refsInText, readLookWords, applyLookGuesses, descTag, markTheirs, newRef, tidyRefs, guessKind, lookHints, styleGuide, MAX_REFS
 } from '../public/js/look-direction.js';
-import { searchPictures } from '../public/js/style/ref-search.js';
+import { searchPictures, queryVariants } from '../public/js/style/ref-search.js';
 
 test('references are read from the description, games and non-games alike', () => {
   assert.deepEqual(refsInText('A platformer like Cuphead meets 1930s rubber-hose cartoons.'), ['Cuphead', '1930s rubber-hose cartoons']);
@@ -54,4 +54,19 @@ test('the picture search never throws, and reads both providers', async () => {
   assert.deepEqual(await searchPictures('', {}), []);
   const failing = async () => { throw new Error('offline'); };
   assert.deepEqual(await searchPictures('cartoons', { fetchImpl: failing }), []);
+});
+
+test('Find pictures falls back to simpler wordings when a long name finds nothing (1930s rubber-hose cartoons, 2026-12-16)', async () => {
+  assert.deepEqual(queryVariants('1930s rubber-hose cartoons').slice(0, 3), ['1930s rubber-hose cartoons', 'rubber hose cartoon', 'rubber hose']);
+  const asked = [];
+  const fetchImpl = async (url) => {
+    const q = decodeURIComponent(String(url).match(/[?&](?:q|gsrsearch)=([^&]+)/)[1]).replace('filetype:bitmap ', '');
+    asked.push(q);
+    const hit = q === 'rubber hose';
+    return { ok: true, json: async () => ({ results: hit ? [{ thumbnail: 'https://x/t.jpg', url: 'https://x/p.jpg', title: 'Old cartoon', license: 'cc0' }] : [] }) };
+  };
+  const found = await searchPictures('1930s rubber hose cartoons', { fetchImpl, providers: ['openverse'] });
+  assert.equal(found.length, 1);
+  assert.ok(asked[0].includes('1930s') && asked.includes('rubber hose cartoon') && asked.at(-1) === 'rubber hose');
+  assert.deepEqual(await searchPictures('zzz', { fetchImpl: async () => ({ ok: true, json: async () => ({ results: [] }) }), providers: ['openverse'] }), []);
 });

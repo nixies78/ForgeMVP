@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { createService, ToolError, KIT_VERSION, TOOLS_VERSION } from './service.mjs';
 import { createMcp } from './mcp.mjs';
 import { LIBRARY_VERSION } from './library.mjs';
+import { parseAssetPlan, assetPlanText } from './kit-assets.mjs';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const KIT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'kit');
@@ -129,7 +130,9 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
       if (p.startsWith('/kit/') && req.method === 'GET') {
         const name = p.slice(5);
         if (!/^(AGENTS|CLAUDE)\.md$/.test(name)) return json(res, 404, { error: 'Not found' });
+        const kitEngine = String(url.searchParams.get('engine') || 'uefn').replace(/[^a-z]/g, '').slice(0, 12) || 'uefn';
         return sendFile(res, path.join(KIT_DIR, 'AGENTS.md'), {
+          ASSET_PLAN: assetPlanText(parseAssetPlan(url.searchParams), kitEngine),
           MCP_URL: `${baseUrl(req)}/mcp`, FEEDBACK_NOTE: `${baseUrl(req)}/feedback.html`, KIT_VERSION,
           GAME_NAME: String(url.searchParams.get('name') || '').replace(/[`\r\n]/g, ' ').slice(0, 80) || '(not given)',
           GAME_ID: String(url.searchParams.get('game') || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 24) || '(none yet: start_run makes one)',

@@ -8,7 +8,7 @@ import { createLibrary } from './library.mjs';
 import { createUpgrades } from './upgrades.mjs';
 
 export const TOOLS_VERSION = '1.2.0';
-export const KIT_VERSION = '1.2.0';
+export const KIT_VERSION = '1.3.0';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 /** An id with a readable prefix and 8 random characters (about 40 bits: not guessable, easy to read out). */

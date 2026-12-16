@@ -160,3 +160,20 @@ export const routeIconPath = (prefix, id) => `${CHOICE_ICON_DIR}/route/${prefix}
 export function routeIcon(prefix, id, className) {
   return prefix && SAFE.test(prefix) && SAFE.test(String(id ?? '')) ? cornerIcon(routeIconPath(prefix, id), className) : null;
 }
+
+/**
+ * The asset sources on the Assets step (screens/assets.js, 2026-12-16): as-<id> in choice-icons/assets/, one for each
+ * placeholder and source in assets-plan.js.
+ */
+export const assetIconPath = (id) => `${CHOICE_ICON_DIR}/assets/as-${id}.webp`;
+
+export function assetIcon(id, className = 'g-asset-icon') {
+  return id && SAFE.test(id) ? cornerIcon(assetIconPath(id), className) : null;
+}
+
+/** The "kind of game" cards (screens/route.js pack step, 2026-12-14): q-<pack id> in choice-icons/route/, q-none for "a mix". */
+export const packIconPath = (id) => routeIconPath('q', id);
+
+export function packIcon(id, className) {
+  return routeIcon('q', id, className);
+}

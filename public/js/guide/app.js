@@ -57,7 +57,9 @@ import { renderDownloads } from './screens/downloads.js';
 import { renderBusiness } from './screens/business.js';
 import { rulesFill, cleanBusiness, fixMoney, stampOf, clean as cleanText } from '../business/engine.js';
 import { renderName } from './screens/name.js';
-import { renderTeam, renderLogic, renderAssets } from './screens/profile.js';
+import { renderTeam, renderLogic } from './screens/profile.js';
+import { renderAssets } from './screens/assets.js';
+import { normalizePlan, planIsAnswered, legacyAssetsBy } from '../assets-plan.js';
 import { renderCamera, renderControls } from './screens/play.js';
 import { renderColours, renderUiStyle, renderMinimap } from './screens/style.js';
 import { renderWin, renderArtFamily, renderArtStyle, renderLook, renderLightPage, renderCharacters, renderBuildWorld, renderHud, renderHudContents, renderFinish } from './screens/looks.js';
@@ -1253,6 +1255,18 @@ function createActions(ctx) {
       goNext(ctx);
     },
 
+    /** The Assets step (screens/assets.js): save the plan, derive the older single answer from it, and move on. */
+    chooseAssetPlan(plan) {
+      const p = normalizePlan(plan);
+      if (!planIsAnswered(p)) return;
+      state.design.assetBase = p.base;
+      state.design.assetSources = p.sources.join(',');
+      state.design.assetsBy = legacyAssetsBy(p);
+      state.design.confirmed = { ...state.design.confirmed, assetsBy: true };
+      invalidateSignoff(ctx);
+      goNext(ctx);
+    },
+
     setEditing(id) {
       state.editingSection = id;
       renderScreen(ctx);
@@ -1355,6 +1369,10 @@ function createActions(ctx) {
         const cfg = await (await fetch('buildloop.json', { cache: 'no-store' })).json();
         if (!cfg || !cfg.url) throw new Error('the build loop address is not set');
         const q = new URLSearchParams({ name: String(state.gameName || '').trim(), engine: 'uefn' });
+        /* The assets plan (assets-plan.js): the kit tells the build how to get assets from each source the creator chose. */
+        const plan = normalizePlan({ base: state.design.assetBase, sources: state.design.assetSources });
+        if (plan.base) q.set('base', plan.base);
+        else if (plan.sources.length) q.set('assets', plan.sources.join(','));
         const res = await fetch(`${String(cfg.url).replace(/\/+$/, '')}/kit/AGENTS.md?${q}`);
         if (!res.ok) throw new Error(`the build loop answered ${res.status}`);
         saveBlob(new Blob([await res.text()], { type: 'text/markdown' }), 'AGENTS.md');

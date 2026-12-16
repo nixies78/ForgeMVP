@@ -16,7 +16,7 @@ import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle, paragraph, sectionHeading } from '../render/ui.js';
 import { RouteEngine as E, RouteData as D, connectRoute } from '../../route/apply.js';
 import { routeSteps, routeStepOf } from '../state.js';
-import { answerIcon, gameTypeIcon, routeIcon } from '../choice-icon.js';
+import { answerIcon, gameTypeIcon, routeIcon, packIcon } from '../choice-icon.js';
 import { RATINGS, CATEGORIES, RATING_GUESS, ratingOf } from '../../age-rating.js';
 import { MAX_WORDS, cleanWords } from '../described.js';
 import { archOf, settleRoute, isGuessed, unguess, choosePack, chooseSetup, keyOf, packChoices, setupChoices, setupOf, stepDone, v2Of, v2Question, PACK_SETUPS } from '../../route/v2-route.js';
@@ -402,6 +402,7 @@ const STEPS = {
       value: p.id,
       label: p.name,
       note: p.line,
+      icon: packIcon(p.id),
       like: (PACK_SETUPS[p.id] || []).slice(0, 3).map((id) => (setupOf(id) || { t: {} }).t.label).filter(Boolean).join(', '),
       tags,
       checked: chosen === p.id,
@@ -422,7 +423,7 @@ const STEPS = {
       cards({
         name: 'None of these',
         advance: true,
-        options: [{ value: 'none', label: 'None of these: it is a mix', note: 'Pick from every Fortnite setup next. The questions that belong to one kind of game are left out.', checked: chosen === 'none', onPick: (_c, go) => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, 'none'); }, { advance: go }) }]
+        options: [{ value: 'none', icon: packIcon('none'), label: 'None of these: it is a mix', note: 'Pick from every Fortnite setup next. The questions that belong to one kind of game are left out.', checked: chosen === 'none', onPick: (_c, go) => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, 'none'); }, { advance: go }) }]
       })
     );
     return {

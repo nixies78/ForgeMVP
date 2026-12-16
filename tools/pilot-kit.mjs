@@ -27,6 +27,7 @@ import { applyRouteToState, routeSummary, connectRoute, RouteEngine as E, RouteD
 import * as V from '../public/js/route/v2-route.js';
 import { buildProDocument } from '../public/js/gdd-pro.js';
 import { proMarkdown } from '../public/js/gdd-markdown.js';
+import { assetPlanText } from '../buildloop/src/kit-assets.mjs';
 import { tidyRefs } from '../public/js/look-direction.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -203,6 +204,7 @@ function fillKit(pilot, gameId, mcpUrl) {
     .split('{{GAME_NAME}}').join(pilot.name)
     .split('{{GAME_ID}}').join(gameId || '(none yet: start_run makes one)')
     .split('{{ENGINE}}').join('uefn')
+    .split('{{ASSET_PLAN}}').join(assetPlanText({ base: null, sources: pilot.assetSources || [] }, 'uefn'))
     .split('{{MCP_URL}}').join(mcpUrl);
 }
 

@@ -190,6 +190,8 @@ export function createDesign() {
     timeAvailable: r.timeAvailable,
     logicBy: r.logicBy,
     assetsBy: r.assetsBy,
+    assetBase: r.assetBase || '',
+    assetSources: r.assetSources || '',
     /** The project scope (project-scope.js): why, how long and how deep. */
     purpose: null,
     timeline: null,
@@ -280,6 +282,8 @@ export function recordFromState(state) {
     timeAvailable: d.timeAvailable,
     logicBy: d.logicBy || null,
     assetsBy: d.assetsBy || null,
+    assetBase: d.assetBase || '',
+    assetSources: d.assetSources || '',
     desc: d.desc || '',
     ageBand: ratingId(d.ageBand),
     scare: d.scare || null,
@@ -317,7 +321,7 @@ export function applyRecordToState(state, record, dataset) {
   }
   const d = state.design || createDesign();
   if (looksLikeRoute(record.route)) d.route = record.route;
-  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'setting', 'settingText', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'desc', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
+  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'setting', 'settingText', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'desc', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
     if (record[field]) d[field] = record[field];
   }
   if (record.business && typeof record.business === 'object') d.business = record.business;

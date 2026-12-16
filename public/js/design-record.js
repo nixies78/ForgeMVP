@@ -12,6 +12,7 @@
 import { looksLikeRoute } from './route/apply.js';
 import { RATINGS, ratingId, ratingLabel } from './age-rating.js';
 import { PURPOSES, TIMELINES, DEPTHS, skipsScreen, timelineOf } from './project-scope.js';
+import { BASE_IDS, SOURCE_IDS } from './assets-plan.js';
 import { parseOwn, parseMade } from './style/palette-logic.js';
 import { applyLookDefaults, badLookValues, familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS, hudList } from './design-looks.js';
 
@@ -97,6 +98,9 @@ export function emptyRecord() {
      *  (VALUE_LABELS.assetsBy), asked on "About you" (2026-12-06). They replaced the one flat "How much AI" question. */
     logicBy: null,
     assetsBy: null,
+    /** The assets plan (assets-plan.js): what to use for the initial build. assetBase is null or a placeholder id; assetSources is comma-joined source ids. assetsBy above is derived from it. */
+    assetBase: null,
+    assetSources: null,
     /** Which of the defaulted choices the creator has actually seen and accepted (team and timeAvailable: chosen
      *  on the sign-off page, "Not given" included, so a best guess never replaces it). */
     confirmed: {
@@ -596,7 +600,7 @@ export function readyToSign(record, dataset, lib = null) {
 /* Handing a record from one tool to another                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
-const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'feelText', 'signature', 'lookText', 'keep', 'never', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'name', 'reelType', 'source'];
+const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'feelText', 'signature', 'lookText', 'keep', 'never', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'name', 'reelType', 'source'];
 
 /**
  * The record as URL query parameters, so the randomiser and chat pages can hand over to the guide with a
@@ -647,6 +651,8 @@ export function recordFromQuery(search, { dataset, lib }) {
     timeAvailable: (v) => ['a-weekend', 'a-few-weeks', 'longer'].includes(v),
     logicBy: (v) => Object.hasOwn(VALUE_LABELS.logicBy, v),
     assetsBy: (v) => Object.hasOwn(VALUE_LABELS.assetsBy, v),
+    assetBase: (v) => BASE_IDS.includes(v),
+    assetSources: (v) => v.split(',').every((id) => SOURCE_IDS.includes(id)),
     paletteOwn: (v) => Boolean(parseOwn(v)),
     paletteMade: (v) => Boolean(parseMade(v)),
     desc: (v) => v.length <= 1500,

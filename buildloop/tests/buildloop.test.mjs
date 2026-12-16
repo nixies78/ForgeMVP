@@ -179,3 +179,15 @@ test('nothing secret or host-specific is in the build loop source', () => {
     assert.doesNotMatch(body, /myhomepage|run\.app|epicgames|postgres:\/\/[^:\s]+:[^@\s]+@/i, f);
   }
 });
+
+test('the kit carries the asset plan the creator chose', async () => {
+  const s = await start();
+  const a = await s.call('/kit/AGENTS.md?assets=library,blender&engine=uefn', { code: null });
+  assert.ok(a.text.includes('Forge asset library') && a.text.includes('requires Blender installed') && !a.text.includes('{{'));
+  assert.ok(!a.text.includes('### Safe royalty-free'));
+  const b = await s.call('/kit/AGENTS.md?base=greybox', { code: null });
+  assert.ok(b.text.includes('Placeholder grey boxes'));
+  const c = await s.call('/kit/AGENTS.md', { code: null });
+  assert.ok(c.text.includes('has not said'));
+  await s.close();
+});

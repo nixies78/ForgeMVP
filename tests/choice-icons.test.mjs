@@ -148,3 +148,30 @@ test('every picture the route pages ask for exists on disk with its three masks'
   assert.equal(items.length, 111, 'the route needs 101 pictures of its own and 10 answers (the age rating slider has none)');
   for (const it of items) await onDisk(`concepts/_media/choice-icons/${it.file}.webp`, it.file);
 });
+
+/* The Assets step and the kind-of-game step got their pictures on 2026-12-16. A missing one only takes the box away
+ * (cornerIcon), but every option that exists today has one. */
+test('every placeholder and source on the Assets step has its picture and its three masks on disk', async () => {
+  const { BASES, SOURCES } = await import('../public/js/assets-plan.js');
+  const { assetIconPath } = await import('../public/js/guide/choice-icon.js');
+  assert.equal(BASES.length + SOURCES.length, 7, '2 placeholders and 5 sources');
+  for (const item of [...BASES, ...SOURCES]) await onDisk(assetIconPath(item.id), item.id);
+  const screen = await readFile(path.join(PUBLIC, 'js/guide/screens/assets.js'), 'utf8');
+  assert.match(screen, /assetIcon\(item\.id\)/, 'each row shows its picture');
+});
+
+test('every kind of game on the pack step, and "a mix", has its picture and its three masks on disk', async () => {
+  const { packIconPath } = await import('../public/js/guide/choice-icon.js');
+  const q = await readJson('public/data/architecture/questions.json');
+  assert.equal(q.packs.length, 23);
+  for (const p of [...q.packs, { id: 'none' }]) await onDisk(packIconPath(p.id), p.id);
+  const route = await readFile(path.join(PUBLIC, 'js/guide/screens/route.js'), 'utf8');
+  assert.match(route, /icon: packIcon\(p\.id\)/, 'the pack cards show their picture');
+  assert.match(route, /icon: packIcon\('none'\)/, 'so does "a mix"');
+});
+
+test('a missing picture takes the box away instead of breaking the card', async () => {
+  const kit = await readFile(path.join(PUBLIC, 'js/guide/choice-icon.js'), 'utf8');
+  assert.match(kit, /function cornerIcon[\s\S]*box\.remove\(\)/);
+  assert.match(kit, /export function assetIcon[\s\S]*cornerIcon\(assetIconPath\(id\), className\)/);
+});
