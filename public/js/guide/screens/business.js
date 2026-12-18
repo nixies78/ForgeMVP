@@ -136,18 +136,21 @@ export function renderBusiness(ctx) {
       { class: 'g-biz-end' },
       h('p', { class: 'g-meta-line' }, detailed.status === 'working'
         ? 'Writing the detailed document… this takes about 20 seconds.'
-        : 'The detailed document uses everything you have answered, plus these cards. An AI drafts the prose; it is marked as a draft and you can rewrite any part.'),
-      buttonRow([
-        button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }),
-        button({ label: 'Accept all', variant: 'secondary', iconName: 'check', onClick: () => actions.acceptAllBusiness() }),
-        button({ label: 'Skip to the document', variant: 'quiet', onClick: () => actions.finishBusiness({ detailed: false }) }),
-        button({
-          label: detailed.status === 'working' ? 'Writing…' : 'Generate the detailed game design document',
-          variant: 'primary', iconName: 'arrow', isFinal: true, disabled: detailed.status === 'working',
-          onClick: () => actions.finishBusiness({ detailed: true })
-        })
-      ])
-    )
+        : 'The detailed document uses everything you have answered, plus these cards. An AI drafts the prose; it is marked as a draft and you can rewrite any part.')
+    ),
+
+    /* The step's footer is a sibling of that note rather than a child of it: a pinned row is clamped to the
+     * box it sits in, so one inside this short div could only travel as far as the div is tall. */
+    buttonRow([
+      button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }),
+      button({ label: 'Accept all', variant: 'secondary', iconName: 'check', onClick: () => actions.acceptAllBusiness() }),
+      button({ label: 'Skip to the document', variant: 'quiet', onClick: () => actions.finishBusiness({ detailed: false }) }),
+      button({
+        label: detailed.status === 'working' ? 'Writing…' : 'Generate the detailed game design document',
+        variant: 'primary', iconName: 'arrow', isFinal: true, disabled: detailed.status === 'working',
+        onClick: () => actions.finishBusiness({ detailed: true })
+      })
+    ], { sticky: true })
   );
 }
 

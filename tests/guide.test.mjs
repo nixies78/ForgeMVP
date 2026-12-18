@@ -761,7 +761,9 @@ test('Start Building stands at the foot of the summary as well as at the top', a
   assert.match(redesigned, /pitchBand\(ctx, pitch, \{ type, cat, brand \}, start\)/, 'the first copy goes up in the pitch band');
   assert.match(redesigned, /backRow\(ctx, \{ start \}\)/, 'and the second into the row at the foot of the page');
   assert.match(parts, /if \(options\.start\) children\.push\(options\.start\.make\(\)\)/, 'which is the row that puts it there');
-  assert.match(parts, /buttonRow\(children, \{ between: children\.length > 1 \}\)/, 'at the opposite end of the row from Back');
+  /* `between` is what puts it at the opposite end of the row from Back, and `sticky` is what keeps the row
+   * itself at the foot of the window on this, the longest screen in the app (guide.css, `.g-btnrow.is-sticky`). */
+  assert.match(parts, /buttonRow\(children, \{ between: children\.length > 1, sticky: true \}\)/, 'at the opposite end of the row from Back, on a row that stays at the foot of the window');
 
   /* The classic layout keeps its one button: its name field sits in the panel just above that row, so a
    * second copy would be the same control twice in one viewport. That is what the two layouts differ in

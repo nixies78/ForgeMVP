@@ -66,7 +66,7 @@ export function renderWalkthrough(ctx) {
               })
         )
       ],
-      { between: true }
+      { between: true, sticky: true }
     )
   );
 }

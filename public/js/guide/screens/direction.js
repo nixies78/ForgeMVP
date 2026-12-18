@@ -76,7 +76,7 @@ export function renderPictured(ctx) {
           button({ label: 'Start the look from scratch', onClick: () => actions.clearPictured() }),
           button({ label: 'Keep these and go on', variant: 'primary', iconName: 'arrow', onClick: () => actions.confirmPictured() }))
       ],
-      { between: true }
+      { between: true, sticky: true }
     )
   );
 }
@@ -230,7 +230,7 @@ export function renderRefs(ctx) {
         button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }),
         button({ label: refs.length || d.signature ? 'Continue' : 'Skip for now', variant: 'primary', iconName: 'arrow', onClick: () => actions.confirmRefs() })
       ],
-      { between: true }
+      { between: true, sticky: true }
     )
   );
   return page;
@@ -290,7 +290,7 @@ export function renderLookPick(ctx) {
           button({ label: 'See every style', onClick: () => actions.browseStyles() }),
           button({ label: 'Use my words', variant: 'primary', iconName: 'arrow', onClick: () => actions.useLookText() }))
       ],
-      { between: true }
+      { between: true, sticky: true }
     )
   );
 }
@@ -327,7 +327,7 @@ export function renderKeepNever(ctx) {
         button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }),
         button({ label: d.keep || d.never ? 'Continue' : 'Skip for now', variant: 'primary', iconName: 'arrow', onClick: () => actions.saveKeepNever() })
       ],
-      { between: true }
+      { between: true, sticky: true }
     )
   );
 }
@@ -346,7 +346,7 @@ export function renderStyleGuide(ctx) {
   const place = settingEntry(lib, { setting: rec.setting, settingText: rec.settingText });
   const dir = artDirection(lib, rec, { place: { colours: place ? place.parts.palette : [], phrase: place ? place.parts.phrase : '' } });
   const guide = dir && dir.guide;
-  if (!guide) return frag(pageTitle('Style guide'), lead('There is no look to show yet.'), buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })]));
+  if (!guide) return frag(pageTitle('Style guide'), lead('There is no look to show yet.'), buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })], { sticky: true }));
   const row = (s) =>
     h('li', { class: 'g-guide-row' },
       h('div', { class: 'g-guide-head' },
@@ -369,7 +369,7 @@ export function renderStyleGuide(ctx) {
         button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }),
         button({ label: d.confirmed.styleGuide ? 'Continue' : 'This looks right', variant: 'primary', iconName: 'arrow', onClick: () => actions.confirmStyleGuide() })
       ],
-      { between: true }
+      { between: true, sticky: true }
     )
   );
 }

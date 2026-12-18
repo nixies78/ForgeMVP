@@ -262,5 +262,6 @@ export function backRow(ctx, options = {}) {
   ];
   if (options.start) children.push(options.start.make());
 
-  return buttonRow(children, { between: children.length > 1 });
+  /* Pinned: the plan is the longest screen in the app, and this row is its foot. */
+  return buttonRow(children, { between: children.length > 1, sticky: true });
 }

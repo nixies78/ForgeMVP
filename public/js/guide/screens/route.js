@@ -69,7 +69,7 @@ export function renderRoute(ctx) {
             : null
         )
       ],
-      { between: true }
+      { between: true, sticky: true }
     ),
     pathLine(a, actions)
   );

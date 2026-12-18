@@ -116,6 +116,9 @@ export function renderName(ctx) {
           h('div', { class: 'g-name-ideas-row' }, ...cards)
         )
       : null,
-    h('div', { class: 'g-name-foot' }, button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }), h('span', { class: 'g-name-foot-gap' }), skip, go)
+    /* is-sticky: this row, the setting screen's, and every buttonRow that closes a step are the app's pinned
+     * footers (guide.css). This one is built by hand rather than by buttonRow because the name field is a card
+     * of its own above it and the row carries the Skip/Use pair, not only the two buttons. */
+    h('div', { class: 'g-name-foot is-sticky' }, button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }), h('span', { class: 'g-name-foot-gap' }), skip, go)
   );
 }

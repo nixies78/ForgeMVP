@@ -109,7 +109,7 @@ function tilePage(ctx, o) {
     o.pictures && guessPanel ? h('div', { class: 'g-pics-layout' }, guessPanel, familiesBox) : frag(guessPanel, familiesBox),
     line,
     o.footer || null,
-    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })])
+    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })], { sticky: true })
   );
 }
 
@@ -241,7 +241,7 @@ export function renderLook(ctx) {
           button({ label: 'Go through each one', onClick: () => actions.startLookTour() }),
           button({ label: c.look ? 'Continue' : 'These look right', variant: 'primary', iconName: 'arrow', onClick: () => actions.confirmLook() }))
       ],
-      { between: true }
+      { between: true, sticky: true }
     )
   );
 }
@@ -340,7 +340,7 @@ export function renderHudContents(ctx) {
         button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }),
         button({ label: 'Done', variant: 'primary', iconName: 'arrow', onClick: () => actions.finishLookPage() })
       ],
-      { between: true }
+      { between: true, sticky: true }
     )
   );
 }
@@ -391,7 +391,7 @@ export function renderCharacters(ctx) {
         button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }),
         button({ label: 'Done', variant: 'primary', iconName: 'arrow', onClick: () => actions.finishLookPage() })
       ],
-      { between: true }
+      { between: true, sticky: true }
     )
   );
 }

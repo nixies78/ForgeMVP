@@ -74,6 +74,6 @@ export function renderExperience(ctx) {
     h('div', { class: 'g-xp-row', role: 'group', 'aria-label': 'Experience level, from beginner to expert' }, ...tiles),
     line,
     h('p', { class: 'g-meta-line g-small' }, EXPERIENCE_HONESTY_NOTE),
-    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })])
+    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })], { sticky: true })
   );
 }

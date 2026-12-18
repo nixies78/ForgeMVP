@@ -150,8 +150,23 @@ export function button({
   return el;
 }
 
+/**
+ * A row of controls: the screen's actions, or one card's own.
+ *
+ * `sticky` marks the row as the step's own footer, and the only rows that carry it are the ones that close
+ * a step. A step can be several screens tall, and Back and Continue are then below the fold - the reader
+ * has to scroll to the end of a page they have already read to find the way on. The row stays at the foot
+ * of the window while the screen has content below it, and settles back into its place in the content once
+ * the reader reaches the end of it. `position: sticky` is the whole mechanism (see `.g-btnrow.is-sticky` in
+ * guide.css, which also covers the two foots built by hand - the name screen's and the setting screen's), so
+ * it does no work on a screen that fits without scrolling and none of it is JavaScript.
+ *
+ * It is opt-in rather than a rule on `.g-btnrow`, because most rows on a screen are not footers: a saved
+ * game's Open/Rename/Delete, a document block's controls, a panel's own actions. Pinning those would drag
+ * a card's buttons off the card and hold them under the reader's nose for the whole page.
+ */
 export function buttonRow(children, options = {}) {
-  return h('div', { class: `g-btnrow${options.between ? ' is-between' : ''}` }, ...children);
+  return h('div', { class: `g-btnrow${options.between ? ' is-between' : ''}${options.sticky ? ' is-sticky' : ''}` }, ...children);
 }
 
 /* ----------------------------------- choice card ----------------------------------- */

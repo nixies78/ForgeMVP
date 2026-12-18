@@ -552,8 +552,17 @@ function renderFootNotice(ctx) {
     document.body.append(root);
   }
 
+  /* The foot of the window has two things claiming it: this notice, and a step's footer pinned to the bottom
+   * (`is-sticky`, guide.css). `--foot-lift` is how far up the notice sits, so a step with a pinned row lifts
+   * it by that row's own height as well - otherwise a receipt lands on top of Continue, which is the one
+   * control the reader was reaching for. The height is read off the live element rather than kept as a
+   * second copy of a number the stylesheet already decides. */
   const footer = document.querySelector('.sh-footer');
-  if (footer) document.documentElement.style.setProperty('--foot-lift', `${footer.offsetHeight + 24}px`);
+  if (footer) {
+    const pinned = document.querySelector('#screen .is-sticky');
+    const lift = footer.offsetHeight + 24 + (pinned ? pinned.offsetHeight + 16 : 0);
+    document.documentElement.style.setProperty('--foot-lift', `${lift}px`);
+  }
 
   const notice = ctx.state.notice;
   const drawnElsewhere = notice && notice.flash && document.querySelector('.g-toast');

@@ -221,7 +221,7 @@ export function renderColours(ctx) {
     pageTitle('Which colours?', { className: 'is-oneline' }),
     lead(mode === 'list' ? 'Point at a set to see it on the game, click to choose, or make your own.' : ''),
     mainBox,
-    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }), useBtn], { between: true })
+    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }), useBtn], { between: true, sticky: true })
   );
   return layout(ctx, content, panel);
 }
@@ -306,7 +306,7 @@ export function renderUiStyle(ctx) {
     pageTitle('Which UI style?', { className: 'is-oneline' }),
     lead('How the health bar, the map, the menus and the pop-ups look. Point at one to see it on the game.'),
     grid,
-    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }), button({ label: 'Use this style', variant: 'primary', iconName: 'arrow', onClick: () => actions.chooseLook('menus', selected) })], { between: true })
+    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }), button({ label: 'Use this style', variant: 'primary', iconName: 'arrow', onClick: () => actions.chooseLook('menus', selected) })], { between: true, sticky: true })
   );
   return layout(ctx, content, panel);
 }
@@ -360,7 +360,7 @@ export function renderMinimap(ctx) {
     lead('You ticked the minimap. This is the one question about it.'),
     h('div', { class: 'g-tone-families' }, h('section', { class: 'g-tone-family' }, h('div', { class: 'g-tone-row is-pics' }, ...tiles))),
     note,
-    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })])
+    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })], { sticky: true })
   );
   return layout(ctx, content, panel);
 }

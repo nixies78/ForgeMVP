@@ -306,7 +306,7 @@ export function renderRestriction(ctx) {
         button({ label: UI.back, iconName: 'arrowLeft', onClick: () => actions.back() }),
         button({ label: "I'm okay with this", variant: 'primary', iconName: 'arrow', onClick: () => actions.acceptRestriction() })
       ],
-      { between: true }
+      { between: true, sticky: true }
     )
   );
 }

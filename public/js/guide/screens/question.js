@@ -158,7 +158,7 @@ export function renderQuestion(ctx) {
             : null
         )
       ],
-      { between: true }
+      { between: true, sticky: true }
     ),
 
     h(

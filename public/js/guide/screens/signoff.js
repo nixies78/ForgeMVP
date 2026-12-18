@@ -37,7 +37,7 @@ export function renderSignoff(ctx) {
       pageTitle('A few things are still to choose'),
       lead('The design document needs every choice made before it can be put together.'),
       h('ul', { class: 'g-plain-list' }, ...missing.map((m) => h('li', {}, describeMissing(m, data, record)))),
-      buttonRow([button({ label: 'Carry on', variant: 'primary', iconName: 'arrow', onClick: () => actions.continueDesign() })])
+      buttonRow([button({ label: 'Carry on', variant: 'primary', iconName: 'arrow', onClick: () => actions.continueDesign() })], { sticky: true })
     );
   }
 

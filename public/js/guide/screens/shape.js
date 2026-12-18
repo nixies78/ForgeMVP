@@ -74,7 +74,7 @@ export function renderShape(ctx) {
           onClick: () => actions.confirmShape()
         })
       ],
-      { between: true }
+      { between: true, sticky: true }
     )
   );
 }

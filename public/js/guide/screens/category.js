@@ -90,7 +90,7 @@ export function renderCategory(ctx) {
 
     /* Every step of the wizard carries its own way back (architecture spec v2); Home does not, because
      * there is nothing before it. */
-    buttonRow([button({ label: UI.back, iconName: 'arrowLeft', onClick: () => actions.back() })])
+    buttonRow([button({ label: UI.back, iconName: 'arrowLeft', onClick: () => actions.back() })], { sticky: true })
   );
 }
 

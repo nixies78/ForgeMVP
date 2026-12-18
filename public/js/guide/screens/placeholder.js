@@ -38,6 +38,6 @@ export function renderPlaceholder(ctx) {
       mode.id === 'ai_chat'
         ? button({ label: 'Open the chat test page', variant: 'secondary', href: 'chat.html' })
         : button({ label: UI.guidedInstead, variant: 'primary', iconName: 'arrow', onClick: () => actions.go({ screen: 'category' }) })
-    ])
+    ], { sticky: true })
   );
 }

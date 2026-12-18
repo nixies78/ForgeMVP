@@ -88,7 +88,7 @@ export function renderGameType(ctx) {
 
     /* Every step of the wizard carries its own way back (architecture spec v2). Home is the one screen
      * without one, because there is nothing before it. */
-    buttonRow([button({ label: UI.back, iconName: 'arrowLeft', onClick: () => actions.back() })])
+    buttonRow([button({ label: UI.back, iconName: 'arrowLeft', onClick: () => actions.back() })], { sticky: true })
   );
 }
 

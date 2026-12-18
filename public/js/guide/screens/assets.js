@@ -44,7 +44,7 @@ export function renderAssets(ctx) {
     lead('This goes into your design document and tells the build how to get hold of each kind of asset.'),
     root,
     status,
-    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }), next])
+    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }), next], { sticky: true })
   );
 }
 

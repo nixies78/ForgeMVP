@@ -110,7 +110,7 @@ export function renderScope(ctx) {
         button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }),
         button({ label: 'Continue', variant: 'primary', iconName: 'arrow', disabled: !p, onClick: () => actions.scopeContinue() })
       ],
-      { between: true }
+      { between: true, sticky: true }
     )
   );
 }

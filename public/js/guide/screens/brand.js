@@ -136,7 +136,7 @@ export function renderBrand(ctx) {
           })
         )
       ],
-      { between: true }
+      { between: true, sticky: true }
     ),
 
     h('p', { class: 'g-meta-line g-small' }, `${plural(brands.length, 'brand template')} available. Brand art is convention-based — drop a correctly named file in images/brands/ and it appears here with no code change.`)

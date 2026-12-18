@@ -117,6 +117,6 @@ function renderProfile(ctx, screen) {
     lead(screen.lead),
     h('div', { class: `g-xp-row g-xp-row-${options.length}`, role: 'group', 'aria-label': screen.title }, ...tiles),
     line,
-    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })])
+    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })], { sticky: true })
   );
 }

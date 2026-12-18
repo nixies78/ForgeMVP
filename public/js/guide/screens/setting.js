@@ -83,8 +83,9 @@ function renderGroups(ctx, groups, offered) {
       ),
       extras
     ),
-    /* The text box shares the row with Back, so opening it does not push the page past the window. */
-    h('div', { class: 'g-setting-foot' }, button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }), ownOpen ? ownForm(ctx) : null)
+    /* The text box shares the row with Back, so opening it does not push the page past the window. It is the
+     * step's footer like any other, so it pins to the foot of the window too (is-sticky, guide.css). */
+    h('div', { class: 'g-setting-foot is-sticky' }, button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }), ownOpen ? ownForm(ctx) : null)
   );
 }
 
@@ -160,7 +161,7 @@ function renderGroup(ctx, group) {
         });
       })
     ),
-    buttonRow([button({ label: 'All kinds of place', iconName: 'arrowLeft', onClick: () => actions.back() })])
+    buttonRow([button({ label: 'All kinds of place', iconName: 'arrowLeft', onClick: () => actions.back() })], { sticky: true })
   );
 }
 

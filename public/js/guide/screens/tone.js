@@ -118,6 +118,6 @@ export function renderTone(ctx) {
       )
     ),
     line,
-    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })])
+    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })], { sticky: true })
   );
 }

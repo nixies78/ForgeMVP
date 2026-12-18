@@ -123,3 +123,67 @@ test('the look pages render with a picked palette, an own palette and the minima
     }
   }
 });
+
+/* ------------------------------------------------------------------------------------------------ */
+/* the pinned step footer                                                                            */
+/* ------------------------------------------------------------------------------------------------ */
+
+/**
+ * The screens that do NOT pin a footer, and why. Everything else must render one element carrying
+ * `is-sticky` (guide.css), which is what keeps Back and Continue at the foot of the window on a step that
+ * is taller than one screenful.
+ *
+ * A screen keeps its actions in a panel instead when the panel is where the reader already is - the design
+ * document and the downloads list are read with their own controls beside them - and Home has no footer at
+ * all, because there is nothing before it and its three modes are the page.
+ */
+const FOOT_NOT_PINNED = new Map([
+  ['home', 'no footer: nothing comes before it'],
+  ['downloads', 'the downloads keep their actions in the panel that offers them']
+]);
+
+/**
+ * Screens this harness cannot judge. Both design-document layouts keep their controls in the panel beside the
+ * document, and the session here is deliberately incomplete, so what they render is the "a few things are
+ * still to choose" page - whose own Carry on row does pin, because that page IS a step. Neither answer is a
+ * fact about the document screen, so it is left out rather than asserted either way.
+ */
+const NOT_REPRESENTATIVE = new Set(['document', 'signoff']);
+
+/** Depth-first: the first element in the tree whose class list carries `is-sticky`. */
+function findPinned(node) {
+  if (!node || typeof node !== 'object') return null;
+  if (typeof node.className === 'string' && node.className.split(/\s+/).includes('is-sticky')) return node;
+  for (const child of node.children || []) {
+    const hit = findPinned(child);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+test('every step pins its own footer, and the screens that keep theirs in a panel are named', () => {
+  const missing = [];
+  const pinnedAnyway = [];
+  for (const r of renderers) {
+    const screen = SCREEN_OF[r.name] || r.name.replace(/^render/, '').toLowerCase();
+    if (NOT_REPRESENTATIVE.has(screen)) continue;
+    const ctx = session(story, screen);
+    if (screen === 'question') { ctx.state.qId = (dataset.gameTypes[story].questions[0] || {}).id; ctx.state.stepIndex = 0; }
+    let out;
+    try {
+      out = r.fn(ctx);
+    } catch {
+      continue; /* the render sweep above already reports a screen that throws */
+    }
+    const pinned = Boolean(findPinned(out));
+    const reason = FOOT_NOT_PINNED.get(screen);
+    if (!reason && !pinned) missing.push(`${screen} (${r.name})`);
+    if (reason && pinned) pinnedAnyway.push(`${screen} (${r.name}): ${reason}`);
+  }
+  assert.deepEqual(
+    missing,
+    [],
+    `these screens render no pinned footer - pass { sticky: true } to the row that closes the step, or name the screen in FOOT_NOT_PINNED:\n${missing.join('\n')}`
+  );
+  assert.deepEqual(pinnedAnyway, [], `these screens pin a footer they should not:\n${pinnedAnyway.join('\n')}`);
+});
