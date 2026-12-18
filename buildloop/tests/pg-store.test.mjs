@@ -66,10 +66,26 @@ async function session(s) {
 
 test('migrations apply once and are recorded', { skip: !PGlite && 'pglite not installed' }, async () => {
   const store = await createPgStore({ pool: poolOf(new PGlite()) });
-  assert.deepEqual(await migrate(store), ['001_init.sql', '002_asset_library.sql', '003_upgrades_and_reviews.sql']);
+  assert.deepEqual(await migrate(store), ['001_init.sql', '002_asset_library.sql', '003_upgrades_and_reviews.sql', '004_dashboard.sql', '005_cohort.sql']);
   assert.deepEqual(await migrate(store), [], 'a second run applies nothing');
   const tables = (await store.pool.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")).rows.map((r) => r.table_name);
-  for (const t of ['games', 'builds', 'stages', 'problems', 'assets', 'asset_requests', 'feedback', 'change_log', 'library_assets', 'library_events', 'upgrades', 'reviews', 'schema_migrations']) assert.ok(tables.includes(t), t);
+  for (const t of ['games', 'builds', 'stages', 'problems', 'assets', 'asset_requests', 'feedback', 'change_log', 'library_assets', 'library_events', 'upgrades', 'reviews', 'reports', 'auth_events', 'schema_migrations']) assert.ok(tables.includes(t), t);
+  await store.close();
+});
+
+test('the dashboard reads sample data on Postgres: new columns, report log, auth log', { skip: !PGlite && 'pglite not installed' }, async () => {
+  const { seedSample } = await import('../src/sample-data.mjs');
+  const { createDashboard } = await import('../src/dashboard.mjs');
+  const store = await fresh();
+  const out = await seedSample(store, { now: new Date('2026-12-18T10:00:00Z'), runs: 40 });
+  assert.equal(out.runs, 40);
+  const dash = createDashboard(store, { now: () => new Date('2026-12-18T10:00:00Z'), ttlMs: 0 });
+  const o = await dash.overview({});
+  assert.ok(o.runs.length > 20 && o.kpis.reports > 0 && o.activity.keys.length > 0);
+  const d = await dash.run(o.runs[0].code);
+  assert.ok(d.report_log.length > 0 && d.game);
+  await store.insert('auth_events', { id: 'AE-1', at: '2026-12-18T10:00:00Z', ip: '1.2.3.4', ok: false, note: 'wrong PIN' });
+  assert.equal((await store.list('auth_events', {})).length, 1);
   await store.close();
 });
 

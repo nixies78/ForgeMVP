@@ -175,3 +175,35 @@ test('a missing picture takes the box away instead of breaking the card', async 
   assert.match(kit, /function cornerIcon[\s\S]*box\.remove\(\)/);
   assert.match(kit, /export function assetIcon[\s\S]*cornerIcon\(assetIconPath\(id\), className\)/);
 });
+
+/* Every answer of the 60 core design questions v2 has its picture (2026-12-16); a missing one fails here. */
+test('every answer of every core design question v2 has its picture and its three masks on disk', async () => {
+  const { v2AnswerIconPath } = await import('../public/js/guide/choice-icon.js');
+  const q = await readJson('public/data/architecture/questions.json');
+  assert.equal(q.questions.length, 60);
+  let count = 0;
+  for (const question of q.questions) {
+    for (const a of question.answers) {
+      await onDisk(v2AnswerIconPath(question.id, a.id), `${question.id} / ${a.id}`);
+      count += 1;
+    }
+  }
+  assert.equal(count, 310);
+  const route = await readFile(path.join(PUBLIC, 'js/guide/screens/route.js'), 'utf8');
+  assert.match(route, /icon: v2AnswerIcon\(key, o\.id\)/, 'the v2 answer cards show their picture');
+});
+
+test('a pack question key (with a dot) builds no picture path, so no empty box shows', async () => {
+  const { v2AnswerIcon } = await import('../public/js/guide/choice-icon.js');
+  assert.equal(v2AnswerIcon('platformer.jump', 'x'), null);
+  assert.equal(v2AnswerIcon('', 'x'), null);
+});
+
+/* 2026-12-16 live bug: a long marker ("From your description") and the tick squeezed the title of an icon card to zero
+ * width, so it printed as a column of single letters. The row must wrap and the label keep a minimum basis. */
+test('an answer card row wraps and its label keeps a width, so a badge can never squeeze the title to nothing', async () => {
+  const css = await readFile(path.join(PUBLIC, 'css/guide.css'), 'utf8');
+  assert.match(css, /\.g-option-row \{[^}]*flex-wrap: wrap;/, 'the row wraps');
+  assert.match(css, /\.g-option-label \{[^}]*flex: 1 1 12ch;/, 'the label keeps a basis');
+  assert.doesNotMatch(css, /\.g-option-label \{[^}]*writing-mode/, 'no vertical text');
+});

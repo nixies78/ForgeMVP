@@ -21,6 +21,7 @@
 import E from './engine.js';
 import D from './route-data.js';
 import { allQuestions, resolve } from '../architecture/questions.js';
+import { suggestAll } from './suggest.js';
 
 /** The tier each project depth asks up to (project-scope.js DEPTHS). No scope yet: standard. */
 export const DEPTH_TIER = { sketch: 0, standard: 1, full: 2, production: 3 };
@@ -470,7 +471,7 @@ const BAND_FOR_PLAYERS = { solo: 'solo', couch: 'small', 'online-small': 'lobby'
  * so its page says it came from the description. A guessed answer is a real answer: the page shows it picked, and Next goes on.
  * `players` sets the player count when it is not chosen yet; a pack is taken only when none is picked. Returns the keys taken.
  */
-export function applyGuesses(arch, a, { answers = {}, pack = null } = {}) {
+export function applyGuesses(arch, a, { answers = {}, pack = null, why = {} } = {}) {
   const v = v2Of(a);
   v.guessed = v.guessed && typeof v.guessed === 'object' ? v.guessed : {};
   const taken = [];
@@ -493,6 +494,9 @@ export function applyGuesses(arch, a, { answers = {}, pack = null } = {}) {
     if (!picked.length) continue;
     v.answers[key] = q.multi ? (q.max ? picked.slice(0, q.max) : picked) : picked[0];
     v.guessed[key] = true;
+    if (typeof why[key] === 'string' && why[key].trim()) { v.why = v.why || {}; v.why[key] = why[key].trim().slice(0, 120); }
+    else if (v.why) delete v.why[key];
+    if (v.suggested) delete v.suggested[key];
     taken.push(key);
   }
   if (pack && (!v.pack || v.guessed.pack) && (arch.qdata.packs || []).some((p) => p.id === pack)) {
@@ -503,9 +507,46 @@ export function applyGuesses(arch, a, { answers = {}, pack = null } = {}) {
   return taken;
 }
 
+/**
+ * Fill every core question the creator's words can speak to with its best-fit answer and a one-line reason (route/suggest.js),
+ * as a guess the page shows ticked and marked "Suggested from your description". Never over an answer the creator gave, and
+ * never over a guess the AI or a game named by hand made (those say "From your description" and win). Run again after the
+ * words or the kind of game change: it replaces its own earlier suggestions. `route.v2.why[key]` holds each reason.
+ */
+export function applySuggestions(arch, a, text = a && a.desc) {
+  const v = v2Of(a);
+  v.guessed = v.guessed && typeof v.guessed === 'object' ? v.guessed : {};
+  v.why = v.why && typeof v.why === 'object' ? v.why : {};
+  v.suggested = v.suggested && typeof v.suggested === 'object' ? v.suggested : {};
+  const questions = allQuestions(arch.qdata, null).filter((q) => !GUIDE_SKIP.has(q.key));
+  const suggestions = suggestAll(questions, text, { pack: v.guessed.pack ? v.pack : null, answers: v.answers });
+  const taken = [];
+  for (const q of questions) {
+    const key = q.key;
+    const mine = Boolean(v.suggested[key]);
+    if (v.answers[key] !== undefined && !(v.guessed[key] && mine)) continue; // the creator's, or another guess's
+    const s = suggestions[key];
+    if (!s) {
+      if (mine) { delete v.answers[key]; delete v.guessed[key]; delete v.why[key]; delete v.suggested[key]; }
+      continue;
+    }
+    v.answers[key] = s.ids.length === 1 && !q.multi ? s.ids[0] : s.ids;
+    v.guessed[key] = true;
+    v.why[key] = s.why;
+    v.suggested[key] = true;
+    taken.push(key);
+  }
+  return taken;
+}
+
+/** The reason an answer was suggested, or ''. */
+export const whyOf = (a, key) => (a && a.v2 && a.v2.why && a.v2.why[key]) || '';
+
 /** The creator answered this themselves: it is no longer a guess. */
 export function unguess(a, key) {
   if (a.v2 && a.v2.guessed) delete a.v2.guessed[key];
+  if (a.v2 && a.v2.why) delete a.v2.why[key];
+  if (a.v2 && a.v2.suggested) delete a.v2.suggested[key];
 }
 
 /** Was this answer guessed from the description? */

@@ -177,3 +177,14 @@ export const packIconPath = (id) => routeIconPath('q', id);
 export function packIcon(id, className) {
   return routeIcon('q', id, className);
 }
+
+/**
+ * The answers to the design questions v2 (screens/route.js askV2, 2026-12-16): u-<question id>-<answer id> in
+ * choice-icons/route/, one for every answer of the core questions in architecture/questions.json. The pack questions
+ * (keyed <pack>.<question>) have no pictures yet: their key has a dot, so no path is built and no box shows.
+ */
+export const v2AnswerIconPath = (qKey, answerId) => routeIconPath('u', `${qKey}-${answerId}`);
+
+export function v2AnswerIcon(qKey, answerId, className) {
+  return qKey && SAFE.test(qKey) && SAFE.test(String(answerId ?? '')) ? routeIcon('u', `${qKey}-${answerId}`, className) : null;
+}

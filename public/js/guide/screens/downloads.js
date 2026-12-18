@@ -8,6 +8,16 @@
 import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle, panel } from '../render/ui.js';
 
+/** Name and control box, then the download button: the person's name goes into the reporting key, so runs show under it. */
+function kitButton(actions) {
+  const get = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+  const set = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
+  const name = h('input', { type: 'text', placeholder: 'Your first name', value: get('forge.kit.person'), maxlength: '40', 'aria-label': 'Your first name', on: { input: (e) => set('forge.kit.person', e.target.value) } });
+  const control = h('input', { type: 'checkbox', 'aria-label': 'This is a control run', on: { change: (e) => set('forge.kit.group', e.target.checked ? 'control' : 'test') } });
+  if (get('forge.kit.group') === 'control') control.checked = true;
+  return h('div', { class: 'kit-dl' }, name, h('label', { class: 'g-meta-line' }, control, ' Control run'), button({ iconName: 'document', label: 'Download build kit', variant: 'secondary', onClick: () => actions.downloadBuildKit() }));
+}
+
 export function renderDownloads(ctx) {
   const { state, actions } = ctx;
   const d = state.design;
@@ -26,7 +36,7 @@ export function renderDownloads(ctx) {
           row('One-page brief (PDF)', 'The game on a single page, for sharing quickly.', button({ iconName: 'document', label: 'Download brief', variant: 'secondary', onClick: () => actions.downloadPdf('brief') })),
           row('Design document (text)', 'The same document as Markdown text, to paste into a wiki or a note.', button({ iconName: 'document', label: 'Download text', variant: 'secondary', onClick: () => actions.downloadMarkdown() })),
           row('Design record (data file)', 'Every answer in one small file, so the design can be rebuilt or handed to a build tool.', button({ iconName: 'save', label: 'Download data', variant: 'secondary', onClick: () => actions.downloadRecord() })),
-          row('Build kit for your AI agent (AGENTS.md)', 'Instructions that make the agent report each stage, problem and asset request to Forge, so the build can be reviewed. Put it in the project folder next to the design document. The team code is not inside it: you add that when you connect the agent.', button({ iconName: 'document', label: 'Download build kit', variant: 'secondary', onClick: () => actions.downloadBuildKit() })),
+          row('Build kit for your AI agent (3 small files)', 'AGENTS.md (the instructions), CLAUDE.md and mcp.json (the reporting connection). Put all three in your UEFN project folder and rename mcp.json to .mcp.json; open the folder in Claude Code and approve the Forge reporter once. Nothing to install. The agent then reports each stage, problem and asset need to Forge, under your name.', kitButton(actions))
           row('Share link', 'A link that opens this game type with your answers.', button({ label: 'Copy link', variant: 'quiet', onClick: () => actions.copyShareLink() })),
           row('Save in this browser', 'Keep it to carry on later.', button({ iconName: 'save', label: state.gameId ? 'Save changes' : 'Save to this browser', variant: 'quiet', onClick: () => actions.saveGame(state.gameName) }))
         )

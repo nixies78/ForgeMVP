@@ -15,7 +15,8 @@ import { loadData } from './data.js';
 import { browserStorage, createStore } from './store.js';
 import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, syncWinAnswer, trailFor, walkthroughSteps, routeAnswers, routeSteps, routeStepOf } from './state.js';
 import { RouteEngine, applyRouteToState } from '../route/apply.js';
-import { archOf, architectureOf, applyGuesses, knownGame, settleRoute, v2Of } from '../route/v2-route.js';
+import { archOf, architectureOf, applyGuesses, applySuggestions, knownGame, settleRoute, v2Of } from '../route/v2-route.js';
+import { writeBackCamera } from '../route/topics.js';
 import { LOOK_FIELDS, familyOfStyle, hudList, hudString, lookEntry, stylesIn } from '../design-looks.js';
 import { loadLibrary } from '../gdd-library.js';
 import { applyDefaults, applyProfileDefaults, isRealBrand, offeredIds, readyToSign, recordFromQuery, settingGroupOf, SHAPE_FIELDS, PLAY_FIELDS, fitControls, typeDefaults } from '../design-record.js';
@@ -734,9 +735,11 @@ function createActions(ctx) {
         if (arch) {
           const fromAi = await answersCall;
           const live = routeAnswers(data, state) || a;
-          if (fromAi && fromAi.ok) applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null });
+          if (fromAi && fromAi.ok) applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null, why: fromAi.why || {} });
           const known = knownGame(arch, words);
           if (known) applyGuesses(arch, live, known);
+          /* What the AI and a named game left: the rules layer (route/suggest.js) fills the rest from the words, with a reason each. */
+          applySuggestions(arch, live, words);
           RouteEngine.normalize(live);
           settleRoute(arch, live);
         }
@@ -1372,19 +1375,36 @@ function createActions(ctx) {
       saveBlob(new Blob([JSON.stringify(record, null, 2)], { type: 'application/json' }), `${name}-design-record.json`);
     },
 
-    /** The build kit (AGENTS.md) from the build loop service, with this game's name and the service address filled in. No team code. */
+    /**
+     * The build kit: three small files for the project folder. AGENTS.md (the instructions, from the build loop service, with this game's
+     * name filled in), CLAUDE.md (one line pointing Claude Code at it) and mcp.json (the reporting connection, with a key that can only
+     * report and carries the person's name and group). No team code and nothing to install.
+     */
     async downloadBuildKit() {
       try {
         const cfg = await (await fetch('buildloop.json', { cache: 'no-store' })).json();
         if (!cfg || !cfg.url) throw new Error('the build loop address is not set');
+        const base = String(cfg.url).replace(/\/+$/, '');
+        let person = '', group = '';
+        try { person = localStorage.getItem('forge.kit.person') || ''; group = localStorage.getItem('forge.kit.group') || ''; } catch { /* private mode */ }
+        person = person.trim();
+        if (!person) throw new Error('type your first name in the box above the button first (it names your runs on the team dashboard)');
         const q = new URLSearchParams({ name: String(state.gameName || '').trim(), engine: 'uefn' });
         /* The assets plan (assets-plan.js): the kit tells the build how to get assets from each source the creator chose. */
         const plan = normalizePlan({ base: state.design.assetBase, sources: state.design.assetSources });
         if (plan.base) q.set('base', plan.base);
         else if (plan.sources.length) q.set('assets', plan.sources.join(','));
-        const res = await fetch(`${String(cfg.url).replace(/\/+$/, '')}/kit/AGENTS.md?${q}`);
-        if (!res.ok) throw new Error(`the build loop answered ${res.status}`);
-        saveBlob(new Blob([await res.text()], { type: 'text/markdown' }), 'AGENTS.md');
+        const [md, mcp] = await Promise.all([
+          fetch(`${base}/kit/AGENTS.md?${q}`),
+          fetch(`${base}/kit/mcp.json?${new URLSearchParams({ name: person, group: group === 'control' ? 'control' : 'test' })}`)
+        ]);
+        if (!md.ok) throw new Error(`the build loop answered ${md.status}`);
+        if (!mcp.ok) throw new Error(`the build loop could not make a reporting key (${mcp.status})`);
+        saveBlob(new Blob([await md.text()], { type: 'text/markdown' }), 'AGENTS.md');
+        saveBlob(new Blob(['Read AGENTS.md in this folder first and follow it for the whole session. It also says how to report your progress to Forge.\n'], { type: 'text/markdown' }), 'CLAUDE.md');
+        saveBlob(new Blob([JSON.stringify(await mcp.json(), null, 2) + '\n'], { type: 'application/json' }), 'mcp.json');
+        state.notice = { tone: 'success', text: 'Saved AGENTS.md, CLAUDE.md and mcp.json. Put all three in your UEFN project folder, rename mcp.json to .mcp.json (with the dot), then open the folder in Claude Code and approve the Forge reporter when it asks.' };
+        renderScreen(ctx);
       } catch (error) {
         state.notice = { tone: 'warn', text: `The build kit could not be fetched: ${error && error.message ? error.message : error}` };
         renderScreen(ctx);
@@ -1959,6 +1979,8 @@ function setPlay(ctx, field, value) {
   const d = ctx.state.design;
   d[field] = value;
   if (field !== 'camera') return;
+  /* One source of truth: the view answer on the plan follows the camera picked here (route/topics.js). */
+  writeBackCamera(d.route, value);
   const guess = (typeDefaults(ctx.lib, ctx.state.gameTypeKey) || {}).controls;
   const fitted = fitControls(value, d.controls, guess, ctx.lib, ctx.state.gameTypeKey);
   if (fitted !== d.controls) {

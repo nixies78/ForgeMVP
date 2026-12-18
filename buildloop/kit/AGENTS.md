@@ -6,22 +6,19 @@ You are building a game with Forge. Forge records every build so the design docu
 - Game ID: `{{GAME_ID}}`
 - Engine: `{{ENGINE}}`
 
-## One-time setup (the person you are building for does this)
+## Setup (already done if a `.mcp.json` file sits next to this file)
 
-Add the MCP server (streamable HTTP) with the team code they were given:
+This folder should contain a `.mcp.json` file (downloaded from Forge with this kit; browsers often save it as `mcp.json` without the dot: if you find `mcp.json` here and no `.mcp.json`, rename it to `.mcp.json` yourself and tell the person to restart Claude Code). Claude Code asks once whether to trust the `forge-build-reporter` server: say yes. Nothing else is needed: no installs, and the file already carries your reporting key. It can only send reports to Forge; it cannot read anything back except the shared asset library and the upgrades log.
 
-```
-{{MCP_URL}}
-Header: Authorization: Bearer <TEAM_CODE>
-```
-
-For Claude Code: `claude mcp add --transport http forge-build-reporter {{MCP_URL}} --header "Authorization: Bearer <TEAM_CODE>"`
+- If the `forge-build-reporter` tools are not available in this session, tell the person plainly: "Forge reporting is not connected. Put the `.mcp.json` from the Forge download page in this folder (a file saved as `mcp.json` is renamed to `.mcp.json`), then restart Claude Code and approve the server." Then carry on building; do not stop.
+- The reporting server is `{{MCP_URL}}` (streamable HTTP). The `.mcp.json` file points at it.
+- Do not copy `.mcp.json` into version control or share it.
 
 ## What you must do
 
-1. **At the start of the session** call `start_run` with the game ID above (if it says none yet, pass `game_name` with the game name above instead), the engine, the engine version, your model, and the versions of the documents you were given (`versions`: for example `{"template":"...","pack":"...","core":"..."}`). Keep the `build_code` it returns and use it in every other call. If you are carrying on an earlier build, say what you are changing and why in `change_reason`.
+1. **At the start of the session** call `start_run` (add `what_building`: one or two plain sentences on what this game is) with the game ID above (if it says none yet, pass `game_name` with the game name above instead), the engine, the engine version, your model, and the versions of the documents you were given (`versions`: for example `{"template":"...","pack":"...","core":"..."}`). Keep the `build_code` it returns and use it in every other call. If you are carrying on an earlier build, say what you are changing and why in `change_reason`.
 2. **Read the upgrades log** once: `list_upgrades`. Accepted and done upgrades are lessons from earlier builds; follow them.
-3. **Before each stage** (setup, blockout, gameplay, ui, audio, test, polish, publish) call `log_stage` with `status: "start"`, and again with `done` or `failed` when it ends. Log the start, not only the end: stage times are how runs are compared.
+3. **Before each stage** (setup, blockout, gameplay, ui, audio, test, polish, publish) call `log_stage` (give each stage a `kind`: planning, building, testing, fixing, waiting or publishing) with `status: "start"`, and again with `done` or `failed` when it ends. Log the start, not only the end: stage times are how runs are compared.
 4. **Every time something goes wrong** call `report_problem` with the error, the cause, the fix that worked and about how many minutes it cost. Report quick fixes too; they show which instructions are unclear. If a change to the pack, templates, kit, tools or process would have prevented it, add `suggested_upgrade` (one line) and `suggested_solution`, or `upgrade_id` for one already in the log.
 5. **Propose upgrades as you go** with `suggest_upgrade` whenever something costs a lot of time or quality (testing, level layout, editor limits, waiting): title, area, the problem with numbers, the solution, the expected gain and the effort (s, m, l).
 6. **Assets come from the shared asset library first.** Before searching the editor, asking for or making an asset, call `find_asset` with your `build_code` and what you need (tags, a few words, and the `zone` or `genre` where it fits). Library results are asset paths you can place straight away.

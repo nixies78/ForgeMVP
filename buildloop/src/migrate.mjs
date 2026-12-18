@@ -13,7 +13,7 @@ import { TABLES } from './schema.mjs';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
 /* Parents before children, so an import never breaks a foreign key. */
-const ORDER = ['games', 'builds', 'stages', 'problems', 'assets', 'asset_requests', 'feedback', 'change_log', 'library_assets', 'library_events', 'upgrades', 'reviews'];
+const ORDER = ['games', 'builds', 'stages', 'problems', 'assets', 'asset_requests', 'feedback', 'change_log', 'library_assets', 'library_events', 'upgrades', 'reviews', 'reports', 'auth_events'];
 
 export async function migrate(store) {
   await store.pool.query('CREATE TABLE IF NOT EXISTS schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');

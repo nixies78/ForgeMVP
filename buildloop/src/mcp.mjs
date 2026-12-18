@@ -33,6 +33,8 @@ export const TOOL_DEFS = [
       properties: {
         game_id: str('The game ID from the design document (looks like G-XXXXXXXX). Leave out only if there is none: a new one is made.'),
         game_name: str('Name of the game, if there is no game ID yet.'),
+        what_building: str('Optional: one or two lines on what the game is and what is being built. Shown on the dashboard.'),
+        reporter: str('Optional: the name of the person running this build, for the dashboard.'),
         engine: { type: 'string', enum: ['uefn', 'unreal', 'unity', 'godot', 'other'] },
         engine_version: str('Engine version, for example 44.00.'),
         agent: str('The AI agent, for example Claude Code.'),
@@ -46,7 +48,7 @@ export const TOOL_DEFS = [
   {
     name: 'log_stage',
     description: 'Report that a stage of the build started, finished or failed (for example setup, blockout, gameplay, ui, polish, publish).',
-    inputSchema: { type: 'object', required: ['build_code', 'stage'], properties: { build_code: str('From start_run.'), stage: str('Short stage name.'), status: { type: 'string', enum: ['start', 'done', 'failed'] }, note: str('Optional note.') } }
+    inputSchema: { type: 'object', required: ['build_code', 'stage'], properties: { build_code: str('From start_run.'), stage: str('Short stage name.'), status: { type: 'string', enum: ['start', 'done', 'failed'] }, kind: { type: 'string', enum: ['building', 'testing', 'waiting', 'fixing', 'planning', 'publishing', 'other'], description: 'Optional: what kind of work this stage is, so time can be totalled by kind.' }, note: str('Optional note.') } }
   },
   {
     name: 'report_problem',
@@ -173,10 +175,14 @@ export function createMcp({ service, sessions = new Map(), serverInfo = { name: 
         const fn = service.tools[params.name];
         if (!fn) return fail(id, -32602, `Unknown tool ${params.name}`);
         const session = sessions.get(ctx.sessionId) || {};
+        const args = params.arguments || {};
+        const t0 = Date.now();
         try {
-          const result = await fn(params.arguments || {}, { harness: session.harness, baseUrl: ctx.baseUrl });
+          const result = await fn(args, { harness: session.harness, baseUrl: ctx.baseUrl, identity: ctx.identity || null });
+          await service.logReport({ tool: params.name, args, result, ok: true, ms: Date.now() - t0, at: new Date(t0).toISOString(), harness: session.harness, identity: ctx.identity || null });
           return ok(id, { content: [{ type: 'text', text: JSON.stringify(result) }], isError: false });
         } catch (e) {
+          await service.logReport({ tool: params.name, args, ok: false, ms: Date.now() - t0, at: new Date(t0).toISOString(), harness: session.harness, identity: ctx.identity || null, error: e instanceof ToolError ? e.message : 'server problem' });
           if (e instanceof ToolError) return ok(id, { content: [{ type: 'text', text: e.message }], isError: true });
           return ok(id, { content: [{ type: 'text', text: 'The reporting server had a problem. Carry on building; try again later.' }], isError: true });
         }

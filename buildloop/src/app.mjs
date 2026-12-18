@@ -8,6 +8,7 @@
  *   view code (BUILDLOOP_VIEW_CODES, short and shared; or the team code): reading /api/builds, /api/upgrades and /api/library,
  *                                                      and adding to or updating the upgrades log from upgrades.html
  *   anyone with the build code:                                  /api/feedback/<code> (read the build's name, send feedback)
+ *   dashboard sign-in (DASHBOARD_PIN or SITE_PIN, a session cookie; dash-auth.mjs): /api/dash/*, and the same reads as the view code
  *   anyone:                                                      /healthz, /kit/*, the pages (their data needs the code)
  */
 import fs from 'node:fs';
@@ -16,15 +17,18 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createService, ToolError, KIT_VERSION, TOOLS_VERSION } from './service.mjs';
 import { createMcp } from './mcp.mjs';
+import { createReportKeys, GROUPS, cleanName } from './report-key.mjs';
 import { LIBRARY_VERSION } from './library.mjs';
 import { parseAssetPlan, assetPlanText } from './kit-assets.mjs';
+import { createDashboard } from './dashboard.mjs';
+import { createDashAuth } from './dash-auth.mjs';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const KIT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'kit');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.md': 'text/markdown; charset=utf-8' };
 const MAX_BODY = 256 * 1024;
 
-export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '', now } = {}) {
+export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '', now, dashboardPin = '', authDelayMs, revokedKeys = [] } = {}) {
   const service = createService(store, { now });
   const sessions = new Map();
   const mcp = createMcp({ service, sessions });
@@ -32,11 +36,16 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
   /* The view code is a low-security shared code for the pages (Ed, 15 Dec 2026: the data is not private). Any length. */
   const views = viewCodes.map((c) => Buffer.from(String(c).trim())).filter((b) => b.length >= 1);
   const failures = new Map();
+  const keys = createReportKeys({ secretParts: teamCodes.slice(0, 1), revoked: revokedKeys });
+  const mints = new Map();
+  const dashboard = createDashboard(store, { now });
+  const auth = createDashAuth({ pin: dashboardPin, secretParts: teamCodes.slice(0, 1), store, ...(authDelayMs === undefined ? {} : { delayMs: authDelayMs }) });
 
   const givenCode = (req) => { const h = String(req.headers.authorization || ''); return Buffer.from(h.startsWith('Bearer ') ? h.slice(7).trim() : String(req.headers['x-team-code'] || '')); };
   const matches = (list, given) => list.some((c) => c.length === given.length && crypto.timingSafeEqual(c, given));
   const teamOk = (req) => matches(codes, givenCode(req));
-  const viewOk = (req) => teamOk(req) || matches(views, givenCode(req));
+  /* A signed-in dashboard session may also read what the view code reads. */
+  const viewOk = (req) => teamOk(req) || matches(views, givenCode(req)) || auth.valid(req);
   const clientKey = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   const json = (res, status, body, headers = {}) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
@@ -53,7 +62,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
 
   /** Writes need a team code (views: the view code will do). Too many wrong ones from one address in a minute are refused for the rest of it. */
   const gate = (req, res, { view = false } = {}) => {
-    if (!codes.length && !(view && views.length)) { json(res, 503, { error: 'No team code is configured on this server.' }); return false; }
+    if (!codes.length && !(view && (views.length || auth.enabled))) { json(res, 503, { error: 'No team code is configured on this server.' }); return false; }
     const key = clientKey(req);
     const f = failures.get(key);
     if (f && f.n >= 20 && Date.now() - f.t < 60000) { json(res, 429, { error: 'Too many wrong codes. Wait a minute.' }); return false; }
@@ -80,12 +89,30 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         if (req.method === 'GET') return json(res, 405, { error: 'This endpoint takes POST (streamable HTTP).' }, { Allow: 'POST, DELETE' });
         if (req.method === 'DELETE') { sessions.delete(String(req.headers['mcp-session-id'] || '')); return json(res, 200, null); }
         if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
-        if (!gate(req, res)) return;
-        const out = await mcp.handle(await readBody(req), { sessionId: String(req.headers['mcp-session-id'] || ''), baseUrl: baseUrl(req) });
+        /* The team code, or a reporting key (only these tools, with the person and group built in). */
+        let identity = null;
+        if (!teamOk(req)) {
+          const given = givenCode(req).toString();
+          identity = /^fr1\./.test(given) ? keys.verify(given) : null;
+          if (!identity && !gate(req, res)) return;
+        }
+        const out = await mcp.handle(await readBody(req), { sessionId: String(req.headers['mcp-session-id'] || ''), baseUrl: baseUrl(req), identity });
         return json(res, out.status, out.body, out.headers);
       }
 
       let m;
+      /* The dashboard: sign in with the Forge PIN (a session cookie), then read the overview and one run. */
+      if (p === '/api/dash/login' && req.method === 'POST') { const body = await readBody(req).catch(() => ({})); const r = await auth.login(req, body && body.pin); return json(res, r.status, r.body, r.headers || {}); }
+      if (p === '/api/dash/logout' && req.method === 'POST') { const r = auth.logout(req); return json(res, r.status, r.body, r.headers); }
+      if (p === '/api/dash/session' && req.method === 'GET') return json(res, 200, { signed_in: viewOk(req), sign_in_available: auth.enabled });
+      if (p.startsWith('/api/dash/') && req.method === 'GET') {
+        if (!viewOk(req)) return json(res, 401, { error: 'Sign in first.' });
+        if (p === '/api/dash/overview') return json(res, 200, await dashboard.overview(Object.fromEntries(url.searchParams)));
+        if ((m = p.match(/^\/api\/dash\/run\/(FB-[A-Z0-9]{4,24})$/))) { const r = await dashboard.run(m[1]); return r ? json(res, 200, r) : json(res, 404, { error: 'Unknown run.' }); }
+        if ((m = p.match(/^\/api\/dash\/game\/(G-[A-Z0-9]{4,24}|[A-Za-z0-9_-]{3,40})$/))) { const r = await dashboard.game(m[1], Object.fromEntries(url.searchParams)); return r ? json(res, 200, r) : json(res, 404, { error: 'Unknown game.' }); }
+        return json(res, 404, { error: 'Not found' });
+      }
+
       if ((m = p.match(/^\/api\/feedback\/([A-Z0-9-]{4,24})$/))) {
         if (req.method === 'GET') { const info = await service.feedbackInfo(m[1]); return info ? json(res, 200, info) : json(res, 404, { error: 'Unknown build code.' }); }
         if (req.method === 'POST') { await service.saveFeedback(m[1], await readBody(req)); return json(res, 200, { saved: true }); }
@@ -127,6 +154,21 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         return json(res, 404, { error: 'Not found' });
       }
 
+      /* The project's MCP settings file, with a reporting key for this person and group. Public, so the Forge site can offer it as a download;
+         it only issues keys that can report, and each address gets 30 an hour. */
+      if (p === '/kit/mcp.json' && req.method === 'GET') {
+        if (!keys.enabled) return json(res, 503, { error: 'Reporting keys are not set up on this server.' });
+        const ip = clientKey(req); const m0 = mints.get(ip);
+        if (m0 && Date.now() - m0.t < 3600000 && m0.n >= 30) return json(res, 429, { error: 'Too many keys from this address. Try again in an hour.' }, { 'Access-Control-Allow-Origin': '*' });
+        mints.set(ip, { n: m0 && Date.now() - m0.t < 3600000 ? m0.n + 1 : 1, t: m0 && Date.now() - m0.t < 3600000 ? m0.t : Date.now() });
+        if (mints.size > 5000) mints.clear();
+        const name = cleanName(url.searchParams.get('name'));
+        if (!name) return json(res, 400, { error: 'Say whose runs these are: ?name=<first name>' }, { 'Access-Control-Allow-Origin': '*' });
+        const group = String(url.searchParams.get('group') || '');
+        const token = keys.mint({ name, group: GROUPS.includes(group) ? group : null });
+        return json(res, 200, { mcpServers: { 'forge-build-reporter': { type: 'http', url: `${baseUrl(req)}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }, { 'Access-Control-Allow-Origin': '*' });
+      }
+
       if (p.startsWith('/kit/') && req.method === 'GET') {
         const name = p.slice(5);
         if (!/^(AGENTS|CLAUDE)\.md$/.test(name)) return json(res, 404, { error: 'Not found' });
@@ -140,7 +182,13 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         });
       }
 
-      if (req.method === 'GET' && (p === '/' || /^\/(builds|feedback|library|runs|upgrades)\.html$/.test(p))) return sendFile(res, path.join(PUBLIC_DIR, p === '/' ? 'builds.html' : p.slice(1)));
+      /* The two files the setup page wears (the Forge logo and the Inter face), nothing else under /assets. */
+      if (req.method === 'GET' && (m = p.match(/^\/assets\/(inter-latin-variable\.woff2|logo_epic\.svg)$/))) {
+        const file = path.join(PUBLIC_DIR, 'assets', m[1]);
+        res.writeHead(200, { 'Content-Type': m[1].endsWith('.svg') ? 'image/svg+xml' : 'font/woff2', 'Cache-Control': 'public, max-age=86400' });
+        return res.end(fs.readFileSync(file));
+      }
+      if (req.method === 'GET' && (p === '/' || /^\/(dashboard|builds|feedback|library|runs|upgrades|setup)\.html$/.test(p))) return sendFile(res, path.join(PUBLIC_DIR, p === '/' ? 'dashboard.html' : p.slice(1)));
       return json(res, 404, { error: 'Not found' });
     } catch (e) {
       if (e instanceof ToolError) return json(res, 400, { error: e.message });

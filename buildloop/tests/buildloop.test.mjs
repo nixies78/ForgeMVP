@@ -53,7 +53,8 @@ test('the migrations and the code agree: every table and column in schema.mjs is
   for (const [name, spec] of Object.entries(TABLES)) {
     const block = sql.match(new RegExp(`CREATE TABLE ${name} \\(([\\s\\S]*?)\\n\\);`));
     assert.ok(block, `${name} has a CREATE TABLE`);
-    for (const col of spec.cols) assert.match(block[1], new RegExp(`^\\s+${col}\\s`, 'm'), `${name}.${col}`);
+    /* A column added later (004_dashboard.sql) is an ALTER TABLE ... ADD COLUMN. */
+    for (const col of spec.cols) assert.ok(new RegExp(`^\\s+${col}\\s`, 'm').test(block[1]) || new RegExp(`ALTER TABLE ${name}\\s+ADD COLUMN ${col}\\s`).test(sql), `${name}.${col}`);
   }
   assert.doesNotMatch(sql, /CREATE EXTENSION|gen_random_uuid|SERIAL/i, 'plain portable Postgres');
 });

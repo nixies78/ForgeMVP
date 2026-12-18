@@ -27,6 +27,8 @@ const num = (v) => (Number.isFinite(Number(v)) && v !== '' && v !== null && v !=
 const iso = (d) => new Date(d).toISOString();
 const minutes = (a, b) => (a && b ? Math.round(((new Date(b) - new Date(a)) / 60000) * 10) / 10 : null);
 const ENGINES = ['uefn', 'unreal', 'unity', 'godot', 'other'];
+export const STAGE_KINDS = ['building', 'testing', 'waiting', 'fixing', 'planning', 'publishing', 'other'];
+const stageKind = (v) => { const k = text(v, 20) ? String(v).toLowerCase() : null; return k && STAGE_KINDS.includes(k) ? k : null; };
 
 export function createService(store, { now = () => new Date() } = {}) {
   const stamp = () => iso(now());
@@ -42,9 +44,9 @@ export function createService(store, { now = () => new Date() } = {}) {
   }
 
   /** Register or update a game (Forge sends its design document here). */
-  async function saveGame({ game_id, name, engine, gdd, answers }) {
+  async function saveGame({ game_id, name, engine, gdd, answers, description }) {
     const id = text(game_id, 40) || newCode('G');
-    const row = { name: text(name, 200), engine: text(engine, 40), gdd: gdd && typeof gdd === 'object' ? gdd : null, answers: answers && typeof answers === 'object' ? answers : null };
+    const row = { name: text(name, 200), engine: text(engine, 40), gdd: gdd && typeof gdd === 'object' ? gdd : null, answers: answers && typeof answers === 'object' ? answers : null, description: text(description, 600) };
     const have = await store.get('games', id);
     if (have) { await store.update('games', id, Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null))); return { game_id: id, created: false }; }
     await store.insert('games', { game_id: id, ...row, created_at: stamp() });
@@ -56,7 +58,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       const engine = text(a.engine, 40) ? String(a.engine).toLowerCase() : null;
       if (!engine) throw new ToolError('engine is required (uefn, unreal, unity, godot or other)');
       if (!ENGINES.includes(engine)) throw new ToolError(`engine must be one of ${ENGINES.join(', ')}`);
-      const game = await saveGame({ game_id: a.game_id, name: a.game_name, engine });
+      const game = await saveGame({ game_id: a.game_id, name: a.game_name, engine, description: a.what_building });
       let revisionNo = 0;
       let parent = null;
       if (a.revision_of) {
@@ -71,7 +73,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       await store.insert('builds', {
         build_code: code, game_id: game.game_id, revision_of: parent ? parent.build_code : null, revision_no: revisionNo,
         change_reason: text(a.change_reason, 1000), harness: text(ctx.harness || a.harness, 80), agent: text(a.agent, 80), model: text(a.model, 120),
-        engine, engine_version: text(a.engine_version, 40), started_at: stamp(), status: 'running', versions
+        engine, engine_version: text(a.engine_version, 40), reporter: text((ctx.identity && ctx.identity.name) || a.reporter, 60), cohort: ctx.identity ? (ctx.identity.group || null) : (['control', 'test'].includes(a.cohort) ? a.cohort : null), started_at: stamp(), status: 'running', versions
       });
       return { build_code: code, game_id: game.game_id, revision_no: revisionNo, harness: text(ctx.harness || a.harness, 80), message: 'Recorded. Report each stage with log_stage and each error with report_problem.' };
     },
@@ -85,7 +87,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       const open = (await store.list('stages', { build_code: b.build_code })).filter((s) => s.name === name && s.status === 'open').sort((x, y) => new Date(y.started_at) - new Date(x.started_at))[0];
       if (status === 'start') {
         if (open) return { stage: name, status: 'open', note: 'already open' };
-        await store.insert('stages', { id: newId(), build_code: b.build_code, name, status: 'open', started_at: stamp(), note: text(a.note, 1000) });
+        await store.insert('stages', { id: newId(), build_code: b.build_code, name, status: 'open', started_at: stamp(), note: text(a.note, 1000), kind: stageKind(a.kind) });
         return { stage: name, status: 'open' };
       }
       const t = stamp();
@@ -97,7 +99,7 @@ export function createService(store, { now = () => new Date() } = {}) {
          counts. Bellreach logged "audio done" and "polish done" with no start, which showed as 0 minutes each. */
       const ends = (await store.list('stages', { build_code: b.build_code })).map((s) => s.ended_at || s.started_at).filter(Boolean).map((x) => new Date(x).getTime());
       const from = iso(Math.max(new Date(b.started_at).getTime(), ...ends));
-      await store.insert('stages', { id: newId(), build_code: b.build_code, name, status, started_at: from, ended_at: t, note: text(a.note, 1000) || 'No start was logged: timed from the end of the stage before.' });
+      await store.insert('stages', { id: newId(), build_code: b.build_code, name, status, started_at: from, ended_at: t, note: text(a.note, 1000) || 'No start was logged: timed from the end of the stage before.', kind: stageKind(a.kind) });
       return { stage: name, status, minutes: minutes(from, t), note: 'No start was logged for this stage: call log_stage with start when a stage begins.' };
     },
 
@@ -251,10 +253,29 @@ export function createService(store, { now = () => new Date() } = {}) {
     return out;
   }
 
+  /**
+   * One row in the append-only report log for every tool call (dashboard's activity bar and a run's report list). Never throws: a
+   * logging problem must not break a report. `detail` is a few words, never file contents.
+   */
+  async function logReport({ tool, args = {}, result = null, ok = true, ms = null, harness = null, error = null, at = null, identity = null }) {
+    try {
+      const code = text(args.build_code, 40) || (result && result.build_code) || null;
+      const b = code ? await store.get('builds', code) : null;
+      const bits = [];
+      if (tool === 'log_stage') bits.push(`${text(args.stage, 60) || ''} ${text(args.status, 10) || 'start'}`.trim());
+      else if (tool === 'report_problem') bits.push(String(text(args.error, 100) || '').replace(/\s+/g, ' '));
+      else if (tool === 'start_run') bits.push(text(args.game_name, 80) || '');
+      else if (tool === 'finish_run') bits.push(text(args.outcome, 20) || '');
+      else if (tool === 'request_asset' || tool === 'add_library_asset') bits.push(text(args.title || args.path, 100) || '');
+      if (error) bits.push(`(${String(error).slice(0, 80)})`);
+      await store.insert('reports', { id: newId(), at: at || stamp(), build_code: b ? b.build_code : null, game_id: b ? b.game_id : (result && result.game_id) || null, reporter: (b && b.reporter) || text(identity && identity.name, 60) || text(args.reporter, 60), tool: String(tool).slice(0, 60), harness: text(harness, 80), ok: Boolean(ok), ms: Number.isFinite(ms) ? Math.round(ms) : null, detail: text(bits.filter(Boolean).join(' '), 200) });
+    } catch { /* logging must never break a report */ }
+  }
+
   async function logChange({ component, version, summary }) {
     await store.insert('change_log', { id: newId(), component: need(component, 'component', 80), version: need(version, 'version', 40), summary: text(summary, 2000), created_at: stamp() });
     return { recorded: true };
   }
 
-  return { tools, library, upgrades, saveGame, feedbackInfo, saveFeedback, listBuilds, logChange };
+  return { tools, library, upgrades, saveGame, feedbackInfo, saveFeedback, listBuilds, logChange, logReport };
 }

@@ -1,0 +1,39 @@
+/**
+ * report-key.mjs - the reporting key (2026-12-18). A signed token that lets a coding agent use the reporting tools (/mcp) and nothing
+ * else: no dashboard, no builds list, no admin writes. It carries the person's name and the group (control or test), so a run is
+ * attributed without any setup on the person's machine. Stateless: signed with a key derived from the team code, so rotating the team
+ * code revokes every key, and one key can be switched off by id (BUILDLOOP_REVOKED_KEYS, a comma list of ids or "name:<Name>").
+ * The key is not a secret worth much: the worst a leaked one does is add junk reports under a name; it reads nothing.
+ */
+import crypto from 'node:crypto';
+
+const b64 = (s) => Buffer.from(s).toString('base64url');
+export const GROUPS = ['control', 'test'];
+export const cleanName = (n) => String(n || '').replace(/[^\p{L}\p{N} ._'-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+
+export function createReportKeys({ secretParts = [], revoked = [], now = () => new Date() } = {}) {
+  const secret = crypto.createHash('sha256').update(['forge-report-key-v1', ...secretParts].join('|')).digest();
+  const enabled = secretParts.length > 0 && String(secretParts[0]).length > 0;
+  const sign = (body) => crypto.createHmac('sha256', secret).update(body).digest('base64url').slice(0, 22);
+  const revokedSet = new Set(revoked.map((r) => String(r).trim()).filter(Boolean));
+  return {
+    enabled,
+    mint({ name, group } = {}) {
+      const n = cleanName(name) || 'Unknown';
+      const body = b64(JSON.stringify({ n, g: GROUPS.includes(group) ? group : null, t: Math.floor(now().getTime() / 1000) }));
+      return `fr1.${body}.${sign(body)}`;
+    },
+    /** { name, group, id } for a good key, else null. */
+    verify(token) {
+      const m = /^fr1\.([A-Za-z0-9_-]{8,400})\.([A-Za-z0-9_-]{22})$/.exec(String(token || ''));
+      if (!enabled || !m) return null;
+      const want = sign(m[1]);
+      if (want.length !== m[2].length || !crypto.timingSafeEqual(Buffer.from(want), Buffer.from(m[2]))) return null;
+      let p; try { p = JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')); } catch { return null; }
+      if (!p || typeof p.n !== 'string') return null;
+      const id = m[2].slice(0, 8);
+      if (revokedSet.has(id) || revokedSet.has(`name:${p.n}`)) return null;
+      return { name: cleanName(p.n) || 'Unknown', group: GROUPS.includes(p.g) ? p.g : null, id };
+    }
+  };
+}

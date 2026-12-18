@@ -14,7 +14,8 @@
 
 import E from './engine.js';
 import D from './route-data.js';
-import { winsFor } from '../design-record.js';
+import { winsFor, camerasFor } from '../design-record.js';
+import { carryEarlierAnswers } from './topics.js';
 import { archOf, settleRoute, v2Sections } from './v2-route.js';
 
 export { E as RouteEngine, D as RouteData };
@@ -165,6 +166,9 @@ export function applyRouteToState(state, dataset, lib = null) {
     d.win = win;
     d.confirmed = { ...d.confirmed, win: true };
   }
+  /* The camera and the shape of the world were asked as design questions v2 ("How do you look at the game?", "What is the
+   * world made of?"): take those answers so the Camera page and the world card do not ask again (route/topics.js). */
+  carryEarlierAnswers(d, a, lib ? camerasFor(lib, key) : null);
   return { ok: true, gameTypeKey: key };
 }
 

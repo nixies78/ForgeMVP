@@ -4,13 +4,13 @@
  * `json` columns hold objects or arrays (jsonb in Postgres).
  */
 export const TABLES = {
-  games: { pk: 'game_id', cols: ['game_id', 'name', 'engine', 'gdd', 'answers', 'created_at'], json: ['gdd', 'answers'] },
+  games: { pk: 'game_id', cols: ['game_id', 'name', 'engine', 'gdd', 'answers', 'created_at', 'description'], json: ['gdd', 'answers'] },
   builds: {
     pk: 'build_code',
-    cols: ['build_code', 'game_id', 'revision_of', 'revision_no', 'change_reason', 'harness', 'agent', 'model', 'engine', 'engine_version', 'started_at', 'ended_at', 'status', 'outcome', 'summary', 'versions'],
+    cols: ['build_code', 'game_id', 'revision_of', 'revision_no', 'change_reason', 'harness', 'agent', 'model', 'engine', 'engine_version', 'started_at', 'ended_at', 'status', 'outcome', 'summary', 'versions', 'reporter', 'cohort'],
     json: ['versions']
   },
-  stages: { pk: 'id', cols: ['id', 'build_code', 'name', 'status', 'started_at', 'ended_at', 'note'], json: [] },
+  stages: { pk: 'id', cols: ['id', 'build_code', 'name', 'status', 'started_at', 'ended_at', 'note', 'kind'], json: [] },
   problems: { pk: 'id', cols: ['id', 'build_code', 'stage', 'error', 'cause', 'fix', 'minutes_lost', 'created_at'], json: [] },
   assets: {
     pk: 'asset_id',
@@ -34,5 +34,8 @@ export const TABLES = {
     cols: ['upgrade_id', 'area', 'title', 'problem', 'solution', 'status', 'expected_gain', 'effort', 'priority', 'build_codes', 'problem_ids', 'history', 'proposed_by', 'created_at', 'updated_at'],
     json: ['build_codes', 'problem_ids', 'history']
   },
-  reviews: { pk: 'id', cols: ['id', 'build_code', 'kind', 'reviewer', 'gate_passed', 'gate_total', 'gate_skipped', 'scores', 'overall', 'note', 'created_at'], json: ['scores'] }
+  reviews: { pk: 'id', cols: ['id', 'build_code', 'kind', 'reviewer', 'gate_passed', 'gate_total', 'gate_skipped', 'scores', 'overall', 'note', 'created_at'], json: ['scores'] },
+  /* 004_dashboard.sql */
+  reports: { pk: 'id', cols: ['id', 'at', 'build_code', 'game_id', 'reporter', 'tool', 'harness', 'ok', 'ms', 'detail'], json: [] },
+  auth_events: { pk: 'id', cols: ['id', 'at', 'ip', 'ok', 'note'], json: [] }
 };

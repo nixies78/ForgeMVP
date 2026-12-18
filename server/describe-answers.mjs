@@ -41,7 +41,8 @@ export function buildAnswersPrompt(text, qdata) {
     'Leave a question out when the words do not tell you. Do not guess wildly. Use only the ids listed.',
     'For a question marked (several), give a list of ids; otherwise one id.',
     'Also pick "pack", the closest kind of game, from the pack list, or leave it out.',
-    'Reply with one JSON object only, like {"session":"run","activity":["cards","fight"],"pack":"card-game"}. No prose.',
+    'Also add "why": an object giving, for each question you answered, a reason of at most 8 words (for example "Zelda-like: health hearts").',
+    'Reply with one JSON object only, like {"session":"run","activity":["cards","fight"],"pack":"card-game","why":{"session":"deck runs end when you lose"}}. No prose.',
     '',
     'Description:',
     text,
@@ -57,10 +58,11 @@ export function buildAnswersPrompt(text, qdata) {
 
 /** Keep only real answers to real questions, and a real pack. */
 export function acceptAnswers(reply, qdata) {
-  const out = { answers: {}, pack: null };
+  const out = { answers: {}, pack: null, why: {} };
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return out;
   const byId = new Map(askable(qdata).map((q) => [q.id, q]));
   for (const [key, value] of Object.entries(reply)) {
+    if (key === 'why') continue;
     if (key === 'pack') {
       if ((qdata.packs || []).some((p) => p.id === value)) out.pack = value;
       continue;
@@ -73,6 +75,9 @@ export function acceptAnswers(reply, qdata) {
     if (!picked.length) continue;
     if (q.multi) out.answers[key] = q.max ? picked.slice(0, q.max) : picked;
     else out.answers[key] = picked[0];
+  }
+  if (reply.why && typeof reply.why === 'object' && !Array.isArray(reply.why)) {
+    for (const [k, w] of Object.entries(reply.why)) if (k in out.answers && typeof w === 'string' && w.trim()) out.why[k] = cleanStr(w, 80);
   }
   return out;
 }

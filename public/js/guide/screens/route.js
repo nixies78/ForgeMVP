@@ -16,10 +16,10 @@ import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle, paragraph, sectionHeading } from '../render/ui.js';
 import { RouteEngine as E, RouteData as D, connectRoute } from '../../route/apply.js';
 import { routeSteps, routeStepOf } from '../state.js';
-import { answerIcon, gameTypeIcon, routeIcon, packIcon } from '../choice-icon.js';
+import { answerIcon, gameTypeIcon, routeIcon, packIcon, v2AnswerIcon } from '../choice-icon.js';
 import { RATINGS, CATEGORIES, RATING_GUESS, ratingOf } from '../../age-rating.js';
 import { MAX_WORDS, cleanWords } from '../described.js';
-import { archOf, settleRoute, isGuessed, unguess, choosePack, chooseSetup, keyOf, packChoices, setupChoices, setupOf, stepDone, v2Of, v2Question, PACK_SETUPS } from '../../route/v2-route.js';
+import { archOf, settleRoute, isGuessed, unguess, choosePack, chooseSetup, keyOf, packChoices, setupChoices, setupOf, stepDone, v2Of, v2Question, whyOf, PACK_SETUPS } from '../../route/v2-route.js';
 import { depthOf, depthFor } from '../../project-scope.js';
 
 /** The route's answers, created on first use (with the design questions v2 answers when the guide loaded them). */
@@ -137,6 +137,7 @@ function cards({ name, options, multi = false, dense = false, advance = false })
             ...(o.tags || []).map((t) => h('span', { class: 'g-option-marker' }, t)),
             h('span', { class: 'g-option-tick', 'aria-hidden': 'true' }, '✓')
           ),
+          o.why ? h('span', { class: 'g-option-why' }, o.why) : null,
           o.note || o.like
             ? h('span', { class: 'g-option-note' }, o.note || '', o.note && o.like ? ' ' : '', o.like ? h('span', { class: 'g-option-like' }, `Like: ${o.like}`) : null)
             : null
@@ -164,6 +165,7 @@ function askV2({ a, actions, arch }, key) {
   const usual = q.default || null;
   const atMax = q.multi && q.max && cur.length >= q.max;
   const guessed = isGuessed(a, key) && cur.length > 0;
+  const reason = guessed ? whyOf(a, key) : '';
   const set = (r, value) => {
     unguess(r, key);
     const vv = v2Of(r);
@@ -178,10 +180,12 @@ function askV2({ a, actions, arch }, key) {
       advance: !q.multi,
       options: q.answers.map((o) => ({
         value: o.id,
+        icon: v2AnswerIcon(key, o.id),
         label: o.label,
         note: o.help || '',
         like: (o.like || []).join(', '),
-        tags: guessed && cur.includes(o.id) ? ['From your description'] : o.id === usual && !guessed ? ['Usual'] : [],
+        tags: guessed && cur.includes(o.id) ? [reason ? 'Suggested from your description' : 'From your description'] : o.id === usual && !guessed ? ['Usual'] : [],
+        why: guessed && reason && cur.includes(o.id) ? reason : '',
         checked: cur.includes(o.id),
         off: Boolean(atMax && !cur.includes(o.id)),
         onPick: (on, go) =>
@@ -198,11 +202,15 @@ function askV2({ a, actions, arch }, key) {
       }))
     })
   ];
-  if (usual && !cur.length) {
+  if (guessed && reason && cur.length) {
+    /* A suggestion from the description is already picked: the link takes it as it stands and moves on. */
+    const label = cur.map((id) => (q.answers.find((o) => o.id === id) || {}).label).filter(Boolean).join(' and ');
+    nodes.push(h('p', { class: 'g-meta-line' }, 'Not sure? ', link(`Use the suggested answer: ${label}`, () => actions.routeChange((r) => set(r, q.multi ? [...cur] : cur[0]), { advance: true }))));
+  } else if (usual && !cur.length) {
     const label = (q.answers.find((o) => o.id === usual) || {}).label;
     nodes.push(h('p', { class: 'g-meta-line' }, 'Not sure? ', link(`Use the usual answer: ${label}`, () => actions.routeChange((r) => set(r, q.multi ? [usual] : usual), { advance: true }))));
   }
-  const help = [guessed ? 'Picked from your description: change it if it is wrong.' : '', q.help, q.multi ? (q.max ? `Pick up to ${q.max}.` : 'Pick all that apply.') : ''].filter(Boolean).join(' ');
+  const help = [guessed ? (reason ? 'Suggested from your description: change it if it is wrong.' : 'Picked from your description: change it if it is wrong.') : '', q.help, q.multi ? (q.max ? `Pick up to ${q.max}.` : 'Pick all that apply.') : ''].filter(Boolean).join(' ');
   return { title: q.prompt, help, nodes };
 }
 
