@@ -259,9 +259,6 @@ function batchPage(ctx, keys) {
   };
 }
 
-/** Which review tile has its answers open for changing (not saved with the game). */
-let openTile = null;
-
 const SHORT_LABEL = {
   sides: 'Playing together', view: 'View', camera: 'Camera', session: 'One sitting lasts', win: 'How it is won', failure: 'When you fail', save: 'Saving', world: 'How long a world lasts', saveRule: 'Loading old saves',
   carry: 'Carries over', difficulty: 'Difficulty', business: 'Money', time: 'Time', turnOrder: 'Who moves when', timeControl: 'Pause and speed', worldShape: 'The world', worldMaking: 'How worlds are made',
@@ -318,44 +315,26 @@ function review({ a, actions, data, state }) {
     if (words) actions.describeUse(words, { again: true });
   } });
   const toggle = (key) => actions.routeChange(() => { rv.off[key] = !rv.off[key]; });
-  const shell = (key, iconNode, title, answer, quote, changeBtn) => {
+  /* 2026-12-21, Edward: no reason line ("You named Doom", "Known from Doom") and no Change link. A tile is its picture, the
+   * question, the answer and a tick; an unticked tile is asked later. */
+  const shell = (key, iconNode, title, answer) => {
     const off = Boolean(rv.off[key]);
     const id = `rv-${key.replace(/\W+/g, '-')}`;
     return h(
       'div',
-      { class: `g-review-tile${off ? ' is-off' : ''}${openTile === key ? ' is-open' : ''}`, 'data-tile': key },
+      { class: `g-review-tile${off ? ' is-off' : ''}`, 'data-tile': key },
       h('input', { type: 'checkbox', id, class: 'g-review-check', ...(off ? {} : { checked: true }), 'aria-label': `${title}: ${answer}. Tick means this is right`, on: { change: () => toggle(key) } }),
       h('label', { for: id, class: 'g-review-body' },
         iconNode || null,
-        h('span', { class: 'g-review-text' }, h('span', { class: 'g-review-title' }, title), h('b', { class: 'g-review-answer' }, answer), quote ? h('span', { class: 'g-review-why' }, quote) : null)),
-      changeBtn || null,
+        h('span', { class: 'g-review-text' }, h('span', { class: 'g-review-title' }, title), h('b', { class: 'g-review-answer' }, answer))),
       off ? h('span', { class: 'g-review-off' }, 'We will ask you') : null
     );
   };
-  const extraTile = (x) => shell(x.key, tileIcon(x.iconKind, x.key, x.id), x.label, x.answer, x.why, null);
+  const extraTile = (x) => shell(x.key, tileIcon(x.iconKind, x.key, x.id), x.label, x.answer);
   const qTile = (q) => {
     const value = v.answers[q.key];
-    const open = openTile === q.key;
     const first = Array.isArray(value) ? value[0] : value;
-    const change = h('button', { type: 'button', class: 'g-link-button g-review-change', 'aria-expanded': String(open), on: { click: () => actions.routeChange(() => { openTile = open ? null : q.key; }) } }, open ? 'Done' : 'Change');
-    const card = shell(q.key, v2AnswerIcon(q.key, first), shortQuestion(q), answerWords(q, value), whyOf(a, q.key), change);
-    if (!open) return card;
-    const cur = Array.isArray(value) ? value : [value];
-    return frag(card, h('div', { class: 'g-review-picker' }, ...q.answers.map((o) =>
-      h('button', {
-        type: 'button', class: `g-review-chip${cur.includes(o.id) ? ' is-on' : ''}`, 'aria-pressed': String(cur.includes(o.id)),
-        on: { click: () => actions.routeChange((r) => {
-          const vv = v2Of(r);
-          if (!q.multi) vv.answers[q.key] = o.id;
-          else {
-            const next = new Set(cur);
-            if (next.has(o.id)) next.delete(o.id); else { next.add(o.id); if (EXCLUSIVE.has(o.id)) { next.clear(); next.add(o.id); } else for (const x of EXCLUSIVE) next.delete(x); }
-            vv.answers[q.key] = next.size ? [...next] : [cur[0]];
-          }
-          if (vv.guessed) delete vv.guessed[q.key];
-        }) }
-      }, o.label)
-    )));
+    return shell(q.key, v2AnswerIcon(q.key, first), shortQuestion(q), answerWords(q, value));
   };
   const keep = () => actions.routeChange((r) => {
     const vv = v2Of(r);
@@ -365,12 +344,11 @@ function review({ a, actions, data, state }) {
     for (const x of extras) if (!st.off[x.key]) { st.skip[x.key] = true; if (vv.guessed && x.key === 'pack') delete vv.guessed.pack; }
     st.done = true;
     st.pending = false;
-    openTile = null;
   }, { advance: true });
   const any = qTiles.length + extras.length;
   return {
     title: "Here's your game",
-    help: any ? 'This is what we understood from your words. Untick anything that is wrong, or change it. Whatever stays ticked is not asked again.' : 'Nothing in your words settled a question for certain, so we will ask them with our best guess ready.',
+    help: any ? 'This is what we understood from your words. Untick anything that is wrong and we will ask you about it. Whatever stays ticked is not asked again.' : 'Nothing in your words settled a question for certain, so we will ask them with our best guess ready.',
     nodes: [
       h('div', { class: 'g-review-desc' }, h('label', { class: 'g-meta-line', for: 'review-text' }, 'Your description: change it, then update'), box, h('div', { class: 'g-review-actions' }, update)),
       any ? h('div', { class: 'g-review-tiles' }, ...extras.map(extraTile), ...qTiles.map(qTile)) : null
