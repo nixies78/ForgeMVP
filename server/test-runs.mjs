@@ -4,7 +4,8 @@
  *
  *   GET  /api/test-runs           every run, newest first, without the per-game detail
  *   GET  /api/test-runs/<id>      one run with every game
- *   POST /api/test-runs/start     start `node tools/autotest.mjs` (body {games?: 'all' | 'id,id', judge?: boolean})
+ *   POST /api/test-runs/start     start `node tools/autotest.mjs` (body {games?: 'all' | 'id,id', judge?: boolean}), or with
+ *                                 {bench: true} the review-screen benchmark (tools/review-bench.mjs, top 100 games)
  *   GET  /api/test-runs/status    whether a run is going now
  *
  * Only requests from this computer are answered (a proxy header or a non-loopback address gets a 404), so the hosted site never
@@ -78,7 +79,8 @@ export function createTestRunsHandler() {
       if (!process.env.GENMEDIA_API_KEY || !process.env.GENMEDIA_BASE_URL) return send(res, 503, { error: 'GenMedia is not set up in this server (GENMEDIA_API_KEY and GENMEDIA_BASE_URL).' });
       const body = await readBody(req);
       const games = typeof body.games === 'string' && /^[a-z0-9,-]+$/.test(body.games) ? body.games : 'all';
-      const args = [path.join(root, 'tools', 'autotest.mjs'), '--games', games];
+      /* The review-screen benchmark (tools/review-bench.mjs): the top-100 games on the app's default GenMedia model. */
+      const args = body.bench === true ? [path.join(root, 'tools', 'review-bench.mjs'), '--set', 'top100'] : [path.join(root, 'tools', 'autotest.mjs'), '--games', games];
       if (body.judge === false) args.push('--no-judge');
       if (body.live === true) args.push('--live');
       child = spawn(process.execPath, args, { cwd: root, stdio: 'ignore', windowsHide: true, env: process.env });
@@ -99,7 +101,7 @@ export function compactGame(g) {
   const rv = g.review || null;
   const j = g.judge && !g.judge.error ? g.judge : null;
   return {
-    id: g.id, name: g.name, spot: g.spot || undefined, pageCount: g.pageCount, clicks: g.clicks, reached: g.reached, stuck: g.stuck || undefined,
+    id: g.id, name: g.name, spot: g.spot || undefined, description: g.kindWant !== undefined ? g.description : undefined, pageCount: g.pageCount, clicks: g.clicks, reached: g.reached, stuck: g.stuck || undefined,
     questionPagesAfterReview: g.questionPagesAfterReview, aiWaitMs: g.aiWaitMs, totalMs: g.totalMs,
     review: rv && { tiles: rv.tiles, right: rv.right, exactRight: rv.exactRight, wrong: rv.wrong, wrongList: (rv.wrongList || []).slice(0, 10), packGot: rv.packGot, packWant: rv.packWant, packMatch: rv.packMatch, playersGot: rv.playersGot, playersWant: rv.playersWant },
     judge: j && { docFit: j.docFit, matchOk: j.matchOk, summary: j.summary, docNote: j.docNote, questionIdeas: (j.questionIdeas || []).slice(0, 4), confusing: (j.confusing || []).slice(0, 4) }

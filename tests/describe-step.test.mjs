@@ -192,7 +192,31 @@ test('a named game the first reading answered thinly is filled from what the AI 
   assert.equal(merged.answers.view, 'first-person', 'the first reading stands');
   assert.deepEqual(merged.answers.players, ['solo']);
   assert.ok(merged.sure.includes('players') && merged.sure.includes('enemies'));
-  assert.ok(!merged.sure.includes('carry'), 'a "nothing" answer is never sure');
+  /* 2026-12-21 (Edward: "why can't we have these questions automatically answered as well?"): a named game's "nothing" is known
+   * (Doom carries nothing between runs), so it is a tile, not a question. */
+  assert.ok(merged.sure.includes('carry'), 'a named game\'s "nothing" is known');
   assert.equal(merged.pack, 'solo-shooter', 'a team shooter guess gives way to the game\'s own kind');
   assert.match(D.buildGamePrompt('Doom', D.loadQuestions()), /never a team shooter/);
+  /* An answer the first reading only guessed (no quote) gives way to the game's own. */
+  const guessed = D.mergeGameFacts({ answers: { timeControl: 'pause' }, why: {}, sure: [], game: 'Doom' }, { answers: { timeControl: 'none' } }, 'Doom');
+  assert.equal(guessed.answers.timeControl, 'none');
+  assert.ok(guessed.sure.includes('timeControl'));
+});
+
+test('a game name the page sends counts only when the description names it', async () => {
+  const D = await import('../server/describe-answers.mjs');
+  assert.equal(D.namedIn('Doom', 'Doom clone with updated graphics'), 'Doom');
+  assert.equal(D.namedIn('Fall Guys', 'A Fall Guys-like party game'), 'Fall Guys');
+  assert.equal(D.namedIn('Doom', 'a cosy farming game'), '');
+  assert.equal(D.namedIn('', 'Doom clone'), '');
+});
+
+test('no kind of game says "pause to think and give orders" unless it is a real-time-with-pause game', async () => {
+  const { KINDS } = await import('../public/js/route/kinds.js');
+  const pausing = KINDS.filter((k) => /(^|; )timeControl=pause(;|$)/.test(k.sheet)).map((k) => k.id);
+  assert.deepEqual(pausing, ['party-crpg']);
+  const S = await import('../public/js/route/suggest.js');
+  const q = { id: 'timeControl', answers: [{ id: 'none', label: 'No' }, { id: 'pause', label: 'Pause to give orders' }] };
+  assert.equal(S.suggestFor(q, 'Doom clone with updated graphics').ids[0], 'none');
+  assert.equal((S.suggestFor(q, 'a shooter with a pause menu') || { ids: ['none'] }).ids[0], 'none');
 });

@@ -190,7 +190,7 @@ export function reviewExtras(arch, a) {
   }
   if (v.sure.pack && v.pack && v.pack !== 'none') {
     const k = kindOf(a);
-    if (k) out.push({ key: 'pack', label: 'Closest kind of game', answer: k.name, why: (v.why || {}).pack || '', iconKind: 'pack', id: k.id });
+    if (k) out.push({ key: 'pack', label: 'Kind of game', answer: k.name, why: (v.why || {}).pack || '', iconKind: 'pack', id: k.id });
   }
   if (v.sure.type && a.type) {
     const t = setupOf(a.type);
@@ -215,10 +215,15 @@ export function autoSetup(a, prefer = null) {
   v.why.type = (v.why.pack || 'Closest to your kind of game');
 }
 
-/** The kind of game, kept in line with the answers: a guess nothing backs is the pack the answers rank first. */
+/**
+ * The kind of game, kept in line with the answers: a guess nothing backs is the pack the answers rank first. A kind the words were
+ * read as (the AI picked it) stays, sure or not (2026-12-21, Edward: "Don't make it change the kind, because that confuses
+ * people"; a 100-game check found battle royales and Spider-Man swapped to Single-player shooter here); one that is not sure is
+ * asked on its own page with that kind ready.
+ */
 export function settlePack(arch, a) {
   const v = a && a.v2;
-  if (!v || !v.guessed || !v.guessed.pack || (v.sure && v.sure.pack)) return;
+  if (!v || !v.guessed || !v.guessed.pack || (v.sure && v.sure.pack) || v.kindSaid) return;
   const top = packChoices(arch, a).top[0];
   if (top && top.id !== v.pack) choosePack(a, top.id);
 }
@@ -691,7 +696,10 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, kind = null, 
       /* A named game's sheet lists every way it is played (solo+couch+online-small); when the creator's words say friends or
        * co-op, the first of those that is not solo is the player count (2026-12-21: Overcooked 2 and Phasmophobia came out solo). */
       const list = Array.isArray(value) ? value : [value];
-      const first = (list.length > 1 && TOGETHER.test(String(a.desc || '')) && list.find((x) => x !== 'solo')) || list[0];
+      /* A game for a big crowd that also has a solo mode (Fortnite, PUBG: solo+online-large) is a big online game, never a one-player one
+       * (2026-12-21: the 629-game check lost their kind, as one player is never a battle royale). */
+      const big = list.length > 1 && list.find((x) => x === 'online-large' || x === 'massive');
+      const first = big || (list.length > 1 && TOGETHER.test(String(a.desc || '')) && list.find((x) => x !== 'solo')) || list[0];
       if ((!a.band || a.bandGuess) && BAND_FOR_PLAYERS[first]) {
         a.band = BAND_FOR_PLAYERS[first];
         a.bandGuess = true;
@@ -729,6 +737,8 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, kind = null, 
   if (pack && (!v.pack || v.guessed.pack) && (arch.qdata.packs || []).some((p) => p.id === pack)) {
     if (v.pack !== pack) choosePack(a, pack);
     if (k) v.kind = k.id;
+    /* A kind read from the words (the AI's, or a named game's) is never swapped for another behind the creator's back (settlePack). */
+    v.kindSaid = Boolean(k);
     v.guessed.pack = true;
     if (packSure) v.sure.pack = true;
     else delete v.sure.pack;
@@ -771,6 +781,32 @@ export function applySuggestions(arch, a, text = a && a.desc) {
     taken.push(key);
   }
   return taken;
+}
+
+/**
+ * "Update from my description": forget what the earlier words set, so the new words start clean (2026-12-21, Edward: after a Doom
+ * run, "slay the spire" kept Doom's kind and Fortnite setup, because the review screen had made them the creator's). An answer, the
+ * kind, the setup or the player count goes when it was guessed or kept from the review screen's tiles; one the creator picked on a
+ * question page of their own stays.
+ */
+export function forgetDescribed(a, v = v2Of(a)) {
+  const skip = (v.review && v.review.skip) || {};
+  const guessed = v.guessed || {};
+  const sure = v.sure || {};
+  for (const key of Object.keys(v.answers || {})) if (skip[key] || guessed[key]) delete v.answers[key];
+  if (v.pack && (skip.pack || guessed.pack || sure.pack)) {
+    v.pack = null;
+    v.kind = null;
+    for (const k of Object.keys(v.answers || {})) if (k.includes('.')) delete v.answers[k];
+  }
+  if (a.type && (skip.type || sure.type || !v.pack)) { a.type = null; a.verb = null; a.showAll = false; a.q = {}; }
+  if (skip.players || a.bandGuess) { a.band = null; a.bandGuess = false; delete v.playersId; }
+  v.guessed = {};
+  v.sure = {};
+  v.why = {};
+  v.suggested = {};
+  v.world = null;
+  v.kindSaid = false;
 }
 
 /** The reason an answer was suggested, or ''. */

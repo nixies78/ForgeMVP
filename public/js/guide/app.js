@@ -15,7 +15,7 @@ import { loadData } from './data.js';
 import { browserStorage, createStore } from './store.js';
 import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, syncWinAnswer, trailFor, walkthroughSteps, routeAnswers, routeSteps, routeStepOf } from './state.js';
 import { RouteEngine, applyRouteToState, routeSummary } from '../route/apply.js';
-import { archOf, architectureOf, applyGuesses, applySuggestions, autoSetup, knownGame, knownGameByName, settlePack, settleRoute, v2Of } from '../route/v2-route.js';
+import { archOf, architectureOf, applyGuesses, applySuggestions, autoSetup, forgetDescribed, knownGame, knownGameByName, settlePack, settleRoute, v2Of } from '../route/v2-route.js';
 import { writeBackCamera } from '../route/topics.js';
 import { LOOK_FIELDS, familyOfStyle, hudList, hudString, lookEntry, stylesIn } from '../design-looks.js';
 import { loadLibrary } from '../gdd-library.js';
@@ -718,7 +718,11 @@ function createActions(ctx) {
         /* The wait is its own full screen ("Matching up your choices...", 2026-12-21, Edward), not the question pages. */
         if (arch) {
           const v0 = v2Of(a);
-          v0.review = { ...(again && v0.review ? v0.review : { off: {}, skip: {} }), done: false, pending: true };
+          /* "Update from my description" starts from the new words (2026-12-21, Edward: "slay the spire" stayed a Single-player
+           * shooter after a Doom run). What the earlier words set, ticked on the review screen or guessed, is cleared; only what
+           * the creator picked on a question page of their own stays. */
+          if (again) forgetDescribed(a, v0);
+          v0.review = { off: {}, skip: {}, done: false, pending: true };
           navigate(ctx, { screen: 'route', step: 'matching' });
         }
         const settle = () => {
@@ -758,7 +762,11 @@ function createActions(ctx) {
         const waited = { done: false };
         if (arch) {
           ctx.busy = (ctx.busy || 0) + 1;
-          const answered = late(postJson('/api/describe-answers', { text: words }), 30000).then((fromAi) => {
+          /* A game the words name from the hand-written sheets goes with the words, so the server asks how that game plays at the
+           * same time as it reads the words (2026-12-21): every question it can answer is then a tile, not a page. */
+          const sheetGame = knownGame(arch, words);
+          const gameHint = sheetGame ? sheetGame.name || String(sheetGame.id || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : '';
+          const answered = late(postJson('/api/describe-answers', gameHint ? { text: words, game: gameHint } : { text: words }), 30000).then((fromAi) => {
             if (current() && fromAi && fromAi.ok) {
               const live = routeAnswers(data, state) || a;
               if (fromAi.game) state.design.namedGame = String(fromAi.game).slice(0, 60);

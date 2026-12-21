@@ -195,3 +195,52 @@ test('a named game played together takes the player count the words ask for, not
     assert.equal(a.v2.playersId, want, text);
   }
 });
+
+test('"Update from my description" starts from the new words: a Doom run then "slay the spire" is a deckbuilder, not a shooter', () => {
+  const a = RouteEngine.newState();
+  a.desc = 'Doom clone with updated graphics';
+  V.v2Of(a);
+  const doom = V.knownGame(arch, a.desc);
+  V.applyGuesses(arch, a, { ...doom, sure: Object.keys(doom.answers), packSure: true });
+  V.autoSetup(a, doom.setup);
+  const v = a.v2;
+  assert.equal(v.pack, 'solo-shooter');
+  /* "Looks right, continue": the ticked tiles become the creator's (as the review screen's keep does). */
+  v.review = { done: true, off: {}, skip: { pack: true, type: true, view: true } };
+  delete v.guessed.pack;
+  delete v.guessed.view;
+  v.answers.timeControl = 'none'; // answered on a question page of their own: stays
+  V.forgetDescribed(a);
+  assert.equal(v.pack, null, 'the kind the old words set is gone');
+  assert.equal(a.type, null, 'and its Fortnite setup');
+  assert.equal(v.answers.view, undefined, 'and a tile kept from them');
+  assert.equal(v.answers.timeControl, 'none', 'an answer the creator picked stays');
+  const sts = V.knownGame(arch, 'slay the spire but with updated grpahics');
+  V.applyGuesses(arch, a, { ...sts, sure: Object.keys(sts.answers), packSure: true });
+  assert.equal(V.kindOf(a).id, 'deckbuilder');
+});
+
+test('the kind of game is a normal tile on the review screen (no panel, no "Change the kind")', async () => {
+  const src = await readFile(new URL('../public/js/guide/screens/route.js', import.meta.url), 'utf8');
+  assert.ok(!/kindPanel|Change the kind/.test(src));
+  const a = RouteEngine.newState();
+  a.desc = 'slay the spire';
+  V.v2Of(a);
+  const sts = V.knownGame(arch, a.desc);
+  V.applyGuesses(arch, a, { ...sts, sure: Object.keys(sts.answers), packSure: true });
+  const pack = V.reviewExtras(arch, a).find((x) => x.key === 'pack');
+  assert.equal(pack.label, 'Kind of game');
+  assert.equal(pack.id, 'deckbuilder');
+});
+
+test('a kind the AI read from the words is never swapped behind the creator\'s back (PUBG Mobile stayed a battle royale)', () => {
+  const a = RouteEngine.newState();
+  a.desc = 'PUBG Mobile style battle royale with 100 players';
+  V.v2Of(a);
+  V.applyGuesses(arch, a, { answers: { view: 'third-person' }, kind: 'battle-royale', sure: [], packSure: false });
+  V.applySuggestions(arch, a, a.desc);
+  RouteEngine.normalize(a);
+  V.settlePack(arch, a);
+  assert.equal(V.kindOf(a).id, 'battle-royale');
+  assert.ok(!V.reviewExtras(arch, a).some((x) => x.key === 'pack'), 'not sure: no tile, so the kind page asks, with it ready');
+});

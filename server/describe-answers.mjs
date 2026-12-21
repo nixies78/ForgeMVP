@@ -53,6 +53,16 @@ function kindLines() {
   return out;
 }
 
+/**
+ * Notes on answers an AI reads wrongly (2026-12-21: Doom and Hades came back "pause", read as a pause menu). Added to the question's line.
+ */
+const NOTES = {
+  timeControl: '(A pause menu does not count: "pause" is only for games built around stopping time to plan, like FTL or Baldur\'s Gate. Most action, racing and platform games are "none".)'
+};
+
+/** One question for the prompt: its id, (several), the question, its answers, and any note. */
+const questionLine = (q) => `${q.id}${q.multi ? ' (several)' : ''}: ${q.prompt} ${q.answers.map((a) => `${a.id} = ${a.label}`).join('; ')}${NOTES[q.id] ? ` ${NOTES[q.id]}` : ''}`;
+
 export function buildAnswersPrompt(text, qdata) {
   const lines = [
     'You read a short description of a video game written by its creator, and answer design questions about it.',
@@ -63,7 +73,8 @@ export function buildAnswersPrompt(text, qdata) {
     'Also pick "kind", the closest kind of game, from the kind list, or leave it out. Use the players the game really has: a single-player game is never a team game.',
     'NAMED GAMES: if the description names, or plainly refers to, a game you know (for example "a Doom clone", "like Minecraft", "Among Us but in space"), set "game" to {"name":"Doom","quote":"Doom clone"} (the quote is the exact words from the description) and answer every question you can from what you know of that game, applying any change the creator describes (a Doom clone with fishing instead of demons). List the ids of the questions you answered from your knowledge of the game in "fromGame". Those need no separate quote.',
     'Also add "quote": an object giving, for each question you answered, the exact words (at most 8) copied from the description that tell you the answer, for example "like Slay the Spire". The quote must itself say the answer, not just mention something related to it, and one quote may back at most two questions. A question you cannot quote words for must be left out.',
-    'Reply with one JSON object only, like {"session":"run","activity":["cards","fight"],"kind":"deckbuilder","quote":{"session":"a run ends when you lose","activity":"deck of cards"}}, or for a named game {"view":"first-person","activity":["shoot"],"kind":"solo-shooter","game":{"name":"Doom","quote":"Doom clone"},"fromGame":["view","activity"]}. No prose.',
+    /* The shape only, with placeholders (2026-12-21: with a real kind in the example, a small model gave "deckbuilder" to games it did not know). */
+    'Reply with one JSON object only, in this shape: {"<question id>":"<answer id>","<question id (several)>":["<answer id>","<answer id>"],"kind":"<kind id>","quote":{"<question id>":"<exact words from the description>"}}, and for a named game also "game":{"name":"<the game>","quote":"<the words that name it>"},"fromGame":["<question ids answered from the game>"]. No prose.',
     '',
     'Description:',
     text,
@@ -71,7 +82,7 @@ export function buildAnswersPrompt(text, qdata) {
     'Questions:'
   ];
   for (const q of askable(qdata)) {
-    lines.push(`${q.id}${q.multi ? ' (several)' : ''}: ${q.prompt} ${q.answers.map((a) => `${a.id} = ${a.label}`).join('; ')}`);
+    lines.push(questionLine(q));
   }
   lines.push(...kindLines());
   return lines.join('\n');
@@ -80,6 +91,12 @@ export function buildAnswersPrompt(text, qdata) {
 /** Keep only real answers to real questions, and a real pack. */
 /** Words as they are compared: lower case, letters and digits only, single spaces. */
 const plain = (t) => ` ${String(t || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim()} `;
+
+/** A game name the page sent, kept only when the description itself names it (its longest word is in the words), else ''. */
+export function namedIn(name, text) {
+  const longest = plain(name).trim().split(' ').sort((x, y) => y.length - x.length)[0] || '';
+  return longest.length >= 3 && plain(text).includes(` ${longest} `) ? String(name).trim() : '';
+}
 
 /**
  * Keep only real answers to real questions, and a real pack. `sure` lists the answers whose quoted words really are in the
@@ -144,39 +161,33 @@ export function buildGamePrompt(gameName, qdata) {
     `You know the video game "${gameName}". For each question below, give the answer id that is true of ${gameName} itself (its own rules, not the typical game of its kind).`,
     'Answer every question you can, using only the ids listed. For a question marked (several), give a list of ids; otherwise one id. Never put "nothing" or "none" in a list beside something else. Leave a question out only if the game really has no answer to it.',
     'Also give "kind": the closest kind of game from the kind list. A game for one player is never a team shooter or a battle royale.',
-    'Reply with one JSON object only, like {"view":"first-person","activity":["shoot"],"kind":"solo-shooter"}.',
+    'Reply with one JSON object only, in this shape: {"<question id>":"<answer id>","<question id (several)>":["<answer id>"],"kind":"<kind id>"}.',
     '',
     'Questions:'
   ];
-  for (const q of askable(qdata)) lines.push(`${q.id}${q.multi ? ' (several)' : ''}: ${q.prompt} ${q.answers.map((a) => `${a.id} = ${a.label}`).join('; ')}`);
+  for (const q of askable(qdata)) lines.push(questionLine(q));
   lines.push(...kindLines());
   return lines.join('\n');
 }
 
-/** Fold what the AI knows of a named game into a first reading: its answers count as known where the words did not already say. */
+/**
+ * Fold what the AI knows of a named game into a first reading: its answers count as known where the words did not already say.
+ * A named game's "none" is known too (2026-12-21, Edward: Doom has no money and no pausing to give orders, and asking is the slow
+ * part), unlike a description's, which rarely proves a game lacks something. An answer the first reading only guessed (no quote)
+ * is replaced by the game's own.
+ */
 export function mergeGameFacts(got, facts, gameName) {
   const out = { ...got, answers: { ...got.answers }, why: { ...got.why }, sure: [...got.sure] };
   for (const [k, v] of Object.entries(facts.answers || {})) {
-    if (k in out.answers) continue;
+    if (k in out.answers && out.sure.includes(k)) continue;
     out.answers[k] = v;
-    if (!allNone(v)) { out.sure.push(k); out.why[k] = `Known from ${gameName}`; }
+    out.sure.push(k);
+    out.why[k] = `Known from ${gameName}`;
   }
   if (facts.pack && !(got.pack && got.packSure && !TEAM.test(got.pack))) { out.pack = facts.pack; out.kind = facts.kind || null; out.packSure = true; }
   return out;
 }
 const TEAM = /^(team-shooter|battle-royale)$/;
-
-/** Does the guide have a hand-written sheet for this game? Then the page uses it, and no second AI call is needed. */
-let SHEETS = null;
-async function hasSheet(name, qdata) {
-  try {
-    if (!SHEETS) SHEETS = JSON.parse(fs.readFileSync(path.join(here, '..', 'public', 'data', 'architecture', 'question-answers.json'), 'utf8'));
-    const { knownGameByName } = await import('../public/js/route/v2-route.js');
-    return Boolean(knownGameByName({ sheets: SHEETS, qdata }, name));
-  } catch {
-    return false;
-  }
-}
 
 export function createDescribeAnswers({ env = process.env, fetchImpl = fetch, pollMs = 700, qdata = null } = {}) {
   return async (body) => {
@@ -186,18 +197,23 @@ export function createDescribeAnswers({ env = process.env, fetchImpl = fetch, po
     const empty = (reason) => ({ ok: true, answers: {}, pack: null, kind: null, guessed: false, reason });
     if (!cfg.ready) return empty('off');
     const q = qdata || loadQuestions();
+    /* A named game: ask once, narrowly, how that game plays, for every question (2026-12-21, Edward: "why can't we have these
+     * questions automatically answered as well?"). A game with a hand-written sheet is asked too: the sheet covers about a dozen
+     * questions and wins where it speaks (the page applies it last); the AI's answers fill the rest instead of the kind's usual ones.
+     * When the page already knows the game from the words (`game`, checked against the description), both calls run at once. */
+    const factsFor = (name) => callGenMedia({ model: cfg.model, prompt: buildGamePrompt(name, q), env, fetchImpl, pollMs, maxTokens: 1400, temperature: 0.1, timeoutMs: 25000, reasoning: 'off', application: 'ForgeMVP game facts' })
+      .then((more) => acceptAnswers(parseJsonReply(more), q, ''))
+      .catch((e) => { console.error('[describe-answers] game facts call failed:', e && e.message ? e.message : e); return null; });
+    const hint = namedIn(cleanStr(body && body.game, 60), text);
+    const early = hint ? factsFor(hint) : null;
     try {
       const reply = await callGenMedia({ model: cfg.model, prompt: buildAnswersPrompt(text, q), env, fetchImpl, pollMs, maxTokens: 1400, temperature: 0.1, timeoutMs: 25000, reasoning: 'off', application: 'ForgeMVP describe your game answers' });
       let got = acceptAnswers(parseJsonReply(reply), q, text);
-      /* A named game the first reading answered thinly (a small model often gives two answers): ask once, narrowly, how that game plays. */
-      if (got.game && got.sure.length < 10 && !(await hasSheet(got.game, q))) {
-        try {
-          const more = await callGenMedia({ model: cfg.model, prompt: buildGamePrompt(got.game, q), env, fetchImpl, pollMs, maxTokens: 1400, temperature: 0.1, timeoutMs: 25000, reasoning: 'off', application: 'ForgeMVP game facts' });
-          const facts = acceptAnswers(parseJsonReply(more), q, '');
-          got = mergeGameFacts(got, facts, got.game);
-        } catch (e) {
-          console.error('[describe-answers] game facts call failed:', e && e.message ? e.message : e);
-        }
+      if (!got.game && hint) got.game = hint;
+      if (got.game && got.sure.length < askable(q).length) {
+        const sameGame = hint && (plain(got.game).includes(plain(hint)) || plain(hint).includes(plain(got.game)));
+        const facts = await (sameGame ? early : factsFor(got.game));
+        if (facts) got = mergeGameFacts(got, facts, got.game);
       }
       return { ok: true, ...got, guessed: Boolean(got.pack || Object.keys(got.answers).length), model: cfg.model };
     } catch (e) {

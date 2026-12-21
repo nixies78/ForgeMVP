@@ -326,40 +326,6 @@ function kindBrowser({ a, actions, chosenId, openOn = chosenId, onPick, name = '
 }
 
 /**
- * The kind of game on the review screen: its picture, name and line, and "Change the kind" opens every kind by family right
- * below (2026-12-21, Edward). Before anything is settled it shows the closest kind as a best guess; a kind picked here is the
- * creator's own, so the kind-of-game page is not asked again.
- */
-function kindPanel({ a, actions, arch }) {
-  const v = v2Of(a);
-  const rv = v.review || {};
-  const settled = kindOf(a);
-  const guess = settled || (arch ? kindChoices(arch, a).top[0] : null) || null;
-  const picked = Boolean(rv.kindPicked);
-  const sure = picked || Boolean(v.sure && v.sure.pack);
-  const open = Boolean(rv.kindOpen);
-  const pick = (id) => actions.routeChange((r) => {
-    const vv = v2Of(r);
-    unguess(r, 'pack');
-    chooseKind(r, id);
-    vv.review = { ...(vv.review || {}), kindPicked: true, kindOpen: false };
-  });
-  const toggle = button({ label: open ? 'Close the list' : 'Change the kind', variant: 'quiet', onClick: () => actions.routeChange((r) => { const vv = v2Of(r); vv.review = { ...(vv.review || {}), kindOpen: !open }; }) });
-  const head = h(
-    'div',
-    { class: `g-kind-panel${sure ? '' : ' is-guess'}`, 'data-kind': guess ? guess.id : '' },
-    guess ? packIcon(guess.id) : null,
-    h('div', { class: 'g-review-text' },
-      h('span', { class: 'g-review-title' }, sure ? 'Kind of game' : 'Kind of game: our best guess'),
-      h('b', { class: 'g-review-answer' }, guess ? guess.name : 'Not settled yet'),
-      guess ? h('span', { class: 'g-option-note' }, guess.line, ' ', h('span', { class: 'g-option-like' }, `Like: ${guess.examples.slice(0, 3).join(', ')}`)) : null,
-      !sure && guess ? h('span', { class: 'g-meta-line' }, 'We will check this with you later, or change it now.') : null),
-    h('div', { class: 'g-kind-panel-actions' }, toggle)
-  );
-  return h('section', { class: 'g-kind-section', 'aria-label': 'Kind of game' }, head, open ? kindBrowser({ a, actions, chosenId: guess && sure ? guess.id : null, openOn: guess ? guess.id : null, onPick: pick }) : null);
-}
-
-/**
  * "Here's your game" (2026-12-21, Edward): a grid of picture tiles, one per choice the creator's own words settled (or a game they
  * named), each ticked and each tickable off. The description is at the top, editable, and re-runs the match. Continue keeps the
  * ticked ones and asks only the rest (the unticked tiles and every question the words did not settle).
@@ -369,8 +335,9 @@ function review({ a, actions, data, state, arch }) {
   const rv = (v.review = v.review && typeof v.review === 'object' ? v.review : { done: false, off: {}, skip: {} });
   rv.off = rv.off || {};
   const qTiles = routeReviewTiles(data, state);
-  /* The kind of game has its own panel above the tiles (kindPanel), so it is not a tile too. */
-  const extras = routeReviewExtras(data, state).filter((x) => x.key !== 'pack');
+  /* The kind of game is a tile like the others (2026-12-21, Edward: "the kind of game should be just like any of the other
+   * settings ... Don't make it change the kind, because that confuses people"): unticked, it is asked later on its own page. */
+  const extras = routeReviewExtras(data, state);
   const box = h('textarea', { id: 'review-text', class: 'g-textarea g-describe-box', rows: '3', maxlength: String(MAX_WORDS), 'aria-label': 'Your description' });
   box.value = a.desc || '';
   const update = button({ label: 'Update from my description', variant: 'quiet', onClick: () => {
@@ -393,7 +360,11 @@ function review({ a, actions, data, state, arch }) {
       off ? h('span', { class: 'g-review-off' }, 'We will ask you') : null
     );
   };
-  const extraTile = (x) => shell(x.key, tileIcon(x.iconKind, x.key, x.id), x.label, x.answer);
+  const extraTile = (x) => {
+    const el = shell(x.key, tileIcon(x.iconKind, x.key, x.id), x.label, x.answer);
+    if (x.key === 'pack' && el && el.setAttribute) el.setAttribute('data-kind', x.id);
+    return el;
+  };
   /* Where it is set, what it is about and (from a named game) how it looks: the AI's sure guesses (2026-12-21, world-lists.js). */
   const worldList = (v.world && Array.isArray(v.world.tiles) ? v.world.tiles : []);
   const worldTile = (x) => shell(x.key, x.look ? h('span', { class: 'g-review-pic' }, lookPicture('styles', x.look, 'g-review-look')) : worldIcon(x.icon), x.label, x.answer);
@@ -408,9 +379,9 @@ function review({ a, actions, data, state, arch }) {
     st.skip = {};
     for (const q of qTiles) if (!st.off[q.key]) { st.skip[q.key] = true; if (vv.guessed) delete vv.guessed[q.key]; }
     for (const x of extras) if (!st.off[x.key]) st.skip[x.key] = true;
+    /* A kind kept on this page is the creator's: nothing changes it behind their back. */
+    if (st.skip.pack && vv.guessed) delete vv.guessed.pack;
     for (const x of worldList) if (!st.off[x.key]) st.skip[x.key] = true;
-    /* A kind the words settled (a named game), or one picked on this page, is not asked again. */
-    if (st.kindPicked || (vv.sure && vv.sure.pack && vv.pack)) { st.skip.pack = true; if (vv.guessed) delete vv.guessed.pack; }
     st.done = true;
     st.pending = false;
   }, { advance: true });
@@ -420,7 +391,6 @@ function review({ a, actions, data, state, arch }) {
     help: any ? 'This is what we understood from your words. Untick anything that is wrong and we will ask you about it. Whatever stays ticked is not asked again.' : 'Nothing in your words settled a question for certain, so we will ask them with our best guess ready.',
     nodes: [
       h('div', { class: 'g-review-desc' }, h('label', { class: 'g-meta-line', for: 'review-text' }, 'Your description: change it, then update'), box, h('div', { class: 'g-review-actions' }, update)),
-      kindPanel({ a, actions, arch }),
       any ? h('div', { class: 'g-review-tiles' }, ...extras.map(extraTile), ...worldList.map(worldTile), ...qTiles.map(qTile)) : null
     ],
     ready: true,

@@ -174,7 +174,7 @@ export async function main() {
     for (const game of games) {
       let res;
       try {
-        res = await playGame(browser, base, game, qdata, { log: (m) => console.log(m) });
+        res = await playGame(browser, base, game, qdata, { log: (m) => console.log(m), depth: arg('depth') || null });
       } catch (e) {
         res = { id: game.id, name: game.name, description: game.description, stuck: `the robot failed: ${e.message}`, pages: [], clicks: 0, transcript: [] };
       }

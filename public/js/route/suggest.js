@@ -43,7 +43,8 @@ const OVERRIDES = [
   [/\bboss(es)?\b/, { arrivals: ['placed', 'bosses'] }, 'you mentioned bosses'],
   [/\bseasons?\b/, { days: ['days', 'seasons'] }, 'you mentioned seasons'],
   [/\bno (money|shops?)\b/, { money: ['none'] }, 'you said no money'],
-  [/\bpause\b/, { timeControl: ['pause'] }, 'you mentioned pausing'],
+  /* Pausing to plan, not a pause menu (2026-12-21: every game has one; "pause" alone once made Doom a pause-and-command game). */
+  [/pause to (think|plan|give orders|command)|tactical pause|real[- ]?time with pause|active pause/, { timeControl: ['pause'] }, 'you described pausing to plan'],
   [/\bmotion|\btilt/, { controls: ['motion'] }, 'you mentioned motion controls']
 ];
 
