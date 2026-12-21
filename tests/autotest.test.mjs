@@ -65,3 +65,13 @@ test('only this computer may see test runs', () => {
   assert.equal(isLocalRequest({ headers: { 'x-forwarded-for': '1.2.3.4' }, socket: { remoteAddress: '127.0.0.1' } }), false);
   assert.equal(isLocalRequest({ headers: {}, socket: { remoteAddress: '10.0.0.5' } }), false);
 });
+
+test('a list answer is compatible when one holds the other, and "nothing" never agrees with something', async () => {
+  const { compatible } = await import('../tools/autotest-bot.mjs');
+  assert.equal(compatible(['shoot', 'fight', 'explore'], ['shoot']), true);
+  assert.equal(compatible(['shoot'], ['shoot', 'build']), true);
+  assert.equal(compatible(['nothing', 'unlocks'], ['unlocks']), false);
+  assert.equal(compatible(['nothing'], ['unlocks']), false);
+  assert.equal(compatible(['race', 'collect'], ['score']), false);
+  assert.equal(compatible('lives', 'checkpoint'), false);
+});

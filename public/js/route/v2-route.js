@@ -617,7 +617,9 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, why = {}, sur
     /* An answer the creator's own words already backed (a quote) is not replaced by a named game's usual one. */
     if (keepSure && v.guessed[key] && v.sure[key]) continue;
     const ids = new Set(q.answers.map((x) => x.id));
-    const picked = (Array.isArray(value) ? value : [value]).filter((x) => ids.has(x));
+    let picked = (Array.isArray(value) ? value : [value]).filter((x) => ids.has(x));
+    /* "Nothing" never sits beside something. */
+    if (picked.length > 1 && picked.some((x) => /^(none|nothing)$/.test(x))) picked = picked.filter((x) => !/^(none|nothing)$/.test(x));
     if (!picked.length) continue;
     v.answers[key] = q.multi ? (q.max ? picked.slice(0, q.max) : picked) : picked[0];
     v.guessed[key] = true;

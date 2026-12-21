@@ -715,6 +715,7 @@ function createActions(ctx) {
           const known = knownGame(arch, words);
           if (known) {
             const name = String(known.id || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+            if (!state.design.namedGame) state.design.namedGame = name;
             const why = Object.fromEntries(Object.keys(known.answers || {}).map((k) => [k, `You named ${name}`]));
             applyGuesses(arch, live, { ...known, why: { ...why, pack: `You named ${name}` }, sure: Object.keys(known.answers || {}), keepSure: true, packSure: Boolean(known.pack) });
           }
@@ -728,6 +729,7 @@ function createActions(ctx) {
           RouteEngine.normalize(live);
           settleRoute(arch, live);
         };
+        state.design.namedGame = '';
         applyLookGuesses(state.design, readLookWords(words), ctx.lib);
         settle();
         const run = (ctx.describeRun = (ctx.describeRun || 0) + 1);
@@ -746,6 +748,7 @@ function createActions(ctx) {
           const answered = late(postJson('/api/describe-answers', { text: words }), 30000).then((fromAi) => {
             if (current() && fromAi && fromAi.ok) {
               const live = routeAnswers(data, state) || a;
+              if (fromAi.game) state.design.namedGame = String(fromAi.game).slice(0, 60);
               applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null, why: fromAi.why || {}, sure: fromAi.sure || [], packSure: Boolean(fromAi.packSure) });
               settle();
             }

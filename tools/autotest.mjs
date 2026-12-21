@@ -53,7 +53,7 @@ What the game really is (answer key): kind of game ${game.key.pack}, players ${g
 The guide picked kind of game ${res.review ? res.review.packGot : 'unknown'}; ${res.review ? `${res.review.tiles} answers shown as confident, ${res.review.right} right, ${res.review.wrong} wrong: ${JSON.stringify(res.review.wrongList).slice(0, 700)}` : 'no review screen was shown'}.
 Pages to reach the document: ${res.pageCount}; clicks: ${res.clicks}.
 
-The creator is a robot. It follows the answer key on the choice pages, but on the look, style, name, experience, team, logic and assets pages it just takes the first or default option, and it presses Next after a few failed tries. Do not blame the guide for those choices or for the robot's own retries; judge the guide's questions, the matching and the document's game content.
+The creator is a robot. It follows the answer key on the choice pages, but on the look, name, experience, team, logic and assets pages it just presses Next or takes the first option. The robot takes the guide's own suggestion where the guide offers one, and the first card where it does not, as a hurried creator would, so an unsuitable suggestion is the guide's fault. On the setting page it picks a place that fits the game. Do not blame the guide for the robot's own retries (a page listed twice, 'picked the first card'); judge the guide's questions, the matching, its suggestions and whether the document reads as this game.
 
 Pages walked (what the robot did on each):
 ${lines}
@@ -74,6 +74,7 @@ export function summarise(games) {
   const tiles = rv.reduce((n, g) => n + g.review.tiles, 0);
   const right = rv.reduce((n, g) => n + g.review.right, 0);
   const wrong = rv.reduce((n, g) => n + g.review.wrong, 0);
+  const exactRight = rv.reduce((n, g) => n + (g.review.exactRight === undefined ? g.review.right : g.review.exactRight), 0);
   const packKnown = rv.filter((g) => g.review.packMatch !== null);
   return {
     games: games.length,
@@ -87,6 +88,7 @@ export function summarise(games) {
     confidentTiles: tiles,
     confidentRight: right,
     confidentWrong: wrong,
+    exactPrecision: right + wrong ? Math.round((exactRight / (right + wrong)) * 1000) / 10 : null,
     precision: right + wrong ? Math.round((right / (right + wrong)) * 1000) / 10 : null,
     avgTilesPerGame: rv.length ? Math.round((tiles / rv.length) * 10) / 10 : null,
     packMatchRate: packKnown.length ? Math.round((packKnown.filter((g) => g.review.packMatch).length / packKnown.length) * 1000) / 10 : null,

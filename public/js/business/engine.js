@@ -127,7 +127,12 @@ export function defaultSimilar(record, dataset, lib) {
   const b = bdata(lib), type = dataset.gameTypes[record.gameTypeKey] || {};
   const ids = (b.refsByType || {})[record.gameTypeKey] || (b.refsByCategory || {})[type.category] || [];
   const young = KIDS.includes(ageGroup(record));
-  return ids.map((id) => refById(lib, id)).filter((g) => g && !(g.adult && young)).slice(0, 3).map(plainName);
+  const list = ids.map((id) => refById(lib, id)).filter((g) => g && !(g.adult && young)).slice(0, 3).map(plainName);
+  /* A game the creator named is the first game to compare with (2026-12-21: a Doom clone was "Like Zelda"). */
+  const named = clean(record.namedGame, 60);
+  if (!named) return list;
+  const low = named.toLowerCase();
+  return [named, ...list.filter((n) => !low.includes(n.toLowerCase().replace(/:.*$/, '')) && !n.toLowerCase().includes(low))].slice(0, 3);
 }
 
 /** The reference game record for a name the creator or the model typed (null for a game we have no facts for). */
@@ -242,8 +247,13 @@ export function rulesText(facts, audienceLabels, similar) {
   const bits = [`${name} is ${article(facts.noun)} for ${facts.playersPhrase}${where}.`];
   if (facts.loop) bits.push(`${facts.loop.replace(/[.!]+$/, '')}.`);
   if (facts.art || facts.tone) bits.push(`${[facts.art && `${capFirst(facts.art)} looks`, facts.tone && `a ${lowFirst(facts.tone)} mood`].filter(Boolean).join(' with ')}${audienceLabels.length ? `, made for ${list(audienceLabels)}` : ''}.`);
-  const pitch = `${name}: ${lowFirst(usp.replace(/^[^:]+: /, '').replace(/[.!]+$/, ''))}.${similar.length ? ` Like ${similar[0]}, with its own twist.` : ''}`;
-  return { usp: usp.replace(/[.!]+$/, '.'), description: bits.join(' '), pitch };
+  /* The creator's own words are the pitch when they wrote some; the tone line is only for a game described by its feel. */
+  const said = clean(facts.desc, 160).replace(/[.!?\s]+$/, '');
+  const liked = similar.length && !(said && said.toLowerCase().includes(String(similar[0]).toLowerCase().replace(/:.*$/, '').replace(/\s*\(.*$/, '')));
+  const pitch = said
+    ? `${name}: ${lowFirst(said)}.${liked ? ` Like ${similar[0]}, with its own twist.` : ''}`
+    : `${name}: ${lowFirst(usp.replace(/^[^:]+: /, '').replace(/[.!]+$/, ''))}.${similar.length ? ` Like ${similar[0]}, with its own twist.` : ''}`;
+  return { usp: said ? `${capFirst(said)}.` : usp.replace(/[.!]+$/, '.'), description: bits.join(' '), pitch };
 }
 
 /**

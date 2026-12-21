@@ -285,6 +285,7 @@ export function recordFromState(state) {
     assetBase: d.assetBase || '',
     assetSources: d.assetSources || '',
     desc: d.desc || '',
+    namedGame: d.namedGame || '',
     ageBand: ratingId(d.ageBand),
     scare: d.scare || null,
     violence: d.violence || null,

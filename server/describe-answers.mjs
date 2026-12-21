@@ -19,10 +19,14 @@ import { fileURLToPath } from 'node:url';
 import { genmediaConfig, callGenMedia, cleanStr, createLimiter, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
 import { MAX_DESCRIPTION } from './describe-tidy.mjs';
 
+/** An answer that says the game lacks something. A description rarely proves that, so the game's usual answers never make it sure. */
+const NONE = /^(none|nothing)$/;
+const allNone = (v) => (Array.isArray(v) ? v : [v]).every((x) => NONE.test(String(x)));
+
 export const DESCRIBE_ANSWERS_PATH = '/api/describe-answers';
 
-/** Questions a Fortnite island has no choice about, or that the guide asks its own way (the player count). */
-const SKIP = new Set(['players', 'platform', 'controls', 'orientation', 'playSpace']);
+/** Questions a Fortnite island has no choice about. (The player count is answered here too: "100 players" or "co-op" says it.) */
+const SKIP = new Set(['platform', 'controls', 'orientation', 'playSpace']);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let QDATA = null;
@@ -40,6 +44,7 @@ export function buildAnswersPrompt(text, qdata) {
     'For each question below that the description answers, or that is plainly true of a game it names (for example "like Slay the Spire" means the rules of Slay the Spire), give the answer id that fits best.',
     'Leave a question out when the words do not tell you. Do not answer from what is typical of that kind of game: only from what the creator wrote, or the rules of a game they name. Use only the ids listed.',
     'For a question marked (several), give a list of ids; otherwise one id.',
+    'Say what the game has, not what it lacks: leave out a "nothing" or "none" answer unless the creator says the game has none, and never put "nothing" in a list beside something else.',
     'Also pick "pack", the closest kind of game, from the pack list, or leave it out. Use the players the game really has: a single-player game is never a team game.',
     'NAMED GAMES: if the description names, or plainly refers to, a game you know (for example "a Doom clone", "like Minecraft", "Among Us but in space"), set "game" to {"name":"Doom","quote":"Doom clone"} (the quote is the exact words from the description) and answer every question you can from what you know of that game, applying any change the creator describes (a Doom clone with fishing instead of demons). List the ids of the questions you answered from your knowledge of the game in "fromGame". Those need no separate quote.',
     'Also add "quote": an object giving, for each question you answered, the exact words (at most 8) copied from the description that tell you the answer, for example "like Slay the Spire". The quote must itself say the answer, not just mention something related to it, and one quote may back at most two questions. A question you cannot quote words for must be left out.',
@@ -80,6 +85,7 @@ export function acceptAnswers(reply, qdata, text = '') {
     const ids = new Set(q.answers.map((a) => a.id));
     let picked = (Array.isArray(value) ? value : [value]).filter((v) => typeof v === 'string' && ids.has(v));
     picked = [...new Set(picked)];
+    if (picked.length > 1) picked = picked.filter((v) => !NONE.test(v)) || picked;
     if (!picked.length) continue;
     if (q.multi) out.answers[key] = q.max ? picked.slice(0, q.max) : picked;
     else out.answers[key] = picked[0];
@@ -92,7 +98,7 @@ export function acceptAnswers(reply, qdata, text = '') {
   if (gameName && hayGame.trim().length >= 3 && hay.includes(hayGame)) {
     out.game = gameName;
     const from = Array.isArray(reply.fromGame) ? reply.fromGame : [];
-    for (const k of from) if (typeof k === 'string' && k in out.answers && !out.sure.includes(k)) { out.sure.push(k); out.why[k] = `Known from ${gameName}`; }
+    for (const k of from) if (typeof k === 'string' && k in out.answers && !out.sure.includes(k) && !allNone(out.answers[k])) { out.sure.push(k); out.why[k] = `Known from ${gameName}`; }
     out.packSure = Boolean(out.pack);
   }
   const backed = new Map();

@@ -116,3 +116,16 @@ test('the server counts what the AI knows of a named game as sure, only when the
   assert.deepEqual(no.sure, []);
   assert.equal(no.packSure, false);
 });
+
+test('"nothing" is dropped from a list that has something else, and a named game becomes the first game to compare with', async () => {
+  const a = RouteEngine.newState();
+  a.band = 'small';
+  V.v2Of(a);
+  V.applyGuesses(arch, a, { answers: { carry: ['nothing', 'unlocks'] } });
+  assert.deepEqual(a.v2.answers.carry, ['unlocks']);
+  const { defaultSimilar } = await import('../public/js/business/engine.js');
+  const lib = await readJson('public/data/library/business.json');
+  const dataset = { gameTypes: { x: { category: 'c' } } };
+  const names = defaultSimilar({ gameTypeKey: 'x', namedGame: 'Doom' }, dataset, { business: lib });
+  assert.equal(names[0], 'Doom');
+});

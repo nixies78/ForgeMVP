@@ -152,8 +152,10 @@ export function applyRouteToState(state, dataset, lib = null) {
   state.answers = answersFor(a, dataset, key);
   state.qId = null;
   /* The route settled these four, so their cards on How it plays read as the creator's own picks. */
-  const players = PLAYERS_FOR_MODE[a.mode] || null;
-  const playerCount = playerCountFor(a);
+  /* A game the creator said is for one player stays a one-player game in the document even when the closest setup wants a crowd. */
+  const soloSaid = a.band === 'solo';
+  const players = soloSaid ? 'on-your-own' : PLAYERS_FOR_MODE[a.mode] || null;
+  const playerCount = soloSaid ? '1' : playerCountFor(a);
   const session = SESSION_FOR_VISIT[a.visit] || null;
   if (players) d.players = players;
   if (playerCount) d.playerCount = playerCount;
@@ -168,9 +170,22 @@ export function applyRouteToState(state, dataset, lib = null) {
   }
   /* The camera and the shape of the world were asked as design questions v2 ("How do you look at the game?", "What is the
    * world made of?"): take those answers so the Camera page and the world card do not ask again (route/topics.js). */
-  carryEarlierAnswers(d, a, lib ? camerasFor(lib, key) : null);
+  const carried = carryEarlierAnswers(d, a, lib ? camerasFor(lib, key) : null);
+  /* No view answered: the kind of game says how it is usually seen (a falling-blocks puzzle is not first person). */
+  const packCamera = a.v2 && PACK_CAMERA[a.v2.pack];
+  if (!carried.includes('camera') && packCamera && !(d.confirmed && d.confirmed.camera)) {
+    const allowedCams = lib ? camerasFor(lib, key) : null;
+    if (!allowedCams || allowedCams.includes(packCamera)) d.camera = packCamera;
+  }
   return { ok: true, gameTypeKey: key };
 }
+
+/** How each kind of game is usually seen, for the Camera page's suggestion when the view was not answered. */
+const PACK_CAMERA = {
+  'board-puzzle': 'fixed', 'card-game': 'fixed', rhythm: 'fixed', 'tower-defence': 'top-down', management: 'isometric', 'rts-moba': 'isometric',
+  'turn-strategy': 'top-down', platformer: 'side-on', fighting: 'side-on', racing: 'over-the-shoulder', 'battle-royale': 'over-the-shoulder',
+  'team-shooter': 'first-person', 'life-sim': 'over-the-shoulder', 'build-sandbox': 'over-the-shoulder', 'story-rpg': 'over-the-shoulder', 'action-rpg': 'over-the-shoulder'
+};
 
 /** The route's summary sections ({ id, title, step, lines }) for the design document; empty when there is no route. */
 export function routeSummary(route, dataset) {

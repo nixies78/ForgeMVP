@@ -7,6 +7,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CHROME = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].filter(Boolean).find((p) => fs.existsSync(p));
@@ -58,6 +60,18 @@ export const probe = async (b) => { try { return JSON.parse(await b.ev(PROBE)); 
 
 const norm = (v) => [...(Array.isArray(v) ? v : v === undefined || v === null ? [] : [v])].map(String).sort();
 export const same = (a, b) => JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+/** A list answer is compatible with the key when one holds the other (the guide may say more, or less, about a game that does
+ *  all of it), except that "nothing" / "none" must never sit beside anything or stand where the key has something. */
+export const compatible = (a, b) => {
+  if (same(a, b)) return true;
+  const x = norm(a); const y = norm(b);
+  if (x.length < 2 && y.length < 2) return false;
+  const none = (l) => l.some((v) => /^(none|nothing)$/.test(v));
+  if (none(x) || none(y)) return false;
+  const ys = new Set(y); const xs = new Set(x);
+  const overlap = x.filter((v) => ys.has(v)).length;
+  return overlap > 0 && (overlap === x.length || overlap === y.length) && xs.size > 0;
+};
 
 /** The guide's saved state (the route's v2 answers) as the page keeps it. */
 async function routeState(b) {
@@ -117,6 +131,15 @@ export async function playGame(b, base, game, qdata, { maxPages = 120, log = () 
     const page = p.hash.replace(/^#\/(route\/)?/, '');
     if (!visited.has(p.hash)) { visited.add(p.hash); res.pages.push({ hash: p.hash, title: p.h1, ms: Date.now() - t0 }); }
     const note = [];
+    // ---- Where is it set: a creator picks a place that fits the game (the hint in games.json), not the first card
+    if (/^#\/setting/.test(p.hash) && game.settingHint && (res.settingTries = (res.settingTries || 0) + 1) < 5) {
+      const [gid, sid] = game.settingHint.split('/');
+      const lib = JSON.parse(fs.readFileSync(path.join(root, 'public', 'data', 'library', 'setting-groups.json'), 'utf8'));
+      const group = (lib.groups || lib).find((g) => g.id === gid);
+      const label = p.hash === '#/setting' ? group.label : (group.settings.find((s) => s.id === sid) || {}).label;
+      const hit = await b.ev(`(() => { const b = [...document.querySelectorAll('main button')].find((x) => x.textContent.includes(${JSON.stringify(label)})); if (!b) return 0; b.click(); return 1; })()`);
+      if (hit) { res.clicks += 1; res.transcript.push({ page, note: `picked the place that fits: ${label}` }); await sleep(350); continue; }
+    }
     // ---- the review screen: measure the guesses, then untick what the key says is wrong
     if (p.hash.includes('/review') && !res.review) {
       const st = await routeState(b);
@@ -126,12 +149,13 @@ export async function playGame(b, base, game, qdata, { maxPages = 120, log = () 
         let got; let want; let known = true;
         if (t.key === 'pack') { got = v.pack; want = key.pack; } else if (t.key === 'players') { got = v.playersId; want = key.players; } else if (t.key === 'type') { rows.push({ key: t.key, got: t.answer, want: null, ok: null }); continue; } else { got = v.answers[t.key]; want = key[t.key]; }
         if (want === undefined) known = false;
-        rows.push({ key: t.key, got, want: known ? want : null, ok: known ? same(got, want) : null });
+        rows.push({ key: t.key, got, want: known ? want : null, ok: known ? compatible(got, want) : null, exact: known ? same(got, want) : null });
       }
       const right = rows.filter((r) => r.ok === true).length;
+      const exactRight = rows.filter((r) => r.exact === true).length;
       const wrongRows = rows.filter((r) => r.ok === false);
       const keyed = Object.keys(key).filter((k) => k !== 'pack' && k !== 'players').length + 2;
-      res.review = { tiles: rows.length, right, wrong: wrongRows.length, notInKey: rows.filter((r) => r.ok === null).length, wrongList: wrongRows.map((r) => ({ key: r.key, got: r.got, want: r.want })), coverage: keyed ? right / keyed : 0, packGot: v.pack || null, packWant: key.pack || null, packMatch: key.pack ? v.pack === key.pack : null, playersGot: v.playersId || null, playersWant: key.players || null };
+      res.review = { tiles: rows.length, right, exactRight, wrong: wrongRows.length, notInKey: rows.filter((r) => r.ok === null).length, wrongList: wrongRows.map((r) => ({ key: r.key, got: r.got, want: r.want })), coverage: keyed ? right / keyed : 0, packGot: v.pack || null, packWant: key.pack || null, packMatch: key.pack ? v.pack === key.pack : null, playersGot: v.playersId || null, playersWant: key.players || null };
       for (const w of wrongRows) { await click(`document.querySelector('[data-tile="${w.key}"] input').click(); 1`); res.changes += 1; note.push(`unticked ${w.key}`); }
       res.transcript.push({ page: 'review', note: `${rows.length} tiles, ${right} right, ${wrongRows.length} wrong${note.length ? '; ' + note.join(', ') : ''}` });
       await click(`[...document.querySelectorAll('button')].find((x) => /^Looks right/.test(x.textContent.trim())).click(); 1`);
@@ -140,6 +164,7 @@ export async function playGame(b, base, game, qdata, { maxPages = 120, log = () 
     // ---- choice pages: set each group to the key's answer
     let acted = false;
     const tried = {};
+    const notOffered = new Set();
     for (let guard = 0; guard < 14; guard += 1) {
       const q = await probe(b);
       if (!q) break;
@@ -154,7 +179,10 @@ export async function playGame(b, base, game, qdata, { maxPages = 120, log = () 
         if (!want) continue;
         if (want.index !== undefined) { if (want.index >= 0 && f.options[want.index] && !f.options[want.index].checked) move = { fi, n: want.index, q: want.q }; continue; }
         const on = (o) => want.labels.includes(o.label);
-        const bad = f.options.find((o) => o.checked !== on(o) && !(o.disabled && !o.checked));
+        const wantedOpts = f.options.filter(on);
+        if (!wantedOpts.length) { notOffered.add(question ? question.id : '?'); continue; }
+        // check what is wanted first (a list often cannot be emptied), then clear what is not
+        const bad = f.options.find((o) => !o.checked && on(o) && !o.disabled) || f.options.find((o) => o.checked && !on(o) && !o.disabled);
         if (bad && !(f.multi === false && !on(bad))) move = { fi, n: bad.n, q: want.q, label: bad.label };
         else if (!bad && want.q === 'pack') continue;
         if (!move && want.q === 'pack' && !f.options.some(on) && q.links.some((l) => /Show every kind/.test(l))) move = { link: 'Show every kind of game', q: 'pack' };
@@ -166,6 +194,7 @@ export async function playGame(b, base, game, qdata, { maxPages = 120, log = () 
       res.changes += 1; acted = true;
       note.push(`set ${move.q}${move.label ? ` to ${move.label}` : ''}`);
     }
+    if (notOffered.size) res.notOffered = [...new Set([...(res.notOffered || []), ...notOffered])];
     if (acted) res.transcript.push({ page, note: note.join('; ') });
     else res.transcript.push({ page, note: p.fields.length ? `kept the suggestion (${p.fields.map((f) => `${f.legend.slice(0, 40)}: ${f.options.filter((o) => o.checked).map((o) => o.label).join('/')}`).join(' | ').slice(0, 150)})` : 'continued' });
     // ---- anything else: make sure Next can be pressed, then press it
