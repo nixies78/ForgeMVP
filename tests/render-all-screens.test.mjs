@@ -187,3 +187,59 @@ test('every step pins its own footer, and the screens that keep theirs in a pane
   );
   assert.deepEqual(pinnedAnyway, [], `these screens pin a footer they should not:\n${pinnedAnyway.join('\n')}`);
 });
+
+/* ------------------------------------------------------------------------------------------------ */
+/* the design questions all behave the same way (2026-12-21, Edward)                                 */
+/* ------------------------------------------------------------------------------------------------ */
+
+const textOf = (n) => (n == null ? '' : typeof n === 'string' ? n : (n.tagName === '#TEXT' ? n.textContent : '') + (n.children || []).map(textOf).join(''));
+const allNodes = (n, out = []) => { if (n && typeof n === 'object') { out.push(n); for (const c of n.children || []) allNodes(c, out); } return out; };
+
+test('every design question: the suggested answer is already selected and marked Suggested, Next is on, and there is no "use the usual answer" link', async () => {
+  const { routeSteps } = await import('../public/js/guide/state.js');
+  const { v2Of, keyOf, archOf } = await import('../public/js/route/v2-route.js');
+  const qdata = await readJson('public/data/architecture/questions.json'), core = await readJson('public/data/architecture/core.json'), sheets = await readJson('public/data/architecture/question-answers.json');
+  dataset.arch = { qdata, core, sheets };
+  try {
+    const checked = new Set(), noDefault = [];
+    const runs = [[story, null], [shooter, null], ...qdata.packs.map((p) => [story, p.id])];
+    for (const [typeKey, packId] of runs) {
+    const ctx = session(typeKey, 'route');
+    const a = ctx.state.design.route = Object.assign(RouteEngineOf().newState(), ctx.state.design.route || {});
+    ctx.state.design.route = a;
+    ctx.state.design.depth = 'full';
+    if (packId) v2Of(a).pack = packId;
+    const seen = new Set();
+    for (let round = 0; round < 80; round++) {
+      const next = routeSteps(dataset, ctx.state).find((s) => keyOf(s) && !seen.has(s));
+      if (!next) break;
+      seen.add(next);
+      const key = keyOf(next);
+      ctx.state.routeStep = next;
+      const q = qdata.questions.find((x) => x.id === key) || qdata.packs.flatMap((p) => (p.questions || []).map((x) => ({ ...x, id: `${p.id}.${x.id}` }))).find((x) => x.id === key);
+      const out = renderers.find((r) => r.name === 'renderRoute').fn(ctx);
+      const nodes = allNodes(out);
+      const text = textOf(out);
+      assert.doesNotMatch(text, /Use the (usual|suggested) answer/, `${key}: no redundant "use the usual answer" link`);
+      assert.doesNotMatch(text, /\bUsual\b/, `${key}: the badge is Suggested, not Usual`);
+      const def = q.default || q.answers[0].id; // a kind-of-game question names no default: its first answer is the suggestion
+      if (!def) { noDefault.push(key); continue; }
+      const picked = nodes.filter((n) => n.tagName === 'INPUT' && (n.checked || (n.attrs && n.attrs.checked !== undefined)));
+      assert.ok(picked.length >= 1, `${key}: the suggested answer is already selected`);
+      assert.ok(picked.some((n) => String(n.value) === String(def) || (n.attrs && n.attrs.value === def)), `${key}: it is the default (${def})`);
+      assert.match(text, /Suggested/, `${key}: the selected card carries the Suggested badge`);
+      const nextBtn = nodes.find((n) => n.tagName === 'BUTTON' && /^(Next|Continue)$/.test(textOf(n).trim()));
+      assert.ok(nextBtn, `${key}: has a Next button`);
+      assert.ok(!nextBtn.disabled, `${key}: Next is enabled before anything is clicked`);
+      checked.add(key);
+      v2Of(a).answers[key] = q.multi ? [def] : def; // as if Next had been pressed, so later conditional questions appear
+    }
+    }
+    assert.ok(checked.size >= 15, `walked ${checked.size} design questions`);
+    assert.deepEqual(noDefault, [], "every design question has a suggested answer");
+    assert.deepEqual(qdata.questions.filter((x) => !x.default || !x.answers.some((o) => o.id === x.default)).map((x) => x.id), [], "every question in the data has a default that is one of its answers");
+  } finally { dataset.arch = null; }
+});
+
+function RouteEngineOf() { return routeEngine; }
+const { RouteEngine: routeEngine } = await import('../public/js/route/apply.js');

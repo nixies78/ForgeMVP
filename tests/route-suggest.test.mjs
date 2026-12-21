@@ -128,11 +128,11 @@ test('the AI call may return a short reason per answer, kept only for answers th
   assert.deepEqual(acceptAnswers('nonsense', qdata), { answers: {}, pack: null, why: {} });
 });
 
-test('the guide shows the marker, the reason and a "suggested answer" link', async () => {
+test('the guide shows one Suggested marker and the reason, with no separate "use the suggested answer" link', async () => {
   const route = await readFile(path.join(root, 'public/js/guide/screens/route.js'), 'utf8');
-  assert.match(route, /Suggested from your description/);
-  assert.match(route, /Use the suggested answer:/);
-  assert.match(route, /Use the usual answer:/, 'the usual-answer link stays when nothing was suggested');
+  assert.ok(route.includes("tags: guessed ? (cur.includes(o.id) ? ['Suggested'] : [])"), 'the badge on a suggested card is just Suggested');
+  assert.doesNotMatch(route, /tags:[^\n]*From your description/, 'no long badge that overflows the card');
+  assert.doesNotMatch(route, /Use the (suggested|usual) answer/, 'the redundant links are gone: the suggestion is already selected and Next takes it');
   const app = await readFile(path.join(root, 'public/js/guide/app.js'), 'utf8');
   assert.match(app, /applySuggestions\(arch, live, words\)/);
 });

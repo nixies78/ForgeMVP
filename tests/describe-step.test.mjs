@@ -174,6 +174,7 @@ test('the describe screen has no "Tidy it up" step: Next uses the words as typed
   const screen = route.slice(route.indexOf('  describe({ a, actions })'), route.indexOf('  players({ a, actions })'));
   assert.doesNotMatch(screen, /tidy/i, 'the screen offers no tidy step');
   assert.match(screen, /label: 'Next'/);
+  assert.match(screen, /footer: \[skipBtn, nextBtn\]/, 'Next and Skip sit in the step footer, not under the box');
   assert.match(screen, /describeUse\(words, \{ skip: !words \}\)/, 'Next saves the typed words, or skips when the box is empty');
   assert.doesNotMatch(app, /describeTidy/, 'the app no longer calls the tidy action');
 });

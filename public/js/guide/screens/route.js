@@ -47,7 +47,8 @@ export function renderRoute(ctx) {
   const complete = arch ? stepDone(arch, a, step) : E.stepComplete(a, step);
   const missing = complete ? [] : key || step === 'pack' ? [] : E.missing(a, step);
   const single = key && arch ? !(v2Question(arch, a, key) || {}).multi : AUTO_ADVANCE.has(step);
-  const needsButton = step === 'describe' ? false : !single || complete;
+  const ready = body.ready !== undefined ? body.ready : complete;
+  const needsButton = step === 'describe' ? false : key ? true : !single || complete;
   const depth = depthOf(depthFor(state.design));
 
   return frag(
@@ -61,11 +62,12 @@ export function renderRoute(ctx) {
         h(
           'div',
           { class: 'g-btnrow-inner' },
-          !complete
+          ...(body.footer || []),
+          !ready && !body.footer
             ? h('span', { class: 'g-meta-line' }, missing.length === 1 ? `Still to answer: ${missing[0]}` : missing.length ? `${missing.length} questions still to answer on this page` : step === 'progress' ? 'Pick at least one' : '')
             : null,
-          needsButton
-            ? button({ label: last ? 'Continue' : 'Next', variant: 'primary', iconName: 'arrow', disabled: !complete, onClick: () => actions.routeNext() })
+          needsButton && !body.footer
+            ? button({ label: last ? 'Continue' : 'Next', variant: 'primary', iconName: 'arrow', disabled: !ready, onClick: () => (body.commit ? body.commit() : actions.routeNext()) })
             : null
         )
       ],
@@ -154,17 +156,22 @@ const link = (label, onClick) => h('button', { type: 'button', class: 'g-link-bu
 
 /**
  * One design question v2 (route/v2-route.js): a card per answer, with the games it is like. One answer moves on by itself;
- * a list waits for Next. The usual answer (the one most games like this use) is marked, and "Use the usual answer" takes it.
+ * is selected and marked Suggested when nothing was answered (from the description, else the usual one); Next takes it.
  */
 function askV2({ a, actions, arch }, key) {
   const q = v2Question(arch, a, key);
   if (!q) return { title: 'This question is no longer asked', help: 'An earlier answer changed it. Go on to the next one.', nodes: [] };
   const v = v2Of(a);
   const got = v.answers[key];
-  const cur = Array.isArray(got) ? got : got === undefined ? [] : [got];
-  const usual = q.default || null;
+  const stored = Array.isArray(got) ? got : got === undefined ? [] : [got];
+  /* Every question has a usual answer; the few that a kind of game adds (route/questions.json packs) name none, so their first answer is the suggestion. */
+  const usual = q.default || (q.answers[0] || {}).id || null;
+  /* One rule on every design question (2026-12-21, Edward): the suggested answer (from the description, else the usual one) is
+   * already selected and marked "Suggested", Next is always on and takes what is selected, and a click changes it. */
+  const pending = !stored.length;
+  const cur = pending && usual ? [usual] : stored;
   const atMax = q.multi && q.max && cur.length >= q.max;
-  const guessed = isGuessed(a, key) && cur.length > 0;
+  const guessed = isGuessed(a, key) && stored.length > 0;
   const reason = guessed ? whyOf(a, key) : '';
   const set = (r, value) => {
     unguess(r, key);
@@ -177,42 +184,37 @@ function askV2({ a, actions, arch }, key) {
       name: q.prompt,
       multi: Boolean(q.multi),
       dense: q.answers.length > 6,
-      advance: !q.multi,
+      advance: false,
       options: q.answers.map((o) => ({
         value: o.id,
         icon: v2AnswerIcon(key, o.id),
         label: o.label,
         note: o.help || '',
         like: (o.like || []).join(', '),
-        tags: guessed && cur.includes(o.id) ? [reason ? 'Suggested from your description' : 'From your description'] : o.id === usual && !guessed ? ['Usual'] : [],
+        tags: guessed ? (cur.includes(o.id) ? ['Suggested'] : []) : o.id === usual ? ['Suggested'] : [],
         why: guessed && reason && cur.includes(o.id) ? reason : '',
         checked: cur.includes(o.id),
         off: Boolean(atMax && !cur.includes(o.id)),
-        onPick: (on, go) =>
-          actions.routeChange(
-            (r) => {
-              if (!q.multi) return set(r, o.id);
-              const next = new Set(cur);
-              if (on) next.add(o.id);
-              else next.delete(o.id);
-              set(r, [...next]);
-            },
-            { advance: Boolean(go) }
-          )
+        onPick: (on) =>
+          actions.routeChange((r) => {
+            if (!q.multi) return set(r, o.id);
+            const next = new Set(cur);
+            if (on) next.add(o.id);
+            else next.delete(o.id);
+            /* "Nothing" and "None" stand alone: picking them clears the rest, picking anything else clears them. */
+            if (on && EXCLUSIVE.has(o.id)) { next.clear(); next.add(o.id); }
+            else if (on) for (const x of EXCLUSIVE) next.delete(x);
+            set(r, [...next]);
+          })
       }))
     })
   ];
-  if (guessed && reason && cur.length) {
-    /* A suggestion from the description is already picked: the link takes it as it stands and moves on. */
-    const label = cur.map((id) => (q.answers.find((o) => o.id === id) || {}).label).filter(Boolean).join(' and ');
-    nodes.push(h('p', { class: 'g-meta-line' }, 'Not sure? ', link(`Use the suggested answer: ${label}`, () => actions.routeChange((r) => set(r, q.multi ? [...cur] : cur[0]), { advance: true }))));
-  } else if (usual && !cur.length) {
-    const label = (q.answers.find((o) => o.id === usual) || {}).label;
-    nodes.push(h('p', { class: 'g-meta-line' }, 'Not sure? ', link(`Use the usual answer: ${label}`, () => actions.routeChange((r) => set(r, q.multi ? [usual] : usual), { advance: true }))));
-  }
-  const help = [guessed ? (reason ? 'Suggested from your description: change it if it is wrong.' : 'Picked from your description: change it if it is wrong.') : '', q.help, q.multi ? (q.max ? `Pick up to ${q.max}.` : 'Pick all that apply.') : ''].filter(Boolean).join(' ');
-  return { title: q.prompt, help, nodes };
+  const help = [pending && usual ? 'The highlighted answer is a suggestion: change it, or press Next to keep it.' : guessed ? (reason ? 'Suggested from your description: change it if it is wrong.' : 'Picked from your description: change it if it is wrong.') : '', q.help, q.multi ? (q.max ? `Pick up to ${q.max}.` : 'Pick all that apply.') : ''].filter(Boolean).join(' ');
+  /* Next takes what is selected; when it is only the suggestion, it is saved as the answer first. */
+  return { title: q.prompt, help, nodes, ready: cur.length > 0, commit: pending && cur.length ? () => actions.routeChange((r) => set(r, q.multi ? [...cur] : cur[0]), { advance: true }) : null };
 }
+
+const EXCLUSIVE = new Set(['nothing', 'none']);
 
 /* ----------------------------------- the steps ----------------------------------- */
 
@@ -259,7 +261,6 @@ const STEPS = {
     const status = h('p', { class: 'g-meta-line', role: 'status', 'aria-live': 'polite' });
     const nextBtn = button({ label: 'Next', variant: 'primary', iconName: 'arrow', onClick: () => next() });
     const skipBtn = button({ label: 'Skip this question', variant: 'quiet', onClick: () => actions.describeUse('', { skip: true }) });
-    const bar = h('div', { class: 'g-btnrow-inner' }, nextBtn, skipBtn);
     async function next() {
       const words = cleanWords(box.value);
       for (const el of [nextBtn, skipBtn, box]) el.disabled = true;
@@ -272,10 +273,11 @@ const STEPS = {
       nodes: [
         h('label', { class: 'g-sr-only', for: 'describe-text' }, 'Describe your game'),
         box,
-        h('p', { id: 'describe-hint', class: 'g-meta-line' }, 'Optional. Your words are used just as you write them. Leave it empty and press Next to skip.'),
-        bar,
+        h('p', { id: 'describe-hint', class: 'g-meta-line' }, 'Optional. Your words are used just as you write them.'),
         status
-      ]
+      ],
+      /* Next and Skip live in the step's footer (renderRoute), on the right beside Back, not under the box. */
+      footer: [skipBtn, nextBtn]
     };
   },
 
@@ -384,10 +386,10 @@ const STEPS = {
       onPick: (_c, go) => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, p.id); }, { advance: go })
     });
     const showRest = Boolean(a.showPacks) || (chosen && chosen !== 'none' && !top.some((p) => p.id === chosen));
-    const restTags = (p) => (fromWords && p.id === chosen ? ['From your description'] : []);
+    const restTags = (p) => (fromWords && p.id === chosen ? ['Suggested'] : []);
     const fromWords = isGuessed(a, 'pack') && chosen && chosen !== 'none';
     const nodes = [
-      cards({ name: 'Closest kinds of game', advance: true, options: top.map((p, i) => option(p, fromWords && p.id === chosen ? ['From your description'] : i === 0 && !fromWords ? ['Closest'] : [])) })
+      cards({ name: 'Closest kinds of game', advance: true, options: top.map((p, i) => option(p, fromWords && p.id === chosen ? ['Suggested'] : i === 0 && !fromWords ? ['Closest'] : [])) })
     ];
     if (showRest) {
       nodes.push(sectionHeading('Every other kind', { small: true }), cards({ name: 'Other kinds of game', dense: true, advance: true, options: rest.map((p) => option(p, restTags(p))) }));
