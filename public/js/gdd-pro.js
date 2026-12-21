@@ -36,7 +36,7 @@ const clip = (s, n) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().sl
 
 /** The cover's voice, by category: a tagline, the type faces (screen stacks and the PDF's three families) and default colours. */
 export const THEMES = {
-  combat: { tag: 'Built for the last circle', pdf: 'bold', screen: '"Arial Black", "Segoe UI Black", Impact, sans-serif', upper: true, colours: { bg: '#14171c', a: '#ff5a36', b: '#2e86ff', c: '#ffd23f' } },
+  combat: { tag: 'Every fight counts', pdf: 'bold', screen: '"Arial Black", "Segoe UI Black", Impact, sans-serif', upper: true, colours: { bg: '#14171c', a: '#ff5a36', b: '#2e86ff', c: '#ffd23f' } },
   survival_horror: { tag: 'Do not turn the lights off', pdf: 'serifBold', screen: 'Georgia, "Times New Roman", serif', upper: false, colours: { bg: '#0d0f12', a: '#c9d4c0', b: '#5b2a35', c: '#8fbf6a' } },
   adventure_rpg: { tag: 'A journey worth telling', pdf: 'serifBold', screen: '"Palatino Linotype", Palatino, Georgia, serif', upper: false, colours: { bg: '#17202e', a: '#f0b94a', b: '#3d6e8f', c: '#e9e2cf' } },
   social_roleplay: { tag: 'Come hang out', pdf: 'bold', screen: '"Trebuchet MS", "Segoe UI", sans-serif', upper: false, colours: { bg: '#1c1b2e', a: '#ff7eb6', b: '#7ad7f0', c: '#ffe66d' } },

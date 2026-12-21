@@ -48,7 +48,7 @@ export function buildAnswersPrompt(text, qdata) {
     'Also pick "pack", the closest kind of game, from the pack list, or leave it out. Use the players the game really has: a single-player game is never a team game.',
     'NAMED GAMES: if the description names, or plainly refers to, a game you know (for example "a Doom clone", "like Minecraft", "Among Us but in space"), set "game" to {"name":"Doom","quote":"Doom clone"} (the quote is the exact words from the description) and answer every question you can from what you know of that game, applying any change the creator describes (a Doom clone with fishing instead of demons). List the ids of the questions you answered from your knowledge of the game in "fromGame". Those need no separate quote.',
     'Also add "quote": an object giving, for each question you answered, the exact words (at most 8) copied from the description that tell you the answer, for example "like Slay the Spire". The quote must itself say the answer, not just mention something related to it, and one quote may back at most two questions. A question you cannot quote words for must be left out.',
-    'Reply with one JSON object only, like {"session":"run","activity":["cards","fight"],"pack":"card-game","quote":{"session":"a run ends when you lose","activity":"deck of cards"}}, or for a named game {"view":"first-person","activity":["shoot"],"pack":"action-rpg","game":{"name":"Doom","quote":"Doom clone"},"fromGame":["view","activity"]}. No prose.',
+    'Reply with one JSON object only, like {"session":"run","activity":["cards","fight"],"pack":"card-game","quote":{"session":"a run ends when you lose","activity":"deck of cards"}}, or for a named game {"view":"first-person","activity":["shoot"],"pack":"solo-shooter","game":{"name":"Doom","quote":"Doom clone"},"fromGame":["view","activity"]}. No prose.',
     '',
     'Description:',
     text,
@@ -126,7 +126,7 @@ export function buildGamePrompt(gameName, qdata) {
     `You know the video game "${gameName}". For each question below, give the answer id that is true of ${gameName} itself (its own rules, not the typical game of its kind).`,
     'Answer every question you can, using only the ids listed. For a question marked (several), give a list of ids; otherwise one id. Never put "nothing" or "none" in a list beside something else. Leave a question out only if the game really has no answer to it.',
     'Also give "pack": the closest kind of game from the pack list. A game for one player is never a team shooter or a battle royale.',
-    'Reply with one JSON object only, like {"view":"first-person","activity":["shoot"],"pack":"action-rpg"}.',
+    'Reply with one JSON object only, like {"view":"first-person","activity":["shoot"],"pack":"solo-shooter"}.',
     '',
     'Questions:'
   ];

@@ -182,11 +182,11 @@ test('the describe screen has no "Tidy it up" step: Next uses the words as typed
 test('a named game the first reading answered thinly is filled from what the AI knows of it', async () => {
   const D = await import('../server/describe-answers.mjs');
   const got = { answers: { view: 'first-person' }, pack: 'team-shooter', why: { view: 'Known from Doom' }, sure: ['view'], game: 'Doom', packSure: true };
-  const merged = D.mergeGameFacts(got, { answers: { players: ['solo'], carry: ['nothing'], view: 'third-person', enemies: ['chase'] }, pack: 'action-rpg' }, 'Doom');
+  const merged = D.mergeGameFacts(got, { answers: { players: ['solo'], carry: ['nothing'], view: 'third-person', enemies: ['chase'] }, pack: 'solo-shooter' }, 'Doom');
   assert.equal(merged.answers.view, 'first-person', 'the first reading stands');
   assert.deepEqual(merged.answers.players, ['solo']);
   assert.ok(merged.sure.includes('players') && merged.sure.includes('enemies'));
   assert.ok(!merged.sure.includes('carry'), 'a "nothing" answer is never sure');
-  assert.equal(merged.pack, 'action-rpg', 'a team shooter guess gives way to the game\'s own kind');
+  assert.equal(merged.pack, 'solo-shooter', 'a team shooter guess gives way to the game\'s own kind');
   assert.match(D.buildGamePrompt('Doom', D.loadQuestions()), /never a team shooter/);
 });

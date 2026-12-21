@@ -86,7 +86,7 @@ test('a named game settles how it ends too: it becomes a tile, not a page', () =
 test('"Doom clone" names the game, and a solo game is never settled on a team shooter', () => {
   const known = V.knownGame(arch, 'Doom clone with updated graphics');
   assert.equal(known && known.id, 'doom-eternal');
-  assert.equal(known.pack, 'action-rpg');
+  assert.equal(known.pack, 'solo-shooter');
   const a = RouteEngine.newState();
   a.band = 'solo';
   a.desc = 'Doom clone with updated graphics';
@@ -95,7 +95,7 @@ test('"Doom clone" names the game, and a solo game is never settled on a team sh
   V.settlePack(arch, a);
   assert.notEqual(a.v2.pack, 'team-shooter', 'a guess nothing backs follows the answers');
   V.applyGuesses(arch, a, { ...known, why: {}, sure: Object.keys(known.answers), keepSure: true, packSure: true });
-  assert.equal(a.v2.pack, 'action-rpg');
+  assert.equal(a.v2.pack, 'solo-shooter');
   V.autoSetup(a);
   assert.ok(a.type, 'a named game gets its closest setup, so the setup needs no page');
   assert.ok(V.reviewExtras(arch, a).some((x) => x.key === 'pack') && V.reviewExtras(arch, a).some((x) => x.key === 'type'));
@@ -107,7 +107,7 @@ test('"Doom clone" names the game, and a solo game is never settled on a team sh
 test('the server counts what the AI knows of a named game as sure, only when the game is named in the description', async () => {
   const { acceptAnswers, loadQuestions } = await import('../server/describe-answers.mjs');
   const qd = loadQuestions();
-  const reply = { view: 'first-person', activity: ['shoot'], pack: 'action-rpg', game: { name: 'Doom', quote: 'Doom clone' }, fromGame: ['view', 'activity'] };
+  const reply = { view: 'first-person', activity: ['shoot'], pack: 'solo-shooter', game: { name: 'Doom', quote: 'Doom clone' }, fromGame: ['view', 'activity'] };
   const yes = acceptAnswers(reply, qd, 'A Doom clone with updated graphics');
   assert.deepEqual(yes.sure.sort(), ['activity', 'view']);
   assert.equal(yes.packSure, true);
@@ -142,7 +142,7 @@ test('Doom as Edward typed it is the Doom sheet, the AI\'s "Doom" finds it too, 
   const b = RouteEngine.newState();
   V.v2Of(b);
   V.applyGuesses(arch, b, { ...known, sure: Object.keys(known.answers), keepSure: true, packSure: true });
-  assert.equal(b.v2.pack, 'action-rpg');
+  assert.equal(b.v2.pack, 'solo-shooter');
   assert.ok(b.v2.sure.players && b.v2.playersId === 'solo', 'the player count is a tile, not a question');
   assert.ok(V.reviewTiles(arch, b, { depth: 'full' }).length >= 8, 'a named game fills the review screen');
 });
@@ -174,4 +174,24 @@ test('Doom gets the solo fight-computer-enemies setup, not the quest RPG one', (
   RouteEngine.normalize(a);
   V.autoSetup(a, known.setup);
   assert.equal(a.type, 'f_pve');
+});
+
+/* 2026-12-21: every shooter word used to mean Team shooter, so Doom was called a team game. */
+test('a single-player shooter has its own kind: Doom and solo FPS words pick it, team words still pick the team shooter', async () => {
+  const { archetypeOf } = await import('../public/js/route/suggest.js');
+  for (const t of ['doom but with updated grpahics', 'a single player fps with demons', 'wolfenstein in space', 'a solo fps campaign']) assert.equal(archetypeOf(t).pack, 'solo-shooter', t);
+  for (const t of ['a shooter like counter strike', 'a 5v5 team fps']) assert.equal(archetypeOf(t).pack, 'team-shooter', t);
+  assert.equal(V.knownGame(arch, 'doom but with updated grpahics').pack, 'solo-shooter');
+  assert.equal(V.PACK_SETUPS['solo-shooter'][0], 'f_pve', 'its closest Fortnite setup is fighting computer enemies');
+});
+
+test('a named game played together takes the player count the words ask for, not the sheet\'s first (solo)', () => {
+  for (const [text, want] of [['A chaotic co-op cooking game like Overcooked where friends run a kitchen together', 'couch'], ['A co-op ghost hunting horror game for up to four players like Phasmophobia', 'online-small'], ['a game like Phasmophobia', 'solo']]) {
+    const known = V.knownGame(arch, text);
+    const a = RouteEngine.newState();
+    a.desc = text;
+    V.v2Of(a);
+    V.applyGuesses(arch, a, { ...known, sure: Object.keys(known.answers), keepSure: true, packSure: true });
+    assert.equal(a.v2.playersId, want, text);
+  }
 });

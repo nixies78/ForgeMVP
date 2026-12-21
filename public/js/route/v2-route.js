@@ -57,6 +57,7 @@ export const PACK_SETUPS = {
   'story-rpg': ['e_story', 'e_rpg', 'e_quest', 'p_detect'],
   rhythm: ['q_music'],
   'battle-royale': ['f_br', 'f_zw', 's_extract'],
+  'solo-shooter': ['f_pve', 's_wave', 'e_campaign'],
   'team-shooter': ['f_team', 'f_obj', 'f_hero', 'f_ffa', 'f_box'],
   fighting: ['f_melee', 'f_box', 'f_ffa'],
   'shared-world': ['o_hangout', 'o_hub', 'o_venue', 'o_town', 's_open', 'e_quest']
@@ -622,6 +623,8 @@ const TEAM_ONLY_PACKS = new Set(['team-shooter', 'battle-royale']);
  * so its page says it came from the description. A guessed answer is a real answer: the page shows it picked, and Next goes on.
  * `players` sets the player count when it is not chosen yet; a pack is taken only when none is picked. Returns the keys taken.
  */
+const TOGETHER = /\bco-?op\b|\bfriends\b|\btogether\b|\bup to \w+ players\b|\bmultiplayer\b|\bonline\b/i;
+
 export function applyGuesses(arch, a, { answers = {}, pack = null, why = {}, sure = [], keepSure = false, packSure = false } = {}) {
   const v = v2Of(a);
   v.sure = v.sure && typeof v.sure === 'object' ? v.sure : {};
@@ -631,7 +634,10 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, why = {}, sur
   const all = new Map(allQuestions(arch.qdata, null).map((q) => [q.key, q]));
   for (const [key, value] of Object.entries(answers)) {
     if (key === 'players') {
-      const first = Array.isArray(value) ? value[0] : value;
+      /* A named game's sheet lists every way it is played (solo+couch+online-small); when the creator's words say friends or
+       * co-op, the first of those that is not solo is the player count (2026-12-21: Overcooked 2 and Phasmophobia came out solo). */
+      const list = Array.isArray(value) ? value : [value];
+      const first = (list.length > 1 && TOGETHER.test(String(a.desc || '')) && list.find((x) => x !== 'solo')) || list[0];
       if ((!a.band || a.bandGuess) && BAND_FOR_PLAYERS[first]) {
         a.band = BAND_FOR_PLAYERS[first];
         a.bandGuess = true;

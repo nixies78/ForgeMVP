@@ -46,6 +46,7 @@ export const GAMES = [
   ['counter-strike-2', 'Counter-Strike 2', 'Counter-Strike style five versus five round-based tactical shooter: plant or defuse the bomb', true, false]
 ];
 
+const TOGETHER = /\bco-?op\b|\bfriends\b|\btogether\b|\bup to \w+ players\b|\bmultiplayer\b|\bonline\b/i;
 const parseSheet = (s) => Object.fromEntries(String(s || '').split(';').map((p) => p.trim()).filter(Boolean).map((p) => {
   const [k, v] = p.split('=').map((x) => x.trim());
   const ids = (v || '').split('+').map((x) => x.trim()).filter(Boolean);
@@ -80,7 +81,9 @@ ${(qdata.packs || []).map((p) => `${p.id} = ${p.name}`).join('\n')}`;
     const base = parseSheet(sheets[id]);
     let fromSheet = 0;
     for (const [k, ids] of Object.entries(base)) {
-      if (k === 'players') { key.players = ids[0]; fromSheet += 1; continue; }
+      /* 2026-12-21: a sheet lists every way a game can be played (solo+couch+online-small); the key takes the one the
+       * description asks for, so "a co-op cooking game where friends run a kitchen" is not scored as solo. */
+      if (k === 'players') { key.players = (TOGETHER.test(description) && ids.find((x) => x !== 'solo')) || ids[0]; fromSheet += 1; continue; }
       if (!valid.has(k)) continue;
       key[k] = multi.has(k) ? ids : ids[0];
       fromSheet += 1;

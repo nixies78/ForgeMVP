@@ -184,7 +184,7 @@ export function applyRouteToState(state, dataset, lib = null) {
 const PACK_CAMERA = {
   'board-puzzle': 'fixed', 'card-game': 'fixed', rhythm: 'fixed', 'tower-defence': 'top-down', management: 'isometric', 'rts-moba': 'isometric',
   'turn-strategy': 'top-down', platformer: 'side-on', fighting: 'side-on', racing: 'over-the-shoulder', 'battle-royale': 'over-the-shoulder',
-  'team-shooter': 'first-person', 'life-sim': 'over-the-shoulder', 'build-sandbox': 'over-the-shoulder', 'story-rpg': 'over-the-shoulder', 'action-rpg': 'over-the-shoulder'
+  'team-shooter': 'first-person', 'solo-shooter': 'first-person', 'life-sim': 'over-the-shoulder', 'build-sandbox': 'over-the-shoulder', 'story-rpg': 'over-the-shoulder', 'action-rpg': 'over-the-shoulder'
 };
 
 /** The route's summary sections ({ id, title, step, lines }) for the design document; empty when there is no route. */

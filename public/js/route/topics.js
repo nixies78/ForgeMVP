@@ -133,7 +133,7 @@ export const TOPICS = [
       'v2:action-rpg.fightStyle', 'v2:action-rpg.world', 'v2:action-roguelike.runShape', 'v2:action-roguelike.hub', 'v2:card-game.against',
       'v2:card-game.collection', 'v2:life-sim.work', 'v2:management.what', 'v2:build-sandbox.builds', 'v2:social-deduction.meet',
       'v2:horror-stealth.who', 'v2:sports.body', 'v2:racing.items', 'v2:party.rounds', 'v2:tower-defence.soldiers', 'v2:rts-moba.kind',
-      'v2:turn-strategy.scale', 'v2:story-rpg.fights', 'v2:story-rpg.collect', 'v2:battle-royale.build', 'v2:fighting.inputs', 'v2:shared-world.kind'
+      'v2:turn-strategy.scale', 'v2:story-rpg.fights', 'v2:story-rpg.collect', 'v2:battle-royale.build', 'v2:solo-shooter.fights', 'v2:solo-shooter.secrets', 'v2:fighting.inputs', 'v2:shared-world.kind'
     ],
     note: 'Each is specific to its genre; none repeats a core question. Platformer and story-RPG "collect" add the collectable itself on top of the core items question.' }
 ];

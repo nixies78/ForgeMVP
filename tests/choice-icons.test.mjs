@@ -163,7 +163,7 @@ test('every placeholder and source on the Assets step has its picture and its th
 test('every kind of game on the pack step, and "a mix", has its picture and its three masks on disk', async () => {
   const { packIconPath } = await import('../public/js/guide/choice-icon.js');
   const q = await readJson('public/data/architecture/questions.json');
-  assert.equal(q.packs.length, 23);
+  assert.equal(q.packs.length, 24);
   for (const p of [...q.packs, { id: 'none' }]) await onDisk(packIconPath(p.id), p.id);
   const route = await readFile(path.join(PUBLIC, 'js/guide/screens/route.js'), 'utf8');
   assert.match(route, /icon: packIcon\(p\.id\)/, 'the pack cards show their picture');
