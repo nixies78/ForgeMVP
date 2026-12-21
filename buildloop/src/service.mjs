@@ -4,6 +4,7 @@
  * (`now`), so an agent never has to get one right. The asset library's own rules are in library.mjs.
  */
 import crypto from 'node:crypto';
+import { createGameMerger } from './game-merge.mjs';
 import { createLibrary } from './library.mjs';
 import { createUpgrades } from './upgrades.mjs';
 
@@ -31,6 +32,7 @@ export const STAGE_KINDS = ['building', 'testing', 'waiting', 'fixing', 'plannin
 const stageKind = (v) => { const k = text(v, 20) ? String(v).toLowerCase() : null; return k && STAGE_KINDS.includes(k) ? k : null; };
 
 export function createService(store, { now = () => new Date() } = {}) {
+  const merger = createGameMerger(store, { now });
   const stamp = () => iso(now());
   const library = createLibrary(store, { stamp });
   const upgrades = createUpgrades(store, { stamp });
@@ -58,7 +60,12 @@ export function createService(store, { now = () => new Date() } = {}) {
       const engine = text(a.engine, 40) ? String(a.engine).toLowerCase() : null;
       if (!engine) throw new ToolError('engine is required (uefn, unreal, unity, godot or other)');
       if (!ENGINES.includes(engine)) throw new ToolError(`engine must be one of ${ENGINES.join(', ')}`);
-      const game = await saveGame({ game_id: a.game_id, name: a.game_name, engine, description: a.what_building });
+      const reporter = text((ctx.identity && ctx.identity.name) || a.reporter, 60);
+      /* One game is one row: an explicit id wins (a merged game resolves to the one it joined); else the same person's game with the same normalised name. */
+      let gid = text(a.game_id, 40), joined = false;
+      if (gid) { const g0 = await store.get('games', gid); if (g0 && g0.merged_into) gid = g0.merged_into; }
+      else if (a.game_name) { const m = await merger.findMatch(a.game_name, reporter); if (m) { gid = m.game_id; joined = true; } }
+      const game = await saveGame({ game_id: gid, name: joined || (gid && await store.get('games', gid)) ? null : a.game_name, engine, description: a.what_building });
       let revisionNo = 0;
       let parent = null;
       if (a.revision_of) {
@@ -73,7 +80,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       await store.insert('builds', {
         build_code: code, game_id: game.game_id, revision_of: parent ? parent.build_code : null, revision_no: revisionNo,
         change_reason: text(a.change_reason, 1000), harness: text(ctx.harness || a.harness, 80), agent: text(a.agent, 80), model: text(a.model, 120),
-        engine, engine_version: text(a.engine_version, 40), reporter: text((ctx.identity && ctx.identity.name) || a.reporter, 60), cohort: ctx.identity ? (ctx.identity.group || null) : (['control', 'test'].includes(a.cohort) ? a.cohort : null), started_at: stamp(), status: 'running', versions
+        engine, engine_version: text(a.engine_version, 40), reporter, what_building: text(a.what_building, 600), cohort: ctx.identity ? (ctx.identity.group || null) : (['control', 'test'].includes(a.cohort) ? a.cohort : null), started_at: stamp(), status: 'running', versions
       });
       return { build_code: code, game_id: game.game_id, revision_no: revisionNo, harness: text(ctx.harness || a.harness, 80), message: 'Recorded. Report each stage with log_stage and each error with report_problem.' };
     },
@@ -101,6 +108,14 @@ export function createService(store, { now = () => new Date() } = {}) {
       const from = iso(Math.max(new Date(b.started_at).getTime(), ...ends));
       await store.insert('stages', { id: newId(), build_code: b.build_code, name, status, started_at: from, ended_at: t, note: text(a.note, 1000) || 'No start was logged: timed from the end of the stage before.', kind: stageKind(a.kind) });
       return { stage: name, status, minutes: minutes(from, t), note: 'No start was logged for this stage: call log_stage with start when a stage begins.' };
+    },
+
+    async log_human_input(a) {
+      const b = await ensureBuild(a.build_code);
+      const kind = String(a.kind || '').toLowerCase();
+      if (!['start', 'new_instruction', 'correction', 'answer', 'approval', 'first_working'].includes(kind)) throw new ToolError('kind must be start, new_instruction, correction, answer, approval or first_working');
+      await store.insert('human_inputs', { id: newId(), build_code: b.build_code, kind, summary: text(a.summary, 200), at: stamp() });
+      return { recorded: true };
     },
 
     async report_problem(a) {
@@ -200,6 +215,12 @@ export function createService(store, { now = () => new Date() } = {}) {
         for (const s of await store.list('stages', { build_code: b.build_code })) if (s.status === 'open') await store.update('stages', s.id, { status: 'unclosed', ended_at: t });
         await store.update('builds', b.build_code, { status: 'finished', outcome, summary: text(a.summary, 4000), ended_at: t });
       }
+      const tk = { input: Number(a.tokens_in) || 0, output: Number(a.tokens_out) || 0, cache_read: Number(a.tokens_cache_read) || 0, cache_write: Number(a.tokens_cache_write) || 0 };
+      const already = (await store.list('problems', { build_code: b.build_code })).some((p) => p.stage === 'metrics' && /"source":"agent"/.test(p.cause || ''));
+      if (!already && (tk.input || tk.output || tk.cache_read || tk.cache_write)) {
+        for (const k of Object.keys(tk)) tk[k] = Math.max(0, Math.min(Math.round(tk[k]), 1e12));
+        await store.insert('problems', { id: newId(), build_code: b.build_code, stage: 'metrics', error: 'Token totals reported by the agent', cause: JSON.stringify({ source: 'agent', tokens: tk }), fix: null, minutes_lost: null, created_at: stamp() });
+      }
       const base = String(ctx.baseUrl || '').replace(/\/+$/, '');
       return { feedback_url: `${base}/feedback.html?code=${b.build_code}`, message: 'Give this link to the person you built it for. It takes one minute.' };
     }
@@ -277,5 +298,5 @@ export function createService(store, { now = () => new Date() } = {}) {
     return { recorded: true };
   }
 
-  return { tools, library, upgrades, saveGame, feedbackInfo, saveFeedback, listBuilds, logChange, logReport };
+  return { merger, tools, library, upgrades, saveGame, feedbackInfo, saveFeedback, listBuilds, logChange, logReport };
 }

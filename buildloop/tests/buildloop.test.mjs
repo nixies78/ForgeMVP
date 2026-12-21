@@ -59,12 +59,12 @@ test('the migrations and the code agree: every table and column in schema.mjs is
   assert.doesNotMatch(sql, /CREATE EXTENSION|gen_random_uuid|SERIAL/i, 'plain portable Postgres');
 });
 
-test('the eleven tools list with schemas, and the harness comes from the client name', async () => {
+test('the twelve tools list with schemas, and the harness comes from the client name', async () => {
   const s = await start();
   const m = await mcpSession(s, 'cursor');
   assert.equal(m.init.json.result.serverInfo.name, 'forge-build-reporter');
   const list = await s.call('/mcp', { method: 'POST', headers: { 'Mcp-Session-Id': m.sid }, body: { jsonrpc: '2.0', id: 9, method: 'tools/list' } });
-  assert.deepEqual(list.json.result.tools.map((t) => t.name), ['start_run', 'log_stage', 'report_problem', 'request_asset', 'find_asset', 'add_library_asset', 'report_library_asset', 'list_upgrades', 'suggest_upgrade', 'record_review', 'finish_run']);
+  assert.deepEqual(list.json.result.tools.map((t) => t.name), ['start_run', 'log_stage', 'log_human_input', 'report_problem', 'request_asset', 'find_asset', 'add_library_asset', 'report_library_asset', 'list_upgrades', 'suggest_upgrade', 'record_review', 'finish_run']);
   assert.ok(list.json.result.tools.every((t) => t.inputSchema.type === 'object' && t.description));
   const run = await m.tool('start_run', { engine: 'uefn', engine_version: '44.00', model: 'claude-x', game_name: 'Hide Out', versions: { template: '1.2', core: '1.1' } });
   assert.equal(run.data.harness, 'cursor');
@@ -163,7 +163,7 @@ test('wrong codes are slowed down; games and changes can be registered; the kit 
   const kit = await t.call(`/kit/AGENTS.md?game=${g.json.game_id}&engine=uefn`, { code: null });
   assert.equal(kit.status, 200);
   assert.ok(kit.text.includes(`${t.base}/mcp`) && kit.text.includes(g.json.game_id) && !kit.text.includes('{{'), 'placeholders filled');
-  for (const tool of ['start_run', 'log_stage', 'report_problem', 'request_asset', 'find_asset', 'add_library_asset', 'report_library_asset', 'list_upgrades', 'suggest_upgrade', 'record_review', 'finish_run']) assert.ok(kit.text.includes(tool), tool);
+  for (const tool of ['start_run', 'log_stage', 'log_human_input', 'report_problem', 'request_asset', 'find_asset', 'add_library_asset', 'report_library_asset', 'list_upgrades', 'suggest_upgrade', 'record_review', 'finish_run']) assert.ok(kit.text.includes(tool), tool);
   assert.equal((await t.call('/library.html', { code: null })).status, 200);
   assert.equal((await t.call('/feedback.html', { code: null })).status, 200);
   assert.equal((await t.call('/', { code: null })).status, 200);

@@ -30,6 +30,7 @@ export function createMemoryStore() {
       if (orderBy) rows.sort((a, b) => (a[orderBy] < b[orderBy] ? -1 : a[orderBy] > b[orderBy] ? 1 : 0) * (desc ? -1 : 1));
       return rows.slice(0, limit).map(clone);
     },
+    async remove(t, id) { return table(t).delete(id); },
     async close() {}
   };
 }

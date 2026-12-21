@@ -222,7 +222,13 @@ test('the setup page is served, and its merge helpers keep what is already in a 
   assert.equal(page.status, 200); assert.match(page.text, /Set up Forge tracking/);
   assert.doesNotMatch(page.text, /fr1\./, 'no key is baked into the page');
   const lib = page.text.split('/*LIB*/')[1].split('/*END*/')[0];
-  const { mergeClaude, mergeMcp, POINTER } = new Function(`${lib}; return { mergeClaude, mergeMcp, POINTER };`)();
+  const { mergeClaude, mergeMcp, POINTER, POINTER_FILES, pointerText, mergePointer, makeZip } = new Function(`${lib}; return { mergeClaude, mergeMcp, POINTER, POINTER_FILES, pointerText, mergePointer, makeZip };`)();
+  assert.deepEqual(POINTER_FILES.map((f) => f.path), ['CLAUDE.md', 'GEMINI.md', '.github/copilot-instructions.md', '.cursor/rules/forge.mdc', '.windsurf/rules/forge.md', '.clinerules/forge.md']);
+  for (const f of POINTER_FILES) { const t = pointerText(f, 'AGENTS.md'); assert.match(t, /AGENTS\.md/); assert.doesNotMatch(t, /fr1\.|Bearer|http/i, f.path + ' must never hold the key'); }
+  assert.ok(pointerText(POINTER_FILES[3], 'AGENTS.md').startsWith('---\nd'), 'cursor rule has its header');
+  const once = mergePointer('# mine\n', POINTER); assert.ok(once.startsWith('# mine') && once.includes('Forge')); assert.equal(mergePointer(once, POINTER), once);
+  const zip = Buffer.from(await makeZip([{ name: 'AGENTS.md', text: 'hello' }, { name: '.github/x.md', text: 'there' }]).arrayBuffer());
+  assert.equal(zip.readUInt32LE(0), 0x04034b50); assert.ok(zip.includes(Buffer.from('.github/x.md')) && zip.includes(Buffer.from('hello')));
   assert.equal(mergeClaude('', POINTER), POINTER);
   const kept = mergeClaude('# My rules\nBe nice.\n', POINTER);
   assert.ok(kept.startsWith('# My rules\nBe nice.') && kept.includes('AGENTS.md'));
@@ -234,4 +240,265 @@ test('the setup page is served, and its merge helpers keep what is already in a 
   assert.ok(other.mcpServers.uefn && other.mcpServers['forge-build-reporter'] && other.other === 1, 'other servers kept');
   assert.ok(mergeMcp('{ not json', entry).error, 'a broken file is left alone');
   await s.close();
+});
+
+test('the all-projects instructions are served filled in, and the setup page builds a command that adds nothing twice', async () => {
+  const s = await start();
+  const u = await s.call('/kit/USER.md');
+  assert.equal(u.status, 200); assert.ok(!u.text.includes('{{'), 'placeholders filled'); assert.match(u.text, /\.uefnproject/); assert.match(u.text, new RegExp(s.base.replace(/[.:/]/g, '\\$&') + '/mcp'));
+  const page = (await s.call('/setup.html')).text;
+  for (const needle of ['claude mcp remove forge-build-reporter --scope user', 'claude mcp add --scope user --transport http forge-build-reporter', 'kit/USER.md', 'forge-reporting.md', 'claude mcp list', 'Connected', 'Never sends']) assert.ok(page.includes(needle), needle);
+  assert.doesNotMatch(page, /fr1\./);
+  await s.close();
+});
+
+test('model labels, by=model default, and the model filter', async () => {
+  const { modelLabel } = await import('../src/dashboard.mjs');
+  assert.equal(modelLabel('claude-sonnet-5-5'), 'Claude Sonnet 5.5');
+  assert.equal(modelLabel('anthropic/claude-sonnet-5.5'), 'Claude Sonnet 5.5', 'one model however it is spelled');
+  assert.equal(modelLabel('claude-opus-4-8'), modelLabel('claude-opus-4.8'));
+  assert.equal(modelLabel('cline-pass/deepseek-v4.1-flash'), 'DeepSeek V4.1 Flash');
+  assert.equal(modelLabel('some-new-model-x'), 'unknown model (some-new-model-x)');
+  for (const v of [null, '', 'test', 'm', 'claude-test', 'not known at start (see metrics)']) assert.equal(modelLabel(v), 'unknown model', String(v));
+});
+
+test('rough spend: from reported tokens, else from minutes, never for an unknown model', async () => {
+  const { spendOf, priceKeyOf } = await import('../src/prices.mjs');
+  assert.equal(priceKeyOf('claude-opus-5-5'), 'claude-opus-5.5');
+  assert.equal(priceKeyOf('cline-pass/deepseek-v4.1-flash'), 'deepseek-v4.1-flash');
+  assert.equal(priceKeyOf('some-new-model-x'), null);
+  const t = spendOf({ model: 'claude-opus-5-5', tokens: { input: 3008, output: 1110185, cache_write: 2689695, cache_read: 349441315 }, minutes: 187.8 });
+  assert.equal(t.basis, 'tokens'); assert.ok(t.usd > 100 && t.usd < 110, String(t.usd));
+  const m = spendOf({ model: 'claude-opus-5-5', minutes: 187.8 });
+  assert.equal(m.basis, 'minutes'); assert.ok(Math.abs(m.usd - t.usd) < 5);
+  assert.equal(spendOf({ model: 'test', minutes: 60 }).usd, null);
+  assert.equal(spendOf({ model: 'claude-sonnet-5-5', minutes: null }).usd, null);
+});
+
+test('finish_run keeps reported tokens once, and the dashboard prices the run', async () => {
+  const s = await start();
+  const init = await s.call('/mcp', { method: 'POST', bearer: TEAM, body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'dsh-test' } } } });
+  const sid = init.headers.get('mcp-session-id');
+  const tool = async (name, args) => (await s.call('/mcp', { method: 'POST', bearer: TEAM, headers: { 'Mcp-Session-Id': sid }, body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } } })).json.result;
+  const r = await tool('start_run', { engine: 'uefn', game_name: 'Spend Game', model: 'deepseek/deepseek-v4.1-flash' });
+  const code = JSON.parse(r.content[0].text).build_code;
+  for (let i = 0; i < 2; i++) await tool('finish_run', { build_code: code, outcome: 'partial', tokens_in: 1000000, tokens_out: 500000 });
+  const lg = await s.login(PIN); const cookie = String(lg.headers.get('set-cookie') || '').split(';')[0];
+  const o = await s.call('/api/dash/overview', { cookie });
+  const row = o.json.runs.find((x) => x.code === code);
+  assert.equal(row.spend.basis, 'tokens');
+  const { priceFor } = await import('../src/prices.mjs'); const pr = priceFor('deepseek/deepseek-v4.1-flash');
+  assert.equal(row.spend.usd, Math.round((pr.in + 0.5 * pr.out) * 100) / 100, 'once, not twice: 1M in + 0.5M out at the list price');
+  await s.close();
+});
+
+test('time split and the most-common-problems report obey the filters', async () => {
+  const s = await start({ seed: true });
+  const lg = await s.login(PIN); const cookie = String(lg.headers.get('set-cookie') || '').split(';')[0];
+  const o = await s.call('/api/dash/overview', { cookie });
+  assert.ok(o.json.time_split.parts.length > 0 && o.json.time_split.total_min > 0);
+  assert.ok(Math.abs(o.json.time_split.parts.reduce((n, p) => n + p.pct, 0) - 100) < 1);
+  const p = await s.call('/api/dash/problems', { cookie });
+  assert.equal(p.status, 200);
+  assert.ok(p.json.by_type.length > 0 && p.json.by_phase.length > 0);
+  assert.equal(p.json.by_type.reduce((n, g) => n + g.count, 0), p.json.total_problems);
+  assert.equal(p.json.by_phase.reduce((n, g) => n + g.count, 0), p.json.total_problems);
+  const g = o.json.games[0];
+  const one = await s.call('/api/dash/problems?game=' + g.id, { cookie });
+  assert.ok(one.json.total_problems <= p.json.total_problems);
+  assert.equal((await s.call('/api/dash/problems')).status, 401);
+  assert.equal((await s.call('/problems.html')).status, 200);
+  await s.close();
+});
+
+test('screenshots: PIN-only, limits, newest first, counts on rows, delete', async () => {
+  const s = await start({ seed: true });
+  const lg = await s.login(PIN); const cookie = String(lg.headers.get('set-cookie') || '').split(';')[0];
+  const o = await s.call('/api/dash/overview', { cookie });
+  const run = o.json.runs[0];
+  // a tiny real PNG (1x1)
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(120, 1)]).toString('base64');
+  const post = (body, opts = {}) => s.call('/api/dash/screenshots', { method: 'POST', body, ...opts });
+  assert.equal((await post({ kind: 'run', target: run.code, mime: 'image/png', data: png })).status, 401, 'no cookie');
+  assert.equal((await post({ kind: 'run', target: run.code, mime: 'image/png', data: png }, { bearer: TEAM })).status, 401, 'a team code is not enough');
+  const a = await post({ kind: 'run', target: run.code, caption: 'first', mime: 'image/png', data: png }, { cookie });
+  assert.equal(a.status, 200, a.text);
+  const b = await post({ kind: 'run', target: run.code, caption: 'second', mime: 'image/png', data: png }, { cookie });
+  const list = await s.call(`/api/dash/screenshots?kind=run&target=${run.code}`, { cookie });
+  assert.deepEqual(list.json.screenshots.map((x) => x.caption), ['second', 'first']);
+  assert.equal((await post({ kind: 'run', target: run.code, mime: 'image/png', data: Buffer.alloc(800 * 1024, 1).toString('base64') }, { cookie })).status, 413);
+  assert.equal((await post({ kind: 'run', target: run.code, mime: 'image/png', data: Buffer.alloc(200, 7).toString('base64') }, { cookie })).status, 400, 'not really a PNG');
+  assert.equal((await post({ kind: 'run', target: 'FB-NOPE', mime: 'image/png', data: png }, { cookie })).status, 404);
+  const img = await fetch(s.base + '/api/dash/screenshot/' + a.json.id, { headers: { Cookie: cookie } });
+  assert.equal(img.status, 200); assert.equal(img.headers.get('content-type'), 'image/png');
+  assert.equal((await fetch(s.base + '/api/dash/screenshot/' + a.json.id)).status, 401);
+  const o2 = await s.call('/api/dash/overview', { cookie });
+  assert.equal(o2.json.runs.find((r) => r.code === run.code).shots, 2);
+  assert.equal(o2.json.game_rows.find((g) => g.id === run.game_id).shots, 2);
+  const g = await s.call(`/api/dash/screenshots?kind=game&target=${run.game_id}`, { cookie });
+  assert.equal(g.json.screenshots.length, 2, 'a game gallery includes its runs');
+  for (let i = 0; i < 18; i++) assert.equal((await post({ kind: 'run', target: run.code, mime: 'image/png', data: png }, { cookie })).status, 200);
+  assert.equal((await post({ kind: 'run', target: run.code, mime: 'image/png', data: png }, { cookie })).status, 409, 'per-run limit of 20');
+  assert.equal((await s.call('/api/dash/screenshots/' + b.json.id, { method: 'DELETE' })).status, 401);
+  assert.equal((await s.call('/api/dash/screenshots/' + b.json.id, { method: 'DELETE', cookie })).status, 200);
+  assert.equal((await s.call(`/api/dash/screenshots?kind=run&target=${run.code}`, { cookie })).json.screenshots.length, 19);
+  await s.close();
+});
+
+test('log_human_input: prompts, corrections and prompts to first working, in the run list and the control-against-test table', async () => {
+  const s = await start();
+  const init = await s.call('/mcp', { method: 'POST', bearer: TEAM, body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'dsh-test' } } } });
+  const sid = init.headers.get('mcp-session-id');
+  const tool = async (name, args) => (await s.call('/mcp', { method: 'POST', bearer: TEAM, headers: { 'Mcp-Session-Id': sid }, body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } } })).json.result;
+  const code = JSON.parse((await tool('start_run', { engine: 'uefn', game_name: 'Prompt Game', model: 'claude-sonnet-5-5' })).content[0].text).build_code;
+  for (const [kind, summary] of [['start', 'asked for a coin game'], ['correction', 'said the coins fall through the floor'], ['first_working', null], ['new_instruction', 'asked for a timer']]) await tool('log_human_input', { build_code: code, kind, summary });
+  const bad = await tool('log_human_input', { build_code: code, kind: 'nonsense' });
+  assert.ok(bad.isError || /kind must be/.test(JSON.stringify(bad)));
+  const lg = await s.login(PIN); const cookie = String(lg.headers.get('set-cookie') || '').split(';')[0];
+  const o = await s.call('/api/dash/overview', { cookie });
+  const row = o.json.runs.find((r) => r.code === code);
+  assert.equal(row.prompts, 3); assert.equal(row.corrections, 1); assert.equal(row.prompts_to_working, 2); assert.equal(row.human_basis, 'agent-reported');
+  const d = await s.call('/api/dash/run/' + code, { cookie });
+  assert.equal(d.json.human_inputs.length, 4);
+  await s.close();
+});
+
+test('the owner can set the model on runs: override beside the reported value, bulk, reset, game default; PIN only', async () => {
+  const s = await start({ seed: true });
+  const lg = await s.login(PIN); const cookie = String(lg.headers.get('set-cookie') || '').split(';')[0];
+  const o = await s.call('/api/dash/overview?tests=1', { cookie });
+  const unknown = o.json.runs.filter((r) => r.model_label === 'unknown model');
+  const run = o.json.runs.find((r) => r.model_label !== 'unknown model');
+  const post = (path, body, opts = {}) => s.call(path, { method: 'POST', body, ...opts });
+  assert.equal((await post('/api/dash/model', { codes: [run.code], model: 'deepseek-v4.1-flash' })).status, 401);
+  assert.equal((await post('/api/dash/model', { codes: [run.code], model: 'deepseek-v4.1-flash' }, { bearer: TEAM })).status, 401, 'a team code cannot edit');
+  assert.equal((await post('/api/dash/model', { codes: [run.code], model: 'deepseek-v4.1-flash' }, { cookie })).json.changed, 1);
+  let r = (await s.call('/api/dash/overview?tests=1', { cookie })).json.runs.find((x) => x.code === run.code);
+  assert.equal(r.model_source, 'override'); assert.equal(r.model_label, 'DeepSeek V4.1 Flash'); assert.ok(r.model_reported, 'the reported value is kept');
+  const stored = await s.store.get('builds', run.code);
+  assert.equal(stored.model_override, 'deepseek-v4.1-flash'); assert.equal(stored.model_override_by, 'dashboard'); assert.ok(stored.model_override_at);
+  assert.notEqual(stored.model, 'deepseek-v4.1-flash', 'the reported model is not overwritten');
+  await post('/api/dash/model', { codes: [run.code], model: null }, { cookie });
+  r = (await s.call('/api/dash/overview?tests=1', { cookie })).json.runs.find((x) => x.code === run.code);
+  assert.equal(r.model_source, 'reported');
+  if (unknown.length) {
+    await post('/api/dash/model', { codes: unknown.map((x) => x.code), model: 'claude-sonnet-5-5' }, { cookie });
+    const after = (await s.call('/api/dash/overview?tests=1', { cookie })).json;
+    assert.equal(after.unknown_models, 0);
+    assert.ok(after.runs.filter((x) => unknown.some((u) => u.code === x.code)).every((x) => x.model_label === 'Claude Sonnet 5.5'));
+  }
+  const game = o.json.games[0];
+  assert.equal((await post('/api/dash/game-model', { game_id: game.id, model: 'claude-opus-5-5' }, { cookie })).json.default_model, 'claude-opus-5.5', 'stored under the one canonical id');
+  assert.equal((await post('/api/dash/model', { codes: [], model: 'x' }, { cookie })).status, 400);
+  await s.close();
+});
+
+test('one game is one row: matching by person and normalised name, merge, undo, and a leftover-safe auto merge', async () => {
+  const { normName, createGameMerger } = await import('../src/game-merge.mjs');
+  assert.equal(normName('CrownAndCompass'), normName('Crown and Compass'));
+  assert.equal(normName('crown-and-compass'), normName('Sam - Crown and Compass!'));
+  assert.notEqual(normName('Crown Compass'), normName('Crown and Compass'));
+  const s = await start();
+  const call = async (key, name, args) => {
+    const init = await s.call('/mcp', { method: 'POST', bearer: key, body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'claude-code' } } } });
+    const sid = init.headers.get('mcp-session-id');
+    const r = (await s.call('/mcp', { method: 'POST', bearer: key, headers: { 'Mcp-Session-Id': sid }, body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } } })).json.result;
+    return JSON.parse(r.content[0].text);
+  };
+  const mint = async (name) => (await s.call(`/kit/mcp.json?name=${name}&group=test`)).json.mcpServers['forge-build-reporter'].headers.Authorization.slice(7);
+  const sam = await mint('Sam'), ed = await mint('Ed');
+  const a = await call(sam, 'start_run', { engine: 'uefn', game_name: 'CrownAndCompass', what_building: 'first line', model: 'm1' });
+  const b = await call(sam, 'start_run', { engine: 'uefn', game_name: 'Crown and Compass', what_building: 'second line', model: 'm1' });
+  const c = await call(sam, 'start_run', { engine: 'uefn', game_name: 'crown-and-compass', model: 'm1' });
+  assert.equal(b.game_id, a.game_id); assert.equal(c.game_id, a.game_id);
+  const other = await call(ed, 'start_run', { engine: 'uefn', game_name: 'Crown and Compass', model: 'm1' });
+  assert.notEqual(other.game_id, a.game_id, "another person's game of the same name stays apart");
+  const byId = await call(sam, 'start_run', { engine: 'uefn', game_id: a.game_id, game_name: 'Whatever', model: 'm1' });
+  assert.equal(byId.game_id, a.game_id, 'an explicit id wins');
+  assert.equal((await s.store.get('games', a.game_id)).name, 'CrownAndCompass', 'the first spelling is kept');
+  // existing duplicates (made the old way) are merged, once, with a log
+  const g1 = await s.store.insert('games', { game_id: 'G-OLD11111', name: 'Sam - Old Game', created_at: '2026-12-01T00:00:00Z', description: 'one' });
+  const g2 = await s.store.insert('games', { game_id: 'G-OLD22222', name: 'OldGame', created_at: '2026-12-02T00:00:00Z', description: 'two' });
+  const gz = await s.store.insert('games', { game_id: 'G-ZZ111111', name: 'ZZ TEST x', created_at: '2026-12-01T00:00:00Z' });
+  const gz2 = await s.store.insert('games', { game_id: 'G-ZZ222222', name: 'ZZ TEST x', created_at: '2026-12-02T00:00:00Z' });
+  for (const [code, gid, rep] of [['FB-OLD1AAAA', 'G-OLD11111', null], ['FB-OLD2BBBB', 'G-OLD22222', 'Sam'], ['FB-ZZ1AAAAA', 'G-ZZ111111', 'Sam'], ['FB-ZZ2BBBBB', 'G-ZZ222222', 'Sam']]) await s.store.insert('builds', { build_code: code, game_id: gid, revision_no: 0, engine: 'uefn', started_at: '2026-12-03T00:00:00Z', status: 'finished', reporter: rep });
+  const merger = createGameMerger(s.store);
+  const done = await merger.autoMerge();
+  assert.equal(done.length, 1); assert.equal(done[0].from, 'G-OLD22222'); assert.equal(done[0].into, 'G-OLD11111');
+  assert.equal((await s.store.get('builds', 'FB-OLD2BBBB')).game_id, 'G-OLD11111');
+  assert.equal((await s.store.get('builds', 'FB-OLD2BBBB')).what_building, 'two', "the dropped game's description stays on its run");
+  assert.equal((await s.store.get('games', 'G-ZZ222222')).merged_into, null, 'ZZ TEST rows are left as they are');
+  assert.equal((await merger.autoMerge()).length, 0, 'running again does nothing');
+  await merger.undo(done[0].merge);
+  assert.equal((await s.store.get('builds', 'FB-OLD2BBBB')).game_id, 'G-OLD22222');
+  assert.equal((await merger.autoMerge()).length, 0, 'an undone merge is not redone');
+  // the manual route: PIN only, and the dashboard shows one game
+  const lg = await s.login(PIN); const cookie = String(lg.headers.get('set-cookie') || '').split(';')[0];
+  assert.equal((await s.call('/api/dash/game-merge', { method: 'POST', body: { from: 'G-OLD22222', into: 'G-OLD11111' } })).status, 401);
+  const m = await s.call('/api/dash/game-merge', { method: 'POST', body: { from: 'G-OLD22222', into: 'G-OLD11111' }, cookie });
+  assert.equal(m.json.moved, 1);
+  const o = await s.call('/api/dash/overview', { cookie });
+  assert.equal(o.json.games.filter((g) => /old ?game/i.test(g.name)).length, 1);
+  assert.equal((await s.call('/api/dash/game/G-OLD11111', { cookie })).json.merges.filter((x) => !x.undone).length, 1);
+  await s.close();
+});
+
+test('the model list: sources, aliases and the picker data', async () => {
+  const { modelList, findModel } = await import('../src/models.mjs');
+  const list = modelList();
+  assert.ok(list.length > 50);
+  for (const v of ['genmedia', 'openrouter', 'direct']) assert.ok(list.some((m) => m.via.includes(v)), v);
+  assert.ok(!JSON.stringify(list).includes('epic' + 'games'), 'no internal address in the list');
+  assert.equal(new Set(list.map((m) => m.id)).size, list.length, 'one entry per model');
+  for (const m of list) for (const a of [m.id, ...m.aliases]) assert.equal(findModel(a).id, m.id, a + ' maps back to its model');
+  for (const id of ['claude-sonnet-5.5', 'claude-opus-5.5', 'claude-haiku-5.5', 'claude-fable-5.2', 'deepseek-v4.1-flash']) assert.ok(findModel(id), id);
+  const s = await start({ seed: true });
+  const lg = await s.login(PIN); const cookie = String(lg.headers.get('set-cookie') || '').split(';')[0];
+  const o = (await s.call('/api/dash/overview', { cookie })).json;
+  assert.ok(o.model_options.models.length === list.length && Array.isArray(o.model_options.recent) && o.model_options.checked);
+  await s.close();
+});
+
+test('group: the owner can override it per run, per game and as a default; unreported runs default to control; PIN only', async () => {
+  const s = await start({ seed: true });
+  const lg = await s.login(PIN); const cookie = String(lg.headers.get('set-cookie') || '').split(';')[0];
+  const post = (path, body, opts = {}) => s.call(path, { method: 'POST', body, ...opts });
+  let o = (await s.call('/api/dash/overview?tests=1', { cookie })).json;
+  assert.equal(o.default_group, 'control');
+  const unrep = o.runs.filter((r) => !r.cohort_reported);
+  assert.ok(unrep.length, 'sample has runs that reported no group');
+  assert.ok(unrep.every((r) => r.cohort === 'control' && r.cohort_source === 'default'));
+  assert.equal(o.default_group_runs, o.runs.filter((r) => r.cohort_source === 'default').length);
+  const run = unrep[0];
+  assert.equal((await post('/api/dash/group', { codes: [run.code], group: 'test' })).status, 401);
+  assert.equal((await post('/api/dash/group', { codes: [run.code], group: 'test' }, { bearer: TEAM })).status, 401, 'a team code cannot edit');
+  assert.equal((await post('/api/dash/group', { codes: [run.code], group: 'maybe' }, { cookie })).status, 400);
+  assert.equal((await post('/api/dash/group', { codes: [run.code], group: 'test' }, { cookie })).json.changed, 1);
+  let row = (await s.call('/api/dash/overview?tests=1', { cookie })).json.runs.find((r) => r.code === run.code);
+  assert.equal(row.cohort, 'test'); assert.equal(row.cohort_source, 'override'); assert.equal(row.cohort_reported, null);
+  assert.ok((await s.call('/api/dash/overview?cohort=test&tests=1', { cookie })).json.runs.some((r) => r.code === run.code), 'the Group filter uses the effective group');
+  await post('/api/dash/group', { codes: [run.code], group: null }, { cookie });
+  row = (await s.call('/api/dash/overview?tests=1', { cookie })).json.runs.find((r) => r.code === run.code);
+  assert.equal(row.cohort_source, 'default');
+  /* the dashboard-wide default, and a game default that beats it */
+  assert.equal((await post('/api/dash/default-group', { group: 'test' }, { cookie })).json.default_group, 'test');
+  o = (await s.call('/api/dash/overview?tests=1', { cookie })).json;
+  assert.equal(o.default_group, 'test'); assert.ok(o.runs.filter((r) => r.cohort_source === 'default').every((r) => r.cohort === 'test'));
+  assert.equal((await post('/api/dash/game-group', { game_id: run.game_id, group: 'control' }, { cookie })).json.default_group, 'control');
+  row = (await s.call('/api/dash/overview?tests=1', { cookie })).json.runs.find((r) => r.code === run.code);
+  assert.equal(row.cohort, 'control'); assert.equal(row.cohort_source, 'game default');
+  /* a reported group is never overridden by a default */
+  const rep = o.runs.find((r) => r.cohort_reported);
+  if (rep) assert.equal(rep.cohort, rep.cohort_reported);
+  await s.close();
+});
+
+test('spend from minutes counts active minutes only and flags overlaps', async () => {
+  const { activeMinutes } = await import('../src/dashboard.mjs');
+  const t0 = Date.parse('2026-12-18T10:00:00Z'), m = (x) => t0 + x * 60000;
+  assert.equal(activeMinutes([m(0), m(5), m(9), m(40), m(45)]), 14, 'the 31 minute gap is idle');
+  assert.equal(activeMinutes([m(0)]), 0);
+  const { spendOf } = await import('../src/prices.mjs');
+  const full = spendOf({ model: 'claude-opus-5-5', tokens: null, minutes: 60 }), idle = spendOf({ model: 'claude-opus-5-5', tokens: null, minutes: 20, elapsed: 60 });
+  assert.ok(idle.usd < full.usd / 2); assert.match(idle.note, /active minutes.*40 min of long quiet gaps left out/);
 });

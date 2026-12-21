@@ -76,3 +76,22 @@ test('the "scripts did not load" notice waits long enough for a slow link and cl
   assert.ok(m && Number(m[1]) >= 5000, 'the watchdog waits at least 5 seconds');
   assert.match(html, /box\.hidden = true; clearInterval/, 'the notice hides again once appReady is set');
 });
+
+test('every browser script under public/ parses as a module (one typo anywhere stops the whole guide)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const root = path.resolve(JS, '..');
+  const code = `import vm from 'node:vm'; import fs from 'node:fs'; import path from 'node:path';
+const bad = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name);
+  if (e.isDirectory()) { if (!['node_modules', '_media'].includes(e.name)) walk(p); } else if (/\\.m?js$/.test(e.name)) { try { new vm.SourceTextModule(fs.readFileSync(p, 'utf8'), { identifier: p }); } catch (x) { bad.push(path.relative(process.argv[1], p) + ': ' + x.message); } } } };
+walk(process.argv[1]); console.log(JSON.stringify(bad));`;
+  const r = spawnSync(process.execPath, ['--experimental-vm-modules', '--no-warnings', '--input-type=module', '-e', code, root], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout.trim().split('\n').pop()), []);
+});
+
+test('the "scripts did not load" notice never sends a visitor to localhost, and offers a retry', async () => {
+  const html = await readFile(path.resolve(JS, '..', 'index.html'), 'utf8');
+  const box = html.match(/id="scriptFailure"[\s\S]*?<div class="status err" id="bootError"/)[0];
+  assert.doesNotMatch(box, /localhost/i);
+  assert.match(box, /id="scriptRetry"/);
+});

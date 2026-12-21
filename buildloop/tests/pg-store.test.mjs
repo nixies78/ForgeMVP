@@ -66,7 +66,7 @@ async function session(s) {
 
 test('migrations apply once and are recorded', { skip: !PGlite && 'pglite not installed' }, async () => {
   const store = await createPgStore({ pool: poolOf(new PGlite()) });
-  assert.deepEqual(await migrate(store), ['001_init.sql', '002_asset_library.sql', '003_upgrades_and_reviews.sql', '004_dashboard.sql', '005_cohort.sql']);
+  assert.deepEqual(await migrate(store), ['001_init.sql', '002_asset_library.sql', '003_upgrades_and_reviews.sql', '004_dashboard.sql', '005_cohort.sql', '006_model_and_ed_cleanup.sql', '007_screenshots.sql', '008_human_inputs.sql', '009_model_override.sql', '010_game_merge.sql', '011_group_override.sql']);
   assert.deepEqual(await migrate(store), [], 'a second run applies nothing');
   const tables = (await store.pool.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")).rows.map((r) => r.table_name);
   for (const t of ['games', 'builds', 'stages', 'problems', 'assets', 'asset_requests', 'feedback', 'change_log', 'library_assets', 'library_events', 'upgrades', 'reviews', 'reports', 'auth_events', 'schema_migrations']) assert.ok(tables.includes(t), t);

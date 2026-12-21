@@ -29,7 +29,7 @@ export const TOOL_DEFS = [
     description: 'Call once when a build session begins. Returns the build code to use in every other call.',
     inputSchema: {
       type: 'object',
-      required: ['engine'],
+      required: ['engine', 'model'],
       properties: {
         game_id: str('The game ID from the design document (looks like G-XXXXXXXX). Leave out only if there is none: a new one is made.'),
         game_name: str('Name of the game, if there is no game ID yet.'),
@@ -49,6 +49,11 @@ export const TOOL_DEFS = [
     name: 'log_stage',
     description: 'Report that a stage of the build started, finished or failed (for example setup, blockout, gameplay, ui, polish, publish).',
     inputSchema: { type: 'object', required: ['build_code', 'stage'], properties: { build_code: str('From start_run.'), stage: str('Short stage name.'), status: { type: 'string', enum: ['start', 'done', 'failed'] }, kind: { type: 'string', enum: ['building', 'testing', 'waiting', 'fixing', 'planning', 'publishing', 'other'], description: 'Optional: what kind of work this stage is, so time can be totalled by kind.' }, note: str('Optional note.') } }
+  },
+  {
+    name: 'log_human_input',
+    description: 'Call every time the person gives you a new message, BEFORE you act on it, so the team can compare how many prompts and corrections a build took. kind: start (the first brief), new_instruction (a new thing to do), correction (they say something is wrong or ask you to redo or fix it), answer (they answer a question you asked), approval (they just say go ahead or it looks good), first_working (they confirm there is a first version that works; call it once). Summary: one short line in your own words about what kind of message it was, for example "asked for a jump pad on the second island". Never paste their message, file contents, names, keys or anything private.',
+    inputSchema: { type: 'object', required: ['build_code', 'kind'], properties: { build_code: str('From start_run.'), kind: { type: 'string', enum: ['start', 'new_instruction', 'correction', 'answer', 'approval', 'first_working'] }, summary: str('One short line, no private content.') } }
   },
   {
     name: 'report_problem',
@@ -144,7 +149,7 @@ export const TOOL_DEFS = [
   {
     name: 'finish_run',
     description: 'Call when the session ends, with the outcome. Returns the feedback link: give it to the person you built the game for.',
-    inputSchema: { type: 'object', required: ['build_code', 'outcome'], properties: { build_code: str('From start_run.'), outcome: { type: 'string', enum: ['shipped', 'partial', 'abandoned'] }, summary: str('Two or three sentences on what was built and what is left.') } }
+    inputSchema: { type: 'object', required: ['build_code', 'outcome'], properties: { build_code: str('From start_run.'), outcome: { type: 'string', enum: ['shipped', 'partial', 'abandoned'] }, summary: str('Two or three sentences on what was built and what is left.'), tokens_in: { type: 'number', description: 'Total input tokens used this session, if your harness can tell you (not cached).' }, tokens_out: { type: 'number', description: 'Total output tokens used this session.' }, tokens_cache_read: { type: 'number', description: 'Total cached input tokens read, if your harness reports them.' }, tokens_cache_write: { type: 'number', description: 'Total cached input tokens written, if reported.' } } }
   }
 ];
 

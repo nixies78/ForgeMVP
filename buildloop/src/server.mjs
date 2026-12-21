@@ -39,4 +39,5 @@ const app = createApp({
   dashboardPin: process.env.DASHBOARD_PIN || process.env.SITE_PIN || ''
 });
 const port = Number(process.env.PORT) || 8811;
+try { const merged = await app.autoMergeGames(); if (merged.length) console.log(`Build loop: merged ${merged.length} duplicate game(s)`); } catch (e) { console.log('Build loop: game merge skipped:', e.message); }
 http.createServer((req, res) => { app.handle(req, res); }).listen(port, process.env.HOST || '127.0.0.1', () => console.log(`Build loop listening on port ${port}`));

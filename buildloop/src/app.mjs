@@ -20,6 +20,7 @@ import { createMcp } from './mcp.mjs';
 import { createReportKeys, GROUPS, cleanName } from './report-key.mjs';
 import { LIBRARY_VERSION } from './library.mjs';
 import { parseAssetPlan, assetPlanText } from './kit-assets.mjs';
+import { createScreenshots, ShotError } from './screenshots.mjs';
 import { createDashboard } from './dashboard.mjs';
 import { createDashAuth } from './dash-auth.mjs';
 
@@ -39,6 +40,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
   const keys = createReportKeys({ secretParts: teamCodes.slice(0, 1), revoked: revokedKeys });
   const mints = new Map();
   const dashboard = createDashboard(store, { now });
+  const shots = createScreenshots(store, { now, changed: () => dashboard.clear() });
   const auth = createDashAuth({ pin: dashboardPin, secretParts: teamCodes.slice(0, 1), store, ...(authDelayMs === undefined ? {} : { delayMs: authDelayMs }) });
 
   const givenCode = (req) => { const h = String(req.headers.authorization || ''); return Buffer.from(h.startsWith('Bearer ') ? h.slice(7).trim() : String(req.headers['x-team-code'] || '')); };
@@ -68,7 +70,11 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
     if (f && f.n >= 20 && Date.now() - f.t < 60000) { json(res, 429, { error: 'Too many wrong codes. Wait a minute.' }); return false; }
     if (view ? viewOk(req) : teamOk(req)) return true;
     failures.set(key, { n: f && Date.now() - f.t < 60000 ? f.n + 1 : 1, t: f && Date.now() - f.t < 60000 ? f.t : Date.now() });
-    json(res, 401, { error: 'A code is needed (Authorization: Bearer <code>).' });
+    const sent = givenCode(req).toString().trim();
+    json(res, 401, { error: !sent
+      ? 'No code was sent with that request (Authorization: Bearer <your key>). Get your personal command from /setup.html and run it.'
+      : /^<.*>$|^code$|^your/i.test(sent) ? 'The code sent was a placeholder, not a real key. Get your personal command from /setup.html and run it.'
+      : 'That code or key is not recognised: it may be old, cut off, or have extra characters, or an older Forge entry in this folder or profile may be overriding the new one. Get a new command from /setup.html, run it, then run `claude mcp list`.' });
     return false;
   };
 
@@ -105,9 +111,50 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
       if (p === '/api/dash/login' && req.method === 'POST') { const body = await readBody(req).catch(() => ({})); const r = await auth.login(req, body && body.pin); return json(res, r.status, r.body, r.headers || {}); }
       if (p === '/api/dash/logout' && req.method === 'POST') { const r = auth.logout(req); return json(res, r.status, r.body, r.headers); }
       if (p === '/api/dash/session' && req.method === 'GET') return json(res, 200, { signed_in: viewOk(req), sign_in_available: auth.enabled });
+      if ((p === '/api/dash/model' || p === '/api/dash/game-model') && req.method === 'POST') {
+        /* Setting a model changes the dashboard's data: the PIN sign-in only. */
+        if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
+        try {
+          const body = await readBody(req, 64 * 1024);
+          return json(res, 200, p === '/api/dash/model' ? await dashboard.setModel(body) : await dashboard.setGameModel(body));
+        } catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (['/api/dash/group', '/api/dash/game-group', '/api/dash/default-group'].includes(p) && req.method === 'POST') {
+        /* Setting a group changes the dashboard's data: the PIN sign-in only. */
+        if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
+        try {
+          const body = await readBody(req, 64 * 1024);
+          return json(res, 200, p === '/api/dash/group' ? await dashboard.setGroup(body) : p === '/api/dash/game-group' ? await dashboard.setGameGroup(body) : await dashboard.setDefaultGroup(body));
+        } catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (p === '/api/dash/game-merge' || p === '/api/dash/game-merge-undo') {
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
+        if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
+        try {
+          const body = await readBody(req, 16 * 1024);
+          const out = p === '/api/dash/game-merge' ? await service.merger.merge(String(body.from || ''), String(body.into || '')) : await service.merger.undo(String(body.id || ''));
+          dashboard.clear(); return json(res, 200, out);
+        } catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (p === '/api/dash/screenshots' || p.startsWith('/api/dash/screenshots/') || p.startsWith('/api/dash/screenshot/')) {
+        /* Screenshots are private: the PIN sign-in only (not a view code, not the team code). */
+        if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
+        try {
+          if (p === '/api/dash/screenshots' && req.method === 'GET') return json(res, 200, { screenshots: await shots.list(url.searchParams.get('kind'), url.searchParams.get('target')) });
+          if (p === '/api/dash/screenshots' && req.method === 'POST') return json(res, 200, await shots.add(await readBody(req, 1100 * 1024)));
+          if ((m = p.match(/^\/api\/dash\/screenshot\/(SS-[A-F0-9]{12})$/)) && req.method === 'GET') {
+            const img = await shots.image(m[1]); if (!img) return json(res, 404, { error: 'Unknown screenshot.' });
+            res.writeHead(200, { 'Content-Type': img.mime, 'Content-Length': img.buf.length, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" });
+            return res.end(img.buf);
+          }
+          if ((m = p.match(/^\/api\/dash\/screenshots\/(SS-[A-F0-9]{12})$/)) && req.method === 'DELETE') return json(res, 200, await shots.remove(m[1]));
+        } catch (e) { if (e instanceof ShotError) return json(res, e.status, { error: e.message }); throw e; }
+        return json(res, 404, { error: 'Not found' });
+      }
       if (p.startsWith('/api/dash/') && req.method === 'GET') {
         if (!viewOk(req)) return json(res, 401, { error: 'Sign in first.' });
         if (p === '/api/dash/overview') return json(res, 200, await dashboard.overview(Object.fromEntries(url.searchParams)));
+        if (p === '/api/dash/problems') return json(res, 200, await dashboard.problems(Object.fromEntries(url.searchParams)));
         if ((m = p.match(/^\/api\/dash\/run\/(FB-[A-Z0-9]{4,24})$/))) { const r = await dashboard.run(m[1]); return r ? json(res, 200, r) : json(res, 404, { error: 'Unknown run.' }); }
         if ((m = p.match(/^\/api\/dash\/game\/(G-[A-Z0-9]{4,24}|[A-Za-z0-9_-]{3,40})$/))) { const r = await dashboard.game(m[1], Object.fromEntries(url.searchParams)); return r ? json(res, 200, r) : json(res, 404, { error: 'Unknown game.' }); }
         return json(res, 404, { error: 'Not found' });
@@ -171,9 +218,9 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
 
       if (p.startsWith('/kit/') && req.method === 'GET') {
         const name = p.slice(5);
-        if (!/^(AGENTS|CLAUDE)\.md$/.test(name)) return json(res, 404, { error: 'Not found' });
+        if (!/^(AGENTS|CLAUDE|USER)\.md$/.test(name)) return json(res, 404, { error: 'Not found' });
         const kitEngine = String(url.searchParams.get('engine') || 'uefn').replace(/[^a-z]/g, '').slice(0, 12) || 'uefn';
-        return sendFile(res, path.join(KIT_DIR, 'AGENTS.md'), {
+        return sendFile(res, path.join(KIT_DIR, name === 'USER.md' ? 'USER.md' : 'AGENTS.md'), {
           ASSET_PLAN: assetPlanText(parseAssetPlan(url.searchParams), kitEngine),
           MCP_URL: `${baseUrl(req)}/mcp`, FEEDBACK_NOTE: `${baseUrl(req)}/feedback.html`, KIT_VERSION,
           GAME_NAME: String(url.searchParams.get('name') || '').replace(/[`\r\n]/g, ' ').slice(0, 80) || '(not given)',
@@ -188,7 +235,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         res.writeHead(200, { 'Content-Type': m[1].endsWith('.svg') ? 'image/svg+xml' : 'font/woff2', 'Cache-Control': 'public, max-age=86400' });
         return res.end(fs.readFileSync(file));
       }
-      if (req.method === 'GET' && (p === '/' || /^\/(dashboard|builds|feedback|library|runs|upgrades|setup)\.html$/.test(p))) return sendFile(res, path.join(PUBLIC_DIR, p === '/' ? 'dashboard.html' : p.slice(1)));
+      if (req.method === 'GET' && (p === '/' || /^\/(dashboard|builds|feedback|library|runs|upgrades|setup|problems)\.html$/.test(p))) return sendFile(res, path.join(PUBLIC_DIR, p === '/' ? 'dashboard.html' : p.slice(1)));
       return json(res, 404, { error: 'Not found' });
     } catch (e) {
       if (e instanceof ToolError) return json(res, 400, { error: e.message });
@@ -197,5 +244,6 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
     }
   }
 
-  return { handle, service, sessions };
+  const autoMergeGames = async () => { const r = await service.merger.autoMerge(); if (r.length) dashboard.clear(); return r; };
+  return { handle, service, sessions, autoMergeGames };
 }

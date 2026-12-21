@@ -4,10 +4,10 @@
  * `json` columns hold objects or arrays (jsonb in Postgres).
  */
 export const TABLES = {
-  games: { pk: 'game_id', cols: ['game_id', 'name', 'engine', 'gdd', 'answers', 'created_at', 'description'], json: ['gdd', 'answers'] },
+  games: { pk: 'game_id', cols: ['game_id', 'name', 'engine', 'gdd', 'answers', 'created_at', 'description', 'default_model', 'merged_into', 'default_group'], json: ['gdd', 'answers'] },
   builds: {
     pk: 'build_code',
-    cols: ['build_code', 'game_id', 'revision_of', 'revision_no', 'change_reason', 'harness', 'agent', 'model', 'engine', 'engine_version', 'started_at', 'ended_at', 'status', 'outcome', 'summary', 'versions', 'reporter', 'cohort'],
+    cols: ['build_code', 'game_id', 'revision_of', 'revision_no', 'change_reason', 'harness', 'agent', 'model', 'engine', 'engine_version', 'started_at', 'ended_at', 'status', 'outcome', 'summary', 'versions', 'reporter', 'cohort', 'model_override', 'model_override_by', 'model_override_at', 'what_building', 'group_override', 'group_override_by', 'group_override_at'],
     json: ['versions']
   },
   stages: { pk: 'id', cols: ['id', 'build_code', 'name', 'status', 'started_at', 'ended_at', 'note', 'kind'], json: [] },
@@ -37,5 +37,11 @@ export const TABLES = {
   reviews: { pk: 'id', cols: ['id', 'build_code', 'kind', 'reviewer', 'gate_passed', 'gate_total', 'gate_skipped', 'scores', 'overall', 'note', 'created_at'], json: ['scores'] },
   /* 004_dashboard.sql */
   reports: { pk: 'id', cols: ['id', 'at', 'build_code', 'game_id', 'reporter', 'tool', 'harness', 'ok', 'ms', 'detail'], json: [] },
+  game_merges: { pk: 'id', cols: ['id', 'from_game_id', 'into_game_id', 'from_name', 'from_description', 'build_codes', 'how', 'at', 'undone_at'], json: [] },
+  human_inputs: { pk: 'id', cols: ['id', 'build_code', 'kind', 'summary', 'at'], json: [] },
+  screenshots: { pk: 'id', cols: ['id', 'kind', 'target', 'game_id', 'caption', 'mime', 'bytes', 'created_at'], json: [] },
+  screenshot_blobs: { pk: 'id', cols: ['id', 'data'], json: [] },
+  /* 011_group_override.sql */
+  dash_settings: { pk: 'key', cols: ['key', 'value', 'updated_by', 'updated_at'], json: [] },
   auth_events: { pk: 'id', cols: ['id', 'at', 'ip', 'ok', 'note'], json: [] }
 };

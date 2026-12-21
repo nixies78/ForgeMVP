@@ -51,6 +51,7 @@ export async function createPgStore({ connectionString = process.env.DATABASE_UR
       const res = await pool.query(`SELECT * FROM ${t} ${clause} ${order} LIMIT ${Math.min(Math.max(Number(limit) || 500, 1), 5000)}`, keys.map((k) => where[k]));
       return res.rows;
     },
+    async remove(t, id) { const res = await pool.query(`DELETE FROM ${t} WHERE ${spec(t).pk} = $1`, [id]); return res.rowCount > 0; },
     async close() { await pool.end(); }
   };
 }
