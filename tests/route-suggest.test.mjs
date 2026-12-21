@@ -128,7 +128,7 @@ test('an AI answer counts as sure only when the words it quotes are really in th
   assert.deepEqual(out.sure, ['health'], 'the quote that is in the text counts; the invented one does not; no quote, not sure');
   assert.match(out.why.health, /Hearts/);
   assert.equal(out.why.tasks, undefined);
-  assert.deepEqual(acceptAnswers('nonsense', qdata), { answers: {}, pack: null, why: {}, sure: [] });
+  assert.deepEqual(acceptAnswers('nonsense', qdata), { answers: {}, pack: null, why: {}, sure: [], game: null, packSure: false });
 });
 
 test('the guide shows one Suggested marker and the reason, with no separate "use the suggested answer" link', async () => {

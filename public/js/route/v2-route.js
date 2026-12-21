@@ -148,8 +148,9 @@ export function askedQuestions(arch, a, { depth = null, light = false } = {}) {
 }
 
 /**
- * Questions always asked on their own page, even when the description backs an answer (2026-12-21, the review screen): a wrong
- * guess costs most here. (The player count, the age rating and the kind of game are their own steps and always asked too.)
+ * Questions that get a page of their own when they are asked (the game's ending and its money), and are asked whenever the words
+ * do not settle them. (2026-12-21, Edward: when the creator names a known game, that game settles them: "we have pretty much the
+ * answer to everything".) The age rating is always asked.
  */
 export const MUST_ASK = new Set(['win', 'failure', 'business']);
 
@@ -166,11 +167,58 @@ export const isBatch = (step) => typeof step === 'string' && step.startsWith('b.
 export function reviewTiles(arch, a, opts = {}) {
   const v = a && a.v2;
   if (!v || !v.sure || !v.answers) return [];
-  return askedQuestions(arch, a, opts).filter((q) => q.stage !== 'feel' && !String(q.key).includes('.') && !MUST_ASK.has(q.key) && v.sure[q.key] && v.answers[q.key] !== undefined);
+  return askedQuestions(arch, a, opts).filter((q) => q.stage !== 'feel' && !String(q.key).includes('.') && v.sure[q.key] && v.answers[q.key] !== undefined);
+}
+
+/**
+ * Tiles for the route's own choices (not design questions), when the words settled them: how many play, the kind of game, and the
+ * closest Fortnite setup. Each { key, label, answer, why, iconKind, id }.
+ */
+export function reviewExtras(arch, a) {
+  const v = a && a.v2;
+  if (!v || !v.sure) return [];
+  const out = [];
+  if (v.sure.players && v.playersId && a.band) {
+    const pq = (arch.qdata.questions || []).find((q) => q.id === 'players');
+    const ans = pq && pq.answers.find((x) => x.id === v.playersId);
+    if (ans) out.push({ key: 'players', label: 'How many play', answer: ans.label, why: (v.why || {}).players || '', iconKind: 'v2', id: ans.id });
+  }
+  if (v.sure.pack && v.pack && v.pack !== 'none') {
+    const pk = (arch.qdata.packs || []).find((x) => x.id === v.pack);
+    if (pk) out.push({ key: 'pack', label: 'Closest kind of game', answer: pk.name, why: (v.why || {}).pack || '', iconKind: 'pack', id: pk.id });
+  }
+  if (v.sure.type && a.type) {
+    const t = setupOf(a.type);
+    if (t) out.push({ key: 'type', label: 'Closest Fortnite setup', answer: t.t.label, why: (v.why || {}).type || '', iconKind: 'none', id: a.type });
+  }
+  return out;
+}
+
+/**
+ * When the kind of game is backed by a named game and no setup is picked yet, pick the pack's first setup that fits the player
+ * count, so the setup does not need a page of its own (the creator can untick it on the review screen).
+ */
+export function autoSetup(a) {
+  const v = a && a.v2;
+  if (!v || !v.sure || !v.sure.pack || !v.pack || v.pack === 'none' || a.type) return;
+  const first = setupChoices(a).list.find((x) => (PACK_SETUPS[v.pack] || []).includes(x.t.id)) || null;
+  if (!first) return;
+  chooseSetup(a, first.t.id);
+  v.sure.type = true;
+  v.why = v.why || {};
+  v.why.type = (v.why.pack || 'Closest to your kind of game');
+}
+
+/** The kind of game, kept in line with the answers: a guess nothing backs is the pack the answers rank first. */
+export function settlePack(arch, a) {
+  const v = a && a.v2;
+  if (!v || !v.guessed || !v.guessed.pack || (v.sure && v.sure.pack)) return;
+  const top = packChoices(arch, a).top[0];
+  if (top && top.id !== v.pack) choosePack(a, top.id);
 }
 
 /** Does this game get the review screen: it has a description and something in it backs an answer. */
-export const hasReview = (arch, a, opts = {}) => Boolean(a && a.desc && (a.v2 && a.v2.review || reviewTiles(arch, a, opts).length));
+export const hasReview = (arch, a, opts = {}) => Boolean(a && a.desc && (a.v2 && a.v2.review || reviewTiles(arch, a, opts).length || reviewExtras(arch, a).length));
 
 /**
  * The steps and, after the review, the pages that hold several questions: { steps, batches: Map(step -> keys) }. Before the
@@ -205,13 +253,14 @@ export function guidePlan(arch, a, { depth = null, light = false } = {}) {
     return out;
   };
   const steps = ['describe'];
+  if (rv && rv.pending) steps.push('matching');
   if (hasReview(arch, a, { depth, light })) steps.push('review');
-  steps.push('players');
+  if (!skip.players) steps.push('players');
   if (!light) steps.push('age');
   steps.push(...group(qs.filter((q) => q.stage === 'core' || q.stage === 'shape')));
-  steps.push('pack');
+  if (!skip.pack) steps.push('pack');
   if (!a.v2 || !a.v2.pack) return { steps, batches };
-  steps.push('type');
+  if (!skip.type) steps.push('type');
   if (!E.typeObj(a)) return { steps, batches };
   steps.push(...group(qs.filter((q) => q.stage === 'pack' || q.stage === 'systems')));
   const own = E.stepsFor(a);
@@ -240,6 +289,7 @@ function whoStillAsks(a) {
 
 /** Is one step answered? */
 export function stepDone(arch, a, step) {
+  if (step === 'matching') return false;
   if (step === 'review') return Boolean(a.v2 && a.v2.review && a.v2.review.done);
   if (isBatch(step)) {
     const keys = (guidePlan(arch, a, {}).batches.get(step)) || [];
@@ -263,6 +313,7 @@ export function stepTitle(arch, a, step) {
   }
   if (step === 'pack') return 'Kind of game';
   if (step === 'review') return 'Your game';
+  if (step === 'matching') return 'Matching';
   if (isBatch(step)) return 'A few more';
   return E.STEP_TITLE[step] || 'How it plays';
 }
@@ -487,7 +538,8 @@ const GAME_ALIASES = {
   'super-mario-odyssey': ['mario odyssey'],
   'baldurs-gate-3': ['baldurs gate', 'baldur s gate'],
   'kerbal-space-program': ['kerbal'],
-  'among-us': ['among us']
+  'among-us': ['among us'],
+  'doom-eternal': ['doom clone', 'doom like', 'doomlike', 'doom style', 'like doom', 'doom 2016', 'doom 1993', 'classic doom', 'doom eternal']
 };
 const NEEDS_NUMBER = new Set(['portal-2', 'doom-eternal', 'fortnite-br']);
 const words = (text) => ` ${String(text || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim()} `;
@@ -540,7 +592,7 @@ const BAND_FOR_PLAYERS = { solo: 'solo', couch: 'small', 'online-small': 'lobby'
  * so its page says it came from the description. A guessed answer is a real answer: the page shows it picked, and Next goes on.
  * `players` sets the player count when it is not chosen yet; a pack is taken only when none is picked. Returns the keys taken.
  */
-export function applyGuesses(arch, a, { answers = {}, pack = null, why = {}, sure = [], keepSure = false } = {}) {
+export function applyGuesses(arch, a, { answers = {}, pack = null, why = {}, sure = [], keepSure = false, packSure = false } = {}) {
   const v = v2Of(a);
   v.sure = v.sure && typeof v.sure === 'object' ? v.sure : {};
   const sureSet = new Set(Array.isArray(sure) ? sure : Object.keys(sure || {}));
@@ -553,6 +605,8 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, why = {}, sur
       if ((!a.band || a.bandGuess) && BAND_FOR_PLAYERS[first]) {
         a.band = BAND_FOR_PLAYERS[first];
         a.bandGuess = true;
+        v.playersId = first;
+        if (sureSet.has('players')) { v.sure.players = true; if (typeof why.players === 'string') { v.why = v.why || {}; v.why.players = why.players; } } else delete v.sure.players;
         taken.push('players');
       }
       continue;
@@ -577,6 +631,8 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, why = {}, sur
   if (pack && (!v.pack || v.guessed.pack) && (arch.qdata.packs || []).some((p) => p.id === pack)) {
     if (v.pack !== pack) choosePack(a, pack);
     v.guessed.pack = true;
+    if (packSure) v.sure.pack = true;
+    else delete v.sure.pack;
     taken.push('pack');
   }
   return taken;

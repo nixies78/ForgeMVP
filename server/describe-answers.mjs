@@ -40,9 +40,10 @@ export function buildAnswersPrompt(text, qdata) {
     'For each question below that the description answers, or that is plainly true of a game it names (for example "like Slay the Spire" means the rules of Slay the Spire), give the answer id that fits best.',
     'Leave a question out when the words do not tell you. Do not answer from what is typical of that kind of game: only from what the creator wrote, or the rules of a game they name. Use only the ids listed.',
     'For a question marked (several), give a list of ids; otherwise one id.',
-    'Also pick "pack", the closest kind of game, from the pack list, or leave it out.',
+    'Also pick "pack", the closest kind of game, from the pack list, or leave it out. Use the players the game really has: a single-player game is never a team game.',
+    'NAMED GAMES: if the description names, or plainly refers to, a game you know (for example "a Doom clone", "like Minecraft", "Among Us but in space"), set "game" to {"name":"Doom","quote":"Doom clone"} (the quote is the exact words from the description) and answer every question you can from what you know of that game, applying any change the creator describes (a Doom clone with fishing instead of demons). List the ids of the questions you answered from your knowledge of the game in "fromGame". Those need no separate quote.',
     'Also add "quote": an object giving, for each question you answered, the exact words (at most 8) copied from the description that tell you the answer, for example "like Slay the Spire". The quote must itself say the answer, not just mention something related to it, and one quote may back at most two questions. A question you cannot quote words for must be left out.',
-    'Reply with one JSON object only, like {"session":"run","activity":["cards","fight"],"pack":"card-game","quote":{"session":"a run ends when you lose","activity":"deck of cards"}}. No prose.',
+    'Reply with one JSON object only, like {"session":"run","activity":["cards","fight"],"pack":"card-game","quote":{"session":"a run ends when you lose","activity":"deck of cards"}}, or for a named game {"view":"first-person","activity":["shoot"],"pack":"action-rpg","game":{"name":"Doom","quote":"Doom clone"},"fromGame":["view","activity"]}. No prose.',
     '',
     'Description:',
     text,
@@ -65,11 +66,11 @@ const plain = (t) => ` ${String(t || '').toLowerCase().normalize('NFKD').replace
  * description (the creator's own words back them); the rest are only the AI's best guess, and the guide asks about them.
  */
 export function acceptAnswers(reply, qdata, text = '') {
-  const out = { answers: {}, pack: null, why: {}, sure: [] };
+  const out = { answers: {}, pack: null, why: {}, sure: [], game: null, packSure: false };
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return out;
   const byId = new Map(askable(qdata).map((q) => [q.id, q]));
   for (const [key, value] of Object.entries(reply)) {
-    if (key === 'why' || key === 'quote') continue;
+    if (key === 'why' || key === 'quote' || key === 'game' || key === 'fromGame') continue;
     if (key === 'pack') {
       if ((qdata.packs || []).some((p) => p.id === value)) out.pack = value;
       continue;
@@ -85,6 +86,15 @@ export function acceptAnswers(reply, qdata, text = '') {
   }
   const hay = plain(text);
   const quotes = reply.quote && typeof reply.quote === 'object' && !Array.isArray(reply.quote) ? reply.quote : reply.why && typeof reply.why === 'object' && !Array.isArray(reply.why) ? reply.why : {};
+  /* A named game: the creator's own words name it (the quote is in the description), so what the AI knows of that game counts. */
+  const hayGame = plain(reply.game && reply.game.quote);
+  const gameName = reply.game && typeof reply.game.name === 'string' ? cleanStr(reply.game.name, 60) : '';
+  if (gameName && hayGame.trim().length >= 3 && hay.includes(hayGame)) {
+    out.game = gameName;
+    const from = Array.isArray(reply.fromGame) ? reply.fromGame : [];
+    for (const k of from) if (typeof k === 'string' && k in out.answers && !out.sure.includes(k)) { out.sure.push(k); out.why[k] = `Known from ${gameName}`; }
+    out.packSure = Boolean(out.pack);
+  }
   const backed = new Map();
   for (const [k, w] of Object.entries(quotes)) {
     if (!(k in out.answers) || typeof w !== 'string') continue;
@@ -97,7 +107,7 @@ export function acceptAnswers(reply, qdata, text = '') {
   const uses = new Map();
   for (const { words } of backed.values()) uses.set(words, (uses.get(words) || 0) + 1);
   for (const [k, { w, words }] of backed) {
-    if (uses.get(words) > 2) continue;
+    if (uses.get(words) > 2 || out.sure.includes(k)) continue;
     out.sure.push(k);
     out.why[k] = `You wrote "${cleanStr(w, 60)}"`;
   }
@@ -113,7 +123,7 @@ export function createDescribeAnswers({ env = process.env, fetchImpl = fetch, po
     if (!cfg.ready) return empty('off');
     const q = qdata || loadQuestions();
     try {
-      const reply = await callGenMedia({ model: cfg.model, prompt: buildAnswersPrompt(text, q), env, fetchImpl, pollMs, maxTokens: 900, temperature: 0.1, timeoutMs: 25000, reasoning: 'off', application: 'ForgeMVP describe your game answers' });
+      const reply = await callGenMedia({ model: cfg.model, prompt: buildAnswersPrompt(text, q), env, fetchImpl, pollMs, maxTokens: 1400, temperature: 0.1, timeoutMs: 25000, reasoning: 'off', application: 'ForgeMVP describe your game answers' });
       const got = acceptAnswers(parseJsonReply(reply), q, text);
       return { ok: true, ...got, guessed: Boolean(got.pack || Object.keys(got.answers).length), model: cfg.model };
     } catch (e) {

@@ -17,7 +17,7 @@ function route(words) {
   a.band = 'small';
   a.desc = words;
   V.v2Of(a);
-  V.applyGuesses(arch, a, { answers: { view: 'top-down', camera: 'follow', session: 'match', win: 'timer', money: ['none'] }, sure: ['view', 'camera', 'win'], pack: 'management' });
+  V.applyGuesses(arch, a, { answers: { view: 'top-down', camera: 'follow', session: 'match', win: 'timer', money: ['none'] }, sure: ['view', 'camera'], pack: 'management' });
   V.applySuggestions(arch, a, words);
   return a;
 }
@@ -26,7 +26,7 @@ test('only answers the words back become tiles, and never a must-ask', () => {
   const a = route('A tiny pizza shop, top-down, with a follow camera. Games last 20 minutes.');
   const tiles = V.reviewTiles(arch, a, { depth: 'full' }).map((q) => q.key);
   assert.ok(tiles.includes('view') && tiles.includes('camera'), 'sure answers are tiles');
-  assert.ok(!tiles.includes('win'), 'how it ends is always asked');
+  assert.ok(!tiles.includes('win'), 'how it ends is asked while nothing the creator said settles it');
   assert.ok(!tiles.includes('session'), 'a guess nothing quoted is not a tile');
   assert.ok(V.hasReview(arch, a, { depth: 'full' }));
   assert.ok(V.guideSteps(arch, a, { depth: 'full' }).includes('review'), 'the review is a step after Describe');
@@ -50,7 +50,7 @@ test('after Continue the ticked questions are skipped, the must-asks stay single
   a.v2.review = { done: true, off: {}, skip: Object.fromEntries(tiles.map((k) => [k, true])) };
   const plan = V.guidePlan(arch, a, opts);
   for (const k of tiles) assert.ok(!plan.steps.includes(V.stepFor(k)) && ![...plan.batches.values()].some((ks) => ks.includes(k)), `${k} is not asked`);
-  assert.ok(plan.steps.includes(V.stepFor('win')), 'a must-ask keeps its own page');
+  assert.ok(plan.steps.includes(V.stepFor('win')), 'a question that gets its own page keeps it');
   assert.ok(plan.batches.size > 0, 'unsure questions are grouped');
   for (const keys of plan.batches.values()) assert.ok(keys.length >= 2 && keys.length <= V.BATCH_SIZE);
   const after = plan.steps.length;
@@ -73,5 +73,46 @@ test('the description wait is on the Describe page and the review screen draws w
   assert.match(app, /await Promise\.race\(\[Promise\.all\(waits\)/, 'Next waits for the answers call before moving on');
   const route = await readFile(new URL('../public/js/guide/screens/route.js', import.meta.url), 'utf8');
   assert.match(route, /status\.replaceChildren\(waitingChip\(\)\)/, 'the spinner is on the Describe page');
-  assert.match(route, /Looks right, ask the rest/);
+  assert.match(route, /Looks right, continue/);
+});
+
+test('a named game settles how it ends too: it becomes a tile, not a page', () => {
+  const a = route('Doom clone');
+  V.applyGuesses(arch, a, { answers: { win: 'finish', failure: 'checkpoint' }, sure: ['win', 'failure'] });
+  const tiles = V.reviewTiles(arch, a, { depth: 'full' }).map((q) => q.key);
+  assert.ok(tiles.includes('win') && tiles.includes('failure'));
+});
+
+test('"Doom clone" names the game, and a solo game is never settled on a team shooter', () => {
+  const known = V.knownGame(arch, 'Doom clone with updated graphics');
+  assert.equal(known && known.id, 'doom-eternal');
+  assert.equal(known.pack, 'action-rpg');
+  const a = RouteEngine.newState();
+  a.band = 'solo';
+  a.desc = 'Doom clone with updated graphics';
+  V.v2Of(a);
+  V.applyGuesses(arch, a, { pack: 'team-shooter' });
+  V.settlePack(arch, a);
+  assert.notEqual(a.v2.pack, 'team-shooter', 'a guess nothing backs follows the answers');
+  V.applyGuesses(arch, a, { ...known, why: {}, sure: Object.keys(known.answers), keepSure: true, packSure: true });
+  assert.equal(a.v2.pack, 'action-rpg');
+  V.autoSetup(a);
+  assert.ok(a.type, 'a named game gets its closest setup, so the setup needs no page');
+  assert.ok(V.reviewExtras(arch, a).some((x) => x.key === 'pack') && V.reviewExtras(arch, a).some((x) => x.key === 'type'));
+  a.v2.review = { done: true, off: {}, skip: { pack: true, type: true, players: true } };
+  const steps = V.guideSteps(arch, a, { depth: 'full' });
+  assert.ok(!steps.includes('pack') && !steps.includes('type') && !steps.includes('players'));
+});
+
+test('the server counts what the AI knows of a named game as sure, only when the game is named in the description', async () => {
+  const { acceptAnswers, loadQuestions } = await import('../server/describe-answers.mjs');
+  const qd = loadQuestions();
+  const reply = { view: 'first-person', activity: ['shoot'], pack: 'action-rpg', game: { name: 'Doom', quote: 'Doom clone' }, fromGame: ['view', 'activity'] };
+  const yes = acceptAnswers(reply, qd, 'A Doom clone with updated graphics');
+  assert.deepEqual(yes.sure.sort(), ['activity', 'view']);
+  assert.equal(yes.packSure, true);
+  assert.match(yes.why.view, /Doom/);
+  const no = acceptAnswers(reply, qd, 'A cooking game');
+  assert.deepEqual(no.sure, []);
+  assert.equal(no.packSure, false);
 });

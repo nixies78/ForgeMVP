@@ -29,6 +29,7 @@ import { GDD_WRITE_PATH, createGddWriteHandler } from './server/gdd-write.mjs';
 import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
 import { DESCRIBE_TIDY_PATH, createDescribeTidyHandler } from './server/describe-tidy.mjs';
 import { DESCRIBE_ANSWERS_PATH, createDescribeAnswersHandler } from './server/describe-answers.mjs';
+import { TEST_RUNS_PATH, createTestRunsHandler } from './server/test-runs.mjs';
 import { createPinGate } from './server/pin-gate.mjs';
 import { createVersioner } from './server/versioning.mjs';
 import { shouldCompress, pickEncoding, compressed, cacheControlFor } from './server/compress.mjs';
@@ -44,6 +45,7 @@ let describeTidyHandler = null;
 let describeAnswersHandler = null;
 /** The feedback list's handler (server/feedback.mjs), made on first use. */
 let feedbackHandler = null;
+let testRunsHandler = null;
 
 /** The feedback pop-out, added to every page the app serves (public/js/feedback-widget.js). */
 export const FEEDBACK_SNIPPET = '<script type="module" src="/js/feedback-widget.js"></script>';
@@ -320,6 +322,12 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     }
     /* The AI design chat's one server route (server/design-chat.mjs). Created on first use, so a server
      * that is never asked for it never loads the catalogue for it. */
+    /* The admin's Test runs report (server/test-runs.mjs): answers this computer only. */
+    if (pathname === TEST_RUNS_PATH || pathname.startsWith(`${TEST_RUNS_PATH}/`)) {
+      testRunsHandler = testRunsHandler || createTestRunsHandler();
+      testRunsHandler(req, res);
+      return;
+    }
     if (pathname === FEEDBACK_PATH || pathname.startsWith(`${FEEDBACK_PATH}/`)) {
       feedbackHandler = feedbackHandler || createFeedbackHandler();
       feedbackHandler(req, res);

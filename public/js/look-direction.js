@@ -75,7 +75,7 @@ const STYLE_WORDS = [
   [/\bhand[- ]?drawn|sketch(y|ed)|pencil|ink drawing|woodblock|woodcut|linocut/i, 'hand-drawn', ['drawn ink lines', 'flat printed colour']],
   [/\bpaper[- ]?(craft|cut)|cardboard|origami|pop[- ]?up book/i, 'paper-card', ['folded card and creased paper', 'layered cut-out shapes']],
   [/\blego|\btoys?\b|plastic|action figure|diorama|miniature/i, 'toy-plastic', ['glossy plastic', 'visible seams', 'a miniature world']],
-  [/\bphoto[- ]?real|realistic|real[- ]?world look|lifelike/i, 'photoreal', ['real-world materials and light']],
+  [/\bphoto[- ]?real|realistic|real[- ]?world look|lifelike|(updated|modern|better|improved|next[- ]?gen|hd) graphics|modern(ised|ized)? look|remaster/i, 'photoreal', ['real-world materials and light']],
   [/\bcinematic|blockbuster/i, 'cinematic', ['dramatic light', 'heavy colour grading', 'particles in the air']],
   [/\bps1|playstation 1|n64|nineties 3d|90s 3d|low[- ]?res textures?/i, 'nineties-3d', ['chunky blurry textures', 'thick distance fog', 'simple meshes']],
   [/\bvhs|crt|old tv|scan ?lines|found footage/i, 'old-tv-vhs', ['scanlines', 'colour fringing', 'tape noise']],

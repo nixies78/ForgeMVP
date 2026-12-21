@@ -15,7 +15,7 @@ import { loadData } from './data.js';
 import { browserStorage, createStore } from './store.js';
 import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, syncWinAnswer, trailFor, walkthroughSteps, routeAnswers, routeSteps, routeStepOf } from './state.js';
 import { RouteEngine, applyRouteToState } from '../route/apply.js';
-import { archOf, architectureOf, applyGuesses, applySuggestions, knownGame, settleRoute, v2Of } from '../route/v2-route.js';
+import { archOf, architectureOf, applyGuesses, applySuggestions, autoSetup, knownGame, settlePack, settleRoute, v2Of } from '../route/v2-route.js';
 import { writeBackCamera } from '../route/topics.js';
 import { LOOK_FIELDS, familyOfStyle, hudList, hudString, lookEntry, stylesIn } from '../design-looks.js';
 import { loadLibrary } from '../gdd-library.js';
@@ -703,6 +703,12 @@ function createActions(ctx) {
          * The wait happens here, on the Describe page, behind a spinner (not on the question pages): this call is awaited for
          * up to 20 s. The chat call that reads the look (tone, style...) is not: it fills in behind. */
         const arch = archOf(data);
+        /* The wait is its own full screen ("Matching up your choices...", 2026-12-21, Edward), not the question pages. */
+        if (arch) {
+          const v0 = v2Of(a);
+          v0.review = { ...(again && v0.review ? v0.review : { off: {}, skip: {} }), done: false, pending: true };
+          navigate(ctx, { screen: 'route', step: 'matching' });
+        }
         const settle = () => {
           if (!arch) return;
           const live = routeAnswers(data, state) || a;
@@ -710,10 +716,15 @@ function createActions(ctx) {
           if (known) {
             const name = String(known.id || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
             const why = Object.fromEntries(Object.keys(known.answers || {}).map((k) => [k, `You named ${name}`]));
-            applyGuesses(arch, live, { ...known, why, sure: Object.keys(known.answers || {}), keepSure: true });
+            applyGuesses(arch, live, { ...known, why: { ...why, pack: `You named ${name}` }, sure: Object.keys(known.answers || {}), keepSure: true, packSure: Boolean(known.pack) });
           }
           /* What the AI and a named game left: the rules layer (route/suggest.js) fills the rest from the words, with a reason each. */
           applySuggestions(arch, live, words);
+          RouteEngine.normalize(live);
+          /* A kind of game nothing backs follows the answers (a solo game is never a team shooter); one a named game backs gets
+           * its closest setup too, so neither needs a page. */
+          settlePack(arch, live);
+          autoSetup(live);
           RouteEngine.normalize(live);
           settleRoute(arch, live);
         };
@@ -735,7 +746,7 @@ function createActions(ctx) {
           const answered = late(postJson('/api/describe-answers', { text: words }), 30000).then((fromAi) => {
             if (current() && fromAi && fromAi.ok) {
               const live = routeAnswers(data, state) || a;
-              applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null, why: fromAi.why || {}, sure: fromAi.sure || [] });
+              applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null, why: fromAi.why || {}, sure: fromAi.sure || [], packSure: Boolean(fromAi.packSure) });
               settle();
             }
           }).catch(() => {}).then(() => {
@@ -762,16 +773,15 @@ function createActions(ctx) {
         await Promise.race([Promise.all(waits), new Promise((resolve) => setTimeout(resolve, 20000))]);
         waited.done = true;
         const live = routeAnswers(data, state) || a;
-        if (arch && live.v2) {
-          const v = live.v2;
-          if (!again || !v.review) v.review = { done: false, off: {}, skip: {} };
-          else v.review.done = false;
+        if (arch && live.v2 && live.v2.review) live.v2.review.pending = false;
+        if (arch) {
+          saveSession(sessionStore(), state);
+          if (state.routeStep === 'matching' || state.screen !== 'route') {
+            const steps = routeSteps(data, state);
+            navigate(ctx, { screen: 'route', step: steps.includes('review') ? 'review' : steps[steps.indexOf('describe') + 1] || steps[0] });
+          }
+          return;
         }
-      }
-      if (again) {
-        saveSession(sessionStore(), state);
-        renderScreen(ctx);
-        return;
       }
       actions.routeNext();
     },

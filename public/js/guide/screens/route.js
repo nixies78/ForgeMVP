@@ -15,7 +15,7 @@
 import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle, paragraph, sectionHeading } from '../render/ui.js';
 import { RouteEngine as E, RouteData as D, connectRoute } from '../../route/apply.js';
-import { routeSteps, routeStepOf, routeBatch, routeReviewTiles, routeUnsure } from '../state.js';
+import { routeSteps, routeStepOf, routeBatch, routeReviewTiles, routeReviewExtras } from '../state.js';
 import { answerIcon, gameTypeIcon, routeIcon, packIcon, v2AnswerIcon } from '../choice-icon.js';
 import { RATINGS, CATEGORIES, RATING_GUESS, ratingOf } from '../../age-rating.js';
 import { MAX_WORDS, cleanWords } from '../described.js';
@@ -50,14 +50,14 @@ export function renderRoute(ctx) {
   /* One rule on every question (2026-12-21, Edward): a suggestion is already selected and Next is always on; a step that still
    * has only its suggestion saves it when Next is pressed (body.commit). */
   const ready = body.ready !== undefined ? body.ready : complete;
-  const needsButton = step !== 'describe' && step !== 'review';
+  const needsButton = step !== 'describe' && step !== 'review' && step !== 'matching';
   const depth = depthOf(depthFor(state.design));
 
   return frag(
-    eyebrow(`Part 1 · How it plays · ${step === 'review' ? 'Your game' : `Question ${at + 1}`}${depth ? ` · ${depth.label} depth` : ''}`),
+    eyebrow(`Part 1 · How it plays · ${step === 'review' ? 'Your game' : step === 'matching' ? 'Matching' : `Question ${at + 1}`}${depth ? ` · ${depth.label} depth` : ''}`),
     pageTitle(body.title, { className: 'is-oneline' }),
     body.help ? lead(body.help) : null,
-    step === 'review' ? null : thinkingChip(ctx),
+    step === 'review' || step === 'matching' ? null : thinkingChip(ctx),
     ...body.nodes,
     buttonRow(
       [
@@ -76,7 +76,7 @@ export function renderRoute(ctx) {
       ],
       { between: true, sticky: true }
     ),
-    pathLine(a, actions)
+    step === 'review' || step === 'matching' ? null : pathLine(a, actions)
   );
 }
 
@@ -262,49 +262,82 @@ function batchPage(ctx, keys) {
 /** Which review tile has its answers open for changing (not saved with the game). */
 let openTile = null;
 
-const shortQuestion = (q) => String(q.trail || q.prompt || q.key).replace(/\?.*$/, '').trim();
+const SHORT_LABEL = {
+  sides: 'Playing together', view: 'View', camera: 'Camera', session: 'One sitting lasts', win: 'How it is won', failure: 'When you fail', save: 'Saving', world: 'How long a world lasts', saveRule: 'Loading old saves',
+  carry: 'Carries over', difficulty: 'Difficulty', business: 'Money', time: 'Time', turnOrder: 'Who moves when', timeControl: 'Pause and speed', worldShape: 'The world', worldMaking: 'How worlds are made',
+  activity: 'What you do', control: 'You control', movement: 'Movement', enemies: 'Enemies', arrivals: 'How enemies arrive', health: 'Health', growMax: 'Growing health', powers: 'Special powers', hits: 'How hits land',
+  damageTypes: 'Resistances', hazards: 'Hazards', areas: 'Special areas', things: 'Doors and switches', spawn: 'Where things appear', items: 'Things to carry', money: 'Money in the game', making: 'Making things',
+  placement: 'Where to build', growth: 'Getting stronger', cards: 'Playing cards', characters: 'Characters to talk to', tasks: 'Tasks and quests', scoring: 'Points', records: 'Records', rewards: 'Rewards',
+  matchStructure: 'How a match works', tieBreak: 'Ties', competitive: 'Ranked play', groupShape: 'Getting into a game', private: 'Private copies', talking: 'Talking', voting: 'Voting', vision: 'What you can see',
+  vehicles: 'Vehicles', days: 'Days and seasons', crowd: 'How busy it gets', enemyRespawn: 'Enemies coming back', scaling: 'More players, harder'
+};
+const shortQuestion = (q) => SHORT_LABEL[q.key] || String(q.trail || q.prompt || q.key).replace(/\?.*$/, '').split(/\s+/).slice(0, 5).join(' ');
 
 /** The words of one answer or a list of them. */
 const answerWords = (q, value) => (Array.isArray(value) ? value : [value]).map((id) => (q.answers.find((o) => o.id === id) || {}).label || id).join(', ');
 
 /**
- * "Here's your game" (2026-12-21, Edward): after Describe, every answer the creator's own words back as a ticked tile; Continue
- * keeps the ticked ones and asks only the rest (the unticked tiles, and every question the words did not settle).
+ * The loading screen between Describe and the review (2026-12-21, Edward: "a loading screen that says we're trying to match up
+ * all of the different choices"). app.js describeUse sends the creator on to the review when the AI has answered.
  */
-function review({ a, actions, data, state, arch, ctx }) {
+function matching() {
+  return {
+    title: 'Matching up your choices...',
+    help: 'We are reading your description and lining it up with the questions that follow. A few seconds.',
+    nodes: [h('div', { class: 'g-matching' }, h('span', { class: 'g-spinner g-spinner-big', 'aria-hidden': 'true' }), waitingChip(' working out your choices'))],
+    ready: false,
+    footer: []
+  };
+}
+
+/** The picture of a review tile: an answer's own art, the kind of game's, or none. */
+function tileIcon(kind, key, id) {
+  try {
+    if (kind === 'pack') return packIcon(id);
+    if (kind === 'v2') return v2AnswerIcon(key, id);
+  } catch { /* no picture for this one */ }
+  return null;
+}
+
+/**
+ * "Here's your game" (2026-12-21, Edward): a grid of picture tiles, one per choice the creator's own words settled (or a game they
+ * named), each ticked and each tickable off. The description is at the top, editable, and re-runs the match. Continue keeps the
+ * ticked ones and asks only the rest (the unticked tiles and every question the words did not settle).
+ */
+function review({ a, actions, data, state }) {
   const v = v2Of(a);
   const rv = (v.review = v.review && typeof v.review === 'object' ? v.review : { done: false, off: {}, skip: {} });
   rv.off = rv.off || {};
-  const tiles = routeReviewTiles(data, state);
-  const unsure = routeUnsure(data, state);
-  const pack = v.pack && v.pack !== 'none' ? (arch.qdata.packs || []).find((p) => p.id === v.pack) : null;
+  const qTiles = routeReviewTiles(data, state);
+  const extras = routeReviewExtras(data, state);
   const box = h('textarea', { id: 'review-text', class: 'g-textarea g-describe-box', rows: '3', maxlength: String(MAX_WORDS), 'aria-label': 'Your description' });
   box.value = a.desc || '';
-  const status = h('span', { class: 'g-review-status' });
-  const update = button({ label: 'Update from my description', variant: 'quiet', onClick: async () => {
+  const update = button({ label: 'Update from my description', variant: 'quiet', onClick: () => {
     const words = cleanWords(box.value);
-    if (!words) return;
-    update.disabled = true;
-    box.disabled = true;
-    status.replaceChildren(waitingChip());
-    await actions.describeUse(words, { again: true });
+    if (words) actions.describeUse(words, { again: true });
   } });
-  const tile = (q) => {
-    const value = v.answers[q.key];
-    const off = Boolean(rv.off[q.key]);
-    const open = openTile === q.key;
-    const quote = whyOf(a, q.key);
-    const id = `rv-${q.key}`;
-    const first = Array.isArray(value) ? value[0] : value;
-    const card = h(
+  const toggle = (key) => actions.routeChange(() => { rv.off[key] = !rv.off[key]; });
+  const shell = (key, iconNode, title, answer, quote, changeBtn) => {
+    const off = Boolean(rv.off[key]);
+    const id = `rv-${key.replace(/\W+/g, '-')}`;
+    return h(
       'div',
-      { class: `g-review-tile${off ? ' is-off' : ''}${open ? ' is-open' : ''}` },
-      h('input', { type: 'checkbox', id, class: 'g-review-check', ...(off ? {} : { checked: true }), 'aria-label': `${shortQuestion(q)}: ${answerWords(q, value)}. Tick means this is right`, on: { change: () => actions.routeChange(() => { rv.off[q.key] = !rv.off[q.key]; }) } }),
+      { class: `g-review-tile${off ? ' is-off' : ''}${openTile === key ? ' is-open' : ''}`, 'data-tile': key },
+      h('input', { type: 'checkbox', id, class: 'g-review-check', ...(off ? {} : { checked: true }), 'aria-label': `${title}: ${answer}. Tick means this is right`, on: { change: () => toggle(key) } }),
       h('label', { for: id, class: 'g-review-body' },
-        v2AnswerIcon(q.key, first) || null,
-        h('span', { class: 'g-review-text' }, h('b', {}, shortQuestion(q)), h('span', { class: 'g-review-answer' }, answerWords(q, value)), quote ? h('span', { class: 'g-review-why' }, quote) : null)),
-      h('button', { type: 'button', class: 'g-link-button g-review-change', 'aria-expanded': String(open), on: { click: () => actions.routeChange(() => { openTile = open ? null : q.key; }) } }, open ? 'Done' : 'Change')
+        iconNode || null,
+        h('span', { class: 'g-review-text' }, h('span', { class: 'g-review-title' }, title), h('b', { class: 'g-review-answer' }, answer), quote ? h('span', { class: 'g-review-why' }, quote) : null)),
+      changeBtn || null,
+      off ? h('span', { class: 'g-review-off' }, 'We will ask you') : null
     );
+  };
+  const extraTile = (x) => shell(x.key, tileIcon(x.iconKind, x.key, x.id), x.label, x.answer, x.why, null);
+  const qTile = (q) => {
+    const value = v.answers[q.key];
+    const open = openTile === q.key;
+    const first = Array.isArray(value) ? value[0] : value;
+    const change = h('button', { type: 'button', class: 'g-link-button g-review-change', 'aria-expanded': String(open), on: { click: () => actions.routeChange(() => { openTile = open ? null : q.key; }) } }, open ? 'Done' : 'Change');
+    const card = shell(q.key, v2AnswerIcon(q.key, first), shortQuestion(q), answerWords(q, value), whyOf(a, q.key), change);
     if (!open) return card;
     const cur = Array.isArray(value) ? value : [value];
     return frag(card, h('div', { class: 'g-review-picker' }, ...q.answers.map((o) =>
@@ -325,25 +358,24 @@ function review({ a, actions, data, state, arch, ctx }) {
   };
   const keep = () => actions.routeChange((r) => {
     const vv = v2Of(r);
-    const state2 = (vv.review = vv.review || { done: false, off: {}, skip: {} });
-    state2.skip = {};
-    for (const q of tiles) if (!state2.off[q.key]) { state2.skip[q.key] = true; if (vv.guessed) delete vv.guessed[q.key]; }
-    state2.done = true;
+    const st = (vv.review = vv.review || { done: false, off: {}, skip: {} });
+    st.skip = {};
+    for (const q of qTiles) if (!st.off[q.key]) { st.skip[q.key] = true; if (vv.guessed) delete vv.guessed[q.key]; }
+    for (const x of extras) if (!st.off[x.key]) { st.skip[x.key] = true; if (vv.guessed && x.key === 'pack') delete vv.guessed.pack; }
+    st.done = true;
+    st.pending = false;
     openTile = null;
   }, { advance: true });
-  const ticked = tiles.filter((q) => !rv.off[q.key]).length;
-  const toAsk = unsure.length + (tiles.length - ticked);
+  const any = qTiles.length + extras.length;
   return {
     title: "Here's your game",
-    help: tiles.length ? 'This is what we understood from your words. Tick means it is right; untick or change anything that is wrong. We only ask about the rest.' : 'Nothing in your words settled a question for certain, so we will ask them one by one with our best guess ready.',
+    help: any ? 'This is what we understood from your words. Untick anything that is wrong, or change it. Whatever stays ticked is not asked again.' : 'Nothing in your words settled a question for certain, so we will ask them with our best guess ready.',
     nodes: [
-      h('div', { class: 'g-review-desc' }, h('label', { class: 'g-meta-line', for: 'review-text' }, 'What you told us (edit it, then update)'), box, h('div', { class: 'g-review-actions' }, update, status)),
-      pack ? h('div', { class: 'g-review-pack' }, h('span', { class: 'g-meta-line' }, 'Your game is most like'), h('b', {}, pack.name), h('span', { class: 'g-meta-line' }, `like ${(PACK_SETUPS[pack.id] || []).slice(0, 3).map((id) => (setupOf(id) || { t: {} }).t.label).filter(Boolean).join(', ')}. You will confirm it, with the age rating, how many play, and how a game ends and makes money, on the next pages.`)) : h('p', { class: 'g-meta-line' }, 'You will pick the kind of game, the age rating, how many play, and how a game ends and makes money, on the next pages.'),
-      tiles.length ? h('div', { class: 'g-review-tiles' }, ...tiles.map(tile)) : null,
-      h('p', { class: 'g-review-ask g-meta-line' }, toAsk ? `${toAsk} more question${toAsk === 1 ? '' : 's'} to ask, a few to a page, with our best guess highlighted.` : 'Nothing else to ask here.')
+      h('div', { class: 'g-review-desc' }, h('label', { class: 'g-meta-line', for: 'review-text' }, 'Your description: change it, then update'), box, h('div', { class: 'g-review-actions' }, update)),
+      any ? h('div', { class: 'g-review-tiles' }, ...extras.map(extraTile), ...qTiles.map(qTile)) : null
     ],
     ready: true,
-    footer: [button({ label: toAsk ? 'Looks right, ask the rest' : 'Looks right, continue', variant: 'primary', iconName: 'arrow', onClick: keep })]
+    footer: [button({ label: 'Looks right, continue', variant: 'primary', iconName: 'arrow', onClick: keep })]
   };
 }
 
@@ -382,6 +414,7 @@ const STEPS = {
    * (the "Tidy it up" step confused people and is gone). Next saves them as the game's description and asks the AI once for a best
    * guess at later questions (never over anything chosen). An empty box on Next, or Skip, moves on and costs nothing. */
   review,
+  matching,
 
   describe({ a, actions }) {
     const box = h('textarea', { id: 'describe-text', class: 'g-textarea g-describe-box', rows: '6', maxlength: String(MAX_WORDS), placeholder: 'For example: you run a tiny pizza shop with friends, the oven keeps breaking, and customers get angrier every minute.', 'aria-describedby': 'describe-hint' });

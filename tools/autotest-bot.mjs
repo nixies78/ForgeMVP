@@ -1,0 +1,207 @@
+/**
+ * The auto-test's robot creator (tools/autotest.mjs): drives the real guide in headless Chrome over the DevTools protocol, the same
+ * pages and buttons a person uses. It types a game's description, then answers as that game's creator would (the answer key in
+ * tests/bench/games.json), counting every page and click until the design document appears. Nothing here is specific to a model.
+ */
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CHROME = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].filter(Boolean).find((p) => fs.existsSync(p));
+
+export class Browser {
+  static async launch(port = 9390) {
+    if (!CHROME) throw new Error('Chrome was not found (set CHROME_PATH)');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-autotest-'));
+    const proc = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, '--no-first-run', '--disable-gpu', '--window-size=1280,1000', 'about:blank'], { stdio: 'ignore' });
+    let tabs = null;
+    for (let i = 0; i < 60 && !tabs; i += 1) {
+      try { const t = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); if (t.length) tabs = t; } catch { /* not up yet */ }
+      if (!tabs) await sleep(250);
+    }
+    if (!tabs) { proc.kill(); throw new Error('Chrome did not start'); }
+    const ws = new WebSocket(tabs.find((t) => t.type === 'page').webSocketDebuggerUrl);
+    await new Promise((r) => { ws.onopen = r; });
+    const b = new Browser(proc, ws, dir);
+    await b.send('Page.enable');
+    await b.send('Runtime.enable');
+    return b;
+  }
+  constructor(proc, ws, dir) {
+    this.proc = proc; this.ws = ws; this.dir = dir; this.id = 0; this.pend = new Map();
+    ws.onmessage = (m) => { const j = JSON.parse(m.data); if (j.id && this.pend.has(j.id)) { this.pend.get(j.id)(j); this.pend.delete(j.id); } };
+  }
+  send(method, params = {}) { return new Promise((r) => { const i = (this.id += 1); this.pend.set(i, r); this.ws.send(JSON.stringify({ id: i, method, params })); }); }
+  async ev(expr) { const r = await this.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); return r.result && r.result.result ? r.result.result.value : undefined; }
+  async shot(file) { const r = await this.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 }); fs.writeFileSync(file, Buffer.from(r.result.data, 'base64')); }
+  close() { try { this.ws.close(); } catch { /* closed */ } this.proc.kill(); try { fs.rmSync(this.dir, { recursive: true, force: true }); } catch { /* in use */ } }
+}
+
+/** What is on the page now: its address, heading, buttons, choice groups and review tiles. Runs inside the page. */
+const PROBE = `(() => {
+  const txt = (e) => (e ? e.textContent.replace(/\\s+/g, ' ').trim() : '');
+  const prim = [...document.querySelectorAll('button.g-btn-primary')].filter((b) => b.offsetParent !== null).pop();
+  const fields = [...document.querySelectorAll('fieldset.g-route-options')].map((f) => ({
+    legend: txt(f.querySelector('legend')),
+    multi: Boolean(f.querySelector('input[type=checkbox]')),
+    options: [...f.querySelectorAll('input')].map((i, n) => ({ n, label: txt(i.nextElementSibling && i.nextElementSibling.querySelector('.g-option-label')), checked: i.checked, disabled: i.disabled }))
+  }));
+  const tiles = [...document.querySelectorAll('[data-tile]')].map((t) => ({ key: t.getAttribute('data-tile'), off: t.classList.contains('is-off'), title: txt(t.querySelector('.g-review-title')), answer: txt(t.querySelector('.g-review-answer')) }));
+  const choices = [...document.querySelectorAll('button.g-choice, button.g-look3-card, .g-choice[role=button], [aria-pressed]')].filter((e) => e.offsetParent !== null && !e.classList.contains('g-review-chip'));
+  const links = [...document.querySelectorAll('button.g-link-button')].map((b) => txt(b));
+  return JSON.stringify({ hash: location.hash, h1: txt(document.querySelector('h1')), primary: prim ? { text: txt(prim), disabled: prim.disabled || prim.classList.contains('is-disabled') } : null, fields, tiles, choiceCount: choices.length, cards: document.querySelectorAll('main button:not(.g-btn):not(.g-link-button):not(.sh-footer-link):not(.g-setting-extra):not(.g-crumb)').length, choicesPressed: choices.filter((c) => c.getAttribute('aria-pressed') === 'true').length, links, inputs: [...document.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea')].filter((i) => i.offsetParent !== null && !i.value).length, ready: document.documentElement.dataset.appReady });
+})()`;
+
+export const probe = async (b) => { try { return JSON.parse(await b.ev(PROBE)); } catch { return null; } };
+
+const norm = (v) => [...(Array.isArray(v) ? v : v === undefined || v === null ? [] : [v])].map(String).sort();
+export const same = (a, b) => JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+
+/** The guide's saved state (the route's v2 answers) as the page keeps it. */
+async function routeState(b) {
+  const raw = await b.ev("sessionStorage.getItem('forge.guide.session') || localStorage.getItem('forge.guide.session') || ''");
+  try {
+    const j = JSON.parse(raw);
+    const find = (o, d = 0) => (o && typeof o === 'object' && d < 6 ? (o.v2 && o.v2.answers ? o : Object.values(o).map((x) => find(x, d + 1)).find(Boolean)) : null);
+    return find(j);
+  } catch { return null; }
+}
+
+/**
+ * Play one game through the guide. `game` is a row of tests/bench/games.json; `qdata` is questions.json. Returns the numbers and the
+ * transcript; never throws for a game that gets stuck (it says where).
+ */
+export async function playGame(b, base, game, qdata, { maxPages = 120, log = () => {} } = {}) {
+  const t0 = Date.now();
+  const key = game.key;
+  const askable = new Map(qdata.questions.map((q) => [q.prompt, q]));
+  const packs = new Map(qdata.packs.map((p) => [p.id, p]));
+  const BANDS = ['solo', 'small', 'lobby', 'big'];
+  const BAND_FOR = { solo: 'solo', couch: 'small', 'online-small': 'lobby', 'online-large': 'big', massive: 'big' };
+  const res = { id: game.id, name: game.name, description: game.description, pages: [], clicks: 0, transcript: [], review: null, stuck: null, doc: null, changes: 0 };
+  await b.send('Page.navigate', { url: `${base}/index.html#/route/describe` });
+  await sleep(1500);
+  await b.ev('sessionStorage.clear(); localStorage.clear(); location.reload(); 1');
+  for (let i = 0; i < 40; i += 1) { await sleep(300); const p = await probe(b); if (p && p.hash.includes('describe') && p.primary) break; }
+  const click = async (expr) => { const r = await b.ev(expr); res.clicks += 1; await sleep(220); return r; };
+  const typed = await b.ev(`(() => { const t = document.querySelector('#describe-text'); if (!t) return false; t.value = ${JSON.stringify(game.description)}; t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  if (!typed) { res.stuck = 'no description box'; return res; }
+  res.clicks += 1;
+  let waitStart = Date.now();
+  await click(`[...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Next').click(); 1`);
+  const visited = new Set(['describe']);
+  res.pages.push({ hash: '#/route/describe', title: 'Describe your game', ms: 0 });
+  let last = '';
+  let same_n = 0;
+  for (let step = 0; step < maxPages; step += 1) {
+    let p = await probe(b);
+    if (!p) { await sleep(300); continue; }
+    if (p.hash.includes('matching')) {
+      for (let i = 0; i < 90 && p && p.hash.includes('matching'); i += 1) { await sleep(500); p = await probe(b); }
+      res.aiWaitMs = Date.now() - waitStart;
+      if (!p) break;
+    }
+    if (p.hash === last && same_n === 2) {
+      /* The page did not move: it probably wants a pick (a card that is not a form control). Pick the first one. */
+      await click("(document.querySelector('main button:not(.g-btn):not(.g-link-button):not(.sh-footer-link):not(.g-setting-extra):not(.g-crumb)') || { click() {} }).click(); 1");
+      res.transcript.push({ page: p.hash, note: 'picked the first card (the page would not move on)' });
+    }
+    if (p.hash === last) { same_n += 1; if (same_n > 6) {
+        res.stuck = `stuck on ${p.hash} (${p.h1})`;
+        res.stuckDom = await b.ev("[...document.querySelectorAll('main button, main input, main a, main [role=radio], main label')].slice(0, 40).map((e) => e.tagName + '.' + String(e.className || '').slice(0, 40) + ':' + (e.textContent || e.value || '').trim().slice(0, 40)).join(' | ')");
+        break;
+      } } else { same_n = 0; last = p.hash; }
+    if (p.hash.includes('signoff')) { res.reached = true; break; }
+    const page = p.hash.replace(/^#\/(route\/)?/, '');
+    if (!visited.has(p.hash)) { visited.add(p.hash); res.pages.push({ hash: p.hash, title: p.h1, ms: Date.now() - t0 }); }
+    const note = [];
+    // ---- the review screen: measure the guesses, then untick what the key says is wrong
+    if (p.hash.includes('/review') && !res.review) {
+      const st = await routeState(b);
+      const v = st && st.v2 ? st.v2 : { answers: {} };
+      const rows = [];
+      for (const t of p.tiles) {
+        let got; let want; let known = true;
+        if (t.key === 'pack') { got = v.pack; want = key.pack; } else if (t.key === 'players') { got = v.playersId; want = key.players; } else if (t.key === 'type') { rows.push({ key: t.key, got: t.answer, want: null, ok: null }); continue; } else { got = v.answers[t.key]; want = key[t.key]; }
+        if (want === undefined) known = false;
+        rows.push({ key: t.key, got, want: known ? want : null, ok: known ? same(got, want) : null });
+      }
+      const right = rows.filter((r) => r.ok === true).length;
+      const wrongRows = rows.filter((r) => r.ok === false);
+      const keyed = Object.keys(key).filter((k) => k !== 'pack' && k !== 'players').length + 2;
+      res.review = { tiles: rows.length, right, wrong: wrongRows.length, notInKey: rows.filter((r) => r.ok === null).length, wrongList: wrongRows.map((r) => ({ key: r.key, got: r.got, want: r.want })), coverage: keyed ? right / keyed : 0, packGot: v.pack || null, packWant: key.pack || null, packMatch: key.pack ? v.pack === key.pack : null, playersGot: v.playersId || null, playersWant: key.players || null };
+      for (const w of wrongRows) { await click(`document.querySelector('[data-tile="${w.key}"] input').click(); 1`); res.changes += 1; note.push(`unticked ${w.key}`); }
+      res.transcript.push({ page: 'review', note: `${rows.length} tiles, ${right} right, ${wrongRows.length} wrong${note.length ? '; ' + note.join(', ') : ''}` });
+      await click(`[...document.querySelectorAll('button')].find((x) => /^Looks right/.test(x.textContent.trim())).click(); 1`);
+      continue;
+    }
+    // ---- choice pages: set each group to the key's answer
+    let acted = false;
+    const tried = {};
+    for (let guard = 0; guard < 14; guard += 1) {
+      const q = await probe(b);
+      if (!q) break;
+      let move = null;
+      for (let fi = 0; fi < q.fields.length && !move; fi += 1) {
+        const f = q.fields[fi];
+        let want = null;
+        const question = askable.get(f.legend);
+        if (question && key[question.id] !== undefined) want = { labels: norm(key[question.id]).map((id) => (question.answers.find((a) => a.id === id) || {}).label).filter(Boolean), q: question.id };
+        else if (/How many players take part/.test(f.legend) && key.players) want = { index: BANDS.indexOf(BAND_FOR[key.players]), q: 'players' };
+        else if (/closest to/i.test(f.legend) && key.pack && packs.get(key.pack)) want = { labels: [packs.get(key.pack).name], q: 'pack' };
+        if (!want) continue;
+        if (want.index !== undefined) { if (want.index >= 0 && f.options[want.index] && !f.options[want.index].checked) move = { fi, n: want.index, q: want.q }; continue; }
+        const on = (o) => want.labels.includes(o.label);
+        const bad = f.options.find((o) => o.checked !== on(o) && !(o.disabled && !o.checked));
+        if (bad && !(f.multi === false && !on(bad))) move = { fi, n: bad.n, q: want.q, label: bad.label };
+        else if (!bad && want.q === 'pack') continue;
+        if (!move && want.q === 'pack' && !f.options.some(on) && q.links.some((l) => /Show every kind/.test(l))) move = { link: 'Show every kind of game', q: 'pack' };
+      }
+      if (move) { tried[move.q + '|' + (move.label || move.n || '')] = (tried[move.q + '|' + (move.label || move.n || '')] || 0) + 1; if (tried[move.q + '|' + (move.label || move.n || '')] > 2) { note.push(`could not set ${move.q}`); move = null; } }
+      if (!move) break;
+      if (move.link) await click(`[...document.querySelectorAll('button.g-link-button')].find((x) => /Show every kind/.test(x.textContent)).click(); 1`);
+      else await click(`document.querySelectorAll('fieldset.g-route-options')[${move.fi}].querySelectorAll('input')[${move.n}].click(); 1`);
+      res.changes += 1; acted = true;
+      note.push(`set ${move.q}${move.label ? ` to ${move.label}` : ''}`);
+    }
+    if (acted) res.transcript.push({ page, note: note.join('; ') });
+    else res.transcript.push({ page, note: p.fields.length ? `kept the suggestion (${p.fields.map((f) => `${f.legend.slice(0, 40)}: ${f.options.filter((o) => o.checked).map((o) => o.label).join('/')}`).join(' | ').slice(0, 150)})` : 'continued' });
+    // ---- anything else: make sure Next can be pressed, then press it
+    let q = await probe(b);
+    if (q && (!q.primary || q.primary.disabled) && q.cards) {
+      await click(`(document.querySelector('main button:not(.g-btn):not(.g-link-button):not(.sh-footer-link):not(.g-setting-extra):not(.g-crumb)') || { click() {} }).click(); 1`);
+      res.transcript.push({ page, note: 'picked the first choice' });
+      await sleep(300);
+      q = await probe(b);
+      if (q && q.hash !== p.hash) continue;
+    }
+    if (q && q.inputs && (!q.primary || q.primary.disabled || /name/.test(q.hash))) { await b.ev(`document.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea').forEach((i) => { if (!i.value && i.offsetParent !== null) { i.value = 'My game'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true })); } }); 1`); res.clicks += 1; await sleep(250); q = await probe(b);
+      if (q && (!q.primary || q.primary.disabled)) { await click("(document.querySelector('.g-name-idea') || { click() {} }).click(); 1"); q = await probe(b); } }
+    if (q && (!q.primary || q.primary.disabled)) {
+      const did = await b.ev("(() => { const r = [...document.querySelectorAll('main input[type=radio],main input[type=checkbox]')].filter((x) => x.offsetParent !== null || x.closest('label')); if (!r.length || r.some((x) => x.checked)) return 0; r[0].click(); return 1; })()");
+      if (did) { res.transcript.push({ page, note: 'picked the first option' }); res.clicks += 1; await sleep(300); q = await probe(b); }
+    }
+    if (!q || !q.primary || q.primary.disabled) { await sleep(500); q = await probe(b); }
+    if (!q || !q.primary || q.primary.disabled) {
+      res.stuck = `no usable button on ${p.hash} (${p.h1})`;
+      res.stuckDom = await b.ev("[...document.querySelectorAll('main button, main [role=button], main input, main a')].slice(0, 30).map((e) => e.tagName + '.' + (e.className || '') + ':' + (e.textContent || e.value || '').trim().slice(0, 40)).join(' | ')");
+      break;
+    }
+    await click(`[...document.querySelectorAll('button.g-btn-primary')].filter((x) => x.offsetParent !== null).pop().click(); 1`);
+    await sleep(250);
+  }
+  if (res.reached) {
+    await sleep(1200);
+    const doc = await b.ev("(document.querySelector('main') || document.body).innerText");
+    res.doc = { chars: String(doc || '').length, text: String(doc || '').replace(/\n{3,}/g, '\n\n').slice(0, 6000) };
+  } else if (!res.stuck) res.stuck = `no design document after ${maxPages} pages`;
+  res.pageCount = res.pages.length;
+  res.totalMs = Date.now() - t0;
+  const routePages = res.pages.filter((x) => /#\/route\//.test(x.hash));
+  res.routePages = routePages.length;
+  res.questionPagesAfterReview = routePages.filter((x) => { const rest = x.hash.replace('#/route/', ''); return !/^(describe|matching|review)$/.test(rest); }).length;
+  log(`${game.id}: ${res.pageCount} pages, ${res.clicks} clicks${res.stuck ? `, STUCK: ${res.stuck}` : ''}`);
+  return res;
+}

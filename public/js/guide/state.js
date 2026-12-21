@@ -21,7 +21,7 @@ import { ratingId } from '../age-rating.js';
 import { skipsScreen, isLight, depthFor } from '../project-scope.js';
 import { RATING_GUESS } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
-import { archOf, askedQuestions, guideSteps, guidePlan, reviewTiles, settleRoute, stepDone, stepTitle } from '../route/v2-route.js';
+import { archOf, askedQuestions, guideSteps, guidePlan, reviewTiles, reviewExtras, settleRoute, stepDone, stepTitle } from '../route/v2-route.js';
 
 export const SCREENS = [
   'home',
@@ -580,6 +580,13 @@ export function routeReviewTiles(dataset, state) {
   const arch = archOf(dataset);
   const a = routeAnswers(dataset, state);
   return arch && a ? reviewTiles(arch, a, { depth: depthFor(state.design), light: isLight(state.design) }) : [];
+}
+
+/** The route's own choices shown as tiles too (how many play, the kind of game, the setup) when the words settled them. */
+export function routeReviewExtras(dataset, state) {
+  const arch = archOf(dataset);
+  const a = routeAnswers(dataset, state);
+  return arch && a ? reviewExtras(arch, a) : [];
 }
 
 /** The questions still to ask after the review: asked, not a tile, not a must-ask (those have their own pages). Counts only. */
